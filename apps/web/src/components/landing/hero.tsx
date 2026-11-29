@@ -166,11 +166,11 @@ export function SetupCommand({
   return (
     <ClickToCopy
       className={cn(
-        "setup-cmd group/cmd flex items-center gap-4 rounded-[10px] bg-[#0a0a0a] py-2 pr-2 pl-4 text-left shadow-[0_0_0_1px_rgba(255,255,255,0.1)] transition-shadow hover:shadow-[0_0_0_1px_rgba(255,255,255,0.18)]",
+        "setup-cmd group/cmd flex items-center gap-4 rounded-[10px] bg-[#0a0a0a] py-2 pr-2 pl-4 text-left shadow-[0_0_0_1px_rgba(255,255,255,0.1)] transition-shadow hover:shadow-[0_0_0_1px_rgba(255,255,255,0.18)] max-[480px]:gap-1 max-[480px]:py-1 max-[480px]:pr-1 max-[480px]:pl-3",
         className,
       )}
     >
-      <code className="min-w-0 flex-1 break-words font-mono text-[15px] text-fg">
+      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[15px] whitespace-nowrap text-fg max-[480px]:text-[13px] max-[360px]:text-[12px]">
         <span className="text-primary">$ </span>
         {INSTALL_SETUP}
       </code>
@@ -179,7 +179,7 @@ export function SetupCommand({
         installLocation={location}
         icon
         target
-        className="prompt-copy h-8 group-focus-within/cmd:bg-primary group-focus-within/cmd:text-primary-foreground group-hover/cmd:bg-primary group-hover/cmd:text-primary-foreground hover:bg-[#c09a45] hover:text-primary-foreground"
+        className="prompt-copy h-8 group-focus-within/cmd:bg-primary group-focus-within/cmd:text-primary-foreground group-hover/cmd:bg-primary group-hover/cmd:text-primary-foreground hover:bg-[#c09a45] hover:text-primary-foreground max-[480px]:size-11 max-[480px]:justify-center max-[480px]:px-0 max-[480px]:[&_[data-label]]:sr-only"
       />
     </ClickToCopy>
   );
