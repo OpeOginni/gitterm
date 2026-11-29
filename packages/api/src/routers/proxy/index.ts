@@ -94,7 +94,14 @@ async function getCachedOrFetchRouteAccess(workspaceId: string, port?: number | 
   return access;
 }
 
-function htmlError(c: Context, status: ContentfulStatusCode) {
+/**
+ * Caddy serves the same page for an app's own 4xx (a dev server rejecting the Host, say),
+ * so GitTerm's answers carry X-GitTerm-Error to tell the two apart. Never cached: a port
+ * made public must work on the next request.
+ */
+function htmlError(c: Context, status: ContentfulStatusCode, reason?: string) {
+  c.header("Cache-Control", "no-store");
+  c.header("X-GitTerm-Error", reason ?? String(status));
   return c.html(errorPage as unknown as string, status);
 }
 
@@ -329,7 +336,7 @@ export const proxyResolverRouter = async (c: Context) => {
     const userId = await sessionUserId(c.req.raw.headers);
 
     if (!userId || userId !== ws.userId) {
-      return htmlError(c, 403);
+      return htmlError(c, 403, extractedPort ? "private-port" : "private-workspace");
     }
 
     // A port has its own upstream; sandboxes have no workspace-level one.

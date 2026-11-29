@@ -102,8 +102,12 @@ export const GITTERM_INSTRUCTIONS = `You are running inside a GitTerm workspace.
 The gitterm CLI can inspect and operate only this workspace:
 - gitterm workspace info
 - gitterm ports list
-- gitterm ports open <port> [--name <name>]
+- gitterm ports open <port> [--name <name>] [--public]
+- gitterm ports visibility <port> <private|public>
 - gitterm ports close <port>
+
+Ports open private (only the signed-in owner can reach them); use --public for a URL anyone can open.
+Preview requests reach the app with the preview's hostname, not localhost. Dev servers that check the Host header (Vite, Astro, webpack-dev-server, Angular) reject them with 403 until configured to accept any host, for example Vite's server.allowedHosts: true.
 
 Follow the user's instructions for branches, commits, pull requests, ports, uploads, and cleanup.
 Do not assume a requested product outcome succeeded only because an agent run completed.
