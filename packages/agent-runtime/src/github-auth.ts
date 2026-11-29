@@ -97,9 +97,25 @@ function atomicWrite(file, value) {
   }
 }
 
+// /run is a tmpfs: a sandbox restart empties it. A renewable credential comes back from
+// the broker; a user-supplied token is not kept anywhere else.
+function ensureRuntimeDirectory() {
+  try { fs.mkdirSync(runtimeDirectory, { recursive: true, mode: 0o700 }); return; }
+  catch (error) { if (error.code !== "EACCES") throw error; }
+  cp.execFileSync("sh", ["-c", 'sudo -n mkdir -p "$1" && sudo -n chown "$(id -u):$(id -g)" "$1" && chmod 700 "$1"', "sh", runtimeDirectory], { stdio: "ignore" });
+}
+
 async function credential() {
   const config = read(configFile);
-  const initial = read(credentialFile);
+  let initial;
+  try { initial = read(credentialFile); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (!config.renewable) {
+      console.error("This workspace's GitHub token was cleared when the sandbox restarted; recreate the workspace to use it again.");
+      throw error;
+    }
+  }
   if (!config.renewable) {
     if (!valid(initial.token) || !valid(initial.username)) throw new Error("invalid credential");
     return initial;
@@ -110,6 +126,7 @@ async function credential() {
   };
   let value = cached();
   if (value) return value;
+  ensureRuntimeDirectory();
   const lock = path.join(runtimeDirectory, "refresh.lock");
   const deadline = Date.now() + 15000;
   while (true) {
