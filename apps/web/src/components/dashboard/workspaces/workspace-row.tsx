@@ -120,6 +120,7 @@ export function WorkspaceRow({
   const canPairOpencode =
     agent.provisionerKey === "opencode" &&
     workspace.serverOnly &&
+    !!workspaceUrl &&
     workspace.hasAccessCredential &&
     supportsPairingLinks();
 
@@ -242,27 +243,40 @@ export function WorkspaceRow({
           <Button
             size="sm"
             variant="secondary"
-            className="w-full max-sm:hidden"
+            className={cn(
+              "hidden w-full sm:inline-flex",
+              canPairOpencode && "sm:pointer-coarse:hidden",
+            )}
             title="Copy a command that opens this workspace in your terminal"
             onClick={() => void attachTui()}
           >
             <Copy className="size-3.5" />
             Attach TUI
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="w-full sm:hidden"
-            onClick={() => {
-              trackConnection("browser");
-              if (canPairOpencode) void openOpencodeInBrowser(workspace.id, workspaceUrl);
-              else window.open(workspaceUrl, "_blank", "noreferrer");
-            }}
-          >
-            <Globe className="size-3.5" />
-            Open in browser
-            <ExternalLink className="size-3 text-fg-4" />
-          </Button>
+          {canPairOpencode ? (
+            <Button
+              size="sm"
+              className="w-full sm:hidden sm:pointer-coarse:inline-flex"
+              onClick={connectOpencodeApp}
+            >
+              <Smartphone className="size-3.5" />
+              Connect app
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full sm:hidden"
+              onClick={() => {
+                trackConnection("browser");
+                window.open(workspaceUrl, "_blank", "noreferrer");
+              }}
+            >
+              <Globe className="size-3.5" />
+              Open in browser
+              <ExternalLink className="size-3 text-fg-4" />
+            </Button>
+          )}
         </>
       );
     }
@@ -530,7 +544,12 @@ function WorkspaceDetails({
       <div className="flex flex-wrap items-center gap-2">
         {openInBrowser}
         {canPairOpencode && isRunning && (
-          <Button size="sm" variant="secondary" onClick={onConnectOpencodeApp}>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="hidden sm:inline-flex sm:pointer-coarse:hidden"
+            onClick={onConnectOpencodeApp}
+          >
             <Smartphone className="size-3.5" />
             Connect OpenCode app
           </Button>
@@ -581,7 +600,7 @@ function WorkspaceDetails({
               <p className="text-[13px] text-fg-2">{endsIn(workspace) ?? "No time limit"}</p>
             </DetailGroup>
           ) : showAccess ? (
-            <DetailGroup title="Connect">
+            <DetailGroup title={canPairOpencode ? "Manual connection" : "Connect"}>
               <CopyField label="URL" value={workspaceUrl} />
               {workspace.hasAccessCredential &&
                 (isT3 ? (
