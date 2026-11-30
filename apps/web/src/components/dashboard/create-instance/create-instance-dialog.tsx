@@ -72,7 +72,8 @@ export function CreateInstanceDialog() {
           <Plus className="size-4" /> New workspace
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[620px] max-h-[90dvh] overflow-y-auto">
+      {/* On phones a full-screen sheet: a centred dialog jumps when the keyboard opens. */}
+      <DialogContent className="max-h-[90dvh] overflow-y-auto max-md:inset-0 max-sm:top-0 max-md:h-dvh max-md:content-start max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100 sm:max-w-[620px]">
         <DialogHeader>
           <DialogTitle>New workspace</DialogTitle>
           <DialogDescription>{DIALOG_DESCRIPTION}</DialogDescription>
