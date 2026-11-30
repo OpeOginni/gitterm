@@ -377,11 +377,14 @@ const AFTER_OPEN_MS = 350;
 
 export function OpencodeAppDialog({
   workspaceId,
+  name,
   started,
   open,
   onOpenChange,
 }: {
   workspaceId: string;
+  /** Shown as the server's name in the app. */
+  name?: string;
   /** The code the opening click created, with whether it copied the link. */
   started: StartedPairing | null;
   open: boolean;
@@ -390,7 +393,7 @@ export function OpencodeAppDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
-        <OpencodeAppPairing workspaceId={workspaceId} started={started} />
+        <OpencodeAppPairing workspaceId={workspaceId} name={name} started={started} />
       </DialogContent>
     </Dialog>
   );
@@ -398,9 +401,11 @@ export function OpencodeAppDialog({
 
 function OpencodeAppPairing({
   workspaceId,
+  name,
   started,
 }: {
   workspaceId: string;
+  name?: string;
   started: StartedPairing | null;
 }) {
   const [onIos] = useState(
@@ -451,7 +456,7 @@ function OpencodeAppPairing({
     return () => clearTimeout(timer);
   }, [pairing]);
 
-  const payload = pairing && JSON.stringify({ code: pairing.code, urls: [pairing.url] });
+  const payload = pairing && JSON.stringify({ code: pairing.code, urls: [pairing.url], name });
   // OpenCode's iOS Universal Link takes the same payload as the QR code, as base64url.
   const appLink =
     onIos && payload

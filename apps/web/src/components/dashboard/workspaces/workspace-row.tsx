@@ -424,6 +424,7 @@ export function WorkspaceRow({
       {canPairOpencode && (
         <OpencodeAppDialog
           workspaceId={workspace.id}
+          name={workspace.name || workspace.subdomain || undefined}
           started={appPairing}
           open={dialog === "app"}
           onOpenChange={(o) => setDialog(o ? "app" : null)}
