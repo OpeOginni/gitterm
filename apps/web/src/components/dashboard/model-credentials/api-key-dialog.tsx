@@ -104,7 +104,8 @@ function ProviderCombobox({
         className="w-(--radix-popover-trigger-width) p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          searchRef.current?.focus();
+          // Only with a mouse: on a phone this would bring the keyboard up over the list.
+          if (window.matchMedia("(pointer: fine)").matches) searchRef.current?.focus();
         }}
       >
         <div className="flex items-center gap-2 border-b border-line px-3">
@@ -131,7 +132,7 @@ function ProviderCombobox({
             }}
             placeholder="Search providers"
             aria-label="Search providers"
-            className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-10 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm"
           />
         </div>
         <div ref={listRef} role="listbox" className="max-h-72 overflow-y-auto p-1">

@@ -271,7 +271,6 @@ export function OpenPortDialog({
                 type="number"
                 min={1}
                 max={65535}
-                autoFocus
                 value={form.port}
                 onChange={(e) => setForm((f) => ({ ...f, port: e.target.value }))}
                 placeholder="3000"

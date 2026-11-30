@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { Branch, Repository, ResolvedGitHubRepository } from "./types";
 import { parseGitHubRepositoryInput } from "./github-repository-utils";
 
@@ -107,6 +108,8 @@ export function GitHubRepositoryBranchField({
   const branchSearchRef = useRef<HTMLInputElement>(null);
 
   const [isRepoListOpen, setIsRepoListOpen] = useState(false);
+  // Phones and tablets list repos under the field: one tap types, and picking needs no keyboard.
+  const listInline = useIsMobile() || !hasFinePointer();
   const repoFieldRef = useRef<HTMLDivElement>(null);
   const repoInputRef = useRef<HTMLInputElement>(null);
   const focusRepoInputRef = useRef(false);
@@ -252,7 +255,8 @@ export function GitHubRepositoryBranchField({
   const isResolvingRepo = !!integration && !!parsedRepository && repositoryQuery.isLoading;
   const resolveError = !!integration && !!parsedRepository && repositoryQuery.error;
   const canPickBranch = !!integration && !!resolvedRepository && !branchFromUrl;
-  const isRepoDropdownOpen = !!integration && isRepoListOpen && !parsedRepository;
+  const isRepoDropdownOpen = !!integration && isRepoListOpen && !parsedRepository && !listInline;
+  const showInlineRepoList = !!integration && !parsedRepository && listInline;
   // A recognised repo shows as a chip; one GitHub can't find stays editable so it can be fixed.
   const showRepoChip = !!parsedRepository && !resolveError;
 
@@ -263,10 +267,48 @@ export function GitHubRepositoryBranchField({
   }, [showRepoChip]);
 
   const clearRepo = () => {
-    focusRepoInputRef.current = true;
+    // Refocusing on a phone would bring the keyboard back up; the list is already showing.
+    focusRepoInputRef.current = hasFinePointer();
     onRepoUrlChange("");
     if (integration) setIsRepoListOpen(true);
   };
+
+  const repoList = (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {reposQuery.isLoading ? (
+        <div className="flex items-center justify-center gap-2 py-6 text-sm text-fg-3">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading repositories...
+        </div>
+      ) : filteredRepos.length > 0 ? (
+        <div className="p-1">
+          {filteredRepos.map((repo) => (
+            <button
+              key={repo.id}
+              type="button"
+              onClick={() => handleRepoSelect(repo)}
+              className={ROW_CLASS}
+            >
+              <Github className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+              <span className="min-w-0 flex-1 truncate text-left font-medium">{repo.fullName}</span>
+              {repo.private && <Lock className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
+            </button>
+          ))}
+          {!repoUrl.trim() && accessibleRepos.length > 20 && (
+            <div className="border-t border-line px-3 py-2 text-center text-[12.5px] text-fg-4">
+              Type to search {accessibleRepos.length} repositories
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="px-3 py-6 text-center text-sm text-fg-3">
+          {repoUrl.trim()
+            ? "No repos match. Paste a URL to use any repository."
+            : "No repositories available"}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div className="grid gap-4">
@@ -325,6 +367,9 @@ export function GitHubRepositoryBranchField({
                   }}
                   disabled={disabled}
                   autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                 />
               )}
             </div>
@@ -347,53 +392,19 @@ export function GitHubRepositoryBranchField({
               }
             }}
           >
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              {reposQuery.isLoading ? (
-                <div className="flex items-center justify-center gap-2 py-6 text-sm text-fg-3">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading repositories...
-                </div>
-              ) : filteredRepos.length > 0 ? (
-                <div className="p-1">
-                  {filteredRepos.map((repo) => (
-                    <button
-                      key={repo.id}
-                      type="button"
-                      onClick={() => handleRepoSelect(repo)}
-                      className={ROW_CLASS}
-                    >
-                      <Github className="h-3.5 w-3.5 shrink-0 text-fg-3" />
-                      <span className="min-w-0 flex-1 truncate text-left font-medium">
-                        {repo.fullName}
-                      </span>
-                      {repo.private && <Lock className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
-                    </button>
-                  ))}
-                  {!repoUrl.trim() && accessibleRepos.length > 20 && (
-                    <div className="border-t border-line px-3 py-2 text-center text-[12.5px] text-fg-4">
-                      Type to search {accessibleRepos.length} repositories
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="px-3 py-6 text-center text-sm text-fg-3">
-                  {repoUrl.trim()
-                    ? "No repos match. Paste a URL to use any repository."
-                    : "No repositories available"}
-                </p>
-              )}
-            </div>
+            {repoList}
           </PopoverContent>
         </Popover>
-        {/* inline hint; a recognised repo needs none, the chip shows it */}
-        {!parsedRepository && hasGitHubUrl ? (
+        {showInlineRepoList && (
+          <div className="flex max-h-72 flex-col overflow-hidden rounded-xl border border-line">
+            {repoList}
+          </div>
+        )}
+        {/* Only once the text is neither a URL nor a search with results. */}
+        {!parsedRepository && hasGitHubUrl && (!integration || filteredRepos.length === 0) ? (
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[#fb923c]">
             <AlertCircle className="size-3.5" />
             Enter a valid GitHub URL
-          </span>
-        ) : !parsedRepository && integration ? (
-          <span className="text-[12.5px] text-fg-4">
-            Search your connected repos, or paste any GitHub URL
           </span>
         ) : null}
       </div>
@@ -480,7 +491,7 @@ export function GitHubRepositoryBranchField({
                         }
                       }}
                       placeholder="Search branches..."
-                      className="h-9 pl-8 text-sm sm:h-8"
+                      className="h-9 pl-8 sm:h-8"
                       disabled={disabled}
                       autoComplete="off"
                       autoCapitalize="off"
