@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { Loader2, RefreshCw, SquareArrowOutUpRight } from "lucide-react";
+import { Loader2, QrCodeIcon, RefreshCw, SquareArrowOutUpRight } from "lucide-react";
 import { encode } from "uqr";
 import { toast } from "sonner";
 import { queryClient, trpc } from "@/utils/trpc";
@@ -376,10 +376,6 @@ type StartedPairing = ReturnType<typeof startOpencodePairing>;
 // The dialog takes 200ms to open; "Copied" shows just after, where it will be seen.
 const AFTER_OPEN_MS = 350;
 
-/**
- * Pairs the OpenCode app, on a phone or a computer, with a one-time code. The app trades the code
- * for its own session, so the server password never leaves GitTerm.
- */
 export function OpencodeAppDialog({
   workspaceId,
   started,
@@ -395,7 +391,6 @@ export function OpencodeAppDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
-        {/* Mounted only while open: each opening gets a fresh code, and none is kept after. */}
         <OpencodeAppPairing workspaceId={workspaceId} started={started} />
       </DialogContent>
     </Dialog>
@@ -473,10 +468,11 @@ function OpencodeAppPairing({
         <DialogTitle>Connect the OpenCode app</DialogTitle>
         <DialogDescription>
           {onIos
-            ? "Open the installed app, or paste the pairing link into Add server."
+            ? "Open the app, or paste the link into Add server."
             : onPhone
-              ? "Copy the link and paste it into the OpenCode app when you add a server. Opening it here uses it up."
-              : "Scan the code with the OpenCode app on your phone, or paste the link into Connect server in the desktop app."}
+              ? "Paste the link into Add server in the OpenCode app."
+              : "Scan the code with the OpenCode app, or paste the link into Connect server in the desktop app."}{" "}
+          The link works once, for 5 minutes.
         </DialogDescription>
       </DialogHeader>
 
@@ -494,6 +490,7 @@ function OpencodeAppPairing({
             (appLink ? (
               <Button asChild>
                 <a href={appLink} rel="noreferrer">
+                  <span className="h-4 w-[13px] bg-current [mask:url(/opencode.svg)_center/contain_no-repeat_luminance]" />
                   Open in OpenCode
                 </a>
               </Button>
@@ -502,7 +499,6 @@ function OpencodeAppPairing({
             ))}
           {showQr &&
             (payload ? (
-              // Black on white whatever the theme, so every camera reads it.
               <div className="mx-auto size-52 rounded-xl bg-white p-3 text-black">
                 <QrCode value={payload} />
               </div>
@@ -514,18 +510,17 @@ function OpencodeAppPairing({
           ) : (
             <Skeleton className="h-[62px] rounded-lg bg-fill-2" />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12.5px] whitespace-nowrap text-fg-3">
-            <span>Works once, for 5 minutes.</span>
-            <span className="flex items-center gap-4">
-              {!showQr && (
-                <button type="button" className="hover:text-fg" onClick={() => setShowQr(true)}>
-                  Show QR code
-                </button>
-              )}
-              <button type="button" className="hover:text-fg" onClick={newCode}>
-                New code
-              </button>
-            </span>
+          <div className="flex justify-center gap-2">
+            {!showQr && (
+              <Button size="sm" variant="secondary" onClick={() => setShowQr(true)}>
+                <QrCodeIcon className="size-3.5" />
+                Show QR code
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={newCode}>
+              <RefreshCw className="size-3.5" />
+              New code
+            </Button>
           </div>
         </div>
       )}

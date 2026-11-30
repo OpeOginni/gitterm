@@ -256,6 +256,7 @@ export function WorkspaceRow({
           {canPairOpencode ? (
             <Button
               size="sm"
+              variant="secondary"
               className="w-full sm:hidden sm:pointer-coarse:inline-flex"
               onClick={connectOpencodeApp}
             >
@@ -560,7 +561,7 @@ function WorkspaceDetails({
             Connect editor
           </Button>
         )}
-        <div className="flex items-center gap-1 sm:ml-auto">
+        <div className="flex items-center gap-1 max-sm:-ml-2.5 max-sm:basis-full sm:ml-auto">
           {canPause && (
             <Button
               size="sm"
