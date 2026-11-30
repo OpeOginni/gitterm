@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+/* An element holding a field you type into, which brings up the keyboard on a phone. */
+@custom-variant has-text-field (&:has(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), textarea));
 
 html,
 body {
