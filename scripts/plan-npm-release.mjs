@@ -11,8 +11,9 @@ function isNewer(version, latest) {
 }
 
 const packages = [];
-// Publish the plugin before the CLI that installs it.
-for (const pkg of ["agent-runtime", "sdk", "opencode", "cli"]) {
+// Dependencies go first, and the CLI last because it installs the plugin.
+const order = ["agent-runtime", "sdk", "bot", "slack-bot", "discord-bot", "opencode", "cli"];
+for (const pkg of order) {
   const manifest = new URL(`../packages/${pkg}/package.json`, import.meta.url);
   const { name, version } = JSON.parse(readFileSync(manifest, "utf8"));
   if (name !== `@gitterm/${pkg}` || !stable.test(version)) {
