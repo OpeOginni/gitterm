@@ -239,7 +239,6 @@ async function writeFiles(
   directory: string,
   home: string,
 ) {
-  if (!files.length) return;
   const prepared = new Set<string>();
   const writes = files.map((file, index) => {
     const path = file.relativeToRepo
@@ -264,33 +263,44 @@ async function writeFiles(
     return { file, path, privileged, prepare, key, write, chmod };
   });
 
-  if (transport.provider === "gitterm") {
-    const command = writes
+  // One exec per batch, sized below the sandbox's exec argument limit. A file too big
+  // for a batch, and every file on other providers, takes the file API instead.
+  const limit = transport.provider === "gitterm" ? 64 * 1024 : 0;
+  let batch: typeof writes = [];
+  let batchBytes = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    const command = batch
       .flatMap(({ prepare, write, chmod }) => [prepare, write, chmod])
       .filter(Boolean)
       .join(" && ");
-    const envBytes = writes.reduce(
-      (sum, { key, file }) => sum + key.length + file.contentBase64.length + 2,
-      0,
-    );
-    // Keep larger payloads on the existing path, below the sandbox's exec argument limit.
-    if (Buffer.byteLength(command) + envBytes <= 64 * 1024) {
-      const env = Object.fromEntries(writes.map(({ key, file }) => [key, file.contentBase64]));
-      await must(transport, id, "create", command, { env });
-      return;
-    }
-  }
+    const env = Object.fromEntries(batch.map(({ key, file }) => [key, file.contentBase64]));
+    batch = [];
+    batchBytes = 0;
+    await must(transport, id, "create", command, { env });
+  };
 
-  for (const { file, path, privileged, prepare, chmod } of writes) {
+  for (const entry of writes) {
+    const { file, path, privileged, prepare, key, write, chmod } = entry;
+    const bytes =
+      Buffer.byteLength(`${prepare}${write}${chmod}`) + key.length + file.contentBase64.length + 16;
+    if (bytes <= limit) {
+      if (batchBytes + bytes > limit) await flush();
+      batch.push(entry);
+      batchBytes += bytes;
+      continue;
+    }
+    await flush();
     if (privileged) {
-      const write = `printf %s ${shellQuote(file.contentBase64)} | base64 -d > ${shellQuote(path)}`;
-      await must(transport, id, "create", [prepare, write, chmod].filter(Boolean).join(" && "));
+      const inline = `printf %s ${shellQuote(file.contentBase64)} | base64 -d > ${shellQuote(path)}`;
+      await must(transport, id, "create", [prepare, inline, chmod].filter(Boolean).join(" && "));
       continue;
     }
     if (prepare) await must(transport, id, "create", prepare);
     await transport.writeFile(id, path, Buffer.from(file.contentBase64, "base64"));
     if (chmod) await must(transport, id, "create", chmod);
   }
+  await flush();
 }
 
 /** Never puts the command's output in an error: it may hold the credential. */

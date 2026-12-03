@@ -188,7 +188,7 @@ test("one managed exec writes agent files in order with their requested modes", 
   }
 });
 
-test("large agent files still use the file API", async () => {
+test("a large agent file uses the file API while the rest stay batched", async () => {
   const content = "x".repeat(128 * 1024);
   const input = config();
   input.provisioningSpec!.agent.files = [
@@ -197,9 +197,14 @@ test("large agent files still use the file API", async () => {
       relativeToRepo: true,
       contentBase64: Buffer.from(content).toString("base64"),
     },
+    { path: "small.txt", relativeToRepo: true, contentBase64: "cw==" },
   ];
+  const start = commands.length;
   await gittermProvider.createWorkspace(input);
   expect(files.get("/home/user/workspace/app/large.txt")).toBe(content);
+  expect(commands.slice(start).filter(({ env }) => env)).toMatchObject([
+    { env: { GITTERM_FILE_1: "cw==" } },
+  ]);
 });
 
 test("a failed clone says why and removes the sandbox", async () => {
