@@ -8,6 +8,7 @@ export class RuntimeHttpError extends Error {
     readonly tag: string | null,
   ) {
     super(`OpenCode request failed with status ${status}${tag ? ` (${tag})` : ""}`);
+    this.name = "RuntimeHttpError";
   }
 }
 

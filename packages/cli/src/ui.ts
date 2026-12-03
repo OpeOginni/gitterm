@@ -82,8 +82,9 @@ export function printWorkspaceTable(workspaces: Workspace[]) {
     ),
   );
   for (const row of rows) {
+    const status = colorStatus(row.status) + " ".repeat(widths.status - row.status.length);
     console.log(
-      `${row.name.padEnd(widths.name)}  ${chalk.dim(row.id.padEnd(widths.id))}  ${colorStatus(row.status.padEnd(widths.status))}  ${row.agent.padEnd(widths.agent)}  ${row.domain}`,
+      `${row.name.padEnd(widths.name)}  ${chalk.dim(row.id.padEnd(widths.id))}  ${status}  ${row.agent.padEnd(widths.agent)}  ${row.domain}`,
     );
   }
 }
