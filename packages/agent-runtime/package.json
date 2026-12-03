@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/agent-runtime",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Agent runtime and sandbox transports for GitTerm",
   "homepage": "https://gitterm.dev",
   "license": "MIT",
