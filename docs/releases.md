@@ -12,7 +12,7 @@ Open a release PR and merge it after CI passes.
 2. Create a GitHub environment `image-production` restricted to `main` that
    requires your approval. It gates moving the runtime and platform image
    aliases.
-3. For each of `@gitterm/{agent-runtime,sdk,opencode,cli}`, add an
+3. For each of `@gitterm/{agent-runtime,sdk,opencode,cli,bot,slack-bot,discord-bot}`, add an
    [npm trusted publisher](https://docs.npmjs.com/trusted-publishers):
    repository `OpeOginni/gitterm`, workflow `release-npm.yml`, environment
    `npm-production`. Leave direct publish **unchecked** so the workflow can
@@ -25,12 +25,12 @@ Docker Hub and E2B credentials stay as repository secrets.
 ## Release npm packages
 
 1. Dispatch **Release npm packages** on `main`. It packs every package whose
-   version is not on npm yet and smoke-tests the CLI tarball.
+   version is not on npm yet and smoke-tests the CLI and bot tarballs.
 2. The run stages those tarballs on npm. Staged versions are not installable
    yet.
 3. On npmjs.com, open each package's **Staged Packages** tab and approve the
-   new version with 2FA (or run `npm stage approve <stage-id>`). Approve the
-   CLI last. Each version goes to `latest` when you approve it.
+   new version with 2FA (or run `npm stage approve <stage-id>`). Approve
+   dependencies first (SDK before the bots) and the CLI last. Each version goes to `latest` when you approve it.
 
 If staging fails partway, rerun the failed job. Versions already live are
 skipped.
@@ -49,5 +49,3 @@ skipped.
    Railway service after Compute advertises the expected images. Back up and
    drain old workspaces before destructive migrations.
 4. Approve `image-production` to move the image aliases.
-
-The bot npm packages are still published by hand with `bun run publish:bots`.

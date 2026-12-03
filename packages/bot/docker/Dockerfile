@@ -11,7 +11,7 @@ COPY apps ./apps
 
 RUN bun install --frozen-lockfile
 # The bots import the build output of the packages they depend on (bot engine, SDK, agent
-# runtime); this is the build CI and `publish:bots` run, dependencies first.
+# runtime); this is the same build the release workflow runs, dependencies first.
 RUN bun run build:bots
 
 # Each bot bundles into one file with its dependencies, so the image needs no node_modules.
