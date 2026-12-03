@@ -4174,7 +4174,6 @@ export const workspaceRouter = router({
               let recovery: Parameters<ComputeProvider["resumeWorkspace"]>[3];
               if (input.mode === "disk") {
                 recovery = {
-                  mode: "disk",
                   env: {
                     WORKSPACE_API_URL,
                     WORKSPACE_AGENT_AUTH_TOKEN: workspaceJWT.generateToken(
@@ -4253,9 +4252,6 @@ export const workspaceRouter = router({
             "The workspace cannot resume from memory. You can restart it from disk.",
             "CONFLICT",
           );
-        }
-        if (error instanceof SandboxProviderError && error.code === "disk_resume_unsupported") {
-          throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
         }
         console.error("Failed to restart workspace:", error);
         throw new TRPCError({

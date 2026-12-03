@@ -52,7 +52,7 @@ export function withSandboxHandles(
             if (recovery) {
               if (!sandbox?.transport.resumeFromDisk) {
                 throw new SandboxProviderError(
-                  "disk_resume_unsupported",
+                  "provider",
                   "This workspace does not support restarting from disk.",
                 );
               }
@@ -67,17 +67,20 @@ export function withSandboxHandles(
               if (recovery?.health) {
                 const port = Number((await transport.info(id)).labels[AGENT_PORT_LABEL]);
                 const route = preview ?? (port ? await transport.preview(id, port) : undefined);
+                const url = route && new URL(recovery.health.path, route.url).href;
                 const ready =
-                  route &&
+                  url &&
                   (await pollHttpRuntimeHealth({
-                    url: new URL(recovery.health.path, route.url).href,
+                    url,
                     headers: { ...route.headers, ...recovery.health.headers },
                     timeoutMs: 10_000,
                     fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
                     isHealthy: (response) =>
                       response.ok &&
                       !!response.headers.get("content-type")?.includes("application/json"),
-                  }));
+                  })) &&
+                  // An agent that came back without its password would also answer the check above.
+                  !(await fetch(url, { headers: route?.headers, redirect: "error" })).ok;
                 if (!ready) {
                   throw new SandboxProviderError(
                     "provider",

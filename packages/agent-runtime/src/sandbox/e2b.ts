@@ -94,7 +94,7 @@ export function createE2BSandboxTransport(config: {
    * Connecting extends a running sandbox's timeout when the requested value is longer,
    * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
    */
-  async function connect(id: string): Promise<Sandbox> {
+  async function connect(id: string, resuming = false): Promise<Sandbox> {
     const current = await info(id);
     if (current.state === "terminated")
       throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
@@ -104,7 +104,7 @@ export function createE2BSandboxTransport(config: {
     try {
       return await Sandbox.connect(id, { ...opts, timeoutMs: remaining });
     } catch (error) {
-      throw resumeFailure(error);
+      throw resuming ? resumeFailure(error) : failure(error, "connect to the sandbox");
     }
   }
 
@@ -199,7 +199,7 @@ export function createE2BSandboxTransport(config: {
       try {
         // connect() preserves the direct sandbox's remaining lifetime.
         if ((await info(id)).labels[EXPIRES_LABEL]) {
-          await connect(id);
+          await connect(id, true);
           return;
         }
         await Sandbox.connect(id, opts);
