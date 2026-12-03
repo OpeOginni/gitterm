@@ -20,6 +20,7 @@ const ALL_PROVIDERS = [
   "vercel",
   "boat",
   "exedev",
+  "gcp",
 ] as const satisfies readonly ProviderKey[];
 const HOSTED_PROVIDERS = [
   "railway",

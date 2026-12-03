@@ -103,6 +103,7 @@ export type ProviderKey =
   | "vercel"
   | "boat"
   | "exedev"
+  | "gcp"
   /** gitterm.dev's own sandboxes: pick a size (`small` or `medium`) as the machine. */
   | "gitterm";
 
@@ -117,7 +118,7 @@ export type WorkspaceProviderSelection =
   | { type: "railway"; providerId?: string; region?: string }
   | ({ type: "aws"; region?: string; accessProfile?: string } & ProviderSelectionBase)
   | ({
-      type: "daytona" | "vercel" | "exedev" | "e2b" | "boat" | "gitterm";
+      type: "daytona" | "vercel" | "exedev" | "e2b" | "boat" | "gcp" | "gitterm";
     } & ProviderSelectionBase);
 
 export type BuiltInAgentKey = "opencode-ttyd" | "opencode" | "t3code" | "pi";

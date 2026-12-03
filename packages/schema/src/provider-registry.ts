@@ -397,6 +397,51 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  gcp: {
+    name: "gcp",
+    displayName: "Google Cloud",
+    category: "both",
+    configSchema: z.object({
+      projectId: z
+        .string()
+        .trim()
+        .regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/),
+      zone: z
+        .string()
+        .trim()
+        .regex(/^[a-z][a-z0-9-]+[0-9]-[a-z]$/),
+      subnet: z
+        .string()
+        .trim()
+        .regex(/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/),
+    }),
+    fields: [
+      {
+        fieldName: "projectId",
+        fieldLabel: "Google Cloud project ID",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "zone",
+        fieldLabel: "Compute Engine zone",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "subnet",
+        fieldLabel: "VPC subnet name",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+    ],
+  },
   exedev: {
     name: "exedev",
     displayName: "exe.dev",

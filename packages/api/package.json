@@ -128,6 +128,7 @@
     "dotenv": "^17.3.1",
     "drizzle-orm": "catalog:",
     "e2b": "^2.46.1",
+    "google-auth-library": "^10",
     "graphql": "^16.12.0",
     "hono": "catalog:",
     "ipaddr.js": "^2.5.0",

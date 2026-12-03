@@ -145,6 +145,8 @@ profile expresses each one today and what it needs.
 By what they sell. "Unverified" means the research found it only on a homepage or in a
 search snippet.
 
+For Google Cloud, see the [sandbox provider pilot decision](google-cloud-sandboxes.md).
+
 ### GPUs
 
 | Provider   | Commands                                   | GPUs                     | Billing         | Notes                                                              |

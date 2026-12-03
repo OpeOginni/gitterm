@@ -32,6 +32,7 @@ export const PROVIDER_SECURITY_CAPABILITIES: Record<ProviderKey, ProviderSecurit
   vercel: sandboxApi(),
   boat: sandboxApi(),
   exedev: sandboxApi(),
+  gcp: { ...sandboxApi(), providerReceivesRawSecrets: false },
   gitterm: sandboxApi(),
 };
 

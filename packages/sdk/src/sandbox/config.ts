@@ -171,6 +171,7 @@ const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
   vercel: "Vercel",
   boat: "Boat",
   exedev: "exe.dev",
+  gcp: "Google Cloud",
   railway: "Railway",
   aws: "AWS",
   gitterm: "Gitterm",

@@ -8,12 +8,22 @@ export const PROVIDER_KEYS = [
   "vercel",
   "boat",
   "exedev",
+  "gcp",
   /** gitterm.dev's own sandboxes; configured by env, never in the admin panel. */
   "gitterm",
 ] as const;
 
 export const providerKeySchema = z.enum(PROVIDER_KEYS);
 export type ProviderKey = z.infer<typeof providerKeySchema>;
+
+export const GCP_DEFAULT_MACHINE = {
+  key: "standard",
+  name: "Standard",
+  vcpus: 2,
+  memoryGb: 8,
+  providerOptions: { machineType: "e2-standard-2", diskGb: 20 },
+  isDefault: true,
+} as const;
 
 export const AGENT_PROVISIONER_KEYS = ["opencode", "t3code", "pi"] as const;
 export const agentProvisionerKeySchema = z.enum(AGENT_PROVISIONER_KEYS);
@@ -75,6 +85,15 @@ export const providerMachineOptionsSchemas = {
       disk: z.string().trim().min(1).optional(),
     })
     .strict(),
+  gcp: z
+    .object({
+      machineType: z
+        .string()
+        .regex(/^[a-z][a-z0-9-]{0,62}$/)
+        .optional(),
+      diskGb: z.number().int().min(20).max(500).optional(),
+    })
+    .strict(),
   gitterm: z.object({ size: z.enum(["small", "medium"]).optional() }).strict(),
 } satisfies Record<ProviderKey, z.ZodType<Record<string, unknown>>>;
 
@@ -113,7 +132,7 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
       region: z.string().min(1).optional(),
     })
     .strict(),
-  ...(["e2b", "daytona", "vercel", "boat", "exedev", "gitterm"] as const).map((type) =>
+  ...(["e2b", "daytona", "vercel", "boat", "exedev", "gcp", "gitterm"] as const).map((type) =>
     z.object({ type: z.literal(type), ...providerSelectionBase }).strict(),
   ),
 ]);

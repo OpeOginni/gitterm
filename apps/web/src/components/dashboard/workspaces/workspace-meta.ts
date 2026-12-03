@@ -13,6 +13,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   e2b: "/E2B.svg",
   boat: "/boat.svg",
   exedev: "/exe.png",
+  gcp: "/google-cloud.svg",
   railway: "/railway.svg",
   vercel: "/vercel.svg",
   gitterm: "/gitterm.svg",
