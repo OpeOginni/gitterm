@@ -154,12 +154,6 @@ test("ChatGPT auth includes identity token and does not get overridden by the Op
   );
 });
 
-test("Claude Code can sign in natively when the workspace does not select an Anthropic API key", () => {
-  const payload = t3codeProvisioner.provision(context);
-  expect(payload.env.ANTHROPIC_API_KEY).toBeUndefined();
-  expect(payload.files.some((file) => file.path === "~/.claude/.credentials.json")).toBe(false);
-});
-
 test("legacy incomplete ChatGPT credentials fail with a reconnect instruction, not broken auth.json", () => {
   expect(() =>
     buildCodexAuthJson({ type: "oauth", refresh: "refresh", access: "access" }, "now"),

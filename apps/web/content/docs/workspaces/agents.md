@@ -47,11 +47,11 @@ Each credential has a label, and each provider has one default credential. A wor
 
 ### Use a Claude subscription
 
-Go to **Models → Add a subscription → Claude subscription** for setup help. Sign in through Claude Code in the workspace, not through GitTerm. GitTerm does not take a token or save the login as a dashboard credential. Sign in separately in each new workspace.
+Sign in through Claude Code in the workspace, not through GitTerm. GitTerm does not take a token or save the login as a dashboard credential. Sign in separately in each new workspace.
 
 **T3 Code:** When creating the workspace, leave the saved **Anthropic** API key unselected. Claude Code can use that key instead of your subscription if it is selected. In the running T3 Code workspace, open **Settings → Providers**, choose **Claude Code**, and select **Sign in**. Finish Anthropic's sign-in, then choose a Claude Code model in a new thread.
 
-**OpenCode:** Use a current OpenCode 2 workspace with Claude Code 2.1.248 or later on the same machine as the OpenCode server. Updated GitTerm workspace images and templates include Claude Code. For an older or custom image, check `claude --version` in the workspace and install or update [Claude Code](https://code.claude.com/docs/en/setup) there if needed. Installing it on your laptop does not sign in a cloud workspace.
+**OpenCode:** Use a current OpenCode 2 workspace with Claude Code 2.1.248 or later on the same machine as the OpenCode server. GitTerm's prebuilt workspace images and templates include Claude Code. On a provider that installs OpenCode at start, or on an older or custom image, check `claude --version` in the workspace and install or update it there with `npm install -g @anthropic-ai/claude-code`. Installing it on your laptop does not sign in a cloud workspace.
 
 1. Open a terminal in the workspace's OpenCode web app. For OpenCode (TTYD), open the terminal pane in a session (default shortcut: `Ctrl+X`, then `t`). Run `claude auth login` and finish Anthropic's sign-in. Run `claude auth status --text` to confirm the login.
 2. In OpenCode connected to that workspace, run `/connect` and select **Claude Agent**. You can also run `opencode auth login claude-agent` in a terminal connected to the workspace's OpenCode server.
