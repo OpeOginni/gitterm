@@ -1,0 +1,94 @@
+name: Release npm packages
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: gitterm-npm-release
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    if: github.repository == 'OpeOginni/gitterm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Select packages
+        id: plan
+        run: node scripts/plan-npm-release.mjs
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.plan.outputs.packages != '[]'
+        with:
+          bun-version-file: package.json
+      - name: Build and pack
+        if: steps.plan.outputs.packages != '[]'
+        env:
+          PACKAGES: ${{ steps.plan.outputs.packages }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          mkdir "$RUNNER_TEMP/npm-release"
+          for entry in $(jq -r '.[].package' <<< "$PACKAGES"); do
+            bun run "build:$entry"
+            npm pack "./packages/$entry" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-release"
+          done
+      - name: Smoke-test the packed CLI
+        if: contains(fromJSON(steps.plan.outputs.packages).*.package, 'cli')
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/cli-smoke"
+          cd "$RUNNER_TEMP/cli-smoke"
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/npm-release/gitterm-cli-*.tgz
+          ./node_modules/.bin/gitterm setup --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.plan.outputs.packages != '[]'
+        with:
+          name: npm-release
+          path: ${{ runner.temp }}/npm-release/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: pack
+    if: needs.pack.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-production
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-release
+          path: ${{ runner.temp }}/npm-release
+      - name: Publish
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          PACKAGES: ${{ needs.pack.outputs.packages }}
+        run: |
+          set -euo pipefail
+          npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.0
+          while IFS=$'\t' read -r name version; do
+            spec="@gitterm/$name@$version"
+            # A rerun skips versions an earlier attempt already published.
+            if [[ -z "$(npm view "$spec" version 2>/dev/null || true)" ]]; then
+              npm publish "$RUNNER_TEMP/npm-release/gitterm-$name-$version.tgz" --ignore-scripts --access public --provenance
+            fi
+            echo "- \`$spec\`" >> "$GITHUB_STEP_SUMMARY"
+          done < <(jq -r '.[] | [.package, .version] | @tsv' <<< "$PACKAGES")

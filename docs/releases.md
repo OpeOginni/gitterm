@@ -1,0 +1,48 @@
+# Releasing GitTerm
+
+Feature PRs that need a new npm version add a Changeset (`bun run changeset`).
+To release, run `bun run release:version` on a branch off an up-to-date `main`.
+It turns the pending Changesets into version, changelog and lockfile changes.
+Open a release PR and merge it after CI passes.
+
+## One-time setup
+
+1. Create a GitHub environment `npm-production`. Restrict it to the `main`
+   branch and require your approval.
+2. Create a GitHub environment `image-production` with the same settings. It
+   gates moving the runtime and platform image aliases.
+3. For each of `@gitterm/{agent-runtime,sdk,opencode,cli}`, add an
+   [npm trusted publisher](https://docs.npmjs.com/trusted-publishers):
+   repository `OpeOginni/gitterm`, workflow `release-npm.yml`, environment
+   `npm-production`, with direct publish allowed. Names are case-sensitive and
+   npm only checks them on the first publish. Remove any old npm automation
+   token once a release has gone through.
+
+Docker Hub and E2B credentials stay as repository secrets.
+
+## Release npm packages
+
+1. Dispatch **Release npm packages** on `main`. It packs every package whose
+   version is not on npm yet and smoke-tests the CLI tarball.
+2. Approve `npm-production`. The run publishes those tarballs to `latest`, the
+   CLI last.
+
+If publishing fails partway, rerun the failed job. Versions already published
+are skipped.
+
+## Release runtimes and the platform
+
+1. If the release affects Compute, merge a pin PR in the private Compute repo
+   for the exact published runtime and CLI versions, and check the deployed
+   revision is healthy.
+2. Run **Release GitTerm** on `main` (`target=runtimes`, `platform` or `both`).
+   Use **Pi version** to build `opeoginni/gitterm-pi` from `latest` or an exact
+   version. Publish runtimes before the first platform release that expects
+   this image.
+3. Apply only the database migrations or catalog updates the release needs.
+   For managed provider catalog changes, run `compute:setup` inside the Gitterm
+   Railway service after Compute advertises the expected images. Back up and
+   drain old workspaces before destructive migrations.
+4. Approve `image-production` to move the image aliases.
+
+The bot npm packages are still published by hand with `bun run publish:bots`.
