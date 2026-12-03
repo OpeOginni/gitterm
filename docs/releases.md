@@ -7,16 +7,18 @@ Open a release PR and merge it after CI passes.
 
 ## One-time setup
 
-1. Create a GitHub environment `npm-production`. Restrict it to the `main`
-   branch and require your approval.
-2. Create a GitHub environment `image-production` with the same settings. It
-   gates moving the runtime and platform image aliases.
+1. Create a GitHub environment `npm-production` restricted to the `main`
+   branch. It needs no reviewers: npm's 2FA approval is the release gate.
+2. Create a GitHub environment `image-production` restricted to `main` that
+   requires your approval. It gates moving the runtime and platform image
+   aliases.
 3. For each of `@gitterm/{agent-runtime,sdk,opencode,cli}`, add an
    [npm trusted publisher](https://docs.npmjs.com/trusted-publishers):
    repository `OpeOginni/gitterm`, workflow `release-npm.yml`, environment
-   `npm-production`, with direct publish allowed. Names are case-sensitive and
-   npm only checks them on the first publish. Remove any old npm automation
-   token once a release has gone through.
+   `npm-production`. Leave direct publish **unchecked** so the workflow can
+   only stage versions. Names are case-sensitive and npm only checks them on
+   the first publish. Remove any old npm automation token once a release has
+   gone through.
 
 Docker Hub and E2B credentials stay as repository secrets.
 
@@ -24,11 +26,14 @@ Docker Hub and E2B credentials stay as repository secrets.
 
 1. Dispatch **Release npm packages** on `main`. It packs every package whose
    version is not on npm yet and smoke-tests the CLI tarball.
-2. Approve `npm-production`. The run publishes those tarballs to `latest`, the
-   CLI last.
+2. The run stages those tarballs on npm. Staged versions are not installable
+   yet.
+3. On npmjs.com, open each package's **Staged Packages** tab and approve the
+   new version with 2FA (or run `npm stage approve <stage-id>`). Approve the
+   CLI last. Each version goes to `latest` when you approve it.
 
-If publishing fails partway, rerun the failed job. Versions already published
-are skipped.
+If staging fails partway, rerun the failed job. Versions already live are
+skipped.
 
 ## Release runtimes and the platform
 

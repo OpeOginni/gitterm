@@ -77,7 +77,8 @@ jobs:
         with:
           name: npm-release
           path: ${{ runner.temp }}/npm-release
-      - name: Publish
+      # Stages each version. It goes live when a maintainer approves it on npmjs.com with 2FA.
+      - name: Stage for approval on npm
         env:
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
           PACKAGES: ${{ needs.pack.outputs.packages }}
@@ -86,9 +87,12 @@ jobs:
           npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.0
           while IFS=$'\t' read -r name version; do
             spec="@gitterm/$name@$version"
-            # A rerun skips versions an earlier attempt already published.
+            # A rerun skips versions that are already live.
             if [[ -z "$(npm view "$spec" version 2>/dev/null || true)" ]]; then
-              npm publish "$RUNNER_TEMP/npm-release/gitterm-$name-$version.tgz" --ignore-scripts --access public --provenance
+              dir="$RUNNER_TEMP/stage-$name"
+              mkdir "$dir"
+              tar -xzf "$RUNNER_TEMP/npm-release/gitterm-$name-$version.tgz" -C "$dir"
+              (cd "$dir/package" && npm stage publish --ignore-scripts --provenance)
             fi
             echo "- \`$spec\`" >> "$GITHUB_STEP_SUMMARY"
           done < <(jq -r '.[] | [.package, .version] | @tsv' <<< "$PACKAGES")
