@@ -31,9 +31,11 @@ Docker Hub and E2B credentials stay as repository secrets.
 3. On npmjs.com, open each package's **Staged Packages** tab and approve the
    new version with 2FA (or run `npm stage approve <stage-id>`). Approve
    dependencies first (SDK before the bots) and the CLI last. Each version goes to `latest` when you approve it.
-4. If a bot package was released, run **Publish Bot Image** on `main`. It
-   builds `ghcr.io/opeoginni/gitterm-bot` from source and tags it `latest`,
-   `v<bot version>` and the commit.
+
+When the release includes a bot package, the same run also rebuilds
+`ghcr.io/opeoginni/gitterm-bot` from source (tags `latest`, `v<bot version>`
+and the commit). The image goes out when the run stages the packages, before
+you approve them on npm. To rebuild it on its own, run **Publish Bot Image**.
 
 If staging fails partway, rerun the failed job. Versions already live are
 skipped.

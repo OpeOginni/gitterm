@@ -3,8 +3,10 @@ name: Publish Bot Image
 # One image runs either chat bot: ghcr.io/<owner>/gitterm-bot. It picks Slack or Discord from
 # whichever token is set, so `docker run --env-file .env ghcr.io/<owner>/gitterm-bot` is enough.
 # Tagged latest, the bot engine's version (packages/bot/package.json) and the commit.
+# Release npm packages calls this after it stages a bot package.
 on:
   workflow_dispatch:
+  workflow_call:
 
 env:
   REGISTRY: ghcr.io
