@@ -35,12 +35,12 @@ const isAppRequest = (url: string) => new URL(url).pathname === "/app";
 
 describe("workspace commit identities", () => {
   test("credits the OAuth-linked user with the actual ID/login and private noreply email", async () => {
-    mockAccount({ accountId: "123", accessToken: "oauth-token" });
+    mockAccount({ accountId: "123", accessToken: null });
     spyOn(config, "githubRepositoryMode").mockResolvedValue(null);
     globalThis.fetch = (async (input, init) => {
       const request = new Request(input, init);
       expect(request.url).toBe("https://api.github.com/user/123");
-      expect(request.headers.get("authorization")).toBe("token oauth-token");
+      expect(request.headers.has("authorization")).toBe(false);
       return Response.json({ id: 123, login: "actual-login", name: "Actual Name" });
     }) as typeof fetch;
     const result = await getWorkspaceCommitIdentity(currentUser);
@@ -58,7 +58,7 @@ describe("workspace commit identities", () => {
     let calls = 0;
     globalThis.fetch = (async () => {
       calls++;
-      return Response.json({ message: "Bad credentials" }, { status: 401 });
+      return Response.json({ message: "Service unavailable" }, { status: 503 });
     }) as unknown as typeof fetch;
     const result = await getWorkspaceCommitIdentity(currentUser);
     // A GitHub sign-in's app email is their (possibly private) primary GitHub address.

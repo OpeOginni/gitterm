@@ -21,7 +21,7 @@ const GITHUB_TIMEOUT_MS = 3_000;
 export async function getWorkspaceCommitIdentity(currentUser: CommitUser) {
   const linked = await db.query.account.findFirst({
     where: and(eq(account.userId, currentUser.id), eq(account.providerId, "github")),
-    columns: { accountId: true, accessToken: true },
+    columns: { accountId: true },
   });
   const name = currentUser.name.trim() || "GitTerm user";
   // Never an address that could be someone's private one: a GitHub sign-in's app email is
@@ -32,14 +32,15 @@ export async function getWorkspaceCommitIdentity(currentUser: CommitUser) {
     name,
     email: !linked && currentUser.emailVerified ? currentUser.email : unlinked,
   };
-  if (linked?.accessToken && /^\d+$/.test(linked.accountId)) {
+  const githubId = Number(linked?.accountId);
+  if (Number.isSafeInteger(githubId) && githubId > 0 && String(githubId) === linked?.accountId) {
     try {
-      // The user's own linked account, never the installation owner (which may be an org).
-      const { data } = await new Octokit({ auth: linked.accessToken }).users.getById({
-        account_id: Number(linked.accountId),
+      // This is a public lookup by the linked user's ID. It needs no OAuth token.
+      const { data } = await new Octokit().users.getById({
+        account_id: githubId,
         request: { signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS) },
       });
-      if (String(data.id) !== linked.accountId) throw new Error("GitHub account ID mismatch");
+      if (data.id !== githubId) throw new Error("GitHub account ID mismatch");
       author = githubCommitIdentity(data);
       githubLogin = data.login;
     } catch {
