@@ -352,7 +352,6 @@ export function ApiTokensSection() {
                   </label>
                   <Input
                     id="api-token-name"
-                    autoFocus
                     placeholder="ci-deploys"
                     value={tokenName}
                     onChange={(event) => setTokenName(event.target.value)}

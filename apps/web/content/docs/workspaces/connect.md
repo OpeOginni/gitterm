@@ -15,23 +15,22 @@ Editor and SSH access are not offered. Connect through the agent's own clients b
 
 ## OpenCode workspaces
 
-| Control                  | Where   | What it does                                                                                   |
-| ------------------------ | ------- | ---------------------------------------------------------------------------------------------- |
-| **Attach TUI**           | Row     | Copies a command. Paste it into your terminal to open the workspace in your local OpenCode TUI |
-| **Open in browser**      | Details | Opens the workspace's OpenCode web app in a new tab. With subdomain routing you are signed in  |
-| **Connect OpenCode app** | Details | Shows a QR code and a one-time link for the OpenCode phone and desktop apps                    |
-| **URL**                  | Details | The workspace's address, for any client that asks for a server URL                             |
-| **Server password**      | Details | Copies the server password, for any client that asks for one                                   |
-| **Project path**         | Details | Copies the path to paste when OpenCode asks which project to open                              |
+| Control             | Where       | What it does                                                                                   |
+| ------------------- | ----------- | ---------------------------------------------------------------------------------------------- |
+| **Attach TUI**      | Desktop row | Copies a command. Paste it into your terminal to open the workspace in your local OpenCode TUI |
+| **Open in browser** | Details     | Opens the workspace's OpenCode web app in a new tab. With subdomain routing you are signed in  |
+| **Connect app**     | Mobile row  | Opens pairing for the OpenCode app. On desktop, use **Connect OpenCode app** in Details        |
+| **URL**             | Details     | The workspace's address, for any client that asks for a server URL                             |
+| **Server password** | Details     | Copies the server password, for any client that asks for one                                   |
+| **Project path**    | Details     | Copies the path to paste when OpenCode asks which project to open                              |
 
 ### Connect the OpenCode phone app
 
-1. Click the workspace's row, then **Connect OpenCode app**.
-2. In the OpenCode app on your phone, add a server and scan the QR code.
+If Gitterm is open on your phone, tap **Connect app** on the workspace row. On iPhone or iPad, tap **Open in OpenCode**. On Android, or if the app doesn't open, copy the pairing link and paste it into **Add server** in OpenCode.
+
+To pair a different device, open the pairing dialog and select **Show QR code** if needed. Scan the code from **Add server** in OpenCode.
 
 You should see the workspace's project and sessions in the app.
-
-If Gitterm is open on the same phone as the app, there is nothing to scan. The pairing link is copied when the dialog opens, so switch to the app and paste it. **Show QR code** is there if you want to scan from another device.
 
 ### Connect the OpenCode desktop app
 

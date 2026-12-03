@@ -167,6 +167,40 @@ test("fresh installation token needs no refresh endpoint", async () => {
   expect((await f.run(["gh", "pr", "list"])).stdout).toContain("initial-token");
 });
 
+test("a sandbox restart that empties /run refreshes renewable tokens and explains lost PATs", async () => {
+  const f = fixture(true, new Date(Date.now() + 3600000).toISOString());
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      Response.json({
+        result: {
+          data: {
+            json: {
+              token: "refreshed-token",
+              expiresAt: new Date(Date.now() + 3600000).toISOString(),
+            },
+          },
+        },
+      }),
+  });
+  servers.push(server);
+  f.env.WORKSPACE_API_URL = server.url.toString();
+  f.env.WORKSPACE_AGENT_AUTH_TOKEN = "workspace-jwt";
+  await f.run(["setup"]);
+  f.install();
+  rmSync(f.runtime, { recursive: true, force: true });
+  expect(JSON.parse((await f.run(["gh", "pr", "list"])).stdout).token).toBe("refreshed-token");
+
+  const pat = fixture();
+  await pat.run(["setup"]);
+  pat.install();
+  rmSync(pat.runtime, { recursive: true, force: true });
+  const result = await pat.run(["gh", "pr", "list"]);
+  expect(result.code).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("recreate the workspace");
+});
+
 test("failed refresh fails closed without invoking gh or printing credentials", async () => {
   const f = fixture(true);
   const server = Bun.serve({
