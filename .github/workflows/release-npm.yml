@@ -51,8 +51,10 @@ jobs:
             fi
           done
           for file in "$RUNNER_TEMP"/npm-release/*.tgz; do
-            if tar -xzOf "$file" package/package.json | grep -q '"workspace:'; then
-              echo "::error::$(basename "$file") still has a workspace: dependency."
+            manifest=$(tar -xzOf "$file" package/package.json)
+            # Consumers never install devDependencies from a tarball.
+            if ! jq -e 'all((.dependencies, .optionalDependencies, .peerDependencies)[]?; startswith("workspace:") | not)' <<< "$manifest" >/dev/null; then
+              echo "::error::$(basename "$file") has an invalid manifest or a workspace: dependency that consumers would install."
               exit 1
             fi
           done
