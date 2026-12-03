@@ -259,6 +259,8 @@ async function relaunchWorkspaceSetup(
 
 /** The port the canonical images' entrypoint serves the agent on (AWS runs the entrypoint). */
 const CONTAINER_RUNTIME_PORT = 7681;
+const WORKSPACE_API_URL =
+  process.env.WORKSPACE_API_URL || process.env.INTERNAL_API_URL || "https://api.gitterm.dev/trpc";
 
 // Reserved subdomains that cannot be used by users
 const RESERVED_SUBDOMAINS = [
@@ -2682,12 +2684,6 @@ export const workspaceRouter = router({
           workspaceSetupAuthToken,
         ]);
 
-        // API endpoint for workspace operations
-        const WORKSPACE_API_URL =
-          process.env.WORKSPACE_API_URL ||
-          process.env.INTERNAL_API_URL ||
-          "https://api.gitterm.dev/trpc";
-
         // Generate domain using routing utils
         // In path mode: returns just subdomain (stored for lookup)
         // In subdomain mode: returns subdomain.baseDomain
@@ -4177,7 +4173,19 @@ export const workspaceRouter = router({
             try {
               let recovery: Parameters<ComputeProvider["resumeWorkspace"]>[3];
               if (input.mode === "disk") {
-                recovery = { mode: "disk", env: {} };
+                recovery = {
+                  mode: "disk",
+                  env: {
+                    WORKSPACE_API_URL,
+                    WORKSPACE_AGENT_AUTH_TOKEN: workspaceJWT.generateToken(
+                      existingWorkspace.id,
+                      existingWorkspace.userId,
+                      ["agent:credential"],
+                      "agent",
+                      existingWorkspace.authVersion,
+                    ),
+                  },
+                };
                 const isOpencode = existingWorkspace.image.agentType.provisionerKey === "opencode";
                 if (isOpencode && existingWorkspace.serverPassword) {
                   const password = decryptWorkspacePassword(
