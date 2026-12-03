@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.18.1
+
+### Patch Changes
+
+- 2172671: Normalize GitTerm server URLs with multiple trailing slashes.
+
 ## 0.16.0
 
 ### Added
