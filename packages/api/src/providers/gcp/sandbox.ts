@@ -42,6 +42,8 @@ const INSTANCE_NAME = /^gt-[a-f0-9]{32}$/;
 const IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const DEFAULT_IMAGE = "node:24-bookworm";
+/** A VM keeps its internal IP for life, so exec calls skip the Compute API lookup. */
+const addresses = new Map<string, string>();
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createGcpSandboxTransport(
@@ -58,7 +60,12 @@ export function createGcpSandboxTransport(
   const execToken = (id: string) => execServerToken(config.secret, `gcp:${owner}:${id}`);
   const previewToken = (id: string) => execServerToken(config.secret, `gcp-preview:${owner}:${id}`);
 
-  async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  async function request<T>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+    timeoutMs = 15_000,
+  ): Promise<T> {
     let access: string;
     try {
       access = await config.accessToken();
@@ -78,7 +85,7 @@ export function createGcpSandboxTransport(
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       throw new SandboxProviderError(
@@ -88,6 +95,10 @@ export function createGcpSandboxTransport(
     }
     if (!response.ok) {
       const code = response.status;
+      const reason: unknown = await response.json().then(
+        (data: any) => data?.error?.errors?.[0]?.reason,
+        () => undefined,
+      );
       throw new SandboxProviderError(
         code === 404
           ? "not_found"
@@ -96,7 +107,7 @@ export function createGcpSandboxTransport(
             : code === 403 || code === 401
               ? "auth"
               : "provider",
-        `Compute Engine returned HTTP ${code}.`,
+        `Compute Engine returned HTTP ${code}${typeof reason === "string" && /^\w+$/.test(reason) ? ` (${reason})` : ""}.`,
       );
     }
     return (await response.json()) as T;
@@ -104,10 +115,13 @@ export function createGcpSandboxTransport(
 
   async function wait(operation: Operation): Promise<void> {
     const deadline = Date.now() + 180_000;
+    // The wait call returns when the operation is done, or after two minutes.
     while (operation.status !== "DONE" && Date.now() < deadline) {
-      await delay(1_500);
       operation = await request<Operation>(
-        `${zone}/operations/${encodeURIComponent(operation.name)}`,
+        `${zone}/operations/${encodeURIComponent(operation.name)}/wait`,
+        "POST",
+        undefined,
+        130_000,
       );
     }
     if (operation.status !== "DONE")
@@ -166,9 +180,18 @@ export function createGcpSandboxTransport(
           "timeout",
           "Google Cloud sandbox did not become reachable. Check the subnet, firewall, Cloud NAT and VM startup logs.",
         );
-      await delay(2_000);
+      await delay(500);
     }
     return exec;
+  }
+  const address = (id: string) => `${config.projectId}/${config.zone}/${owner}/${id}`;
+  async function guest(id: string) {
+    let base = addresses.get(address(id));
+    if (!base) {
+      base = url(await instance(id));
+      addresses.set(address(id), base);
+    }
+    return createExecServerClient(base, execToken(id), "Google Cloud");
   }
 
   const notFound = (error: unknown) =>
@@ -278,6 +301,7 @@ export function createGcpSandboxTransport(
       return result;
     },
     async destroy(id) {
+      addresses.delete(address(id));
       try {
         await instance(id);
         await wait(await request<Operation>(`${instances}/${id}`, "DELETE"));
@@ -286,7 +310,9 @@ export function createGcpSandboxTransport(
       }
     },
     async pause(id) {
-      if (info(await instance(id)).state !== "paused") await act(id, "suspend");
+      const { status } = await instance(id);
+      if (!["SUSPENDING", "SUSPENDED", "STOPPING", "TERMINATED"].includes(status))
+        await act(id, "suspend");
     },
     async resume(id) {
       const vm = await instance(id);
@@ -294,13 +320,13 @@ export function createGcpSandboxTransport(
       await ready(await instance(id));
     },
     async run(id, command, options) {
-      return client(await instance(id)).run(command, options);
+      return (await guest(id)).run(command, options);
     },
     async readFile(id, path) {
-      return client(await instance(id)).readFile(path);
+      return (await guest(id)).readFile(path);
     },
     async writeFile(id, path, data) {
-      await client(await instance(id)).writeFile(path, data);
+      await (await guest(id)).writeFile(path, data);
     },
     async preview(id, port) {
       if (!Number.isInteger(port) || port < 1 || port > 65535 || port === GCP_EXEC_PORT)

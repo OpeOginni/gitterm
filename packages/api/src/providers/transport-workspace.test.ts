@@ -106,7 +106,7 @@ test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox ha
     "/home/user/workspace/app",
   );
   expect(files.get("/home/user/.config/agent.json")).toBe("{}");
-  expect(ran.some((command) => command.startsWith("sudo -n mkdir -p '/run/gitterm'"))).toBe(true);
+  expect(ran.some((command) => command.includes("sudo -n mkdir -p '/run/gitterm'"))).toBe(true);
   expect(ran.some((command) => command.includes("nohup setsid bash -lc"))).toBe(true);
 
   expect(info).toMatchObject({

@@ -248,14 +248,15 @@ async function writeFiles(
         : file.path;
     const dir = path.slice(0, path.lastIndexOf("/")) || "/";
     const chmod = file.mode == null ? "" : `chmod ${file.mode.toString(8)} ${shellQuote(path)}`;
-    // Runtime secrets like /run/gitterm/... live outside the user's home: create a
-    // user-owned directory with sudo, as commands run as the sandbox user.
+    // Runtime secrets like /run/gitterm/... live outside the user's home. Commands run as
+    // the sandbox user, so sudo creates the directory where that user cannot.
     if (!path.startsWith(`${home}/`) && !path.startsWith("/tmp/")) {
+      const target = shellQuote(dir);
       await must(
         transport,
         id,
         "create",
-        `sudo -n mkdir -p ${shellQuote(dir)} && sudo -n chown "$(id -u):$(id -g)" ${shellQuote(dir)} && chmod 700 ${shellQuote(dir)} && printf %s '${file.contentBase64}' | base64 -d > ${shellQuote(path)}${chmod ? ` && ${chmod}` : ""}`,
+        `{ { mkdir -p ${target} 2>/dev/null && [ -O ${target} ]; } || { sudo -n mkdir -p ${target} && sudo -n chown "$(id -u):$(id -g)" ${target}; }; } && chmod 700 ${target} && printf %s '${file.contentBase64}' | base64 -d > ${shellQuote(path)}${chmod ? ` && ${chmod}` : ""}`,
       );
       continue;
     }
