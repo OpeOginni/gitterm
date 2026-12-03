@@ -18,7 +18,8 @@ ARG OPENCODE_INSTALL_CACHE_BUST=manual
 RUN echo "opencode install cache bust: ${OPENCODE_INSTALL_CACHE_BUST}" \
     && npm cache clean --force \
     && echo "npm @opencode/cli: $(npm view @opencode/cli@${OPENCODE_VERSION} version)" \
-    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
+    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@latest" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
+    && claude --version \
     && echo "installed opencode: $(opencode --version)"
 
 WORKDIR /workspace

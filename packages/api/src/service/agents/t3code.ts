@@ -15,11 +15,9 @@ import type { AgentProvisioner, AgentProvisionerContext, UserProviderCredential 
 import { buildT3OriginBridgeSource, T3_ORIGIN_BRIDGE_PATH } from "./t3-origin-bridge";
 
 export const T3_SERVE_PORT = 4096;
-const CLAUDE_CREDENTIALS_PATH = "~/.claude/.credentials.json";
 const CLAUDE_SETTINGS_PATH = "~/.claude/settings.json";
 const CODEX_AUTH_PATH = "~/.codex/auth.json";
 const CODEX_CONFIG_PATH = "~/.codex/config.toml";
-const CLAUDE_OAUTH_SCOPES = ["user:inference", "user:profile"];
 
 export const T3_PAIRING_CREATE_COMMAND =
   `t3 auth pairing create --label gitterm --ttl 30d --json` +
@@ -35,21 +33,6 @@ function findCredential(
 ): UserProviderCredential | undefined {
   const matches = credentials.filter((cred) => cred.providerName === providerName);
   return matches.find((cred) => cred.isDefault) ?? matches[0];
-}
-
-export function buildClaudeCredentialsJson(oauth: {
-  access?: string;
-  refresh: string;
-  expires?: number;
-}): string {
-  return JSON.stringify({
-    claudeAiOauth: {
-      accessToken: oauth.access,
-      refreshToken: oauth.refresh,
-      expiresAt: oauth.expires,
-      scopes: CLAUDE_OAUTH_SCOPES,
-    },
-  });
 }
 
 export function buildCodexAuthJson(
@@ -92,16 +75,10 @@ export const t3codeProvisioner: AgentProvisioner = {
       contentBase64: toBase64(buildT3OriginBridgeSource(ctx.workspaceHostname)),
     });
 
+    // Subscription sign-in is done by Claude Code itself in the workspace.
     const anthropic = findCredential(ctx.credentials, "anthropic");
-    if (anthropic) {
-      if (anthropic.credential.type === "api_key") {
-        env.ANTHROPIC_API_KEY = anthropic.credential.apiKey;
-      } else {
-        files.push({
-          path: CLAUDE_CREDENTIALS_PATH,
-          contentBase64: toBase64(buildClaudeCredentialsJson(anthropic.credential)),
-        });
-      }
+    if (anthropic?.credential.type === "api_key") {
+      env.ANTHROPIC_API_KEY = anthropic.credential.apiKey;
     }
 
     const codex = findCredential(ctx.credentials, "openai-oauth");

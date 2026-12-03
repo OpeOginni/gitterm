@@ -45,6 +45,22 @@ Workspaces run on your own model keys and subscriptions. Add them under **Models
 
 Each credential has a label, and each provider has one default credential. A workspace created without a `models` choice gets every saved credential, under its dashboard label, with each provider's default selected. Inside the workspace, `opencode auth switch` changes the active account.
 
+### Use a Claude subscription
+
+Go to **Models → Add a subscription → Claude subscription** for setup help. Sign in through Claude Code in the workspace, not through GitTerm. GitTerm does not take a token or save the login as a dashboard credential. Sign in separately in each new workspace.
+
+**T3 Code:** When creating the workspace, leave the saved **Anthropic** API key unselected. Claude Code can use that key instead of your subscription if it is selected. In the running T3 Code workspace, open **Settings → Providers**, choose **Claude Code**, and select **Sign in**. Finish Anthropic's sign-in, then choose a Claude Code model in a new thread.
+
+**OpenCode:** Use a current OpenCode 2 workspace with Claude Code 2.1.248 or later on the same machine as the OpenCode server. Updated GitTerm workspace images and templates include Claude Code. For an older or custom image, check `claude --version` in the workspace and install or update [Claude Code](https://code.claude.com/docs/en/setup) there if needed. Installing it on your laptop does not sign in a cloud workspace.
+
+1. Open a terminal in the workspace's OpenCode web app. For OpenCode (TTYD), open the terminal pane in a session (default shortcut: `Ctrl+X`, then `t`). Run `claude auth login` and finish Anthropic's sign-in. Run `claude auth status --text` to confirm the login.
+2. In OpenCode connected to that workspace, run `/connect` and select **Claude Agent**. You can also run `opencode auth login claude-agent` in a terminal connected to the workspace's OpenCode server.
+3. In `/models`, pick a **Claude Agent** model (`claude-agent/...`). **Anthropic** (`anthropic/...`) is the separate API-key provider.
+
+If Claude Code reports API key authentication instead of your subscription, remove the API credential from that runtime. [OpenCode does not guarantee Claude Agent in remote workspaces](https://opencode.ai/docs/claude-agent). If it isn't available on your OpenCode server, use T3 Code with native sign-in or use an Anthropic API key. See [Anthropic's hosted Claude Code requirements](https://code.claude.com/docs/en/legal-and-compliance).
+
+Use a trusted workspace. Processes running as your workspace user can access credentials available to that user. To remove a native login, sign out in Claude Code with `claude auth logout` in the workspace (or use T3 Code's provider settings).
+
 ### Choose credentials from the SDK
 
 Pass `models` to `client.workspaces.create()`:
@@ -84,7 +100,7 @@ Use the provider key `openai` for both OpenAI API keys and ChatGPT subscriptions
 
 Subscriptions that rotate refresh tokens (ChatGPT, OpenCode Console, SuperGrok) stay encrypted in Gitterm. A workspace gets a short-lived access token and asks Gitterm for a new one when it expires. Several workspaces can share one account without signing each other out.
 
-In T3 Code, Claude Code and Codex use their own sign-in, and Gitterm does not refresh it. For long-lived or multi-workspace use, prefer API keys, or sign in separately in T3 Code's provider settings. If an older saved ChatGPT credential fails in T3 Code, reconnect it under **Models**.
+Claude Code manages its own workspace sign-in. Codex in T3 Code manages its own refresh; if an older saved ChatGPT credential fails there, reconnect it under **Models**.
 
 ## Saved agent config
 

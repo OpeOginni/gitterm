@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parse as parseToml } from "smol-toml";
-import { buildClaudeCredentialsJson, buildCodexAuthJson, t3codeProvisioner } from "./t3code";
+import { buildCodexAuthJson, t3codeProvisioner } from "./t3code";
 import type { AgentProvisionerContext, UserProviderCredential } from "./types";
 import type { AgentProvisioning } from "../../providers/compute";
 import {
@@ -154,17 +154,10 @@ test("ChatGPT auth includes identity token and does not get overridden by the Op
   );
 });
 
-test("Claude OAuth uses the native credential layout", () => {
-  expect(
-    JSON.parse(buildClaudeCredentialsJson({ access: "access", refresh: "refresh", expires: 123 })),
-  ).toEqual({
-    claudeAiOauth: {
-      accessToken: "access",
-      refreshToken: "refresh",
-      expiresAt: 123,
-      scopes: ["user:inference", "user:profile"],
-    },
-  });
+test("Claude Code can sign in natively when the workspace does not select an Anthropic API key", () => {
+  const payload = t3codeProvisioner.provision(context);
+  expect(payload.env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(payload.files.some((file) => file.path === "~/.claude/.credentials.json")).toBe(false);
 });
 
 test("legacy incomplete ChatGPT credentials fail with a reconnect instruction, not broken auth.json", () => {

@@ -2,7 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, Check, ChevronRight, Copy, ExternalLink, Loader2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Terminal,
+} from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { trpc } from "@/utils/trpc";
 import { Button } from "@/components/ui/button";
@@ -49,6 +58,7 @@ export function ConnectAccountDialog({
   onOpenChange: (open: boolean) => void;
   providers: ModelProvider[];
   credentials: ModelCredential[];
+  offerWorkspaceClaude?: boolean;
   onConnected: () => void;
 }) {
   return (
@@ -64,11 +74,13 @@ export function ConnectAccountDialog({
 function ConnectAccountFlow({
   providers,
   credentials,
+  offerWorkspaceClaude,
   onConnected,
   onClose,
 }: {
   providers: ModelProvider[];
   credentials: ModelCredential[];
+  offerWorkspaceClaude?: boolean;
   onConnected: () => void;
   onClose: () => void;
 }) {
@@ -86,6 +98,7 @@ function ConnectAccountFlow({
     [providers],
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showClaudeSetup, setShowClaudeSetup] = useState(false);
   const selected = accounts.find((provider) => provider.id === selectedId);
   const [label, setLabel] = useState("");
   const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -177,15 +190,47 @@ function ConnectAccountFlow({
     <>
       <DialogHeader className="px-5 pt-5 pb-4 sm:px-6">
         <DialogTitle>
-          {selected ? `Connect ${selected.displayName}` : "Connect an account"}
+          {showClaudeSetup
+            ? "Use a Claude subscription"
+            : selected
+              ? `Connect ${selected.displayName}`
+              : "Connect an account"}
         </DialogTitle>
         <DialogDescription>
-          Sign in with a subscription. Your credentials are encrypted and only used for your
-          workspaces.
+          {showClaudeSetup
+            ? "Claude Code handles sign-in inside your workspace. GitTerm does not collect or save your Claude login."
+            : "Choose a subscription to use in your workspaces."}
         </DialogDescription>
       </DialogHeader>
 
-      {!selected ? (
+      {showClaudeSetup ? (
+        <div className="grid gap-4 px-5 pb-5 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setShowClaudeSetup(false)}
+            className="inline-flex w-fit items-center gap-1.5 text-sm text-fg-3 transition-colors hover:text-fg"
+          >
+            <ArrowLeft className="size-4" />
+            All accounts
+          </button>
+          <ul className="grid gap-3 text-sm text-fg-2">
+            <li>
+              <strong>T3 Code:</strong> Sign in from the workspace&apos;s Claude Code provider
+              settings. Leave out the saved Anthropic API key if you want to use your plan.
+            </li>
+            <li>
+              <strong>OpenCode:</strong> Run <code>claude auth login</code> in the workspace
+              terminal, then connect <strong>Claude Agent</strong> in OpenCode.
+            </li>
+          </ul>
+          <p className="text-[13px] text-fg-3">Sign in separately on each new workspace.</p>
+          <Button asChild variant="outline">
+            <Link href="/docs/workspaces/agents#use-a-claude-subscription">
+              View setup instructions
+            </Link>
+          </Button>
+        </div>
+      ) : !selected ? (
         <div className="px-3 pb-4 sm:px-4">
           <div className="max-h-[26rem] space-y-0.5 overflow-y-auto">
             {accounts.map((provider) => {
@@ -226,6 +271,24 @@ function ConnectAccountFlow({
                 </button>
               );
             })}
+            {offerWorkspaceClaude ? (
+              <button
+                type="button"
+                onClick={() => setShowClaudeSetup(true)}
+                className="group flex w-full items-center gap-3.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-fill focus-visible:bg-fill focus-visible:outline-none sm:px-2.5"
+              >
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-fill-2">
+                  <Terminal className="size-5 text-fg-3" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium text-fg">Claude subscription</span>
+                  <span className="mt-0.5 block text-[13px] text-fg-3">
+                    Sign in to Claude Code inside a workspace.
+                  </span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-fg-4" />
+              </button>
+            ) : null}
           </div>
         </div>
       ) : (

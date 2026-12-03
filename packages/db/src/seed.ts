@@ -234,7 +234,11 @@ const GITTERM_CLI = `'@gitterm/cli@<${cliMajor === 0 ? `0.${cliMinor + 1}` : cli
  * How each agent installs on a provider without a prebuilt image: the default everywhere.
  * An admin can set a prebuilt `snapshot` (or an E2B `templateId`) per image instead.
  */
-const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
+const INSTALL_OPENCODE = npmInstallCommand([
+  "@opencode/cli@2",
+  "@anthropic-ai/claude-code",
+  GITTERM_CLI,
+]);
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
   "@anthropic-ai/claude-code",

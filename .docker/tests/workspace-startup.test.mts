@@ -173,6 +173,18 @@ test("workspace images install the shared GitHub credential helper", () => {
   }
 });
 
+test("each OpenCode and T3 workspace image installs the official Claude Code CLI", () => {
+  for (const file of [
+    "Opencode.Server.AWS.Dockerfile",
+    "Opencode.Server.Dockerfile",
+    "T3Code.Server.Dockerfile",
+    "Opencode.Dockerfile",
+  ]) {
+    const dockerfile = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    expect(dockerfile).toMatch(/npm install -g [^\n]*"@anthropic-ai\/claude-code@/);
+  }
+});
+
 test("workspace images leave GitHub CLI installation to the agent", () => {
   for (const file of [
     "Opencode.Server.AWS.Dockerfile",
