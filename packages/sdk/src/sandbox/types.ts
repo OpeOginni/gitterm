@@ -37,7 +37,14 @@ export type SandboxCommandResult = { exitCode: number; stdout: string; stderr: s
 
 export type SandboxPreviewAccess = { url: string; headers: Record<string, string> };
 
-export type SandboxFailureCode = "auth" | "not_found" | "rate_limited" | "timeout" | "provider";
+export type SandboxFailureCode =
+  | "auth"
+  | "not_found"
+  | "rate_limited"
+  | "timeout"
+  | "disk_resume_required"
+  | "disk_resume_unsupported"
+  | "provider";
 
 /** A provider or API failure, as opposed to a command that exited non-zero. */
 export type SandboxProviderFailure = Error & {

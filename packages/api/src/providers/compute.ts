@@ -384,6 +384,11 @@ export interface ComputeProvider {
     externalId: string,
     regionIdentifier?: string,
     externalRunningDeploymentId?: string,
+    recovery?: {
+      mode: "disk";
+      env: Record<string, string>;
+      health?: { path: string; headers: Record<string, string> };
+    },
   ): Promise<void | WorkspaceResumeResult>;
 
   /**

@@ -79,9 +79,15 @@ export function createGittermComputeTransport(config: {
         `Gitterm rejected this server's COMPUTE_SERVICE_TOKEN while trying to ${action}.`,
       );
     const code: SandboxFailureCode =
-      (["not_found", "rate_limited", "timeout"] as const).find(
-        (known) => known === error.error?.code,
-      ) ?? "provider";
+      (
+        [
+          "not_found",
+          "rate_limited",
+          "timeout",
+          "disk_resume_required",
+          "disk_resume_unsupported",
+        ] as const
+      ).find((known) => known === error.error?.code) ?? "provider";
     throw new SandboxProviderError(
       code,
       error.error?.message ?? `Gitterm failed to ${action} (${response.status}).`,
@@ -147,6 +153,9 @@ export function createGittermComputeTransport(config: {
     },
     async resume(id) {
       await call("POST", `${at(id)}/resume`, "resume the sandbox", {});
+    },
+    async resumeFromDisk(id, env) {
+      await call("POST", `${at(id)}/resume-from-disk`, "restart the sandbox from disk", { env });
     },
     async keepAlive(id, timeoutMs) {
       await call("POST", `${at(id)}/keep-alive`, "extend the sandbox", { timeoutMs });

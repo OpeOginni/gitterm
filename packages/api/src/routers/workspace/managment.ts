@@ -129,6 +129,8 @@ import { getWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
+import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
 import {
   findProjectSnapshot,
   projectSnapshotProvider,
@@ -4065,6 +4067,7 @@ export const workspaceRouter = router({
     .input(
       z.object({
         workspaceId: z.string(),
+        mode: z.literal("disk").optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -4072,10 +4075,10 @@ export const workspaceRouter = router({
 
       try {
         // Verify workspace belongs to user
-        const [existingWorkspace] = await db
-          .select()
-          .from(workspace)
-          .where(and(eq(workspace.id, input.workspaceId), eq(workspace.userId, userId)));
+        const existingWorkspace = await db.query.workspace.findFirst({
+          where: and(eq(workspace.id, input.workspaceId), eq(workspace.userId, userId)),
+          with: { image: { with: { agentType: true } } },
+        });
 
         if (!existingWorkspace) {
           throw new TRPCError({
@@ -4172,10 +4175,29 @@ export const workspaceRouter = router({
           input.workspaceId,
           async () => {
             try {
+              let recovery: Parameters<ComputeProvider["resumeWorkspace"]>[3];
+              if (input.mode === "disk") {
+                recovery = { mode: "disk", env: {} };
+                const isOpencode = existingWorkspace.image.agentType.provisionerKey === "opencode";
+                if (isOpencode && existingWorkspace.serverPassword) {
+                  const password = decryptWorkspacePassword(
+                    existingWorkspace.serverPassword,
+                    existingWorkspace,
+                  );
+                  recovery.env.OPENCODE_PASSWORD = password;
+                  recovery.health = {
+                    path: "/api/info",
+                    headers: {
+                      authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+                    },
+                  };
+                }
+              }
               resumeResult = await computeProvider.resumeWorkspace(
                 existingWorkspace.externalInstanceId,
                 workspaceRegion?.externalRegionIdentifier,
                 existingWorkspace.externalRunningDeploymentId ?? undefined,
+                recovery,
               );
               void recordResume("success");
             } catch (error) {
@@ -4190,7 +4212,13 @@ export const workspaceRouter = router({
               );
               throw error;
             }
-            await relaunchWorkspaceSetup(computeProvider, existingWorkspace, provider.providerKey);
+            if (!input.mode) {
+              await relaunchWorkspaceSetup(
+                computeProvider,
+                existingWorkspace,
+                provider.providerKey,
+              );
+            }
             return completeWorkspaceRestart(
               existingWorkspace,
               provider.restartSettlement === "immediate" ? "running" : "pending",
@@ -4211,6 +4239,16 @@ export const workspaceRouter = router({
         };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
+        if (error instanceof SandboxProviderError && error.code === "disk_resume_required") {
+          throw new WorkspaceLifecycleTRPCError(
+            "WORKSPACE_DISK_RESUME_REQUIRED",
+            "The workspace cannot resume from memory. You can restart it from disk.",
+            "CONFLICT",
+          );
+        }
+        if (error instanceof SandboxProviderError && error.code === "disk_resume_unsupported") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+        }
         console.error("Failed to restart workspace:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",

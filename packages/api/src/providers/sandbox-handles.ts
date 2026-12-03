@@ -1,7 +1,8 @@
 import type { ComputeProvider, WorkspaceStatusResult } from "./compute";
-import { destroyAndConfirm } from "@gitterm/agent-runtime/sandbox/types";
+import { destroyAndConfirm, SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { managedSandboxTransport, parseSandboxHandle } from "../service/sandbox-transport";
-import { afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
+import { AGENT_PORT_LABEL, afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
+import { pollHttpRuntimeHealth } from "../utils/runtime-health";
 
 /**
  * Managed sandboxes are workspace rows whose `externalInstanceId` is a
@@ -41,12 +42,60 @@ export function withSandboxHandles(
             await sandbox.transport.pause(sandbox.id);
           };
         case "resumeWorkspace":
-          return async (externalId: string, ...rest: unknown[]) => {
+          return async (
+            externalId: string,
+            region?: string,
+            deployment?: string,
+            recovery?: Parameters<ComputeProvider["resumeWorkspace"]>[3],
+          ) => {
             const sandbox = await transportFor(externalId);
-            if (!sandbox) return original.call(target, externalId, ...rest);
-            await sandbox.transport.resume(sandbox.id);
-            const preview = await afterResume(sandbox.transport, sandbox.id);
-            return preview ? { upstreamUrl: preview.url } : undefined;
+            if (recovery) {
+              if (!sandbox?.transport.resumeFromDisk) {
+                throw new SandboxProviderError(
+                  "disk_resume_unsupported",
+                  "This workspace does not support restarting from disk.",
+                );
+              }
+              await sandbox.transport.resumeFromDisk(sandbox.id, recovery.env);
+            } else {
+              if (!sandbox) return original.call(target, externalId, region, deployment);
+              await sandbox.transport.resume(sandbox.id);
+            }
+            try {
+              const { transport, id } = sandbox;
+              const preview = await afterResume(transport, id, recovery?.env);
+              if (recovery?.health) {
+                const port = Number((await transport.info(id)).labels[AGENT_PORT_LABEL]);
+                const route = preview ?? (port ? await transport.preview(id, port) : undefined);
+                const ready =
+                  route &&
+                  (await pollHttpRuntimeHealth({
+                    url: new URL(recovery.health.path, route.url).href,
+                    headers: { ...route.headers, ...recovery.health.headers },
+                    timeoutMs: 10_000,
+                    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+                    isHealthy: (response) =>
+                      response.ok &&
+                      !!response.headers.get("content-type")?.includes("application/json"),
+                  }));
+                if (!ready) {
+                  throw new SandboxProviderError(
+                    "provider",
+                    "The workspace restarted from disk, but its agent did not pass the connection check.",
+                  );
+                }
+              }
+              return preview ? { upstreamUrl: preview.url } : undefined;
+            } catch (error) {
+              if (recovery) {
+                await sandbox.transport
+                  .pause(sandbox.id)
+                  .catch((cause) =>
+                    console.error("Could not pause workspace after disk recovery failed:", cause),
+                  );
+              }
+              throw error;
+            }
           };
         case "getStatus":
           return async (externalId: string): Promise<WorkspaceStatusResult> => {

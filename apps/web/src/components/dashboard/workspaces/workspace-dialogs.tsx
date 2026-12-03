@@ -34,6 +34,40 @@ type WorkspaceSSHAccess =
 const invalidateWorkspaces = () =>
   queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
 
+export function RestartFromDiskDialog({
+  open,
+  onOpenChange,
+  onConfirm,
+  pending,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  pending: boolean;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Restart from disk?</DialogTitle>
+          <DialogDescription>
+            This workspace cannot resume from memory. Restarting keeps saved files and conversation
+            history on disk. Running processes and unsaved work in memory will be lost.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          <Button disabled={pending} onClick={onConfirm}>
+            {pending ? "Restarting…" : "Restart from disk"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const EDITORS = [
   { name: "VS Code", protocol: "vscode", icon: "/vscode.svg" },
   { name: "Cursor", protocol: "cursor", icon: "/cursor.svg" },
