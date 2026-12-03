@@ -60,6 +60,7 @@ jobs:
       opencode_version: ${{ inputs.opencode_version }}
       t3_version: ${{ inputs.t3_version }}
       pi_version: ${{ inputs.pi_version }}
+    secrets: inherit
 
   platform:
     if: ${{ inputs.target != 'runtimes' }}

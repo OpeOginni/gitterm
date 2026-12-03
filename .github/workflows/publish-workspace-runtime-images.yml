@@ -95,7 +95,6 @@ jobs:
   docker:
     needs: plan
     runs-on: ubuntu-latest
-    environment: runtime-build
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -183,7 +182,6 @@ jobs:
   e2b:
     needs: plan
     runs-on: ubuntu-latest
-    environment: runtime-build
     timeout-minutes: 90
     steps:
       - name: Protect candidate tags from partial reruns
