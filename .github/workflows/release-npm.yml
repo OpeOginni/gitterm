@@ -112,3 +112,11 @@ jobs:
             fi
             echo "- \`$spec\`" >> "$GITHUB_STEP_SUMMARY"
           done < <(jq -r '.[] | [.package, .version] | @tsv' <<< "$PACKAGES")
+
+  bot-image:
+    needs: [pack, publish]
+    if: contains(needs.pack.outputs.packages, 'bot"')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-bot-image.yml

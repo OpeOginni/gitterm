@@ -10,8 +10,8 @@ Open a release PR and merge it after CI passes.
 1. Create a GitHub environment `npm-production` restricted to the `main`
    branch. It needs no reviewers: npm's 2FA approval is the release gate.
 2. Create a GitHub environment `image-production` restricted to `main` that
-   requires your approval. It gates moving the runtime and platform image
-   aliases.
+   requires your approval. It gates bot image publishing and moving the runtime
+   and platform image aliases.
 3. For each of `@gitterm/{agent-runtime,sdk,opencode,cli,bot,slack-bot,discord-bot}`, add an
    [npm trusted publisher](https://docs.npmjs.com/trusted-publishers):
    repository `OpeOginni/gitterm`, workflow `release-npm.yml`, environment
@@ -31,6 +31,19 @@ Docker Hub and E2B credentials stay as repository secrets.
 3. On npmjs.com, open each package's **Staged Packages** tab and approve the
    new version with 2FA (or run `npm stage approve <stage-id>`). Approve
    dependencies first (SDK before the bots) and the CLI last. Each version goes to `latest` when you approve it.
+
+When the release includes a bot package, the same run queues a rebuild of
+`ghcr.io/opeoginni/gitterm-bot`. After approving the npm versions, approve
+`image-production` on GitHub. The job checks that all three bot versions in the
+release commit match npm `latest` before pushing the image. It tags the image
+with `latest`, the bot engine version, all three versions together
+(`v<bot>-slack.<slack>-discord.<discord>`), and the commit. To rebuild on its own,
+run **Publish Bot Image**.
+
+When the release includes the CLI, or `.docker/` changed since the last
+runtime release, run **Release GitTerm** with `target=runtimes` after the CLI
+is live on npm (it refuses a version that isn't). That updates the images and
+E2B templates that self-hosted installs use.
 
 If staging fails partway, rerun the failed job. Versions already live are
 skipped.

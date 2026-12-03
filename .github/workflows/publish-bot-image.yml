@@ -2,9 +2,10 @@ name: Publish Bot Image
 
 # One image runs either chat bot: ghcr.io/<owner>/gitterm-bot. It picks Slack or Discord from
 # whichever token is set, so `docker run --env-file .env ghcr.io/<owner>/gitterm-bot` is enough.
-# Tagged latest, the bot engine's version (packages/bot/package.json) and the commit.
+# Release npm packages queues this after staging a bot package. Publishing waits for approval.
 on:
   workflow_dispatch:
+  workflow_call:
 
 env:
   REGISTRY: ghcr.io
@@ -13,6 +14,7 @@ jobs:
   publish:
     if: github.repository == 'OpeOginni/gitterm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: image-production
     permissions:
       contents: read
       packages: write
@@ -22,6 +24,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Verify npm versions and set image tags
+        id: image
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gitterm-bot"
+          VERSION=$(jq -er .version packages/bot/package.json)
+          SLACK_VERSION=$(jq -er .version packages/slack-bot/package.json)
+          DISCORD_VERSION=$(jq -er .version packages/discord-bot/package.json)
+
+          for spec in "bot@$VERSION" "slack-bot@$SLACK_VERSION" "discord-bot@$DISCORD_VERSION"; do
+            package=${spec%@*}
+            version=${spec##*@}
+            if [[ "$(npm view "@gitterm/$package" version)" != "$version" ]]; then
+              echo "::error::@gitterm/$spec is not the latest version on npm."
+              exit 1
+            fi
+          done
+
+          TAGS="$IMAGE:latest,$IMAGE:v$VERSION,$IMAGE:v$VERSION-slack.$SLACK_VERSION-discord.$DISCORD_VERSION,$IMAGE:${GITHUB_SHA:0:7}"
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
@@ -35,14 +59,6 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set image tags
-        id: image
-        run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gitterm-bot"
-          VERSION=$(jq -r .version packages/bot/package.json)
-          TAGS="$IMAGE:latest,$IMAGE:v$VERSION,$IMAGE:$(echo ${{ github.sha }} | cut -c1-7)"
-          echo "tags=$TAGS" >> $GITHUB_OUTPUT
 
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
