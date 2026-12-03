@@ -37,6 +37,11 @@ When the release includes a bot package, the same run also rebuilds
 and the commit). The image goes out when the run stages the packages, before
 you approve them on npm. To rebuild it on its own, run **Publish Bot Image**.
 
+When the release includes the CLI, or `.docker/` changed since the last
+runtime release, run **Release GitTerm** with `target=runtimes` after the CLI
+is live on npm (it refuses a version that isn't). That updates the images and
+E2B templates that self-hosted installs use.
+
 If staging fails partway, rerun the failed job. Versions already live are
 skipped.
 
