@@ -43,7 +43,18 @@ jobs:
           mkdir "$RUNNER_TEMP/npm-release"
           for entry in $(jq -r '.[].package' <<< "$PACKAGES"); do
             bun run "build:$entry"
-            npm pack "./packages/$entry" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-release"
+            if [[ "$entry" == *bot ]]; then
+              # npm pack would ship the bots' workspace: ranges as-is; Bun rewrites them.
+              (cd "packages/$entry" && bun pm pack --ignore-scripts --quiet --destination "$RUNNER_TEMP/npm-release")
+            else
+              npm pack "./packages/$entry" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-release"
+            fi
+          done
+          for file in "$RUNNER_TEMP"/npm-release/*.tgz; do
+            if tar -xzOf "$file" package/package.json | grep -q '"workspace:'; then
+              echo "::error::$(basename "$file") still has a workspace: dependency."
+              exit 1
+            fi
           done
       - name: Smoke-test the packed CLI
         if: contains(fromJSON(steps.plan.outputs.packages).*.package, 'cli')
@@ -53,6 +64,9 @@ jobs:
           cd "$RUNNER_TEMP/cli-smoke"
           npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/npm-release/gitterm-cli-*.tgz
           ./node_modules/.bin/gitterm setup --help
+      - name: Smoke-test the bot packages
+        if: contains(steps.plan.outputs.packages, 'bot"')
+        run: bun run test:bot-packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.plan.outputs.packages != '[]'
         with:
