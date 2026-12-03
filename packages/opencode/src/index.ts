@@ -117,12 +117,14 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
       signal: controller.signal,
       pause: (milliseconds) =>
         new Promise((resolve) => {
-          const timer = setTimeout(resolve, milliseconds);
-          wake = () => {
+          const done = () => {
             clearTimeout(timer);
+            controller.signal.removeEventListener("abort", done);
             resolve();
           };
-          controller.signal.addEventListener("abort", wake, { once: true });
+          const timer = setTimeout(done, milliseconds);
+          wake = done;
+          controller.signal.addEventListener("abort", done, { once: true });
         }),
     })
       .catch((error) => console.error("GitTerm cloud status watcher stopped", error))

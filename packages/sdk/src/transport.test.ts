@@ -4,6 +4,9 @@ import { createNoRedirectFetch, normalizeServerUrl } from "./transport";
 describe("SDK transport security", () => {
   test("requires HTTPS except for explicit loopback servers", () => {
     expect(normalizeServerUrl("https://api.gitterm.dev/")).toBe("https://api.gitterm.dev");
+    expect(normalizeServerUrl("https://api.gitterm.dev/api///")).toBe(
+      "https://api.gitterm.dev/api",
+    );
     expect(normalizeServerUrl("http://localhost:3000")).toBe("http://localhost:3000");
     expect(normalizeServerUrl("http://127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
     expect(() => normalizeServerUrl("http://api.example.com")).toThrow(/HTTPS/);

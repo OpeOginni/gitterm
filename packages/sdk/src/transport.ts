@@ -19,7 +19,7 @@ export function normalizeServerUrl(value: string): string {
   }
   url.hash = "";
   url.search = "";
-  return url.toString().replace(/\/$/, "");
+  return url.toString().replace(/\/+$/, "");
 }
 
 function withPath(serverUrl: string, pathname: string): string {
