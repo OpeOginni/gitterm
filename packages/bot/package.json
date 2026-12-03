@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/bot",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Chat-platform-agnostic engine for GitTerm agent bots: one sandbox per repository, one agent session per thread",
   "keywords": [
     "agent",

@@ -289,7 +289,7 @@
     },
     "packages/bot": {
       "name": "@gitterm/bot",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@gitterm/sdk": "workspace:^0.18.0",
       },
@@ -346,12 +346,12 @@
     },
     "packages/discord-bot": {
       "name": "@gitterm/discord-bot",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "bin": {
         "gitterm-discord-bot": "dist/cli.js",
       },
       "dependencies": {
-        "@gitterm/bot": "workspace:^0.4.0",
+        "@gitterm/bot": "workspace:^0.4.1",
         "@gitterm/sdk": "workspace:^0.18.0",
         "discord.js": "^14.28.1",
       },
@@ -460,12 +460,12 @@
     },
     "packages/slack-bot": {
       "name": "@gitterm/slack-bot",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "bin": {
         "gitterm-slack-bot": "dist/cli.js",
       },
       "dependencies": {
-        "@gitterm/bot": "workspace:^0.4.0",
+        "@gitterm/bot": "workspace:^0.4.1",
         "@gitterm/sdk": "workspace:^0.18.0",
         "@slack/bolt": "^5.1.0",
       },

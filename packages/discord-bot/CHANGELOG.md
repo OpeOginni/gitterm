@@ -1,0 +1,9 @@
+# @gitterm/discord-bot
+
+## 0.3.3
+
+### Patch Changes
+
+- Package the bot releases for npm staging and maintainer approval.
+- Updated dependencies
+  - @gitterm/bot@0.4.1
