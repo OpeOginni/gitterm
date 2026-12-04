@@ -79,8 +79,16 @@ export function withSandboxHandles(
                       response.ok &&
                       !!response.headers.get("content-type")?.includes("application/json"),
                   })) &&
-                  // An agent that came back without its password would also answer the check above.
-                  !(await fetch(url, { headers: route?.headers, redirect: "error" })).ok;
+                  // An agent that came back without its password would also answer the check
+                  // above, so it must still challenge a request that has none.
+                  (await fetch(url, {
+                    headers: route?.headers,
+                    redirect: "error",
+                    signal: AbortSignal.timeout(5_000),
+                  }).then(
+                    (response) => response.status,
+                    () => 0,
+                  )) === 401;
                 if (!ready) {
                   throw new SandboxProviderError(
                     "provider",

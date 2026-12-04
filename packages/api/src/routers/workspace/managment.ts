@@ -245,6 +245,8 @@ async function relaunchWorkspaceSetup(
   computeProvider: ComputeProvider,
   record: typeof workspace.$inferSelect,
   providerKey: string,
+  /** A cold boot loses the setup script's environment, so it needs its API token again. */
+  coldBoot = false,
 ) {
   if (!computeProvider.execCommand || !record.setupRequired) return;
   const setup = await db.query.workspaceSetup.findFirst({
@@ -252,8 +254,19 @@ async function relaunchWorkspaceSetup(
   });
   if (!setup || setup.status === "succeeded" || setup.status === "failed") return;
   const directory = resolveProjectDirectory(record.repositoryUrl, providerKey);
+  const env = coldBoot
+    ? `export WORKSPACE_API_URL=${shellQuote(WORKSPACE_API_URL)} WORKSPACE_SETUP_AUTH_TOKEN=${shellQuote(
+        workspaceJWT.generateToken(
+          record.id,
+          record.userId,
+          ["setup:write"],
+          "setup",
+          record.authVersion,
+        ),
+      )} && `
+    : "";
   await computeProvider
-    .execCommand(record.externalInstanceId, `cd ${shellQuote(directory)} && ${setup.command}`)
+    .execCommand(record.externalInstanceId, `cd ${shellQuote(directory)} && ${env}${setup.command}`)
     .catch((error) => console.warn("Failed to relaunch workspace setup:", error));
 }
 
@@ -4219,13 +4232,12 @@ export const workspaceRouter = router({
               );
               throw error;
             }
-            if (!input.mode) {
-              await relaunchWorkspaceSetup(
-                computeProvider,
-                existingWorkspace,
-                provider.providerKey,
-              );
-            }
+            await relaunchWorkspaceSetup(
+              computeProvider,
+              existingWorkspace,
+              provider.providerKey,
+              input.mode === "disk",
+            );
             return completeWorkspaceRestart(
               existingWorkspace,
               provider.restartSettlement === "immediate" ? "running" : "pending",
