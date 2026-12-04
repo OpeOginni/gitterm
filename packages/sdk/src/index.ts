@@ -74,6 +74,7 @@ export type {
   WorkspaceListOptions,
   WorkspaceListResult,
   WorkspaceRestartResult,
+  WorkspaceRestartOptions,
   WorkspaceRuntimeAccess,
   WorkspaceStatus,
   WorkspaceSetupStatus,

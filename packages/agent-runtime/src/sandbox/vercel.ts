@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Sandbox, Snapshot } from "@vercel/sandbox";
+import { APIError, Sandbox, Snapshot } from "@vercel/sandbox";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -205,8 +205,27 @@ export function createVercelSandboxTransport(config: {
 
     async resume(id) {
       try {
-        await Sandbox.get({ ...credentials, name: id, resume: true });
+        let fromDisk = false;
+        await Sandbox.get({
+          ...credentials,
+          name: id,
+          resume: true,
+          onResume: async (sandbox) => {
+            fromDisk = Boolean(sandbox.sourceSnapshotId);
+          },
+        });
+        if (fromDisk) return { fromDisk };
       } catch (error) {
+        if (
+          error instanceof APIError &&
+          error.response.status === 410 &&
+          error.json?.error?.code === "snapshot_not_found"
+        ) {
+          throw new SandboxProviderError(
+            "disk_unavailable",
+            "Vercel's saved workspace snapshot is no longer available.",
+          );
+        }
         throw failure(error, "resume the sandbox");
       }
     },

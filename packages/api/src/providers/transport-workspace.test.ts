@@ -389,6 +389,53 @@ test("a transport that runs resume commands itself is not sent the script", asyn
   expect(commands).toEqual([]);
 });
 
+test("an exe.dev cold resume checks agent auth through the existing private preview", async () => {
+  const requests: (string | null)[] = [];
+  const preview = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      expect(request.headers.get("x-exedev-authorization")).toBe("Bearer preview-token");
+      requests.push(request.headers.get("authorization"));
+      return requests.at(-1) ? Response.json({ pid: 1 }) : new Response(null, { status: 401 });
+    },
+  });
+  const env = { OPENCODE_PASSWORD: "test-password" };
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    provider: "exedev",
+    async resume() {
+      return { fromDisk: true };
+    },
+    async run(_id: string, command: string, options: { env?: Record<string, string> }) {
+      expect(command).toContain("resume.sh");
+      expect(options.env).toEqual(env);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  } as never);
+  try {
+    const provider = new TransportWorkspaceProvider("exedev", { label: "exe.dev" });
+    const result = await withSandboxHandles(provider).resumeWorkspace(
+      "sandbox:exedev:vm1",
+      undefined,
+      undefined,
+      {
+        env,
+        health: { path: "/api/info", port: 4096, headers: { authorization: "Basic test" } },
+        route: {
+          url: preview.url.href,
+          headers: { "X-Exedev-Authorization": "Bearer preview-token" },
+        },
+      },
+    );
+    expect(result).toEqual({ fromDisk: true });
+    expect(requests).toEqual(["Basic test", null]);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+    preview.stop(true);
+  }
+});
+
 test("an admin's prebuilt snapshot starts the workspace and replaces the install", async () => {
   const { ran, inputs } = recorder("daytona", "/home/daytona");
   try {

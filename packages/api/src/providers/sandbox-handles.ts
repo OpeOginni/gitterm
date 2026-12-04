@@ -1,8 +1,9 @@
 import type { ComputeProvider, WorkspaceStatusResult } from "./compute";
 import { destroyAndConfirm, SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { managedSandboxTransport, parseSandboxHandle } from "../service/sandbox-transport";
-import { AGENT_PORT_LABEL, afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
+import { afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
 import { pollHttpRuntimeHealth } from "../utils/runtime-health";
+import { proxyRouteHeaders } from "../service/proxy-route-headers";
 
 /**
  * Managed sandboxes are workspace rows whose `externalInstanceId` is a
@@ -49,32 +50,39 @@ export function withSandboxHandles(
             recovery?: Parameters<ComputeProvider["resumeWorkspace"]>[3],
           ) => {
             const sandbox = await transportFor(externalId);
-            if (recovery) {
-              if (!sandbox?.transport.resumeFromDisk) {
-                throw new SandboxProviderError(
-                  "provider",
-                  "This workspace does not support restarting from disk.",
-                );
-              }
-              await sandbox.transport.resumeFromDisk(sandbox.id, recovery.env);
+            if (!sandbox && !recovery?.mode)
+              return original.call(target, externalId, region, deployment);
+            if (!sandbox || (recovery?.mode && !sandbox.transport.resumeFromDisk)) {
+              throw new SandboxProviderError(
+                "provider",
+                "This workspace does not support restarting from disk.",
+              );
+            }
+            const { transport, id } = sandbox;
+            let fromDisk: boolean | undefined;
+            if (recovery?.mode === "disk") {
+              const result = await transport.resumeFromDisk!(id, recovery.env);
+              fromDisk = result?.fromDisk;
             } else {
-              if (!sandbox) return original.call(target, externalId, region, deployment);
-              await sandbox.transport.resume(sandbox.id);
+              const result = await transport.resume(id, recovery?.env);
+              fromDisk = result?.fromDisk;
             }
             try {
-              const { transport, id } = sandbox;
               const preview = await afterResume(transport, id, recovery?.env);
+              let route = preview;
               if (recovery?.health) {
-                const port = Number((await transport.info(id)).labels[AGENT_PORT_LABEL]);
-                const route = preview ?? (port ? await transport.preview(id, port) : undefined);
-                const url = route && new URL(recovery.health.path, route.url).href;
+                if (!route && !recovery.route) {
+                  route = await transport.preview(id, recovery.health.port);
+                }
+                const healthRoute = route ?? recovery.route;
+                const url = healthRoute && new URL(recovery.health.path, healthRoute.url).href;
                 const ready =
                   url &&
                   (await pollHttpRuntimeHealth({
                     url,
-                    headers: { ...route.headers, ...recovery.health.headers },
+                    headers: { ...healthRoute.headers, ...recovery.health.headers },
                     timeoutMs: 10_000,
-                    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+                    fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
                     isHealthy: (response) =>
                       response.ok &&
                       !!response.headers.get("content-type")?.includes("application/json"),
@@ -82,7 +90,7 @@ export function withSandboxHandles(
                   // An agent that came back without its password would also answer the check
                   // above, so it must still challenge a request that has none.
                   (await fetch(url, {
-                    headers: route?.headers,
+                    headers: healthRoute.headers,
                     redirect: "error",
                     signal: AbortSignal.timeout(5_000),
                   }).then(
@@ -92,11 +100,20 @@ export function withSandboxHandles(
                 if (!ready) {
                   throw new SandboxProviderError(
                     "provider",
-                    "The workspace restarted from disk, but its agent did not pass the connection check.",
+                    "The workspace started, but its agent did not pass the connection check.",
                   );
                 }
               }
-              return preview ? { upstreamUrl: preview.url } : undefined;
+              if (!recovery) return preview ? { upstreamUrl: preview.url } : undefined;
+              return {
+                fromDisk,
+                ...(route
+                  ? {
+                      upstreamUrl: route.url,
+                      upstreamAccess: { headers: proxyRouteHeaders(route.headers) },
+                    }
+                  : {}),
+              };
             } catch (error) {
               if (recovery) {
                 await sandbox.transport
@@ -122,10 +139,14 @@ export function withSandboxHandles(
             await sandbox.transport.keepAlive?.(sandbox.id, timeoutMs);
           };
         case "execCommand":
-          return async (externalId: string, command: string) => {
+          return async (
+            externalId: string,
+            command: string,
+            options?: { env?: Record<string, string> },
+          ) => {
             const sandbox = await transportFor(externalId);
-            if (!sandbox) return original?.call(target, externalId, command);
-            return sandbox.transport.run(sandbox.id, command);
+            if (!sandbox) return original?.call(target, externalId, command, options);
+            return sandbox.transport.run(sandbox.id, command, options);
           };
         default:
           return original;

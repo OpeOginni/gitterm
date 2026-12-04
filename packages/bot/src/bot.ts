@@ -130,6 +130,9 @@ function describeFailure(
   if (outcome.stoppedBy) return `Stopped, as ${outcome.stoppedBy.name} asked.`;
   if (outcome.timedOut)
     return "I ran out of time on this one. Could you break it into smaller pieces?";
+  if (error instanceof WorkspaceLifecycleError && error.code === "WORKSPACE_DISK_RESUME_REQUIRED") {
+    return "This workspace couldn’t resume from memory. Confirm Restart from disk in the GitTerm dashboard, then try again.";
+  }
   if (error instanceof AgentRunError) {
     if (error.code === "RUN_CANCELLED") return "This was cancelled before I finished.";
     const reason = error.run.error ? ` (${error.run.error.slice(0, ERROR_PREVIEW)})` : "";

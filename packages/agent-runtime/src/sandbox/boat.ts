@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { BoatApi, Configuration, waitUntilReady, type Sandbox } from "@boatdev/sdk";
+import { BoatApi, Configuration, ResponseError, waitUntilReady, type Sandbox } from "@boatdev/sdk";
 import {
   accountHash,
   classifyFailure,
@@ -29,8 +29,8 @@ function infoFrom(box: Sandbox): SandboxProviderInfo {
       ? "running"
       : box.state === "archived"
         ? "paused"
-        : box.state === "error"
-          ? "terminated"
+        : box.state === "error" && box.snapshotAvailable && !box.dataExpiredAt
+          ? "paused"
           : "pending",
     labels: match ? { gitterm_account_hash: match[1]!, gitterm_workload: "sandbox" } : {},
     startedAt: box.createdAt ? new Date(box.createdAt).toISOString() : null,
@@ -65,15 +65,22 @@ export function createBoatSandboxTransport(config: {
       throw new SandboxProviderError("not_found", `The Boat box is ${box.state}.`);
   };
 
-  async function command(id: string, script: string, timeoutMs = 60_000) {
+  async function command(
+    id: string,
+    script: string,
+    timeoutMs = 60_000,
+    env?: Record<string, string>,
+  ) {
     try {
-      const result = (await client.command({
-        sandboxId: id,
-        commandRequest: {
-          command: script,
-          timeoutSeconds: Math.min(600, Math.max(1, Math.ceil(timeoutMs / 1000))),
-        },
-      })) as { exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean };
+      const commandRequest = {
+        command: script,
+        timeoutSeconds: Math.min(600, Math.max(1, Math.ceil(timeoutMs / 1000))),
+      };
+      // SDK 1.13 omits Boat's per-command env, which is kept out of command history.
+      const result = (await client.command(
+        { sandboxId: id, commandRequest },
+        env ? { body: { ...commandRequest, env } as unknown as BodyInit } : undefined,
+      )) as { exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean };
       return {
         exitCode: result.timedOut ? 124 : (result.exitCode ?? 1),
         stdout: result.stdout ?? "",
@@ -192,6 +199,15 @@ export function createBoatSandboxTransport(config: {
         await client.resume({ sandboxId: id, resumeRequest: { noEnv: true } });
         await waitUntilReady(client, id);
       } catch (error) {
+        if (error instanceof ResponseError && error.response.status === 409) {
+          const body = await error.response.json().catch(() => null);
+          if (body?.code === "snapshot_data_expired") {
+            throw new SandboxProviderError(
+              "disk_unavailable",
+              "Boat's saved workspace disk has expired.",
+            );
+          }
+        }
         throw failure(error, "resume the sandbox");
       }
     },
@@ -209,16 +225,8 @@ export function createBoatSandboxTransport(config: {
 
     async run(id, script, options = {}) {
       await running(id);
-      // Boat commands take no environment; values are exported inside the command.
-      const exports = Object.entries(options.env ?? {})
-        .map(([key, value]) => {
-          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
-            throw new Error(`Invalid variable name: ${key}`);
-          return `export ${key}=${shellQuote(value)}; `;
-        })
-        .join("");
       const cd = options.cwd ? `cd ${shellQuote(options.cwd)} && ` : "";
-      return command(id, `${exports}${cd}sh -c ${shellQuote(script)}`, options.timeoutMs);
+      return command(id, `${cd}sh -c ${shellQuote(script)}`, options.timeoutMs, options.env);
     },
 
     async writeFile(id, path, data) {

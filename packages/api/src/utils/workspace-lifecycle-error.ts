@@ -6,6 +6,7 @@ export class WorkspaceLifecycleTRPCError extends TRPCError {
     readonly workspaceLifecycleCode:
       | "WORKSPACE_NOT_RUNNING"
       | "WORKSPACE_TERMINATED"
+      | "WORKSPACE_NON_RECOVERABLE"
       | "WORKSPACE_START_TIMEOUT"
       | "WORKSPACE_DISK_RESUME_REQUIRED",
     message: string,

@@ -79,9 +79,15 @@ export function createGittermComputeTransport(config: {
         `Gitterm rejected this server's COMPUTE_SERVICE_TOKEN while trying to ${action}.`,
       );
     const code: SandboxFailureCode =
-      (["not_found", "rate_limited", "timeout", "disk_resume_required"] as const).find(
-        (known) => known === error.error?.code,
-      ) ?? "provider";
+      (
+        [
+          "not_found",
+          "rate_limited",
+          "timeout",
+          "disk_resume_required",
+          "disk_unavailable",
+        ] as const
+      ).find((known) => known === error.error?.code) ?? "provider";
     throw new SandboxProviderError(
       code,
       error.error?.message ?? `Gitterm failed to ${action} (${response.status}).`,
@@ -145,11 +151,14 @@ export function createGittermComputeTransport(config: {
     async pause(id) {
       await call("POST", `${at(id)}/pause`, "pause the sandbox", {});
     },
-    async resume(id) {
-      await call("POST", `${at(id)}/resume`, "resume the sandbox", {});
+    async resume(id, env) {
+      await call("POST", `${at(id)}/resume`, "resume the sandbox", { env });
     },
     async resumeFromDisk(id, env) {
-      await call("POST", `${at(id)}/resume-from-disk`, "restart the sandbox from disk", { env });
+      const result = await json<{ fromDisk?: boolean }>(
+        await call("POST", `${at(id)}/resume-from-disk`, "restart the sandbox from disk", { env }),
+      );
+      if (typeof result.fromDisk === "boolean") return { fromDisk: result.fromDisk };
     },
     async keepAlive(id, timeoutMs) {
       await call("POST", `${at(id)}/keep-alive`, "extend the sandbox", { timeoutMs });

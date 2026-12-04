@@ -43,6 +43,7 @@ export type SandboxFailureCode =
   | "rate_limited"
   | "timeout"
   | "disk_resume_required"
+  | "disk_unavailable"
   | "provider";
 
 /** A provider or API failure, as opposed to a command that exited non-zero. */

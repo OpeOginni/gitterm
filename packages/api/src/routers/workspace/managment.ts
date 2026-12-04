@@ -80,7 +80,7 @@ import { getWorkspaceCommitIdentity } from "../../service/github/commit-identity
 import { getAgentProvisioner, resolveWorkspaceProviderCredentials } from "../../service/agents";
 import { isSubdomainRouting } from "@gitterm/env/server";
 import type { AgentConfigByKind } from "../../service/agents/types";
-import { buildAwsRuntimeInstructions } from "../../service/agents/opencode";
+import { buildAwsRuntimeInstructions, OPENCODE_SERVE_PORT } from "../../service/agents/opencode";
 import { opencodeConnectionProcedures } from "./opencode-connection";
 import {
   configKindsForAgentType,
@@ -130,6 +130,7 @@ import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { parseSandboxHandle } from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
 import {
   findProjectSnapshot,
@@ -184,6 +185,7 @@ async function completeWorkspaceRestart(
   status: "pending" | "running",
   result: void | WorkspaceResumeResult,
   identity: Parameters<typeof settleWorkspaceProvisioning>[2],
+  recovering: boolean,
 ) {
   const now = new Date();
   const settled = await settleWorkspaceProvisioning(
@@ -203,8 +205,12 @@ async function completeWorkspaceRestart(
     null,
     identity,
     async (tx) => {
+      if (result?.upstreamAccess) {
+        await upsertWorkspaceRouteAccess(record.id, null, result.upstreamAccess.headers, tx);
+      }
       await createUsageSession(record.id, record.userId, tx);
     },
+    recovering,
   );
   if (settled.cancelled) {
     await processWorkspaceTermination(record.userId, record.id).catch((error) =>
@@ -254,19 +260,26 @@ async function relaunchWorkspaceSetup(
   });
   if (!setup || setup.status === "succeeded" || setup.status === "failed") return;
   const directory = resolveProjectDirectory(record.repositoryUrl, providerKey);
-  const env = coldBoot
-    ? `export WORKSPACE_API_URL=${shellQuote(WORKSPACE_API_URL)} WORKSPACE_SETUP_AUTH_TOKEN=${shellQuote(
-        workspaceJWT.generateToken(
-          record.id,
-          record.userId,
-          ["setup:write"],
-          "setup",
-          record.authVersion,
-        ),
-      )} && `
-    : "";
+  const options = coldBoot
+    ? {
+        env: {
+          WORKSPACE_API_URL,
+          WORKSPACE_SETUP_AUTH_TOKEN: workspaceJWT.generateToken(
+            record.id,
+            record.userId,
+            ["setup:write"],
+            "setup",
+            record.authVersion,
+          ),
+        },
+      }
+    : undefined;
   await computeProvider
-    .execCommand(record.externalInstanceId, `cd ${shellQuote(directory)} && ${env}${setup.command}`)
+    .execCommand(
+      record.externalInstanceId,
+      `cd ${shellQuote(directory)} && ${setup.command}`,
+      options,
+    )
     .catch((error) => console.warn("Failed to relaunch workspace setup:", error));
 }
 
@@ -687,7 +700,14 @@ async function getConfiguredDefaultRegionIdentifier(
 }
 
 /** Another call is restarting the workspace, or already has: join that instead of failing. */
-const joinRestart = (status: string) =>
+type RestartResult = {
+  success: boolean;
+  message: string;
+  status: "running" | "pending";
+  fromDisk?: boolean;
+};
+
+const joinRestart = (status: string): RestartResult | null =>
   status === "running" || status === "pending"
     ? {
         success: true,
@@ -695,6 +715,206 @@ const joinRestart = (status: string) =>
         status,
       }
     : null;
+
+async function startPausedWorkspace(
+  record: typeof workspace.$inferSelect,
+  identity: Parameters<typeof completeWorkspaceRestart>[3],
+  action: "resume" | "restart",
+  mode?: "disk",
+): Promise<RestartResult> {
+  const providerKey = parseSandboxHandle(record.externalInstanceId)?.provider;
+  if (mode && providerKey !== "e2b" && providerKey !== "gitterm") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "This workspace cannot restart from disk.",
+    });
+  }
+  const allowance = await (
+    await getBilling()
+  ).checkRunAllowance(record.userId, {
+    action,
+    workspaceId: record.id,
+    machineProfileId: record.machineProfileId,
+  });
+  if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+
+  const [provider] = await db
+    .select()
+    .from(cloudProvider)
+    .where(eq(cloudProvider.id, record.cloudProviderId));
+  if (!provider)
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Cloud provider not found" });
+  let regionIdentifier: string | undefined;
+  if (provider.supportsRegions && record.regionId) {
+    const [workspaceRegion] = await db.select().from(region).where(eq(region.id, record.regionId));
+    if (!workspaceRegion && action === "restart") {
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Region not found" });
+    }
+    regionIdentifier = workspaceRegion?.externalRegionIdentifier;
+  }
+  const compute = await getProviderByCloudProviderId(provider.providerKey, provider.id);
+  const claimLease = operationLease();
+  const [claimed] = await updateWorkspaceStatusAndInvalidate(
+    and(
+      eq(workspace.id, record.id),
+      eq(workspace.userId, record.userId),
+      eq(workspace.status, "paused"),
+    ),
+    { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
+  );
+  if (!claimed) {
+    const [current] = await db
+      .select({ status: workspace.status })
+      .from(workspace)
+      .where(eq(workspace.id, record.id));
+    const startedElsewhere = joinRestart(current?.status ?? "");
+    if (startedElsewhere) return startedElsewhere;
+    if (action === "resume" && current?.status === "terminated") {
+      throw new WorkspaceLifecycleTRPCError(
+        "WORKSPACE_TERMINATED",
+        "Workspace cannot be restarted.",
+      );
+    }
+    throw new TRPCError({ code: "CONFLICT", message: "Workspace is no longer paused" });
+  }
+
+  const startedAt = Date.now();
+  const recordResume = async (outcome: "success" | "failure") =>
+    (await getBilling()).recordObservation({
+      type: "resume_result",
+      userId: record.userId,
+      workspaceId: record.id,
+      providerKey: provider.providerKey,
+      outcome,
+      latencyMs: Date.now() - startedAt,
+      reasonCode: outcome === "failure" ? "provider_error" : undefined,
+    });
+  return holdWorkspaceOperation(
+    record.id,
+    async () => {
+      let recovery: Parameters<ComputeProvider["resumeWorkspace"]>[3];
+      let resumed = false;
+      try {
+        if (
+          providerKey &&
+          ["e2b", "daytona", "vercel", "boat", "exedev", "gitterm"].includes(providerKey)
+        ) {
+          const imageRecord = await db.query.image.findFirst({
+            where: eq(image.id, record.imageId),
+            with: { agentType: true },
+          });
+          if (mode || (imageRecord && imageRecord.agentType.key !== "sandbox")) {
+            recovery = {
+              mode,
+              env: {
+                WORKSPACE_ID: record.id,
+                WORKSPACE_API_URL,
+                WORKSPACE_PROVIDER: providerKey,
+                WORKSPACE_AUTH_TOKEN: workspaceJWT.generateToken(
+                  record.id,
+                  record.userId,
+                  ["workspace:read", "port:*"],
+                  "workspace",
+                  record.authVersion,
+                ),
+                WORKSPACE_AGENT_AUTH_TOKEN: workspaceJWT.generateToken(
+                  record.id,
+                  record.userId,
+                  ["agent:credential"],
+                  "agent",
+                  record.authVersion,
+                ),
+              },
+            };
+            if (imageRecord?.agentType.provisionerKey === "opencode" && record.serverPassword) {
+              const password = decryptWorkspacePassword(record.serverPassword, record);
+              recovery.env.OPENCODE_PASSWORD = password;
+              recovery.health = {
+                path: "/api/info",
+                port: OPENCODE_SERVE_PORT,
+                headers: {
+                  authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+                },
+              };
+              if (record.upstreamUrl && providerKey === "exedev") {
+                recovery.route = {
+                  url: record.upstreamUrl,
+                  headers: (await getWorkspaceRouteAccess(record.id, null)) ?? {},
+                };
+              }
+            }
+          }
+        }
+        const result = await compute.resumeWorkspace(
+          record.externalInstanceId,
+          regionIdentifier,
+          record.externalRunningDeploymentId ?? undefined,
+          recovery,
+        );
+        resumed = true;
+        await relaunchWorkspaceSetup(compute, record, provider.providerKey, !!recovery);
+        const status = await completeWorkspaceRestart(
+          record,
+          recovery || provider.restartSettlement === "immediate" ? "running" : "pending",
+          result,
+          identity,
+          !!recovery,
+        );
+        void recordResume("success");
+        return {
+          success: true,
+          message:
+            status === "running" ? "Workspace restarted successfully" : "Workspace restarting",
+          status,
+          fromDisk: result?.fromDisk,
+        };
+      } catch (error) {
+        void recordResume("failure");
+        if (recovery && resumed) {
+          const [current] = await db
+            .select({ status: workspace.status })
+            .from(workspace)
+            .where(eq(workspace.id, record.id));
+          if (current?.status === "pending") {
+            await compute
+              .pauseWorkspace(
+                record.externalInstanceId,
+                regionIdentifier,
+                record.externalRunningDeploymentId ?? undefined,
+              )
+              .catch((cause) =>
+                console.error("Could not pause workspace after restart failed:", cause),
+              );
+          }
+        }
+        await updateWorkspaceStatusAndInvalidate(
+          and(eq(workspace.id, record.id), eq(workspace.status, "pending")),
+          { status: "paused", updatedAt: new Date() },
+        );
+        if (error instanceof SandboxProviderError && error.code === "disk_resume_required") {
+          throw new WorkspaceLifecycleTRPCError(
+            "WORKSPACE_DISK_RESUME_REQUIRED",
+            "The workspace cannot resume from memory. Confirm Restart from disk in the dashboard or use workspace restart --from-disk.",
+            "CONFLICT",
+          );
+        }
+        if (error instanceof SandboxProviderError && error.code === "disk_unavailable") {
+          throw new WorkspaceLifecycleTRPCError("WORKSPACE_NON_RECOVERABLE", error.message);
+        }
+        if (error instanceof TRPCError) throw error;
+        if (action === "resume") {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "WORKSPACE_RESTART_FAILED: provider could not restart the workspace",
+            cause: error,
+          });
+        }
+        throw error;
+      }
+    },
+    claimLease,
+  );
+}
 
 export const workspaceRouter = router({
   ...opencodeConnectionProcedures,
@@ -3681,124 +3901,10 @@ export const workspaceRouter = router({
       // first, so a paused machine is resumed below instead of waited on.
       if (existingWorkspace.status === "running") await reconcileProviderStatus();
 
+      let fromDisk: boolean | undefined;
       if (isResumableWorkspaceStatus(existingWorkspace.status)) {
-        // Atomically claim the restart, with its operation lease. Concurrent callers observe
-        // pending and wait for the same provider operation instead of starting another one.
-        const claimLease = operationLease();
-        const [claimedWorkspace] = await db
-          .update(workspace)
-          .set({ status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease })
-          .where(
-            and(
-              eq(workspace.id, input.workspaceId),
-              eq(workspace.userId, userId),
-              eq(workspace.status, "paused"),
-            ),
-          )
-          .returning();
-
-        if (!claimedWorkspace) {
-          existingWorkspace = (await loadOwnedWorkspace()) ?? existingWorkspace;
-        } else {
-          existingWorkspace = claimedWorkspace;
-          const allowance = await (
-            await getBilling()
-          ).checkRunAllowance(userId, {
-            action: "resume",
-            workspaceId: input.workspaceId,
-            machineProfileId: existingWorkspace.machineProfileId,
-          });
-          if (!allowance.allowed) {
-            await updateWorkspaceByIdAndInvalidate(
-              input.workspaceId,
-              { status: "paused", updatedAt: new Date() },
-              existingWorkspace.subdomain,
-            );
-            throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
-          }
-
-          const [provider] = await db
-            .select()
-            .from(cloudProvider)
-            .where(eq(cloudProvider.id, existingWorkspace.cloudProviderId));
-
-          if (!provider) {
-            throw new TRPCError({
-              code: "INTERNAL_SERVER_ERROR",
-              message: "Cloud provider not found",
-            });
-          }
-
-          let workspaceRegion: typeof region.$inferSelect | undefined;
-          if (provider.supportsRegions && existingWorkspace.regionId) {
-            [workspaceRegion] = await db
-              .select()
-              .from(region)
-              .where(eq(region.id, existingWorkspace.regionId));
-          }
-
-          const computeProvider = await getProviderByCloudProviderId(
-            provider.providerKey,
-            provider.id,
-          );
-          let resumeResult: void | WorkspaceResumeResult;
-          const resumeStartedAt = Date.now();
-          const recordResume = async (outcome: "success" | "failure") =>
-            (await getBilling()).recordObservation({
-              type: "resume_result",
-              userId,
-              workspaceId: input.workspaceId,
-              providerKey: provider.providerKey,
-              outcome,
-              latencyMs: Date.now() - resumeStartedAt,
-              reasonCode: outcome === "failure" ? "provider_error" : undefined,
-            });
-          await holdWorkspaceOperation(
-            input.workspaceId,
-            async () => {
-              try {
-                resumeResult = await computeProvider.resumeWorkspace(
-                  claimedWorkspace.externalInstanceId,
-                  workspaceRegion?.externalRegionIdentifier,
-                  claimedWorkspace.externalRunningDeploymentId ?? undefined,
-                );
-                await relaunchWorkspaceSetup(
-                  computeProvider,
-                  claimedWorkspace,
-                  provider.providerKey,
-                );
-                void recordResume("success");
-              } catch (error) {
-                void recordResume("failure");
-                await updateWorkspaceByIdAndInvalidate(
-                  input.workspaceId,
-                  {
-                    status: "paused",
-                    updatedAt: new Date(),
-                  },
-                  claimedWorkspace.subdomain,
-                );
-                throw new TRPCError({
-                  code: "INTERNAL_SERVER_ERROR",
-                  message: "WORKSPACE_RESTART_FAILED: provider could not restart the workspace",
-                  cause: error,
-                });
-              }
-
-              const restartWorkspaceStatus =
-                provider.restartSettlement === "immediate" ? "running" : "pending";
-              await completeWorkspaceRestart(
-                claimedWorkspace,
-                restartWorkspaceStatus,
-                resumeResult,
-                ctx.botIdentity,
-              );
-            },
-            claimLease,
-          );
-
-          existingWorkspace = (await loadOwnedWorkspace()) ?? existingWorkspace;
-        }
+        ({ fromDisk } = await startPausedWorkspace(existingWorkspace, ctx.botIdentity, "resume"));
+        existingWorkspace = (await loadOwnedWorkspace()) ?? existingWorkspace;
       }
 
       // Keep the entire wait below Bun's 255-second maximum idle timeout.
@@ -3894,6 +4000,7 @@ export const workspaceRouter = router({
         success: true,
         workspace: existingWorkspace,
         runtime,
+        fromDisk,
       };
     }),
 
@@ -4086,7 +4193,6 @@ export const workspaceRouter = router({
         // Verify workspace belongs to user
         const existingWorkspace = await db.query.workspace.findFirst({
           where: and(eq(workspace.id, input.workspaceId), eq(workspace.userId, userId)),
-          with: { image: { with: { agentType: true } } },
         });
 
         if (!existingWorkspace) {
@@ -4106,165 +4212,14 @@ export const workspaceRouter = router({
           });
         }
 
-        // Check quota, reserving this workspace's size as it starts.
-        const allowance = await (
-          await getBilling()
-        ).checkRunAllowance(userId, {
-          action: "restart",
-          workspaceId: input.workspaceId,
-          machineProfileId: existingWorkspace.machineProfileId,
-        });
-        if (!allowance.allowed) {
-          throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
-        }
-
-        // Get the cloud provider name
-        const [provider] = await db
-          .select()
-          .from(cloudProvider)
-          .where(eq(cloudProvider.id, existingWorkspace.cloudProviderId));
-
-        if (!provider) {
-          console.error("Cloud provider not found for workspace:", existingWorkspace.id);
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Cloud provider not found",
-          });
-        }
-
-        let workspaceRegion: typeof region.$inferSelect | undefined;
-        if (provider.supportsRegions && existingWorkspace.regionId) {
-          // Get the region identifier
-          [workspaceRegion] = await db
-            .select()
-            .from(region)
-            .where(eq(region.id, existingWorkspace.regionId));
-
-          if (!workspaceRegion) {
-            console.error("Region not found for workspace:", existingWorkspace.id);
-            throw new TRPCError({
-              code: "INTERNAL_SERVER_ERROR",
-              message: "Region not found",
-            });
-          }
-        }
-
-        // Get compute provider and restart the workspace
-        const computeProvider = await getProviderByCloudProviderId(
-          provider.providerKey,
-          provider.id,
+        return await startPausedWorkspace(
+          existingWorkspace,
+          ctx.botIdentity,
+          "restart",
+          input.mode,
         );
-        const claimLease = operationLease();
-        const [claimed] = await updateWorkspaceStatusAndInvalidate(
-          and(eq(workspace.id, input.workspaceId), eq(workspace.status, "paused")),
-          { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
-        );
-        if (!claimed) {
-          const [current] = await db
-            .select({ status: workspace.status })
-            .from(workspace)
-            .where(eq(workspace.id, input.workspaceId));
-          const startedElsewhere = joinRestart(current?.status ?? "");
-          if (startedElsewhere) return startedElsewhere;
-          throw new TRPCError({ code: "CONFLICT", message: "Workspace is no longer paused" });
-        }
-        let resumeResult: void | WorkspaceResumeResult;
-        const resumeStartedAt = Date.now();
-        const recordResume = async (outcome: "success" | "failure") =>
-          (await getBilling()).recordObservation({
-            type: "resume_result",
-            userId,
-            workspaceId: input.workspaceId,
-            providerKey: provider.providerKey,
-            outcome,
-            latencyMs: Date.now() - resumeStartedAt,
-            reasonCode: outcome === "failure" ? "provider_error" : undefined,
-          });
-        const restartWorkspaceStatus = await holdWorkspaceOperation(
-          input.workspaceId,
-          async () => {
-            try {
-              let recovery: Parameters<ComputeProvider["resumeWorkspace"]>[3];
-              if (input.mode === "disk") {
-                recovery = {
-                  env: {
-                    WORKSPACE_API_URL,
-                    WORKSPACE_AGENT_AUTH_TOKEN: workspaceJWT.generateToken(
-                      existingWorkspace.id,
-                      existingWorkspace.userId,
-                      ["agent:credential"],
-                      "agent",
-                      existingWorkspace.authVersion,
-                    ),
-                  },
-                };
-                const isOpencode = existingWorkspace.image.agentType.provisionerKey === "opencode";
-                if (isOpencode && existingWorkspace.serverPassword) {
-                  const password = decryptWorkspacePassword(
-                    existingWorkspace.serverPassword,
-                    existingWorkspace,
-                  );
-                  recovery.env.OPENCODE_PASSWORD = password;
-                  recovery.health = {
-                    path: "/api/info",
-                    headers: {
-                      authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
-                    },
-                  };
-                }
-              }
-              resumeResult = await computeProvider.resumeWorkspace(
-                existingWorkspace.externalInstanceId,
-                workspaceRegion?.externalRegionIdentifier,
-                existingWorkspace.externalRunningDeploymentId ?? undefined,
-                recovery,
-              );
-              void recordResume("success");
-            } catch (error) {
-              void recordResume("failure");
-              await updateWorkspaceByIdAndInvalidate(
-                input.workspaceId,
-                {
-                  status: "paused",
-                  updatedAt: new Date(),
-                },
-                existingWorkspace.subdomain,
-              );
-              throw error;
-            }
-            await relaunchWorkspaceSetup(
-              computeProvider,
-              existingWorkspace,
-              provider.providerKey,
-              input.mode === "disk",
-            );
-            return completeWorkspaceRestart(
-              existingWorkspace,
-              provider.restartSettlement === "immediate" ? "running" : "pending",
-              resumeResult,
-              ctx.botIdentity,
-            );
-          },
-          claimLease,
-        );
-
-        return {
-          success: true,
-          message:
-            restartWorkspaceStatus === "running"
-              ? "Workspace restarted successfully"
-              : "Workspace restarting",
-          status: restartWorkspaceStatus,
-        };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
-        if (error instanceof SandboxProviderError && error.code === "disk_resume_required") {
-          throw new WorkspaceLifecycleTRPCError(
-            "WORKSPACE_DISK_RESUME_REQUIRED",
-            "The workspace cannot resume from memory. You can restart it from disk.",
-            "CONFLICT",
-          );
-        }
         console.error("Failed to restart workspace:", error);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",

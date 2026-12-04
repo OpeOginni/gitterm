@@ -47,12 +47,24 @@ test("a failed memory resume only sends a disk recovery request after explicit s
       return Response.json({ error: { code: "disk_resume_required" } }, { status: 409 });
     }
     expect(await request.json()).toEqual({ env: { OPENCODE_PASSWORD: "test-password" } });
-    return Response.json({ ok: true });
+    return Response.json({ ok: true, fromDisk: true });
   };
   await expect(transport.resume("sbx1")).rejects.toMatchObject({ code: "disk_resume_required" });
   expect(paths).toEqual(["/v1/sandboxes/sbx1/resume"]);
-  await transport.resumeFromDisk!("sbx1", { OPENCODE_PASSWORD: "test-password" });
+  expect(await transport.resumeFromDisk!("sbx1", { OPENCODE_PASSWORD: "test-password" })).toEqual({
+    fromDisk: true,
+  });
   expect(paths).toEqual(["/v1/sandboxes/sbx1/resume", "/v1/sandboxes/sbx1/resume-from-disk"]);
+});
+
+test("ordinary Compute resume can refresh the startup environment without opting into disk recovery", async () => {
+  const env = { OPENCODE_PASSWORD: "test-password" };
+  reply = async (request) => {
+    expect(new URL(request.url).pathname).toBe("/v1/sandboxes/sbx1/resume");
+    expect(await request.json()).toEqual({ env });
+    return Response.json({ ok: true });
+  };
+  await expect(transport.resume("sbx1", env)).resolves.toBeUndefined();
 });
 
 test("snapshots are saved, started from and deleted through Compute", async () => {

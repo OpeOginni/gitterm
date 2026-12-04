@@ -236,6 +236,7 @@ export function createE2BSandboxTransport(config: {
                 : "provider",
             `The provider could not restart the sandbox from disk (${response.status}).`,
           );
+        return { fromDisk: response.status === 201 };
       } catch (error) {
         if (error instanceof SandboxProviderError) throw error;
         throw failure(error, "restart the sandbox from disk");
