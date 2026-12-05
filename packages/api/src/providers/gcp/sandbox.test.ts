@@ -38,8 +38,6 @@ function mock(failReadiness = false) {
         metadata: { items: [{ key: "gitterm-labels", value: '{"user":"one"}' }] },
         networkInterfaces: failReadiness ? [] : [{ networkIP: "127.0.0.1" }],
       };
-      if (url.pathname.endsWith("/instances"))
-        return Response.json({ items: [instance, { ...instance, labels: {} }] });
       return Response.json(instance);
     }
     return Response.json({ name: "operation", status: "DONE" });
@@ -47,7 +45,7 @@ function mock(failReadiness = false) {
   return { fetcher, calls, payload: () => payload };
 }
 
-test("creates a private VM, waits for the guest, suspends, resumes, filters and deletes", async () => {
+test("creates a private VM, waits for the guest, suspends, resumes and deletes", async () => {
   const cloud = mock();
   const writes: Array<{ auth: string | null; value: unknown }> = [];
   const guest = Bun.serve({
@@ -81,8 +79,6 @@ test("creates a private VM, waits for the guest, suspends, resumes, filters and 
     const preview = await transport.preview(sandbox.id, 8080);
     expect(preview.url).toBe("http://127.0.0.1:39087/");
     expect(preview.headers["x-gitterm-token"]).not.toBe(writes[0]?.auth);
-    expect(await transport.list({ user: "one" })).toHaveLength(1);
-    expect(await transport.list({ user: "other" })).toHaveLength(0);
     await transport.pause(sandbox.id);
     expect((await transport.info(sandbox.id)).state).toBe("paused");
     await transport.resume(sandbox.id);

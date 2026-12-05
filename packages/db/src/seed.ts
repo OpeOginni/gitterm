@@ -380,7 +380,11 @@ const seedImages = [
       vercel: { runtime: "node24" as const, setupCommands: [PI_INSTALL_COMMAND], vcpus: 2 },
       boat: { setupCommands: [PI_INSTALL_COMMAND] },
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
-      gcp: { setupCommands: [PI_INSTALL_COMMAND] },
+      // The sandbox user can't install tmux there, so start from the Pi image that has it.
+      gcp: {
+        image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
+        setupCommands: [PI_INSTALL_COMMAND],
+      },
     },
   },
 ];

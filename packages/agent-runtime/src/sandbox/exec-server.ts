@@ -49,7 +49,8 @@ const body = (req) => new Promise((resolve, reject) => {
   req.on("error", reject);
 });
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://sandbox");
+  let url;
+  try { url = new URL(req.url, "http://sandbox"); } catch { return res.writeHead(400).end(); }
   if (url.pathname === "/healthz" && !req.headers["x-gitterm-port"]) return res.end("ok");
   if (req.headers["x-gitterm-port"]) {
     if (!authorized(req, previewToken.length ? previewToken : token)) return res.writeHead(401).end();
@@ -60,6 +61,7 @@ const server = http.createServer(async (req, res) => {
       reply.pipe(res);
     });
     upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    res.on("close", () => upstream.destroy());
     return req.pipe(upstream);
   }
   if (!authorized(req)) return res.writeHead(401).end();

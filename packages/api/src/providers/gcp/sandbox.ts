@@ -258,22 +258,10 @@ export function createGcpSandboxTransport(
         return { id, state: "terminated", labels: {}, startedAt: null, expiresAt: null };
       }
     },
-    async list(labels) {
-      const result: SandboxProviderInfo[] = [];
-      const query = new URLSearchParams({ filter: `(labels.gitterm_deployment = ${owner})` });
-      do {
-        const page = await request<{ items?: Instance[]; nextPageToken?: string }>(
-          `${instances}?${query}`,
-        );
-        for (const vm of page.items ?? []) {
-          if (!INSTANCE_NAME.test(vm.name) || vm.labels?.gitterm_deployment !== owner) continue;
-          const item = info(vm);
-          if (Object.entries(labels).every(([name, value]) => item.labels[name] === value))
-            result.push(item);
-        }
-        query.set("pageToken", page.nextPageToken ?? "");
-      } while (query.get("pageToken"));
-      return result;
+    // GitTerm's database lists managed sandboxes. Listing VMs would need
+    // `compute.instances.list`, which shows every VM's metadata in the project.
+    async list() {
+      return [];
     },
     async destroy(id) {
       addresses.delete(key(id));

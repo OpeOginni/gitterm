@@ -30,7 +30,7 @@ network=$(gcloud compute networks subnets describe "$subnet" --project "$project
 [[ -n $network ]]
 
 role=gittermSandboxOperator
-permissions=compute.disks.create,compute.disks.delete,compute.instances.create,compute.instances.delete,compute.instances.get,compute.instances.list,compute.instances.resume,compute.instances.setLabels,compute.instances.setMetadata,compute.instances.setTags,compute.instances.start,compute.instances.suspend,compute.subnetworks.use,compute.zoneOperations.get
+permissions=compute.disks.create,compute.disks.delete,compute.instances.create,compute.instances.delete,compute.instances.get,compute.instances.resume,compute.instances.setLabels,compute.instances.setMetadata,compute.instances.setTags,compute.instances.start,compute.instances.suspend,compute.subnetworks.use,compute.zoneOperations.get
 if gcloud iam roles describe "$role" --project "$project" >/dev/null 2>&1; then
   gcloud iam roles update "$role" --project "$project" --permissions "$permissions"
 else

@@ -29,7 +29,9 @@ systemctl start docker
 iptables -w -N GITTERM-EGRESS 2>/dev/null || true
 iptables -w -F GITTERM-EGRESS
 iptables -w -A GITTERM-EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-for cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4; do
+# Every non-public range a VPC subnet can use, plus loopback, link-local and multicast.
+for cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 \\
+  192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3; do
   iptables -w -A GITTERM-EGRESS -d "$cidr" -j REJECT
 done
 iptables -w -C DOCKER-USER -i docker0 -j GITTERM-EGRESS ||
