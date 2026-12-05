@@ -7,7 +7,7 @@ to a cloud workspace and back, and manage your workspaces from the terminal.
 
 ```bash
 # Run directly with npx
-npx @gitterm/cli --help
+npx @gitterm/cli@latest --help
 
 # Or install globally
 npm install -g @gitterm/cli
@@ -16,10 +16,11 @@ npm install -g @gitterm/cli
 ## Set up your agents
 
 ```bash
-npx @gitterm/cli setup
+npx @gitterm/cli@latest setup
 ```
 
-It finds the agents on this machine and asks before setting up each one:
+It finds the agents on this machine and asks before setting up each one. If the `gitterm`
+command isn't installed, it also offers to install it globally.
 
 - **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/cloud` and
   `/cloud-return`.

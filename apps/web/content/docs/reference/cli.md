@@ -11,8 +11,10 @@ The `gitterm` CLI (`@gitterm/cli`) signs you in, manages your cloud workspaces, 
 ```sh
 npm install -g @gitterm/cli
 # or run it without installing
-npx @gitterm/cli --help
+npx @gitterm/cli@latest --help
 ```
+
+Keep `@latest` when you run it with npx. Without it, npx can reuse an older copy it already has. `npx @gitterm/cli@latest setup` offers to install the `gitterm` command if it isn't installed.
 
 ## Global flags
 

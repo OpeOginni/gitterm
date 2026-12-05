@@ -125,7 +125,13 @@ test("Pi runs gitterm from PATH, or through npx when setup ran from npx", async 
   expect(onPath.calls[0]!.slice(0, 3)).toEqual(["gitterm", "sandbox", "pause"]);
   const viaNpx = await load("via-npx", "/nonexistent", list);
   await viaNpx.tools.sandbox_pause!.execute("1", { sandboxId: "sbx" });
-  expect(viaNpx.calls[0]!.slice(0, 5)).toEqual(["npx", "-y", "@gitterm/cli", "sandbox", "pause"]);
+  expect(viaNpx.calls[0]!.slice(0, 5)).toEqual([
+    "npx",
+    "-y",
+    "@gitterm/cli@latest",
+    "sandbox",
+    "pause",
+  ]);
 });
 
 test("sandbox_create passes the agent's choice of public previews, false too", async () => {

@@ -15,7 +15,7 @@ It replaces `@gitterm/opencode-sandbox` and `@gitterm/opencode-cloud`; see
 Requires OpenCode 2.3.0 or newer.
 
 ```sh
-npx @gitterm/cli setup
+npx @gitterm/cli@latest setup
 ```
 
 That installs this plugin, sets up GitTerm for your other agents (Pi, Codex, Claude Code), and

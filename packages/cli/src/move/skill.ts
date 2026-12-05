@@ -14,7 +14,7 @@ description: Move this coding session to a GitTerm cloud workspace and back. Use
 
 # GitTerm cloud
 
-Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli\`
+Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli@latest\`
 instead. If a command says the user is not signed in, ask them to run \`gitterm login\` and stop.
 If it says moving is turned off for this project, tell the user and stop.
 In OpenCode and Pi, their \`/cloud\` and \`/cloud-return\` commands do the same.
@@ -61,7 +61,7 @@ description: Run builds, tests and dev servers in a remote GitTerm sandbox while
 A sandbox is a remote machine with no coding agent in it. You stay here; your commands run
 there. If you have \`sandbox_*\` tools (OpenCode, Pi), use those instead of these commands.
 
-Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli\`
+Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli@latest\`
 instead. If a command says the user is not signed in or has no sandbox account, ask them to run
 \`gitterm sandbox setup\` and stop. If it says sandboxes are turned off for this project, tell
 the user and stop: don't work around it.

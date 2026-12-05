@@ -11,7 +11,7 @@ It needs OpenCode 2.3.0 or later. It replaces `@gitterm/opencode-sandbox` and `@
 ## Install
 
 ```sh
-npx @gitterm/cli setup
+npx @gitterm/cli@latest setup
 ```
 
 `gitterm setup` installs the plugin for OpenCode, sets up your other agents, and signs you in. To install only the plugin:
