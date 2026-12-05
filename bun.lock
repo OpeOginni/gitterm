@@ -166,7 +166,7 @@
     },
     "packages/agent-runtime": {
       "name": "@gitterm/agent-runtime",
-      "version": "0.3.2",
+      "version": "0.4.0",
       "dependencies": {
         "@boatdev/sdk": "^1.13.0",
         "@daytonaio/sdk": "^0.207.0",
@@ -290,9 +290,9 @@
     },
     "packages/bot": {
       "name": "@gitterm/bot",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "dependencies": {
-        "@gitterm/sdk": "workspace:^0.18.0",
+        "@gitterm/sdk": "workspace:^0.19.0",
       },
       "devDependencies": {
         "@types/bun": "^1.2.6",
@@ -301,7 +301,7 @@
     },
     "packages/cli": {
       "name": "@gitterm/cli",
-      "version": "0.5.2",
+      "version": "0.6.2",
       "bin": {
         "gitterm": "dist/index.js",
       },
@@ -347,13 +347,13 @@
     },
     "packages/discord-bot": {
       "name": "@gitterm/discord-bot",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "bin": {
         "gitterm-discord-bot": "dist/cli.js",
       },
       "dependencies": {
-        "@gitterm/bot": "workspace:^0.4.1",
-        "@gitterm/sdk": "workspace:^0.18.0",
+        "@gitterm/bot": "workspace:^0.4.2",
+        "@gitterm/sdk": "workspace:^0.19.0",
         "discord.js": "^14.28.1",
       },
       "devDependencies": {
@@ -391,7 +391,7 @@
     },
     "packages/opencode": {
       "name": "@gitterm/opencode",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "dependencies": {
         "@opencode/client": "^2.3.0",
       },
@@ -440,7 +440,7 @@
     },
     "packages/sdk": {
       "name": "@gitterm/sdk",
-      "version": "0.18.1",
+      "version": "0.19.0",
       "dependencies": {
         "@boatdev/sdk": "^1.13.0",
         "@daytonaio/sdk": "^0.207.0",
@@ -461,13 +461,13 @@
     },
     "packages/slack-bot": {
       "name": "@gitterm/slack-bot",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "bin": {
         "gitterm-slack-bot": "dist/cli.js",
       },
       "dependencies": {
-        "@gitterm/bot": "workspace:^0.4.1",
-        "@gitterm/sdk": "workspace:^0.18.0",
+        "@gitterm/bot": "workspace:^0.4.2",
+        "@gitterm/sdk": "workspace:^0.19.0",
         "@slack/bolt": "^5.1.0",
       },
       "devDependencies": {

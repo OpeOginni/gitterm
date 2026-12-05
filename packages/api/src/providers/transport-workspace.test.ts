@@ -1,4 +1,8 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   SandboxProviderError,
   terminated,
@@ -13,7 +17,7 @@ import { withSandboxHandles } from "./sandbox-handles";
 import { gittermProvider, TransportWorkspaceProvider } from "./transport-workspace";
 
 const created: SandboxCreateInput[] = [];
-const commands: { command: string; cwd?: string }[] = [];
+const commands: { command: string; cwd?: string; env?: Record<string, string> }[] = [];
 const files = new Map<string, string>();
 const destroyed: string[] = [];
 let failOn: string | undefined;
@@ -25,8 +29,12 @@ const fake = {
     created.push(input);
     return { id: "sbx1", state: "running" as const, labels: {}, startedAt: null, expiresAt: null };
   },
-  async run(_id: string, command: string, options: { cwd?: string } = {}) {
-    commands.push({ command, cwd: options.cwd });
+  async run(
+    _id: string,
+    command: string,
+    options: { cwd?: string; env?: Record<string, string> } = {},
+  ) {
+    commands.push({ command, ...options });
     if (failOn && command.includes(failOn)) return { exitCode: 1, stdout: "", stderr: "nope" };
     return {
       exitCode: 0,
@@ -105,8 +113,9 @@ test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox ha
   expect(commands.find((entry) => entry.command.includes("git clone"))?.cwd).toBe(
     "/home/user/workspace/app",
   );
-  expect(files.get("/home/user/.config/agent.json")).toBe("{}");
-  expect(ran.some((command) => command.includes("sudo -n mkdir -p '/run/gitterm'"))).toBe(true);
+  const batch = commands.find(({ command }) => command.includes("sudo -n mkdir -p '/run/gitterm'"));
+  expect(batch?.command).toContain("'/home/user/.config/agent.json'");
+  expect(batch?.env).toMatchObject({ GITTERM_FILE_0: "e30=", GITTERM_FILE_1: "cw==" });
   expect(ran.some((command) => command.includes("nohup setsid bash -lc"))).toBe(true);
 
   expect(info).toMatchObject({
@@ -137,23 +146,65 @@ test("a workspace started from a project snapshot refreshes its clone instead of
   );
   // Credentials and agent files are written afresh, and the agent is started as usual.
   expect(commands.some((entry) => entry.command.includes("credential.helper"))).toBe(true);
-  expect(files.get("/home/user/.config/agent.json")).toBe("{}");
+  expect(commands.some(({ command }) => command.includes("'/home/user/.config/agent.json'"))).toBe(
+    true,
+  );
   expect(commands.some((entry) => entry.command.includes("opencode serve --port 4096"))).toBe(true);
 });
 
-test("agent files that share a directory only prepare it once", async () => {
+test("one managed exec writes agent files in order with their requested modes", async () => {
+  const home = await mkdtemp(join(tmpdir(), "gitterm-batch-"));
   const input = config();
-  input.provisioningSpec!.agent.files.push({
-    path: "~/.config/second.json",
-    contentBase64: Buffer.from("second").toString("base64"),
-    mode: 0o600,
-  });
+  const path = "~/.config/agent's file";
+  const bytes = Buffer.from([0, 255, 10]);
+  input.provisioningSpec!.agent.files = [
+    { path, contentBase64: "" },
+    { path, contentBase64: bytes.toString("base64"), mode: 0o600 },
+    { path: "~/.config/empty", contentBase64: "" },
+  ];
+  const batches: string[] = [];
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    home,
+    async run(id: string, command: string, options?: { env?: Record<string, string> }) {
+      if (options?.env) {
+        batches.push(command);
+        execFileSync("sh", ["-c", command], { env: { ...process.env, ...options.env } });
+      }
+      return fake.run(id, command);
+    },
+  } as never);
+  try {
+    await gittermProvider.createWorkspace(input);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).not.toContain(bytes.toString("base64"));
+    const target = join(home, ".config/agent's file");
+    expect(await readFile(target)).toEqual(bytes);
+    expect((await stat(target)).mode & 0o777).toBe(0o600);
+    expect((await stat(join(home, ".config/empty"))).size).toBe(0);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("a large agent file uses the file API while the rest stay batched", async () => {
+  const content = "x".repeat(128 * 1024);
+  const input = config();
+  input.provisioningSpec!.agent.files = [
+    {
+      path: "large.txt",
+      relativeToRepo: true,
+      contentBase64: Buffer.from(content).toString("base64"),
+    },
+    { path: "small.txt", relativeToRepo: true, contentBase64: "cw==" },
+  ];
   const start = commands.length;
   await gittermProvider.createWorkspace(input);
-  const ran = commands.slice(start).map(({ command }) => command);
-  expect(ran.filter((command) => command === "mkdir -p '/home/user/.config'")).toHaveLength(1);
-  expect(files.get("/home/user/.config/second.json")).toBe("second");
-  expect(ran).toContain("chmod 600 '/home/user/.config/second.json'");
+  expect(files.get("/home/user/workspace/app/large.txt")).toBe(content);
+  expect(commands.slice(start).filter(({ env }) => env)).toMatchObject([
+    { env: { GITTERM_FILE_1: "cw==" } },
+  ]);
 });
 
 test("a failed clone says why and removes the sandbox", async () => {
@@ -387,6 +438,53 @@ test("a transport that runs resume commands itself is not sent the script", asyn
   commands.length = 0;
   await withSandboxHandles(gittermProvider).resumeWorkspace("sandbox:gitterm:sbx1");
   expect(commands).toEqual([]);
+});
+
+test("an exe.dev cold resume checks agent auth through the existing private preview", async () => {
+  const requests: (string | null)[] = [];
+  const preview = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      expect(request.headers.get("x-exedev-authorization")).toBe("Bearer preview-token");
+      requests.push(request.headers.get("authorization"));
+      return requests.at(-1) ? Response.json({ pid: 1 }) : new Response(null, { status: 401 });
+    },
+  });
+  const env = { OPENCODE_PASSWORD: "test-password" };
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    provider: "exedev",
+    async resume() {
+      return { fromDisk: true };
+    },
+    async run(_id: string, command: string, options: { env?: Record<string, string> }) {
+      expect(command).toContain("resume.sh");
+      expect(options.env).toEqual(env);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  } as never);
+  try {
+    const provider = new TransportWorkspaceProvider("exedev", { label: "exe.dev" });
+    const result = await withSandboxHandles(provider).resumeWorkspace(
+      "sandbox:exedev:vm1",
+      undefined,
+      undefined,
+      {
+        env,
+        health: { path: "/api/info", port: 4096, headers: { authorization: "Basic test" } },
+        route: {
+          url: preview.url.href,
+          headers: { "X-Exedev-Authorization": "Bearer preview-token" },
+        },
+      },
+    );
+    expect(result).toEqual({ fromDisk: true });
+    expect(requests).toEqual(["Basic test", null]);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+    preview.stop(true);
+  }
 });
 
 test("an admin's prebuilt snapshot starts the workspace and replaces the install", async () => {

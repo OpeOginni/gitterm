@@ -20,10 +20,10 @@ Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-dir
 1. Set up your agents:
 
    ```sh
-   npx @gitterm/cli setup
+   npx @gitterm/cli@latest setup
    ```
 
-   It asks about each agent it finds: it installs `@gitterm/opencode` for OpenCode and Gitterm's extension for Pi, adds the `gitterm-sandbox` skill for Codex, Claude Code and other agents, and offers to sign you in. Signed in, sandboxes are billed to your Gitterm plan and nothing else is needed: go to step 3.
+   It asks about each agent it finds: it installs `@gitterm/opencode` for OpenCode and Gitterm's extension for Pi, adds the `gitterm-sandbox` skill for Codex, Claude Code and other agents, and offers to sign you in. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. The `gitterm` commands on this page need it. Signed in, sandboxes are billed to your Gitterm plan and nothing else is needed: go to step 3.
 
 2. To use your own provider account instead, run:
 

@@ -60,6 +60,7 @@ export async function settleWorkspaceProvisioning(
   volumeValues: typeof volume.$inferInsert | null,
   identity: BotIdentity,
   onReady?: (tx: Transaction) => Promise<void>,
+  keepExistingWorkspaceOnFailure = false,
 ) {
   const result = await db.transaction(async (tx) => {
     const identityExists = !identity || !!(await lockBot(tx, values.userId, identity));
@@ -101,6 +102,7 @@ export async function settleWorkspaceProvisioning(
           await onReady?.(publication);
         });
       } catch (error) {
+        if (keepExistingWorkspaceOnFailure) throw error;
         publicationFailure = { error };
         cancelled = true;
         [updated] = await tx

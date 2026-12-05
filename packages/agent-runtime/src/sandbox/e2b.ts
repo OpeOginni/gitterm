@@ -1,9 +1,12 @@
 import {
+  ApiClient,
   AuthenticationError,
   CommandExitError,
+  ConnectionConfig,
   NotFoundError,
   RateLimitError,
   Sandbox,
+  SandboxError,
   TimeoutError,
 } from "e2b";
 import {
@@ -34,6 +37,21 @@ const failure = (error: unknown, action: string) => {
     notFound: (e) => e instanceof NotFoundError,
   });
 };
+
+function resumeFailure(error: unknown) {
+  if (
+    error instanceof SandboxError &&
+    error.message.startsWith("409:") &&
+    error.message.includes("cannot be resumed with its memory") &&
+    error.message.includes("memory: false")
+  ) {
+    return new SandboxProviderError(
+      "disk_resume_required",
+      "The saved memory cannot be resumed. The workspace can be restarted from its saved disk.",
+    );
+  }
+  return failure(error, "resume the sandbox");
+}
 
 function infoFrom(info: {
   sandboxId: string;
@@ -76,7 +94,7 @@ export function createE2BSandboxTransport(config: {
    * Connecting extends a running sandbox's timeout when the requested value is longer,
    * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
    */
-  async function connect(id: string): Promise<Sandbox> {
+  async function connect(id: string, resuming = false): Promise<Sandbox> {
     const current = await info(id);
     if (current.state === "terminated")
       throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
@@ -86,7 +104,7 @@ export function createE2BSandboxTransport(config: {
     try {
       return await Sandbox.connect(id, { ...opts, timeoutMs: remaining });
     } catch (error) {
-      throw failure(error, "connect to the sandbox");
+      throw resuming ? resumeFailure(error) : failure(error, "connect to the sandbox");
     }
   }
 
@@ -178,15 +196,50 @@ export function createE2BSandboxTransport(config: {
     },
 
     async resume(id) {
-      // connect() preserves the direct sandbox's remaining lifetime.
-      if ((await info(id)).labels[EXPIRES_LABEL]) {
-        await connect(id);
-        return;
-      }
       try {
+        // connect() preserves the direct sandbox's remaining lifetime.
+        if ((await info(id)).labels[EXPIRES_LABEL]) {
+          await connect(id, true);
+          return;
+        }
         await Sandbox.connect(id, opts);
       } catch (error) {
-        throw failure(error, "resume the sandbox");
+        if (error instanceof SandboxProviderError) throw error;
+        throw resumeFailure(error);
+      }
+    },
+
+    async resumeFromDisk(id) {
+      const current = await info(id);
+      if (current.state === "terminated")
+        throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
+      const expiresAt = current.labels[EXPIRES_LABEL];
+      const timeout = expiresAt ? Math.floor((Date.parse(expiresAt) - Date.now()) / 1000) : 300;
+      if (!(timeout >= 1))
+        throw new SandboxProviderError("not_found", "The sandbox has reached its lifetime limit.");
+      try {
+        const connection = new ConnectionConfig(opts);
+        const { api } = new ApiClient(connection);
+        // E2B accepts memory on /connect; SDK 2.46 does not expose it on Sandbox.connect.
+        const body = { timeout, memory: false };
+        const { response } = await api.POST("/sandboxes/{sandboxID}/connect", {
+          params: { path: { sandboxID: id } },
+          body,
+          signal: connection.getSignal(),
+        });
+        if (!response.ok)
+          throw new SandboxProviderError(
+            response.status === 404
+              ? "not_found"
+              : response.status === 429
+                ? "rate_limited"
+                : "provider",
+            `The provider could not restart the sandbox from disk (${response.status}).`,
+          );
+        return { fromDisk: response.status === 201 };
+      } catch (error) {
+        if (error instanceof SandboxProviderError) throw error;
+        throw failure(error, "restart the sandbox from disk");
       }
     },
 

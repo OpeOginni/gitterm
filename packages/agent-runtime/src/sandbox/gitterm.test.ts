@@ -2,8 +2,8 @@ import { afterAll, expect, test } from "bun:test";
 import { createGittermComputeTransport } from "./gitterm";
 
 /** Managed-provider failures are not user credential errors. */
-let reply = () => new Response("{}");
-const compute = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => reply() });
+let reply: (request: Request) => Response | Promise<Response> = () => new Response("{}");
+const compute = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => reply(request) });
 afterAll(() => compute.stop(true));
 const transport = createGittermComputeTransport({
   url: `http://127.0.0.1:${compute.port}`,
@@ -36,6 +36,35 @@ test("an unreachable managed provider is reported as such", async () => {
     code: "provider",
     message: expect.stringContaining("Gitterm could not be reached"),
   });
+});
+
+test("a failed memory resume only sends a disk recovery request after explicit selection", async () => {
+  const paths: string[] = [];
+  reply = async (request) => {
+    const path = new URL(request.url).pathname;
+    paths.push(path);
+    if (path.endsWith("/resume")) {
+      return Response.json({ error: { code: "disk_resume_required" } }, { status: 409 });
+    }
+    expect(await request.json()).toEqual({ env: { OPENCODE_PASSWORD: "test-password" } });
+    return Response.json({ ok: true, fromDisk: true });
+  };
+  await expect(transport.resume("sbx1")).rejects.toMatchObject({ code: "disk_resume_required" });
+  expect(paths).toEqual(["/v1/sandboxes/sbx1/resume"]);
+  expect(await transport.resumeFromDisk!("sbx1", { OPENCODE_PASSWORD: "test-password" })).toEqual({
+    fromDisk: true,
+  });
+  expect(paths).toEqual(["/v1/sandboxes/sbx1/resume", "/v1/sandboxes/sbx1/resume-from-disk"]);
+});
+
+test("ordinary Compute resume can refresh the startup environment without opting into disk recovery", async () => {
+  const env = { OPENCODE_PASSWORD: "test-password" };
+  reply = async (request) => {
+    expect(new URL(request.url).pathname).toBe("/v1/sandboxes/sbx1/resume");
+    expect(await request.json()).toEqual({ env });
+    return Response.json({ ok: true });
+  };
+  await expect(transport.resume("sbx1", env)).resolves.toBeUndefined();
 });
 
 test("snapshots are saved, started from and deleted through Compute", async () => {

@@ -81,7 +81,8 @@ ARG OPENCODE_INSTALL_CACHE_BUST=manual
 RUN echo "opencode install cache bust: ${OPENCODE_INSTALL_CACHE_BUST}" \
     && npm cache clean --force \
     && echo "npm @opencode/cli: $(npm view @opencode/cli@${OPENCODE_VERSION} version)" \
-    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
+    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@latest" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
+    && claude --version \
     && version=$(/usr/local/bin/opencode --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1) \
     && echo "installed opencode: ${version:-unknown}" \
     && case "$version" in 2.*) ;; *) echo "OpenCode 2.x is required (found ${version:-unknown})" >&2; exit 1 ;; esac

@@ -110,12 +110,14 @@ export async function runWorkspacePause(args: WorkspaceArgs) {
 /** @deprecated use runWorkspacePause */
 export const runWorkspaceStop = runWorkspacePause;
 
-export async function runWorkspaceRestart(args: WorkspaceArgs) {
+export async function runWorkspaceRestart(args: WorkspaceArgs & { fromDisk?: boolean }) {
   let spin: Ora | null = null;
   try {
     const workspaceId = await workspaceFor(args, "paused");
     spin = startSpinner("Restarting workspace...", args.json);
-    const result = await createGittermClient().workspaces.restart(workspaceId);
+    const result = await createGittermClient().workspaces.restart(workspaceId, {
+      mode: args.fromDisk ? "disk" : undefined,
+    });
     spin?.stop();
 
     if (args.json) {
@@ -123,7 +125,13 @@ export async function runWorkspaceRestart(args: WorkspaceArgs) {
       return;
     }
 
-    success(result.status === "running" ? "Workspace restarted." : "Workspace restarting...");
+    success(
+      result.status !== "running"
+        ? "Workspace restarting..."
+        : result.fromDisk
+          ? "Workspace started from disk. Running processes were not restored."
+          : "Workspace restarted.",
+    );
   } catch (err) {
     spin?.stop();
     handleError(err, args.json);

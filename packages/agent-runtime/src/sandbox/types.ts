@@ -21,7 +21,14 @@ export const SANDBOX_PROVIDERS = [
 ] as const;
 export type SandboxProviderKey = (typeof SANDBOX_PROVIDERS)[number];
 
-export type SandboxFailureCode = "auth" | "not_found" | "rate_limited" | "timeout" | "provider";
+export type SandboxFailureCode =
+  | "auth"
+  | "not_found"
+  | "rate_limited"
+  | "timeout"
+  | "disk_resume_required"
+  | "disk_unavailable"
+  | "provider";
 
 /** The provider or its API failed. Distinct from a command that ran and exited non-zero. */
 export class SandboxProviderError extends Error {
@@ -152,7 +159,9 @@ export interface SandboxTransport {
   list(labels: Record<string, string>): Promise<SandboxProviderInfo[]>;
   destroy(id: string): Promise<void>;
   pause(id: string): Promise<void>;
-  resume(id: string): Promise<void>;
+  resume(id: string, env?: Record<string, string>): Promise<void | { fromDisk: boolean }>;
+  /** Boot from the saved disk without restoring processes or connections. */
+  resumeFromDisk?(id: string, env?: Record<string, string>): Promise<void | { fromDisk: boolean }>;
   keepAlive?(id: string, timeoutMs: number): Promise<void>;
   /** Runs a short command. A non-zero exit is a result, not an error. */
   run(

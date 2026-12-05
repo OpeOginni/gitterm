@@ -61,8 +61,8 @@ export function repositoryCheckoutCommand(
 /**
  * Shell run in a workspace just before its disk is saved as a project snapshot. The
  * workspace is deleted afterwards, so nothing in it has to keep working. It removes what
- * must not be kept: credentials GitTerm wrote, and OpenCode's data, which holds the
- * conversations of the session that is ending. It covers OpenCode only, so only OpenCode
+ * must not be kept: credentials GitTerm wrote and the default Claude Code and OpenCode
+ * state (including logins and conversations). It covers OpenCode only, so only OpenCode
  * workspaces are saved. Any step that fails fails the command, and the snapshot is not taken.
  */
 export const SCRUB_WORKSPACE_COMMAND = [
@@ -70,6 +70,7 @@ export const SCRUB_WORKSPACE_COMMAND = [
   "{ rm -rf /run/gitterm 2>/dev/null || sudo -n rm -rf /run/gitterm; }",
   'rm -f "$HOME/.gitterm/opencode/credentials.json" "$HOME/.gitterm/github/config.json" "$HOME/.gitterm/callback.env"',
   'rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/opencode" "${OPENCODE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode}"',
+  'rm -rf "$HOME/.claude" "$HOME/.claude.json" "${XDG_CONFIG_HOME:-$HOME/.config}/claude-code"',
   // Exit 5: there was no helper to remove.
   "{ git config --global --unset-all credential.helper || [ $? -eq 5 ]; }",
   "sync",
@@ -77,6 +78,7 @@ export const SCRUB_WORKSPACE_COMMAND = [
 export const PREPARE_PROJECT_SNAPSHOT_COMMAND = [
   // Don't match the shell whose command line contains the pattern.
   "pkill -f '[o]pencode serve' 2>/dev/null || true",
+  "pkill -x claude 2>/dev/null || true",
   "sleep 1",
   SCRUB_WORKSPACE_COMMAND,
 ].join("; ");

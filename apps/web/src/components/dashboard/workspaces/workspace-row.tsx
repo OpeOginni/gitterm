@@ -59,6 +59,7 @@ import {
   EditorAccessDialog,
   OpencodeAppDialog,
   OpenPortDialog,
+  RestartFromDiskDialog,
   TerminateDialog,
 } from "./workspace-dialogs";
 import {
@@ -78,7 +79,7 @@ const invalidateWorkspaces = () =>
 const ago = (date: Date | string) => formatDistanceToNow(new Date(date), { addSuffix: true });
 
 /** How long a sandbox has before it removes itself; sandboxes are created with a lifetime. */
-type RowDialog = "editor" | "port" | "terminate" | "app";
+type RowDialog = "editor" | "port" | "terminate" | "app" | "restart-from-disk" | "resume";
 
 const endsIn = (workspace: Workspace) => {
   if (!workspace.autoTerminateAt) return null;
@@ -151,14 +152,29 @@ export function WorkspaceRow({
   const restart = useMutation(
     trpc.workspace.restartWorkspace.mutationOptions({
       onSuccess: (data) => {
+        setDialog(null);
         track("workspace_restarted", {
           provider: providerKey ?? "unknown",
           agent: agent.provisionerKey,
         });
-        toast.success(data.status === "pending" ? "Workspace restarting…" : "Workspace restarted");
+        if (data.status === "running" && data.fromDisk) {
+          toast.success("Workspace started from disk", {
+            description: "Running processes were not restored.",
+          });
+        } else {
+          toast.success(
+            data.status === "pending" ? "Workspace restarting…" : "Workspace restarted",
+          );
+        }
         void invalidateWorkspaces();
       },
-      onError: (error) => toast.error(`Failed to restart workspace: ${error.message}`),
+      onError: (error) => {
+        if (error.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED") {
+          setDialog("restart-from-disk");
+          return;
+        }
+        toast.error(error.message.replace(/^WORKSPACE_NON_RECOVERABLE: /, ""));
+      },
     }),
   );
 
@@ -282,20 +298,30 @@ export function WorkspaceRow({
       );
     }
   } else if (isPaused) {
+    const diskRequired =
+      restart.error?.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED";
     primary = (
       <Button
         size="sm"
         variant="secondary"
         className="w-full"
         disabled={restart.isPending}
-        onClick={() => restart.mutate({ workspaceId: workspace.id })}
+        onClick={() => {
+          if (diskRequired) setDialog("restart-from-disk");
+          else if (!sandbox && providerKey === "exedev") setDialog("resume");
+          else restart.mutate({ workspaceId: workspace.id });
+        }}
       >
         {restart.isPending ? (
           <Loader2 className="size-3.5 animate-spin" />
         ) : (
           <Play className="size-3.5" />
         )}
-        Restart
+        {diskRequired
+          ? "Restart from disk"
+          : !sandbox && (providerKey === "daytona" || providerKey === "vercel")
+            ? "Start workspace"
+            : "Restart"}
       </Button>
     );
   }
@@ -415,6 +441,20 @@ export function WorkspaceRow({
         workspace={workspace}
         open={dialog === "port"}
         onOpenChange={(o) => setDialog(o ? "port" : null)}
+      />
+      <RestartFromDiskDialog
+        open={dialog === "restart-from-disk" || dialog === "resume"}
+        onOpenChange={(visible) => {
+          if (!visible) setDialog(null);
+        }}
+        onConfirm={() =>
+          restart.mutate({
+            workspaceId: workspace.id,
+            mode: dialog === "restart-from-disk" ? "disk" : undefined,
+          })
+        }
+        pending={restart.isPending}
+        mayResumeFromMemory={dialog === "resume"}
       />
       <TerminateDialog
         workspace={workspace}

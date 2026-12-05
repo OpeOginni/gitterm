@@ -354,7 +354,8 @@ export type GoogleSetup = {
   attributeMapping: Record<string, string>;
 };
 
-export type WorkspaceRestartResult = { status: WorkspaceStatus };
+export type WorkspaceRestartOptions = { mode?: "disk" };
+export type WorkspaceRestartResult = { status: WorkspaceStatus; fromDisk?: boolean };
 export type WorkspacePauseResult = { durationMinutes: number };
 export type WorkspaceTerminateResult = {
   workspace: Workspace | null;
@@ -384,6 +385,7 @@ export type ProjectSnapshotStatus = {
 export type WorkspaceEnsureRunningResult = {
   workspace: Workspace;
   runtime: WorkspaceRuntimeAccess;
+  fromDisk?: boolean;
 };
 
 export type AgentRunStatus =

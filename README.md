@@ -12,7 +12,7 @@
 Set up GitTerm for your agents with Node.js 22.12 or newer:
 
 ```sh
-npx @gitterm/cli setup
+npx @gitterm/cli@latest setup
 ```
 
 Use a GitTerm account or bring your own provider key, then ask your agent to run your tests in a sandbox. See the [sandbox setup guide](https://gitterm.dev/docs/sandboxes/setup) or [how to move a session to the cloud](https://gitterm.dev/docs/workspaces/move-a-session).

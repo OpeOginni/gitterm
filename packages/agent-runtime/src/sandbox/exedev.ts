@@ -276,7 +276,16 @@ export function createExeDevSandboxTransport(config: {
     },
 
     async resume(id) {
-      await exec(`resume ${id}`, "resume the sandbox");
+      const text = await exec(`resume ${id}`, "resume the sandbox", "application/json");
+      try {
+        const result = JSON.parse(text);
+        if (result?.vm_name === id && result.status === "running") {
+          if (result.cold_booted === "true") return { fromDisk: true };
+          if (result.cold_booted === "false") return { fromDisk: false };
+        }
+      } catch {
+        // Older responses may not report how the VM started.
+      }
     },
 
     async run(id, command, options = {}) {

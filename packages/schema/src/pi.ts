@@ -71,12 +71,12 @@ const records = path.join(home, ".config", "gitterm", "moves");
 const sandboxSettings =
   process.env.GITTERM_SANDBOX_CONFIG || path.join(home, ".config", "gitterm", "sandbox.json");
 /**
- * The gitterm CLI: on PATH, else through npx, as the skills run it. "npx @gitterm/cli setup"
+ * The gitterm CLI: on PATH, else through npx, as the skills run it. "npx @gitterm/cli@latest setup"
  * installs this extension without putting gitterm on PATH; Pi needs Node, so npx is there.
  */
 const cli = (process.env.PATH || "").split(path.delimiter).some((dir) => dir && existsSync(path.join(dir, "gitterm")))
   ? ["gitterm"]
-  : ["npx", "-y", "@gitterm/cli"];
+  : ["npx", "-y", "@gitterm/cli@latest"];
 
 /** Signed in to a GitTerm server (gitterm.dev or self-hosted), with gitterm login or a token. */
 function signedIn() {

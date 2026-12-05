@@ -34,6 +34,45 @@ type WorkspaceSSHAccess =
 const invalidateWorkspaces = () =>
   queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
 
+export function RestartFromDiskDialog({
+  open,
+  onOpenChange,
+  onConfirm,
+  pending,
+  mayResumeFromMemory = false,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  pending: boolean;
+  mayResumeFromMemory?: boolean;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {mayResumeFromMemory ? "Resume workspace?" : "Restart from disk?"}
+          </DialogTitle>
+          <DialogDescription>
+            {mayResumeFromMemory
+              ? "If saved memory can’t be restored, the workspace will start from disk. Running processes and unsaved work in memory will be lost."
+              : "This workspace can’t resume from memory. Restarting uses its saved disk. Running processes and writes that hadn’t reached the disk will be lost."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          <Button disabled={pending} onClick={onConfirm}>
+            {pending ? "Starting…" : mayResumeFromMemory ? "Resume workspace" : "Restart from disk"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const EDITORS = [
   { name: "VS Code", protocol: "vscode", icon: "/vscode.svg" },
   { name: "Cursor", protocol: "cursor", icon: "/cursor.svg" },

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronRight, Copy, ExternalLink, Loader2 } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
 import { toast } from "sonner";
 import { trpc } from "@/utils/trpc";
 import { Button } from "@/components/ui/button";
@@ -49,6 +51,7 @@ export function ConnectAccountDialog({
   onOpenChange: (open: boolean) => void;
   providers: ModelProvider[];
   credentials: ModelCredential[];
+  offerWorkspaceClaude?: boolean;
   onConnected: () => void;
 }) {
   return (
@@ -64,11 +67,13 @@ export function ConnectAccountDialog({
 function ConnectAccountFlow({
   providers,
   credentials,
+  offerWorkspaceClaude,
   onConnected,
   onClose,
 }: {
   providers: ModelProvider[];
   credentials: ModelCredential[];
+  offerWorkspaceClaude?: boolean;
   onConnected: () => void;
   onClose: () => void;
 }) {
@@ -179,10 +184,7 @@ function ConnectAccountFlow({
         <DialogTitle>
           {selected ? `Connect ${selected.displayName}` : "Connect an account"}
         </DialogTitle>
-        <DialogDescription>
-          Sign in with a subscription. Your credentials are encrypted and only used for your
-          workspaces.
-        </DialogDescription>
+        <DialogDescription>Choose a subscription to use in your workspaces.</DialogDescription>
       </DialogHeader>
 
       {!selected ? (
@@ -226,6 +228,31 @@ function ConnectAccountFlow({
                 </button>
               );
             })}
+            {offerWorkspaceClaude ? (
+              <Link
+                href="/docs/workspaces/agents#use-a-claude-subscription"
+                target="_blank"
+                className="group flex w-full items-center gap-3.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-fill focus-visible:bg-fill focus-visible:outline-none sm:px-2.5"
+              >
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-fill-2">
+                  <Image
+                    src="/claude.svg"
+                    alt=""
+                    width={20}
+                    height={20}
+                    className="shrink-0 object-contain"
+                    style={{ width: 20, height: 20 }}
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium text-fg">Claude subscription</span>
+                  <span className="mt-0.5 block text-[13px] text-fg-3">
+                    Sign in to Claude Code inside a workspace.
+                  </span>
+                </span>
+                <ExternalLink className="size-4 shrink-0 text-fg-4" />
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : (

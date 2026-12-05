@@ -56,7 +56,7 @@ Your agent and your files stay local. The agent runs one command in a remote san
 
    You should see `Sandbox <id> is terminated (confirmed with the provider).`
 
-Using Pi, Codex or Claude Code? Run `npx @gitterm/cli setup`, and put the account in `~/.config/gitterm/sandbox.json` instead: `{ "provider": "e2b", "apiKey": "{env:E2B_API_KEY}" }`. See [Setup](/docs/sandboxes/setup).
+Using Pi, Codex or Claude Code? Run `npx @gitterm/cli@latest setup`, and put the account in `~/.config/gitterm/sandbox.json` instead: `{ "provider": "e2b", "apiKey": "{env:E2B_API_KEY}" }`. See [Setup](/docs/sandboxes/setup).
 
 > [!WARNING]
 > Your E2B account is billed while the sandbox exists. E2B deletes it at the end of its lifetime (30 minutes by default), but destroying it yourself stops charges sooner.
@@ -86,4 +86,4 @@ A cloud workspace runs the agent itself in the cloud.
 
 ### Or move a local OpenCode session
 
-To continue a session you already started, run `npx @gitterm/cli setup` and then `/cloud` in OpenCode or Pi. It moves the conversation and checkout into a cloud workspace, and `/cloud-return` brings them back when you're done. See [Move a session](/docs/workspaces/move-a-session) for the steps.
+To continue a session you already started, run `npx @gitterm/cli@latest setup` and then `/cloud` in OpenCode or Pi. It moves the conversation and checkout into a cloud workspace, and `/cloud-return` brings them back when you're done. See [Move a session](/docs/workspaces/move-a-session) for the steps.

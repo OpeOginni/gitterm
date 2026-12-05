@@ -13,7 +13,7 @@ While the session is in the cloud, nothing syncs: later local edits are not uplo
 - Gitterm's OpenCode plugin is installed:
 
   ```sh
-  npx @gitterm/cli setup
+  npx @gitterm/cli@latest setup
   ```
 
   It installs `@gitterm/opencode`, sets up your other agents and signs you in. `opencode plugin add @gitterm/opencode` installs only the plugin. See the [OpenCode plugin reference](/docs/reference/opencode-plugin).
@@ -136,10 +136,10 @@ T3 Code threads that run Claude Code, and Pi sessions, move with the `gitterm` C
 1. Set up your agents and sign in, once:
 
    ```sh
-   npx @gitterm/cli setup
+   npx @gitterm/cli@latest setup
    ```
 
-   It asks before setting up each agent it finds: the OpenCode plugin, the Pi extension and T3 Code's linked environments. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. `--yes` sets up every agent found without asking.
+   It asks before setting up each agent it finds: the OpenCode plugin, the Pi extension and T3 Code's linked environments. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. `--yes` sets up every agent found without asking.
 
 2. In the thread, ask the agent to move to the cloud. It runs `gitterm move "<what to do next>"`, which copies the checkout and the conversation into a new T3 Code workspace and prints a link to the cloud thread. Your T3 Code is linked to the workspace, so the link opens there.
 3. To bring it back, ask the same thread to return. It runs `gitterm return`, which waits until its reply ends, then brings the cloud's commits, changes and conversation back into that thread.

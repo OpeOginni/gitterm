@@ -16,7 +16,7 @@ A sandbox is a plain remote machine that your local agent sends commands to. The
 | Pi                                          | The same `sandbox_*` tools, from Gitterm's Pi extension                                                 |
 | Codex and Claude Code (in T3 Code or alone) | The `gitterm sandbox` commands, which the `gitterm-sandbox` skill teaches them                          |
 
-`npx @gitterm/cli setup` sets up every agent it finds. See [Setup](/docs/sandboxes/setup).
+`npx @gitterm/cli@latest setup` sets up every agent it finds. See [Setup](/docs/sandboxes/setup).
 
 A sandbox:
 
