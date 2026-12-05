@@ -80,7 +80,6 @@ export function ModelCredentialsSection() {
     () => credentialsData?.credentials ?? [],
     [credentialsData?.credentials],
   );
-  const hasAccounts = providers.some((provider) => provider.authType === "oauth");
 
   const invalidateCredentials = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -119,43 +118,37 @@ export function ModelCredentialsSection() {
     }),
   );
 
-  const actions =
-    hasAccounts || isLoadingProviders ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button disabled={isLoadingProviders}>
-            <Plus className="size-4" />
-            Add credential
-            <ChevronDown className="size-4 opacity-70" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          sideOffset={6}
-          className="min-w-[var(--radix-dropdown-menu-trigger-width)] p-1 shadow-[0_10px_30px_rgba(0,0,0,0.3)]"
+  const actions = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button disabled={isLoadingProviders}>
+          <Plus className="size-4" />
+          Add credential
+          <ChevronDown className="size-4 opacity-70" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        sideOffset={6}
+        className="min-w-[var(--radix-dropdown-menu-trigger-width)] p-1 shadow-[0_10px_30px_rgba(0,0,0,0.3)]"
+      >
+        <DropdownMenuItem
+          onSelect={() => setApiKeyOpen(true)}
+          className="h-9 cursor-pointer gap-2.5 px-2.5 text-[13.5px] font-medium text-fg-2 focus:bg-fill-2 focus:text-fg"
         >
-          <DropdownMenuItem
-            onSelect={() => setApiKeyOpen(true)}
-            className="h-9 cursor-pointer gap-2.5 px-2.5 text-[13.5px] font-medium text-fg-2 focus:bg-fill-2 focus:text-fg"
-          >
-            <Key className="size-4 text-fg-3" />
-            Add API key
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => setConnectOpen(true)}
-            className="h-9 cursor-pointer gap-2.5 px-2.5 text-[13.5px] font-medium text-fg-2 focus:bg-fill-2 focus:text-fg"
-          >
-            <UserRound className="size-4 text-fg-3" />
-            Add a subscription
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    ) : (
-      <Button onClick={() => setApiKeyOpen(true)} disabled={isLoadingProviders}>
-        <Plus className="size-4" />
-        Add API key
-      </Button>
-    );
+          <Key className="size-4 text-fg-3" />
+          Add API key
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => setConnectOpen(true)}
+          className="h-9 cursor-pointer gap-2.5 px-2.5 text-[13.5px] font-medium text-fg-2 focus:bg-fill-2 focus:text-fg"
+        >
+          <UserRound className="size-4 text-fg-3" />
+          Add a subscription
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   const groups = groupByProvider(credentials, providers);
 
@@ -178,19 +171,17 @@ export function ModelCredentialsSection() {
             <SettingsEmpty
               icon={<Key />}
               title="Add a model to get started"
-              description="Paste an API key from any provider, or sign in with an OpenCode Console, Codex, Copilot or SuperGrok subscription."
+              description="Add an API key or use a subscription. Claude subscriptions are set up separately in each workspace."
             />
             <div className="flex shrink-0 flex-wrap gap-2">
               <Button size="sm" onClick={() => setApiKeyOpen(true)}>
                 <Key className="size-3.5" />
                 Add API key
               </Button>
-              {hasAccounts ? (
-                <Button size="sm" variant="secondary" onClick={() => setConnectOpen(true)}>
-                  <UserRound className="size-3.5" />
-                  Add a subscription
-                </Button>
-              ) : null}
+              <Button size="sm" variant="secondary" onClick={() => setConnectOpen(true)}>
+                <UserRound className="size-3.5" />
+                Add a subscription
+              </Button>
             </div>
           </div>
         ) : (
@@ -314,6 +305,7 @@ export function ModelCredentialsSection() {
         onOpenChange={setConnectOpen}
         providers={providers}
         credentials={credentials}
+        offerWorkspaceClaude
         onConnected={invalidateCredentials}
       />
 

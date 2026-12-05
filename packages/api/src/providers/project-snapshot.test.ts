@@ -128,6 +128,10 @@ test("preparing a workspace for a snapshot removes credentials and the agent's d
     ".gitterm/github/config.json",
     ".local/state/opencode/service.json",
     ".local/share/opencode/sessions.db",
+    ".claude/.credentials.json",
+    ".claude/projects/project/session.jsonl",
+    ".claude.json",
+    "xdg config/claude-code/.credentials.json",
   ];
   for (const file of [...files, "project/keep.txt"]) {
     await mkdir(path.dirname(path.join(home, file)), { recursive: true });
@@ -138,6 +142,7 @@ test("preparing a workspace for a snapshot removes credentials and the agent's d
   const env = {
     PATH: process.env.PATH,
     HOME: home,
+    XDG_CONFIG_HOME: path.join(home, "xdg config"),
     GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
   } as unknown as NodeJS.ProcessEnv;
   await execute("bash", ["-c", SCRUB_WORKSPACE_COMMAND], { env });

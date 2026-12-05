@@ -64,7 +64,7 @@ async function main() {
           const command =
             entry.agent === "sandbox"
               ? "true"
-              : `opencode --version && gitterm --version${entry.agent === "t3code" ? " && t3 --version" : ""}`;
+              : `opencode --version && claude --version && gitterm --version${entry.agent === "t3code" ? " && t3 --version" : ""}`;
           const result = await sandbox.commands.run(command, { timeoutMs: 20_000 });
           const expected = process.env.OPENCODE_VERSION;
           const version = result.stdout

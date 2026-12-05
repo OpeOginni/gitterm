@@ -8,6 +8,13 @@ export function createOpencodeServerTemplate(opencodeVersion: string): TemplateC
     .aptInstall(["git", "bash", "curl", "ca-certificates"], {
       noInstallRecommends: true,
     })
-    .npmInstall([`${OPENCODE_PACKAGE}@${opencodeVersion}`, GITTERM_CLI_PACKAGE], { g: true })
+    .npmInstall(
+      [
+        `${OPENCODE_PACKAGE}@${opencodeVersion}`,
+        "@anthropic-ai/claude-code@latest",
+        GITTERM_CLI_PACKAGE,
+      ],
+      { g: true },
+    )
     .setStartCmd("sleep infinity", waitForTimeout(1_000));
 }
