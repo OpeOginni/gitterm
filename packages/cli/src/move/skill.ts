@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -117,26 +117,50 @@ pause <id>\` stops billing and keeps it. \`gitterm sandbox destroy <id>\` delete
 user is done with it. \`gitterm sandbox list\` shows what is running.
 `;
 
-/** Every agent's global skills folder: Claude Code, Codex and others (~/.agents), Pi. */
+const SKILLS = { "gitterm-cloud": SKILL, "gitterm-sandbox": SANDBOX_SKILL };
+
+/**
+ * Every agent's global skills folder: Claude Code, and ~/.agents for Codex, Pi and others. Pi
+ * reads $HOME/.agents/skills even with PI_CODING_AGENT_DIR set, so a copy in its own folder too
+ * makes it warn about a name collision on every start.
+ */
 export function skillDirectories(env: NodeJS.ProcessEnv = process.env): string[] {
   const home = env.HOME || homedir();
   return [
     path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "skills"),
     path.join(home, ".agents", "skills"),
-    path.join(env.PI_CODING_AGENT_DIR || path.join(home, ".pi", "agent"), "skills"),
   ];
 }
 
 /** Installs GitTerm's skills into every agent's skills folder; again is harmless. */
-export async function installSkill(): Promise<string[]> {
-  const skills = { "gitterm-cloud": SKILL, "gitterm-sandbox": SANDBOX_SKILL };
+export async function installSkill(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  await removeOldPiCopies(env);
   const files: string[] = [];
-  for (const dir of skillDirectories())
-    for (const [name, text] of Object.entries(skills)) {
+  for (const dir of skillDirectories(env))
+    for (const [name, text] of Object.entries(SKILLS)) {
       const file = path.join(dir, name, "SKILL.md");
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text);
       files.push(file);
     }
   return files;
+}
+
+/**
+ * Removes the copies older versions put in Pi's own skills folder. A folder goes only when it
+ * holds just a SKILL.md that is ours: the skill's name and the gitterm CLI, as every version had.
+ */
+async function removeOldPiCopies(env: NodeJS.ProcessEnv) {
+  const piSkills = path.join(
+    env.PI_CODING_AGENT_DIR || path.join(env.HOME || homedir(), ".pi", "agent"),
+    "skills",
+  );
+  for (const name of Object.keys(SKILLS)) {
+    const dir = path.join(piSkills, name);
+    const entries = await readdir(dir).catch(() => []);
+    if (entries.length !== 1 || entries[0] !== "SKILL.md") continue;
+    const text = await readFile(path.join(dir, "SKILL.md"), "utf8").catch(() => "");
+    if (text.includes(`\nname: ${name}\n`) && text.includes("@gitterm/cli"))
+      await rm(dir, { recursive: true });
+  }
 }
