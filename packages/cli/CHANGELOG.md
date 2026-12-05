@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.6.1
+
+### Patch Changes
+
+- 74b7b48: `gitterm setup` offers to install the `gitterm` command when it isn't on PATH, and the skills and Pi extension run `npx -y @gitterm/cli@latest` when it isn't, so npx no longer reuses an old copy.
+
 ## 0.6.0
 
 ### Minor Changes
