@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.19.0
+
+### Minor Changes
+
+- 079040b: Report when a restarted workspace started from disk, and add `workspaces.restart(ref, { mode: "disk" })` and `gitterm workspace restart --from-disk` for workspaces that can't resume from memory.
+
 ## 0.18.1
 
 ### Patch Changes

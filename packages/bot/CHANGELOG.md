@@ -1,5 +1,13 @@
 # @gitterm/bot
 
+## 0.4.2
+
+### Patch Changes
+
+- Tell users when a workspace needs to restart from disk before a bot request can run.
+- Updated dependencies [079040b]
+  - @gitterm/sdk@0.19.0
+
 ## 0.4.1
 
 ### Patch Changes

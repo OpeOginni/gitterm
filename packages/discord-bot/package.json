@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/discord-bot",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Discord bot that runs a coding agent on your repository in a GitTerm sandbox",
   "keywords": [
     "agent",
@@ -43,8 +43,8 @@
     "start:local": "bun --watch src/cli.ts"
   },
   "dependencies": {
-    "@gitterm/bot": "workspace:^0.4.1",
-    "@gitterm/sdk": "workspace:^0.18.0",
+    "@gitterm/bot": "workspace:^0.4.2",
+    "@gitterm/sdk": "workspace:^0.19.0",
     "discord.js": "^14.28.1"
   },
   "devDependencies": {
