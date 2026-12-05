@@ -37,6 +37,7 @@ import type {
   WorkspaceListResult,
   WorkspaceRef,
   WorkspaceRestartResult,
+  WorkspaceRestartOptions,
   WorkspaceRuntimeAccess,
   WorkspacePauseResult,
   ProjectSnapshotStatus,
@@ -150,7 +151,10 @@ export type GittermClient = {
       options?: WaitOptions,
     ): Promise<WorkspaceEnsureRunningResult>;
     pause(workspace: WorkspaceRef): Promise<WorkspacePauseResult>;
-    restart(workspace: WorkspaceRef): Promise<WorkspaceRestartResult>;
+    restart(
+      workspace: WorkspaceRef,
+      options?: WorkspaceRestartOptions,
+    ): Promise<WorkspaceRestartResult>;
     terminate(
       workspace: WorkspaceRef,
       options?: WorkspaceTerminateOptions,
@@ -760,6 +764,7 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
           return {
             workspace,
             runtime: normalizeRuntime(result.runtime),
+            ...(result.fromDisk !== undefined ? { fromDisk: result.fromDisk } : {}),
           };
         }),
       pause: (ref: WorkspaceRef) =>
@@ -769,12 +774,16 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
           });
           return { durationMinutes: result.durationMinutes };
         }),
-      restart: (ref: WorkspaceRef) =>
+      restart: (ref: WorkspaceRef, restartOptions?: WorkspaceRestartOptions) =>
         run(async (): Promise<WorkspaceRestartResult> => {
           const result = await trpc.workspace.restartWorkspace.mutate({
             workspaceId: workspaceIdOf(ref),
+            mode: restartOptions?.mode,
           });
-          return { status: result.status as Workspace["status"] };
+          return {
+            status: result.status as Workspace["status"],
+            ...(result.fromDisk !== undefined ? { fromDisk: result.fromDisk } : {}),
+          };
         }),
       terminate: (ref: WorkspaceRef, options?: WorkspaceTerminateOptions) =>
         run(async (): Promise<WorkspaceTerminateResult> => {

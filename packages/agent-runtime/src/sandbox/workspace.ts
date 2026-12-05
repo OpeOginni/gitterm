@@ -291,11 +291,13 @@ async function captureCredential(
 export async function afterResume(
   transport: SandboxTransport,
   id: string,
+  env?: Record<string, string>,
 ): Promise<SandboxPreviewAccess | undefined> {
   const profile = SANDBOX_PROVIDER_PROFILES[transport.provider];
   if (!profile.resumeCommand) {
     const result = await transport.run(id, `[ ! -f ${RESUME_SCRIPT} ] || bash ${RESUME_SCRIPT}`, {
       timeoutMs: 120_000,
+      env,
     });
     if (result.exitCode !== 0)
       throw new WorkspaceSetupError("start", lastLines(result.stderr || result.stdout));

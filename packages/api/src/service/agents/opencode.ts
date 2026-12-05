@@ -24,7 +24,7 @@ export const OPENCODE_CONFIG_PATH = "~/.config/opencode/opencode.json";
 export const OPENCODE_CLI_CONFIG_PATH = "~/.config/opencode/cli.json";
 export const OPENCODE_GITTERM_INSTRUCTIONS_PATH = "~/.config/opencode/AGENTS.md";
 
-const OPENCODE_SERVE_PORT = 4096;
+export const OPENCODE_SERVE_PORT = 4096;
 
 function toBase64(value: string): string {
   return Buffer.from(value).toString("base64");

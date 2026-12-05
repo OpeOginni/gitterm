@@ -24,9 +24,11 @@ function infoFrom(sandbox: Sandbox): SandboxProviderInfo {
       ? "running"
       : ["stopped", "paused", "archived", "stopping", "pausing", "archiving"].includes(state)
         ? "paused"
-        : ["destroyed", "destroying", "error", "build_failed"].includes(state)
-          ? "terminated"
-          : "pending",
+        : state === "error" && sandbox.recoverable
+          ? "paused"
+          : ["destroyed", "destroying", "error", "build_failed"].includes(state)
+            ? "terminated"
+            : "pending",
     labels: sandbox.labels ?? {},
     startedAt: sandbox.createdAt ?? null,
     expiresAt: sandbox.labels?.gitterm_expires_at ?? null,
@@ -171,8 +173,14 @@ export function createDaytonaSandboxTransport(config: {
     async resume(id) {
       try {
         const sandbox = await get(id);
-        await sandbox.start();
+        const state = String(sandbox.state);
+        if (state === "error" && sandbox.recoverable) {
+          await sandbox.recover();
+        } else {
+          await sandbox.start();
+        }
         if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(0);
+        if (state === "stopped" || state === "archived") return { fromDisk: true };
       } catch (error) {
         throw failure(error, "start the sandbox");
       }

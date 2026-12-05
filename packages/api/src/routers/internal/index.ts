@@ -1,6 +1,6 @@
 import z from "zod";
 import { internalProcedure, router } from "../../index";
-import { db, eq, and, sql, lt, or, isNull, inArray } from "@gitterm/db";
+import { db, eq, and, sql, lt, lte, or, isNull, inArray } from "@gitterm/db";
 import { workspace, type SessionStopSource, volume } from "@gitterm/db/schema/workspace";
 import { githubAppInstallation } from "@gitterm/db/schema/integrations";
 import { cloudProvider, region } from "@gitterm/db/schema/cloud";
@@ -612,6 +612,7 @@ export const internalRouter = router({
 
       if (input.type === "sandbox.lifecycle.resumed" && input.sandbox_id) {
         const serviceId = input.sandbox_id;
+        const eventDate = new Date(input.timestamp);
 
         const [e2bProvider] = await db
           .select()
@@ -630,10 +631,20 @@ export const internalRouter = router({
             eq(workspace.cloudProviderId, e2bProvider.id),
             externalIdMatches("e2b", serviceId),
             or(eq(workspace.status, "paused"), eq(workspace.status, "pending")),
+            or(
+              isNull(workspace.upstreamUrl),
+              and(
+                lte(workspace.updatedAt, eventDate),
+                or(
+                  isNull(workspace.operationLeaseUntil),
+                  lt(workspace.operationLeaseUntil, new Date()),
+                ),
+              ),
+            ),
           ),
           {
             status: "running",
-            updatedAt: new Date(input.timestamp),
+            updatedAt: eventDate,
           },
         );
 
@@ -806,6 +817,16 @@ export const internalRouter = router({
             eq(workspace.cloudProviderId, daytonaProvider.id),
             externalIdMatches("daytona", sandboxId),
             or(eq(workspace.status, "paused"), eq(workspace.status, "pending")),
+            or(
+              isNull(workspace.upstreamUrl),
+              and(
+                lte(workspace.updatedAt, eventDate),
+                or(
+                  isNull(workspace.operationLeaseUntil),
+                  lt(workspace.operationLeaseUntil, new Date()),
+                ),
+              ),
+            ),
           ),
           { status: "running", updatedAt: eventDate },
         );

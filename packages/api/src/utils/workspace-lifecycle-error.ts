@@ -6,9 +6,11 @@ export class WorkspaceLifecycleTRPCError extends TRPCError {
     readonly workspaceLifecycleCode:
       | "WORKSPACE_NOT_RUNNING"
       | "WORKSPACE_TERMINATED"
-      | "WORKSPACE_START_TIMEOUT",
+      | "WORKSPACE_NON_RECOVERABLE"
+      | "WORKSPACE_START_TIMEOUT"
+      | "WORKSPACE_DISK_RESUME_REQUIRED",
     message: string,
-    code: "BAD_REQUEST" | "TIMEOUT" = "BAD_REQUEST",
+    code: "BAD_REQUEST" | "TIMEOUT" | "CONFLICT" = "BAD_REQUEST",
   ) {
     // Keep the prefix for SDK versions that predate structured error data.
     super({ code, message: `${workspaceLifecycleCode}: ${message}` });

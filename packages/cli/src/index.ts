@@ -651,9 +651,18 @@ if (workspaceEnvironment) {
                 type: "string",
                 description: "Picked from a list when left out",
               })
+              .option("from-disk", {
+                type: "boolean",
+                description:
+                  "Start from saved disk without restoring processes or unflushed writes",
+              })
               .options(jsonOption),
           async (argv) => {
-            await runWorkspaceRestart({ json: argv.json, workspaceId: argv.workspaceId });
+            await runWorkspaceRestart({
+              json: argv.json,
+              workspaceId: argv.workspaceId,
+              fromDisk: argv.fromDisk,
+            });
           },
         )
         .command(

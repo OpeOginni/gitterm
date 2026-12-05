@@ -340,7 +340,9 @@ export interface PersistentWorkspaceInfo extends WorkspaceInfo {
 /** Fresh routing/auth material from providers that rebuild on resume. */
 export interface WorkspaceResumeResult {
   upstreamUrl?: string;
+  upstreamAccess?: UpstreamAccess;
   accessCredential?: string;
+  fromDisk?: boolean;
 }
 
 export interface WorkspaceStatusResult {
@@ -384,6 +386,12 @@ export interface ComputeProvider {
     externalId: string,
     regionIdentifier?: string,
     externalRunningDeploymentId?: string,
+    recovery?: {
+      mode?: "disk";
+      env: Record<string, string>;
+      health?: { path: string; port: number; headers: Record<string, string> };
+      route?: { url: string; headers: Record<string, string> };
+    },
   ): Promise<void | WorkspaceResumeResult>;
 
   /**
@@ -405,7 +413,11 @@ export interface ComputeProvider {
    * Run a one-off command in a running workspace (SDK providers only). Used
    * for agent maintenance actions like minting a fresh T3 pairing token.
    */
-  execCommand?(externalId: string, command: string): Promise<{ exitCode: number; stdout: string }>;
+  execCommand?(
+    externalId: string,
+    command: string,
+    options?: { env?: Record<string, string> },
+  ): Promise<{ exitCode: number; stdout: string }>;
 
   /**
    * Create or get a domain for an exposed port

@@ -763,6 +763,39 @@ integration("parallel resumes of a paused sandbox join one restart", async () =>
   expect((await caller(userId).get({ sandboxId: sandbox.id })).status).toBe("running");
 });
 
+integration(
+  "manual restart and auto-connect report the same disk recovery requirement",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "disk-recovery", lifetimeMinutes: 5 });
+    const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    await e2bWebhook(providerId, "paused");
+    duringResume = async () => {
+      throw new SandboxProviderError("disk_resume_required", "Restart from disk.");
+    };
+    try {
+      const workspaces = workspaceRouter.createCaller({
+        session: { user: { id: userId } },
+      } as unknown as Context);
+      const expected = {
+        code: "CONFLICT",
+        workspaceLifecycleCode: "WORKSPACE_DISK_RESUME_REQUIRED",
+      };
+      await expect(workspaces.ensureRunning({ workspaceId: sandbox.id })).rejects.toMatchObject(
+        expected,
+      );
+      await expect(workspaces.restartWorkspace({ workspaceId: sandbox.id })).rejects.toMatchObject(
+        expected,
+      );
+      const [current] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+      expect(current).toMatchObject({ status: "paused", operationLeaseUntil: null });
+    } finally {
+      duringResume = undefined;
+    }
+  },
+);
+
 integration("a sandbox the provider made but couldn't delete is queued for cleanup", async () => {
   await terminateAll(userId);
   const leftover = `fake-${randomUUID()}`;
