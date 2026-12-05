@@ -101,7 +101,7 @@ export function trackPendingIntegration() {
 
 /** A visitor copied an install command: the first step of the path that needs no account. */
 export function trackInstallCopied(command: string, location: "hero" | "cta") {
-  const plugin = command.includes("@gitterm/cli setup")
+  const plugin = command.includes("@gitterm/cli")
     ? "setup"
     : command.includes("@gitterm/opencode")
       ? "opencode"

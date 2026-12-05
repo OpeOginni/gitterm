@@ -106,5 +106,5 @@ server. Set `GITTERM_E2E_TIMEOUT_MS=360000` to see setup failures that a shorter
 bun scripts/t3-cloud-smoke.ts   # real T3 Code and Claude Code (Haiku), with your login
 ```
 
-Then by hand, once per agent, against a real server: `npx @gitterm/cli setup` in a scratch HOME,
+Then by hand, once per agent, against a real server: `npx @gitterm/cli@latest setup` in a scratch HOME,
 `/cloud` from OpenCode and Pi, asking Codex or Claude Code to move, and bringing each back.

@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { mkdirSync, openSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { assertProjectAllows, createGittermClient, DEFAULT_GITTERM_SERVER_URL } from "@gitterm/sdk";
@@ -38,6 +38,28 @@ function progressReporter(json?: boolean) {
     },
     stop: () => spin?.stop(),
   };
+}
+
+const INSTALL_CLI = "npm install -g @gitterm/cli@latest";
+
+/** A `gitterm` on PATH that outlives this run: npx and bunx put their temporary copy there too. */
+function onPath() {
+  const names = process.platform === "win32" ? ["gitterm.cmd", "gitterm.exe"] : ["gitterm"];
+  return (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .filter((dir) => dir && !/[\\/]_npx[\\/]|bunx-/.test(dir))
+    .some((dir) => names.some((name) => existsSync(path.join(dir, name))));
+}
+
+/** Installs the CLI globally; on failure (often a global folder only root can write) says how. */
+function installCli() {
+  const [command, ...args] = INSTALL_CLI.split(" ");
+  const result = spawnSync(command!, args, {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (result.status === 0) success("Installed the gitterm command.");
+  else warn(`Could not install the gitterm command. Run \`${INSTALL_CLI}\` yourself.`);
 }
 
 export async function runSetup(args: JsonArgs & { yes?: boolean }) {
@@ -94,6 +116,8 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       success(
         "Installed the gitterm-cloud and gitterm-sandbox skills for agents that read skills.",
       );
+    if (ask && !onPath() && (await confirm(`Install the gitterm command? (${INSTALL_CLI})`, true)))
+      installCli();
 
     let signedIn = await Promise.resolve()
       .then(() => createGittermClient().auth.status())
