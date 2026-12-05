@@ -9,7 +9,7 @@ Google Cloud runs each GitTerm sandbox on a private Compute Engine VM in the zon
 ## 1. Prepare your project
 
 - **Required:** A Google Cloud project with billing and an IPv4 subnet in your chosen region. The GitTerm server, worker and proxy must be able to reach that subnet over private TCP port `39087`. Use a dedicated sandbox VPC or subnet and make sure no existing allow rule opens that port to other hosts.
-- **Required:** Outbound internet access for the sandbox subnet, normally [Cloud NAT](https://cloud.google.com/nat/docs/set-up-manage-network-address-translation). The runtime pulls its base image from Docker Hub. Git, packages, models, MCP servers, and GitTerm's public workspace API also need to be reachable. The guest uses Google Public DNS and blocks new connections from workspace code to private IPv4 and link-local ranges. If your VPC routes [privately used public IPv4 ranges](https://cloud.google.com/vpc/docs/subnets#valid-ranges), add an egress firewall rule that denies them for the `gitterm-sandbox` tag.
+- **Required:** Outbound internet access for the sandbox subnet, normally [Cloud NAT](https://cloud.google.com/nat/docs/set-up-manage-network-address-translation). The runtime pulls its base image from Docker Hub through Google's `mirror.gcr.io`, so Docker Hub rate limits don't apply. Git, packages, models, MCP servers, and GitTerm's public workspace API also need to be reachable. The guest uses Google Public DNS and blocks new connections from workspace code to private IPv4 and link-local ranges. If your VPC routes [privately used public IPv4 ranges](https://cloud.google.com/vpc/docs/subnets#valid-ranges), add an egress firewall rule that denies them for the `gitterm-sandbox` tag.
 - **Required:** An Application Default Credentials (ADC) identity for the GitTerm **server and worker**. On Google Cloud, attach a service account to the GitTerm host with the `cloud-platform` access scope. Elsewhere, use [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation) and mount its ADC configuration into both containers, with `GOOGLE_APPLICATION_CREDENTIALS` pointing at that file. Do not attach this identity to the sandbox VMs. The proxy does not need ADC.
 
 From the GitTerm source checkout, run the setup helper with your values. The fourth argument is the private source CIDR of the GitTerm services as seen by the sandbox VPC. Use a `/32` when they share a single host.
@@ -31,12 +31,12 @@ Each VM's metadata holds the key for its command service. Anyone who can view in
 
 To offer a second project or zone for workspaces, use **Admin → Providers → Add provider** with implementation key `gcp` and a distinct name. Add its own project, zone and subnet. Keep existing provider configurations in place while their workspaces still exist. Plain sandboxes created with `"provider": "gcp"` use the oldest enabled Google Cloud entry.
 
-Create a workspace, select **Google Cloud**, and open your agent once GitTerm marks the workspace running. For a plain sandbox through the CLI, add a GitTerm-backed account to `sandbox.json` (`serverUrl` is required if it differs from your existing CLI login; use your existing GitTerm login or API token):
+Create a workspace, select **Google Cloud**, and open your agent once GitTerm marks the workspace running. For a plain sandbox through the CLI, add a GitTerm-backed account to `sandbox.json` (`serverUrl` is your GitTerm API URL, `<PUBLIC_URL>/api` with Docker Compose, and is required if it differs from your existing CLI login; use your existing GitTerm login or API token):
 
 ```json
 {
   "accounts": {
-    "google": { "provider": "gcp", "serverUrl": "https://gitterm.example.com" }
+    "google": { "provider": "gcp", "serverUrl": "https://gitterm.example.com/api" }
   }
 }
 ```
