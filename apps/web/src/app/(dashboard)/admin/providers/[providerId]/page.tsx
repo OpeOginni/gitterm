@@ -101,6 +101,10 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
   boat: [
     { path: "size", label: "Box size", type: "select", options: ["small", "default", "large"] },
   ],
+  gcp: [
+    { path: "machineType", label: "Compute Engine machine type", placeholder: "e2-standard-2" },
+    { path: "diskGb", label: "Boot disk (GiB)", type: "number", placeholder: "20" },
+  ],
   exedev: [
     { path: "cpu", label: "CPUs", type: "number", placeholder: "2" },
     { path: "memory", label: "Memory", placeholder: "8GB" },
@@ -1198,6 +1202,24 @@ export default function ProviderSettingsPage() {
             )}
 
             {isAwsProvider && <AwsSetupGuide region={awsDefaultRegion} role={awsRoleSelection} />}
+            {providerKey === "gcp" && (
+              <div className="space-y-2 rounded-lg border border-line bg-fill p-4 text-sm">
+                <p className="font-medium text-fg">Connect a private Google Cloud subnet</p>
+                <p className="text-fg-3">
+                  Set up Application Default Credentials for the GitTerm server and worker, and
+                  allow the GitTerm server, worker and proxy to reach the sandbox subnet on TCP
+                  39087. No service account key is needed in this form.
+                </p>
+                <a
+                  href="https://gitterm.dev/docs/self-hosting/google-cloud"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-primary underline underline-offset-4"
+                >
+                  Google Cloud setup guide
+                </a>
+              </div>
+            )}
 
             <Dialog
               open={awsActionDialog !== null}

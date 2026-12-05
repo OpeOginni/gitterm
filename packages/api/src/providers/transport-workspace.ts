@@ -67,6 +67,7 @@ export type TransportWorkspaceOptions = {
   label: string;
   /** Machine options used when the image and machine profile set none. */
   defaultMachine?: Record<string, unknown>;
+  cloudProviderId?: string;
 };
 
 /**
@@ -95,7 +96,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
   ) {}
 
   private transport(): Promise<SandboxTransport> {
-    return managedSandboxTransport(this.name);
+    return managedSandboxTransport(this.name, this.options.cloudProviderId);
   }
 
   private getDomain(subdomain: string): string {

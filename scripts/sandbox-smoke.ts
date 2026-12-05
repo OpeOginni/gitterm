@@ -145,7 +145,8 @@ async function cliSmoke() {
   check("cli: create", created.state === "running", created.id);
   const synced = cli("sync", created.id, "--yes");
   check("cli: sync", synced.verified === true);
-  const started = cli("exec", created.id, "node test.js", "--background");
+  // Long enough to still be running when --background returns, on fast providers too.
+  const started = cli("exec", created.id, "sleep 5 && node test.js", "--background");
   const finished = cli("job", created.id, started.job.id, "--wait", "180");
   check(
     "cli: background job, then job --wait",
@@ -305,13 +306,23 @@ try {
     command: `node -e 'require("http").createServer((q,r)=>r.end("preview ${runId}")).listen(8000)'`,
     readyTimeoutMs: 60_000,
   });
-  // Direct provider access: a private Gitterm URL needs a browser session instead.
-  const authed = await fetch(preview.access.url, { headers: preview.access.headers }).then(
-    async (r) => ({
-      status: r.status,
-      text: await r.text(),
-    }),
-  );
+  // Direct provider access: a private Gitterm URL needs a browser session instead. A Google
+  // Cloud VM's address is only reachable inside its VPC, so ask from inside the sandbox.
+  const authed =
+    summary.provider === "gcp"
+      ? await client
+          .exec(sandbox, {
+            command: `curl -s -w '\\n%{http_code}' http://127.0.0.1:8000`,
+            waitMs: 30_000,
+          })
+          .then((result) => {
+            const [text = "", status = "0"] = result.log.text.trim().split("\n");
+            return { status: Number(status), text };
+          })
+      : await fetch(preview.access.url, { headers: preview.access.headers }).then(async (r) => ({
+          status: r.status,
+          text: await r.text(),
+        }));
   check(
     "preview serves the app",
     preview.ready && authed.status === 200 && authed.text === `preview ${runId}`,

@@ -15,6 +15,7 @@ export const SANDBOX_PROVIDERS = [
   "exedev",
   "railway",
   "aws",
+  "gcp",
   /** Gitterm's own sandboxes: gitterm.dev only. Sizes, not providers; see ./gitterm.ts. */
   "gitterm",
 ] as const;
@@ -196,6 +197,7 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "daytona",
   "boat",
   "exedev",
+  "gcp",
   "gitterm",
 ];
 
@@ -291,6 +293,19 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
     workspaceRoot: "/workspace",
+  },
+  gcp: {
+    home: "/home/node",
+    workspaceRoot: "/home/node/workspace",
+    capabilities: {
+      expiry: "none",
+      previews: "private",
+      pause: "stateful",
+      maxLifetimeMs: DAY,
+      snapshots: "none",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
   },
   // The Gitterm server enforces lifetimes and serves previews.
   gitterm: {

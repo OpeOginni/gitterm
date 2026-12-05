@@ -11,7 +11,7 @@ import {
 } from "./schema/cloud";
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
-import { PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { GCP_CLOUD_PROVIDER, GCP_MACHINE_PROFILES, PROVIDER_DEFINITIONS } from "@gitterm/schema";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
@@ -161,6 +161,7 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
+  { name: "Google Cloud", providerKey: "gcp", isEnabled: false, ...GCP_CLOUD_PROVIDER },
   {
     name: "exe.dev",
     providerKey: "exedev",
@@ -327,6 +328,7 @@ const seedImages = [
       boat: {
         setupCommands: [INSTALL_OPENCODE],
       },
+      gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
   {
@@ -361,6 +363,7 @@ const seedImages = [
       exedev: {
         setupCommands: [INSTALL_T3CODE],
       },
+      gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
   // Pi installs on a Node 24 image, or on providers' own runtimes. No E2B template yet.
@@ -377,6 +380,11 @@ const seedImages = [
       vercel: { runtime: "node24" as const, setupCommands: [PI_INSTALL_COMMAND], vcpus: 2 },
       boat: { setupCommands: [PI_INSTALL_COMMAND] },
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
+      // The sandbox user can't install tmux there, so start from the Pi image that has it.
+      gcp: {
+        image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
+        setupCommands: [PI_INSTALL_COMMAND],
+      },
     },
   },
 ];
@@ -395,6 +403,7 @@ const seedMachineProfiles: Array<{
   providerOptions: Record<string, unknown>;
   isDefault: boolean;
 }> = [
+  ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
   // E2B fixes resources per template; build.ts builds each template at every size.
   {
     providerName: "E2B",

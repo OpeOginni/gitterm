@@ -251,8 +251,9 @@ async function writeFiles(
     let prepare = "";
     if (!prepared.has(dir)) {
       const target = shellQuote(dir);
+      // Sudo only where the sandbox user can't create the directory itself.
       prepare = privileged
-        ? `sudo -n mkdir -p ${target} && sudo -n chown "$(id -u):$(id -g)" ${target} && chmod 700 ${target}`
+        ? `{ { mkdir -p ${target} 2>/dev/null && [ -O ${target} ]; } || { sudo -n mkdir -p ${target} && sudo -n chown "$(id -u):$(id -g)" ${target}; }; } && chmod 700 ${target}`
         : `mkdir -p ${target}`;
       prepared.add(dir);
     }

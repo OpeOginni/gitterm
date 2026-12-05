@@ -133,6 +133,8 @@ export const ICON_MAP: Record<string, string> = {
   boat: "/boat.svg",
   "exe.dev": "/exe.png",
   exedev: "/exe.png",
+  gcp: "/google-cloud.svg",
+  "google cloud": "/google-cloud.svg",
   vercel: "/vercel.svg",
   aws: "/aws.svg",
   claude: "/claude.svg",

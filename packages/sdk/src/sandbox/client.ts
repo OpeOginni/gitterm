@@ -506,16 +506,28 @@ export function createSandboxClient(options: {
       const deadline = Date.now() + (input.readyTimeoutMs ?? 60_000);
       let ready = false;
       while (!ready && Date.now() < deadline) {
-        const status = await fetch(access.url, {
-          headers: access.headers,
-          redirect: "manual",
-          signal: AbortSignal.timeout(5_000),
-        })
-          .then(async (response) => {
-            await response.body?.cancel();
-            return response.status;
-          })
-          .catch(() => 0);
+        const status =
+          ref.provider === "gcp" && gittermUrl
+            ? await backend
+                .run(
+                  ref.id,
+                  `node -e 'fetch("http://127.0.0.1:${Number(input.port)}",{redirect:"manual",signal:AbortSignal.timeout(3000)}).then(r=>{console.log(r.status);process.exit(0)}).catch(()=>process.exit(1))'`,
+                  { timeoutMs: 5_000 },
+                )
+                .then(
+                  (result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0),
+                  () => 0,
+                )
+            : await fetch(access.url, {
+                headers: access.headers,
+                redirect: "manual",
+                signal: AbortSignal.timeout(5_000),
+              })
+                .then(async (response) => {
+                  await response.body?.cancel();
+                  return response.status;
+                })
+                .catch(() => 0);
         // The provider edge answers 502 until something listens on the port.
         ready = status > 0 && ![502, 503, 504].includes(status);
         if (!ready) {
