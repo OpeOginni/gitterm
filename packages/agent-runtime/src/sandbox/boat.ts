@@ -29,8 +29,10 @@ function infoFrom(box: Sandbox): SandboxProviderInfo {
       ? "running"
       : box.state === "archived"
         ? "paused"
-        : box.state === "error" && box.snapshotAvailable && !box.dataExpiredAt
-          ? "paused"
+        : box.state === "error"
+          ? box.snapshotAvailable && !box.dataExpiredAt
+            ? "paused"
+            : "terminated"
           : "pending",
     labels: match ? { gitterm_account_hash: match[1]!, gitterm_workload: "sandbox" } : {},
     startedAt: box.createdAt ? new Date(box.createdAt).toISOString() : null,
