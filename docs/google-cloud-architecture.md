@@ -35,8 +35,8 @@ public internet. HTTPS and browser authentication terminate at the GitTerm proxy
 The packaged proxy must be upgraded with the server so it forwards the two
 internal preview headers after authentication.
 
-See the [self-host setup guide](../apps/web/content/docs/self-hosting/google-cloud.md)
-and the [pilot research](google-cloud-sandboxes.md). The first release does not
+See the [self-host setup guide](../apps/web/content/docs/self-hosting/google-cloud.md).
+The first release does not
 advertise snapshots or native hard expiry. GitTerm's existing idle and termination
 workers own lifecycle policy; Compute Engine owns the lifecycle operations.
 
@@ -48,9 +48,6 @@ settings. They do not show a provisioned Google Cloud VM.
 | Provider setup                                             | Workspace launch                                                                             |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | ![Google Cloud admin setup](images/google-cloud/setup.jpg) | ![Google Cloud selected in the new workspace form](images/google-cloud/create-workspace.jpg) |
-
-[Mobile setup](images/google-cloud/setup-mobile.jpg) ·
-[Mobile workspace launch](images/google-cloud/create-workspace-mobile.jpg)
 
 ## Live staging check
 

@@ -19,13 +19,15 @@ bash scripts/setup-google-cloud.sh my-gcp-project us-central1-a sandbox-subnet \
   10.10.0.5/32 gitterm@my-gcp-project.iam.gserviceaccount.com
 ```
 
-The helper enables the Compute Engine API, grants the GitTerm identity a custom sandbox role, and allows the private port for tagged VMs. It assumes the subnet and outbound access already exist. Run it as a Google Cloud administrator. The service account's project can differ from the sandbox project.
+The helper enables the Compute Engine API, grants the GitTerm identity a custom sandbox role, and allows the private port for tagged VMs. An IAM condition limits the role to VMs and disks named `gt-…`, so GitTerm can't change other VMs in the project. It assumes the subnet and outbound access already exist. Run it as a Google Cloud administrator. The service account's project can differ from the sandbox project.
+
+Each VM's metadata holds the key for its command service. Anyone who can view instances in the project and reach the subnet can run commands in its sandboxes. Prefer a dedicated sandbox project, or keep Compute viewer access there as narrow as admin access.
 
 ## 2. Add Google Cloud to GitTerm
 
 1. In **Admin → Providers**, open **Google Cloud**. If it is missing, update GitTerm and run its database seed.
 2. Enter **Google Cloud project ID**, **Compute Engine zone** (for example `us-central1-a`) and **VPC subnet name** (for example `sandbox-subnet`). The zone fixes where all new workspaces on this configuration run. Save and enable the provider.
-3. **Optional:** The default machine is `e2-standard-2` (2 vCPU, 8 GiB RAM) with a 20 GiB balanced boot disk. Edit the machine profile to change it. Use an x86 machine type that supports Compute Engine suspend.
+3. **Optional:** Two machine profiles come preset: **Standard** (default), `e2-standard-2` with 2 vCPU, 8 GiB RAM and a 20 GiB balanced boot disk, and **Large**, `e2-standard-4` with 4 vCPU, 16 GiB RAM and 40 GiB. Edit them or add your own. Machine types must be from the E2, N1, N2, N2D, T2D, C3 or C3D series, which boot from a balanced Persistent Disk and can be suspended.
 
 To offer a second project or zone for workspaces, use **Admin → Providers → Add provider** with implementation key `gcp` and a distinct name. Add its own project, zone and subnet. Keep existing provider configurations in place while their workspaces still exist.
 

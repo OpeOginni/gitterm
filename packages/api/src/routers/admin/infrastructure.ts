@@ -23,7 +23,8 @@ import { getProviderConfigService } from "../../service/config/provider-config";
 import {
   agentProvisionerKeySchema,
   getAllProviderDefinitions,
-  GCP_DEFAULT_MACHINE,
+  GCP_CLOUD_PROVIDER,
+  GCP_MACHINE_PROFILES,
   parseProviderMachineOptions,
   providerKeySchema,
 } from "@gitterm/schema";
@@ -269,28 +270,21 @@ export const infrastructureRouter = router({
         .values({
           name: input.name,
           providerKey: input.providerKey,
-          supportsRegions: isGcp ? false : input.supportsRegions,
-          allowUserRegionSelection: isGcp ? false : input.allowUserRegionSelection,
+          supportsRegions: input.supportsRegions,
+          allowUserRegionSelection: input.allowUserRegionSelection,
           isEnabled: false,
-          ...(isGcp && {
-            isSandbox: true,
-            supportsPersistence: true,
-            autoPersistent: true,
-            supportServerOnly: true,
-            machineSelectionPolicy: { mode: "profiles" },
-            creationSettlement: "immediate",
-            stopSettlement: "immediate",
-            restartSettlement: "immediate",
-            terminationSettlement: "immediate",
-          }),
+          ...(isGcp && GCP_CLOUD_PROVIDER),
           createdAt: new Date(),
           updatedAt: new Date(),
         } as NewCloudProvider)
         .returning();
       if (isGcp && newProvider)
-        await tx
-          .insert(machineProfile)
-          .values({ cloudProviderId: newProvider.id, ...GCP_DEFAULT_MACHINE });
+        await tx.insert(machineProfile).values(
+          GCP_MACHINE_PROFILES.map((profile) => ({
+            cloudProviderId: newProvider.id,
+            ...profile,
+          })),
+        );
       return newProvider;
     }),
   ),

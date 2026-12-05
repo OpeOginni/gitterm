@@ -95,6 +95,15 @@ test("creates a private VM, waits for the guest, suspends, resumes, filters and 
   }
 });
 
+test("rejects Hyperdisk-only machine types before calling Compute Engine", async () => {
+  const cloud = mock();
+  const transport = createGcpSandboxTransport(config, cloud.fetcher);
+  await expect(
+    transport.create({ timeoutMs: 60_000, labels: {}, machine: { machineType: "n4-standard-2" } }),
+  ).rejects.toThrow("machine options");
+  expect(cloud.calls).toEqual([]);
+});
+
 test("cleans up a VM when guest connection details are missing", async () => {
   const cloud = mock(true);
   const transport = createGcpSandboxTransport(config, cloud.fetcher);

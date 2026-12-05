@@ -8,8 +8,9 @@ Usage: bash scripts/setup-google-cloud.sh PROJECT ZONE SUBNET GITTERM_SOURCE_CID
 Uses an existing IPv4 subnet with internet egress (normally Cloud NAT).
 GITTERM_SOURCE_CIDR is the private IPv4 /32 or subnet of the GitTerm server,
 worker and proxy. SERVICE_ACCOUNT is the existing GitTerm runtime identity.
-Creates a project IAM role and a tagged TCP 39087 ingress rule. It does not
-create service account keys, add external VM IPs, or modify existing firewall rules.
+Creates a project IAM role, limited by an IAM condition to VMs and disks named
+gt-..., and a tagged TCP 39087 ingress rule. It does not create service account
+keys, add external VM IPs, or modify existing firewall rules.
 EOF
 }
 
@@ -36,9 +37,13 @@ else
   gcloud iam roles create "$role" --project "$project" --title "GitTerm Sandbox Operator" \
     --permissions "$permissions" --stage GA
 fi
-gcloud projects add-iam-policy-binding "$project" \
-  --member "serviceAccount:$identity" --role "projects/$project/roles/$role" \
-  --condition=None --quiet >/dev/null
+# Only GitTerm's own VMs and disks (named gt-...): other VMs in the project stay out of reach.
+member="serviceAccount:$identity" binding="projects/$project/roles/$role"
+gcloud projects remove-iam-policy-binding "$project" --member "$member" --role "$binding" \
+  --condition=None --quiet >/dev/null 2>&1 || true
+gcloud projects add-iam-policy-binding "$project" --member "$member" --role "$binding" --quiet \
+  --condition="title=GitTerm sandboxes only,expression=(resource.type != 'compute.googleapis.com/Instance' || resource.name.extract('/instances/{name}').startsWith('gt-')) && (resource.type != 'compute.googleapis.com/Disk' || resource.name.extract('/disks/{name}').startsWith('gt-'))" \
+  >/dev/null
 
 rule="gitterm-sandbox-${network}-ingress"
 if gcloud compute firewall-rules describe "$rule" --project "$project" >/dev/null 2>&1; then

@@ -13,8 +13,10 @@ import {
   type SandboxProviderInfo,
   type SandboxTransport,
 } from "@gitterm/agent-runtime/sandbox/types";
+import { GCP_MACHINE_PROFILES, providerMachineOptionsSchemas } from "@gitterm/schema";
 import { GCP_EXEC_ENV_FILE, GCP_EXEC_PORT, GCP_FIREWALL_TAG, gcpStartup } from "./startup";
 
+/** `projectId`, `zone` and `subnet` are checked by the provider config schema. */
 type Config = {
   projectId: string;
   zone: string;
@@ -24,12 +26,11 @@ type Config = {
   accessToken: () => Promise<string>;
 };
 
-type Metadata = { key: string; value: string };
 type Instance = {
   name: string;
   status: string;
   labels?: Record<string, string>;
-  metadata?: { items?: Metadata[] };
+  metadata?: { items?: { key: string; value: string }[] };
   networkInterfaces?: { networkIP?: string }[];
   lastStartTimestamp?: string;
   creationTimestamp?: string;
@@ -37,95 +38,100 @@ type Instance = {
 type Operation = { name: string; status: string; error?: { errors?: { code: string }[] } };
 
 const PROFILE = SANDBOX_PROVIDER_PROFILES.gcp;
+const DEFAULT_MACHINE = GCP_MACHINE_PROFILES[0].providerOptions;
 const SOURCE_IMAGE = "projects/cos-cloud/global/images/family/cos-133-lts";
-const INSTANCE_NAME = /^gt-[a-f0-9]{32}$/;
-const IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
-const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const DEFAULT_IMAGE = "node:24-bookworm";
+const INSTANCE_NAME = /^gt-[a-f0-9]{32}$/;
+/** Also keeps the image safe to quote in the startup script. */
+const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
+/** Compute Engine states that end on their own. */
+const SETTLING = ["PROVISIONING", "STAGING", "STOPPING", "SUSPENDING", "REPAIRING"];
+const TIMEOUT_MS = 180_000;
 /** A VM keeps its internal IP for life, so exec calls skip the Compute API lookup. */
 const addresses = new Map<string, string>();
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function info(vm: Instance): SandboxProviderInfo {
+  const labels = vm.metadata?.items?.find((item) => item.key === "gitterm-labels")?.value;
+  return {
+    id: vm.name,
+    state:
+      vm.status === "RUNNING"
+        ? "running"
+        : vm.status === "SUSPENDED" || vm.status === "TERMINATED"
+          ? "paused"
+          : "pending",
+    labels: labels ? (JSON.parse(labels) as Record<string, string>) : {},
+    startedAt: vm.lastStartTimestamp ?? vm.creationTimestamp ?? null,
+    expiresAt: null,
+  };
+}
 
 export function createGcpSandboxTransport(
   config: Config,
   fetcher: typeof fetch = fetch,
 ): SandboxTransport {
-  if (![config.projectId, config.zone, config.subnet].every((part) => IDENTIFIER.test(part)))
-    throw new SandboxProviderError("provider", "Invalid Google Cloud project, zone, or subnet.");
-  const region = config.zone.replace(/-[a-z]$/, "");
   const root = `https://compute.googleapis.com/compute/v1/projects/${config.projectId}`;
-  const zone = `/zones/${config.zone}`;
-  const instances = `${zone}/instances`;
+  const zone = `zones/${config.zone}`;
+  const instances = `/${zone}/instances`;
   const owner = accountHash(config.deploymentId);
   const execToken = (id: string) => execServerToken(config.secret, `gcp:${owner}:${id}`);
   const previewToken = (id: string) => execServerToken(config.secret, `gcp-preview:${owner}:${id}`);
 
-  async function request<T>(
-    path: string,
-    method = "GET",
-    body?: unknown,
-    timeoutMs = 15_000,
-  ): Promise<T> {
-    let access: string;
-    try {
-      access = await config.accessToken();
-    } catch {
+  async function request<T>(path: string, method = "GET", body?: unknown, timeoutMs = 15_000) {
+    const access = await config.accessToken().catch(() => {
       throw new SandboxProviderError(
         "auth",
         "Google Cloud application credentials are unavailable.",
       );
-    }
-    let response: Response;
-    try {
-      response = await fetcher(root + path, {
-        method,
-        headers: {
-          authorization: `Bearer ${access}`,
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (error) {
+    });
+    const response = await fetcher(root + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${access}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch((error) => {
       throw new SandboxProviderError(
         error instanceof Error && error.name === "TimeoutError" ? "timeout" : "provider",
         "Could not reach the Compute Engine API.",
       );
-    }
-    if (!response.ok) {
-      const code = response.status;
-      const reason: unknown = await response.json().then(
-        (data: any) => data?.error?.errors?.[0]?.reason,
-        () => undefined,
-      );
-      throw new SandboxProviderError(
-        code === 404
-          ? "not_found"
-          : code === 429
-            ? "rate_limited"
-            : code === 403 || code === 401
-              ? "auth"
-              : "provider",
-        `Compute Engine returned HTTP ${code}${typeof reason === "string" && /^\w+$/.test(reason) ? ` (${reason})` : ""}.`,
-      );
-    }
-    return (await response.json()) as T;
+    });
+    if (response.ok) return (await response.json()) as T;
+    const code = response.status;
+    const reason: unknown = await response.json().then(
+      (data: any) => data?.error?.errors?.[0]?.reason,
+      () => undefined,
+    );
+    throw new SandboxProviderError(
+      code === 404
+        ? "not_found"
+        : code === 429
+          ? "rate_limited"
+          : code === 401 || code === 403
+            ? "auth"
+            : "provider",
+      `Compute Engine returned HTTP ${code}${typeof reason === "string" && /^\w+$/.test(reason) ? ` (${reason})` : ""}.`,
+    );
   }
 
-  async function wait(operation: Operation): Promise<void> {
-    const deadline = Date.now() + 180_000;
-    // The wait call returns when the operation is done, or after two minutes.
-    while (operation.status !== "DONE" && Date.now() < deadline) {
+  /** Starts an operation and blocks until it is done; `wait` returns after two minutes at most. */
+  async function operate(path: string, method = "POST", body?: unknown) {
+    const deadline = Date.now() + TIMEOUT_MS;
+    let operation = await request<Operation>(path, method, body);
+    while (operation.status !== "DONE") {
+      if (Date.now() >= deadline)
+        throw new SandboxProviderError("timeout", "Compute Engine did not finish the operation.");
       operation = await request<Operation>(
-        `${zone}/operations/${encodeURIComponent(operation.name)}/wait`,
+        `/${zone}/operations/${encodeURIComponent(operation.name)}/wait`,
         "POST",
         undefined,
         130_000,
       );
     }
-    if (operation.status !== "DONE")
-      throw new SandboxProviderError("timeout", "Compute Engine did not finish the operation.");
     const errors = operation.error?.errors;
     if (errors?.length) {
       const codes = errors.map((error) => error.code).filter((code) => /^[A-Z_]+$/.test(code));
@@ -136,44 +142,41 @@ export function createGcpSandboxTransport(
     }
   }
 
-  const owned = (vm: Instance) =>
-    INSTANCE_NAME.test(vm.name) && vm.labels?.gitterm_deployment === owner;
-
   async function instance(id: string): Promise<Instance> {
     if (INSTANCE_NAME.test(id)) {
       const vm = await request<Instance>(`${instances}/${id}`);
-      if (owned(vm)) return vm;
+      if (vm.name === id && vm.labels?.gitterm_deployment === owner) return vm;
     }
     throw new SandboxProviderError("not_found", "Google Cloud sandbox not found.");
   }
 
-  function info(vm: Instance): SandboxProviderInfo {
-    const data = vm.metadata?.items?.find((item) => item.key === "gitterm-labels")?.value;
-    return {
-      id: vm.name,
-      state:
-        vm.status === "RUNNING"
-          ? "running"
-          : ["SUSPENDED", "TERMINATED"].includes(vm.status)
-            ? "paused"
-            : "pending",
-      labels: data ? (JSON.parse(data) as Record<string, string>) : {},
-      startedAt: vm.lastStartTimestamp ?? vm.creationTimestamp ?? null,
-      expiresAt: null,
-    };
+  /** The instance once it is in a state an action can start from. */
+  async function settled(id: string): Promise<Instance> {
+    const deadline = Date.now() + TIMEOUT_MS;
+    for (;;) {
+      const vm = await instance(id);
+      if (!SETTLING.includes(vm.status)) return vm;
+      if (Date.now() >= deadline)
+        throw new SandboxProviderError("timeout", `Google Cloud sandbox is still ${vm.status}.`);
+      await delay(2_000);
+    }
   }
 
+  const key = (id: string) => `${config.projectId}/${config.zone}/${owner}/${id}`;
   function url(vm: Instance) {
     const ip = vm.networkInterfaces?.[0]?.networkIP;
     if (!ip || !isIPv4(ip))
       throw new SandboxProviderError("provider", "Sandbox has no internal IPv4 address.");
-    return `http://${ip}:${GCP_EXEC_PORT}`;
+    const base = `http://${ip}:${GCP_EXEC_PORT}`;
+    addresses.set(key(vm.name), base);
+    return base;
   }
-  const client = (vm: Instance) =>
-    createExecServerClient(url(vm), execToken(vm.name), "Google Cloud");
+  const base = async (id: string) => addresses.get(key(id)) ?? url(await instance(id));
+  const guest = async (id: string) =>
+    createExecServerClient(await base(id), execToken(id), "Google Cloud");
   async function ready(vm: Instance) {
-    const exec = client(vm);
-    const deadline = Date.now() + 180_000;
+    const exec = createExecServerClient(url(vm), execToken(vm.name), "Google Cloud");
+    const deadline = Date.now() + TIMEOUT_MS;
     while (!(await exec.ready())) {
       if (Date.now() >= deadline)
         throw new SandboxProviderError(
@@ -184,20 +187,6 @@ export function createGcpSandboxTransport(
     }
     return exec;
   }
-  const address = (id: string) => `${config.projectId}/${config.zone}/${owner}/${id}`;
-  async function guest(id: string) {
-    let base = addresses.get(address(id));
-    if (!base) {
-      base = url(await instance(id));
-      addresses.set(address(id), base);
-    }
-    return createExecServerClient(base, execToken(id), "Google Cloud");
-  }
-
-  const notFound = (error: unknown) =>
-    error instanceof SandboxProviderError && error.code === "not_found";
-  const act = async (id: string, action: "suspend" | "resume" | "start") =>
-    wait(await request<Operation>(`${instances}/${id}/${action}`, "POST"));
 
   const transport: SandboxTransport = {
     provider: "gcp",
@@ -210,60 +199,48 @@ export function createGcpSandboxTransport(
           "Google Cloud setup snapshots are not supported yet.",
         );
       const image = input.template ?? DEFAULT_IMAGE;
-      const machineType = input.machine?.machineType ?? "e2-standard-2";
-      const diskGb = input.machine?.diskGb ?? 20;
-      if (
-        !IMAGE.test(image) ||
-        typeof machineType !== "string" ||
-        !IDENTIFIER.test(machineType) ||
-        typeof diskGb !== "number" ||
-        !Number.isInteger(diskGb) ||
-        diskGb < 20 ||
-        diskGb > 500
-      )
+      const machine = providerMachineOptionsSchemas.gcp.safeParse(input.machine ?? {});
+      if (!IMAGE.test(image) || !machine.success)
         throw new SandboxProviderError(
           "provider",
           "Invalid Google Cloud runtime image or machine options.",
         );
+      const { machineType, diskGb } = { ...DEFAULT_MACHINE, ...machine.data };
       const id = `gt-${randomUUID().replaceAll("-", "")}`;
       try {
-        await wait(
-          await request<Operation>(instances, "POST", {
-            name: id,
-            labels: { gitterm_deployment: owner },
-            tags: { items: [GCP_FIREWALL_TAG] },
-            machineType: `${zone.slice(1)}/machineTypes/${machineType}`,
-            disks: [
-              {
-                boot: true,
-                autoDelete: true,
-                initializeParams: {
-                  diskSizeGb: String(diskGb),
-                  diskType: `${zone.slice(1)}/diskTypes/pd-balanced`,
-                  sourceImage: SOURCE_IMAGE,
-                },
+        await operate(instances, "POST", {
+          name: id,
+          labels: { gitterm_deployment: owner },
+          tags: { items: [GCP_FIREWALL_TAG] },
+          machineType: `${zone}/machineTypes/${machineType}`,
+          disks: [
+            {
+              boot: true,
+              autoDelete: true,
+              initializeParams: {
+                diskSizeGb: String(diskGb),
+                diskType: `${zone}/diskTypes/pd-balanced`,
+                sourceImage: SOURCE_IMAGE,
               },
-            ],
-            networkInterfaces: [
-              {
-                subnetwork: `regions/${region}/subnetworks/${config.subnet}`,
-                stackType: "IPV4_ONLY",
-              },
-            ],
-            serviceAccounts: [],
-            metadata: {
-              items: [
-                { key: "block-project-ssh-keys", value: "TRUE" },
-                { key: "serial-port-enable", value: "FALSE" },
-                { key: "gitterm-labels", value: JSON.stringify(input.labels) },
-                {
-                  key: "startup-script",
-                  value: gcpStartup(image, execToken(id), previewToken(id)),
-                },
-              ],
             },
-          }),
-        );
+          ],
+          networkInterfaces: [
+            {
+              subnetwork: `regions/${config.zone.replace(/-[a-z]$/, "")}/subnetworks/${config.subnet}`,
+              stackType: "IPV4_ONLY",
+            },
+          ],
+          serviceAccounts: [],
+          shieldedInstanceConfig: { enableSecureBoot: true },
+          metadata: {
+            items: [
+              { key: "block-project-ssh-keys", value: "TRUE" },
+              { key: "serial-port-enable", value: "FALSE" },
+              { key: "gitterm-labels", value: JSON.stringify(input.labels) },
+              { key: "startup-script", value: gcpStartup(image, execToken(id), previewToken(id)) },
+            ],
+          },
+        });
         const vm = await instance(id);
         const exec = await ready(vm);
         if (input.env && Object.keys(input.env).length)
@@ -277,46 +254,43 @@ export function createGcpSandboxTransport(
       try {
         return info(await instance(id));
       } catch (error) {
-        if (!notFound(error)) throw error;
+        if (!(error instanceof SandboxProviderError && error.code === "not_found")) throw error;
         return { id, state: "terminated", labels: {}, startedAt: null, expiresAt: null };
       }
     },
     async list(labels) {
       const result: SandboxProviderInfo[] = [];
-      let pageToken: string | undefined;
+      const query = new URLSearchParams({ filter: `(labels.gitterm_deployment = ${owner})` });
       do {
-        const query = new URLSearchParams({ filter: `(labels.gitterm_deployment = ${owner})` });
-        if (pageToken) query.set("pageToken", pageToken);
         const page = await request<{ items?: Instance[]; nextPageToken?: string }>(
           `${instances}?${query}`,
         );
         for (const vm of page.items ?? []) {
-          if (!owned(vm)) continue;
+          if (!INSTANCE_NAME.test(vm.name) || vm.labels?.gitterm_deployment !== owner) continue;
           const item = info(vm);
-          if (Object.entries(labels).every(([key, value]) => item.labels[key] === value))
+          if (Object.entries(labels).every(([name, value]) => item.labels[name] === value))
             result.push(item);
         }
-        pageToken = page.nextPageToken;
-      } while (pageToken);
+        query.set("pageToken", page.nextPageToken ?? "");
+      } while (query.get("pageToken"));
       return result;
     },
     async destroy(id) {
-      addresses.delete(address(id));
+      addresses.delete(key(id));
       try {
         await instance(id);
-        await wait(await request<Operation>(`${instances}/${id}`, "DELETE"));
+        await operate(`${instances}/${id}`, "DELETE");
       } catch (error) {
-        if (!notFound(error)) throw error;
+        if (!(error instanceof SandboxProviderError && error.code === "not_found")) throw error;
       }
     },
     async pause(id) {
-      const { status } = await instance(id);
-      if (!["SUSPENDING", "SUSPENDED", "STOPPING", "TERMINATED"].includes(status))
-        await act(id, "suspend");
+      if ((await settled(id)).status === "RUNNING") await operate(`${instances}/${id}/suspend`);
     },
     async resume(id) {
-      const vm = await instance(id);
-      if (vm.status !== "RUNNING") await act(id, vm.status === "TERMINATED" ? "start" : "resume");
+      const { status } = await settled(id);
+      if (status === "SUSPENDED") await operate(`${instances}/${id}/resume`);
+      else if (status === "TERMINATED") await operate(`${instances}/${id}/start`);
       await ready(await instance(id));
     },
     async run(id, command, options) {
@@ -332,7 +306,7 @@ export function createGcpSandboxTransport(
       if (!Number.isInteger(port) || port < 1 || port > 65535 || port === GCP_EXEC_PORT)
         throw new SandboxProviderError("provider", "Invalid Google Cloud sandbox preview port.");
       return {
-        url: `${url(await instance(id))}/`,
+        url: `${await base(id)}/`,
         headers: { "x-gitterm-token": previewToken(id), "x-gitterm-port": String(port) },
       };
     },

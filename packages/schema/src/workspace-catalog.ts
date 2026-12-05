@@ -16,14 +16,39 @@ export const PROVIDER_KEYS = [
 export const providerKeySchema = z.enum(PROVIDER_KEYS);
 export type ProviderKey = z.infer<typeof providerKeySchema>;
 
-export const GCP_DEFAULT_MACHINE = {
-  key: "standard",
-  name: "Standard",
-  vcpus: 2,
-  memoryGb: 8,
-  providerOptions: { machineType: "e2-standard-2", diskGb: 20 },
-  isDefault: true,
+/** A Google Cloud provider row, seeded or added by an admin. */
+export const GCP_CLOUD_PROVIDER = {
+  isSandbox: true,
+  supportsPersistence: true,
+  autoPersistent: true,
+  supportsRegions: false,
+  allowUserRegionSelection: false,
+  supportServerOnly: true,
+  machineSelectionPolicy: { mode: "profiles" },
+  creationSettlement: "immediate",
+  stopSettlement: "immediate",
+  restartSettlement: "immediate",
+  terminationSettlement: "immediate",
 } as const;
+
+export const GCP_MACHINE_PROFILES = [
+  {
+    key: "standard",
+    name: "Standard",
+    vcpus: 2,
+    memoryGb: 8,
+    providerOptions: { machineType: "e2-standard-2", diskGb: 20 },
+    isDefault: true,
+  },
+  {
+    key: "large",
+    name: "Large",
+    vcpus: 4,
+    memoryGb: 16,
+    providerOptions: { machineType: "e2-standard-4", diskGb: 40 },
+    isDefault: false,
+  },
+] as const;
 
 export const AGENT_PROVISIONER_KEYS = ["opencode", "t3code", "pi"] as const;
 export const agentProvisionerKeySchema = z.enum(AGENT_PROVISIONER_KEYS);
@@ -87,9 +112,13 @@ export const providerMachineOptionsSchemas = {
     .strict(),
   gcp: z
     .object({
+      /** Families that boot from a balanced Persistent Disk and can be suspended. */
       machineType: z
         .string()
-        .regex(/^[a-z][a-z0-9-]{0,62}$/)
+        .regex(
+          /^(e2|n1|n2|n2d|t2d|c3|c3d)-[a-z0-9-]{1,50}$/,
+          "Use an E2, N1, N2, N2D, T2D, C3 or C3D machine type.",
+        )
         .optional(),
       diskGb: z.number().int().min(20).max(500).optional(),
     })

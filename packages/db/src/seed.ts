@@ -11,7 +11,7 @@ import {
 } from "./schema/cloud";
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
-import { GCP_DEFAULT_MACHINE, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { GCP_CLOUD_PROVIDER, GCP_MACHINE_PROFILES, PROVIDER_DEFINITIONS } from "@gitterm/schema";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
@@ -161,22 +161,7 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
-  {
-    name: "Google Cloud",
-    providerKey: "gcp",
-    isEnabled: false,
-    isSandbox: true,
-    autoPersistent: true,
-    supportsPersistence: true,
-    supportsRegions: false,
-    allowUserRegionSelection: false,
-    machineSelectionPolicy: { mode: "profiles" },
-    supportServerOnly: true,
-    creationSettlement: "immediate",
-    stopSettlement: "immediate",
-    restartSettlement: "immediate",
-    terminationSettlement: "immediate",
-  },
+  { name: "Google Cloud", providerKey: "gcp", isEnabled: false, ...GCP_CLOUD_PROVIDER },
   {
     name: "exe.dev",
     providerKey: "exedev",
@@ -414,10 +399,7 @@ const seedMachineProfiles: Array<{
   providerOptions: Record<string, unknown>;
   isDefault: boolean;
 }> = [
-  {
-    providerName: "Google Cloud",
-    ...GCP_DEFAULT_MACHINE,
-  },
+  ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
   // E2B fixes resources per template; build.ts builds each template at every size.
   {
     providerName: "E2B",
