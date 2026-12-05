@@ -47,6 +47,12 @@ const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 /** Compute Engine states that end on their own. */
 const SETTLING = ["PROVISIONING", "STAGING", "STOPPING", "SUSPENDING", "REPAIRING"];
 const TIMEOUT_MS = 180_000;
+/**
+ * A new VM pulls its image before the guest answers, and a first pull of a rarely used image
+ * can take two minutes. Workspace creation waits inside an API request that the server closes
+ * after 255 s of silence, so this is as long as the wait can be.
+ */
+const CREATE_READY_MS = 210_000;
 /** A VM keeps its internal IP for life, so exec calls skip the Compute API lookup. */
 const addresses = new Map<string, string>();
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -174,9 +180,9 @@ export function createGcpSandboxTransport(
   const base = async (id: string) => addresses.get(key(id)) ?? url(await instance(id));
   const guest = async (id: string) =>
     createExecServerClient(await base(id), execToken(id), "Google Cloud");
-  async function ready(vm: Instance) {
+  async function ready(vm: Instance, timeoutMs = TIMEOUT_MS) {
     const exec = createExecServerClient(url(vm), execToken(vm.name), "Google Cloud");
-    const deadline = Date.now() + TIMEOUT_MS;
+    const deadline = Date.now() + timeoutMs;
     while (!(await exec.ready())) {
       if (Date.now() >= deadline)
         throw new SandboxProviderError(
@@ -242,7 +248,7 @@ export function createGcpSandboxTransport(
           },
         });
         const vm = await instance(id);
-        const exec = await ready(vm);
+        const exec = await ready(vm, CREATE_READY_MS);
         if (input.env && Object.keys(input.env).length)
           await exec.writeFile(GCP_EXEC_ENV_FILE, Buffer.from(JSON.stringify(input.env)));
         return info(vm);
