@@ -2,15 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Check,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  Loader2,
-  Terminal,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, ExternalLink, Loader2 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { toast } from "sonner";
 import { trpc } from "@/utils/trpc";
@@ -242,7 +235,14 @@ function ConnectAccountFlow({
                 className="group flex w-full items-center gap-3.5 rounded-xl px-2 py-3 text-left transition-colors hover:bg-fill focus-visible:bg-fill focus-visible:outline-none sm:px-2.5"
               >
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-fill-2">
-                  <Terminal className="size-5 text-fg-3" />
+                  <Image
+                    src="/claude.svg"
+                    alt=""
+                    width={20}
+                    height={20}
+                    className="shrink-0 object-contain"
+                    style={{ width: 20, height: 20 }}
+                  />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium text-fg">Claude subscription</span>
