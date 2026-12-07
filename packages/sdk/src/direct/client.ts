@@ -9,10 +9,13 @@ import {
   RuntimeHttpError,
 } from "@gitterm/agent-runtime/http";
 import type { IntegrationAttemptStatus } from "@opencode/client";
+import { createBlaxelDirectProvider } from "./blaxel.js";
 import { createBoatDirectProvider } from "./boat.js";
 import { createDaytonaDirectProvider } from "./daytona.js";
 import { createE2BDirectProvider } from "./e2b.js";
 import { createExeDevDirectProvider } from "./exedev.js";
+import { createModalDirectProvider } from "./modal.js";
+import { createNamespaceDirectProvider } from "./namespace.js";
 import {
   buildDirectProvisioningPlan,
   directModelAuth,
@@ -56,6 +59,12 @@ function resolveProvider(provider: DirectGittermClientOptions["provider"]): Dire
       return createE2BDirectProvider(provider);
     case "exedev":
       return createExeDevDirectProvider(provider);
+    case "modal":
+      return createModalDirectProvider(provider);
+    case "blaxel":
+      return createBlaxelDirectProvider(provider);
+    case "namespace":
+      return createNamespaceDirectProvider(provider);
     case "railway":
       return createRailwayDirectProvider(provider);
     case "vercel":

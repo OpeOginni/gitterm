@@ -110,6 +110,7 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "memory", label: "Memory", placeholder: "8GB" },
     { path: "disk", label: "Disk", placeholder: "25GB" },
   ],
+  blaxel: [{ path: "memory", label: "Memory (MB)", type: "number", placeholder: "4096" }],
 };
 
 function setNestedOption(options: Record<string, any>, path: string, value: string) {

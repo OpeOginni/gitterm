@@ -311,6 +311,15 @@ export interface ExeDevImageProviderMetadata {
   setupCommands?: string[];
 }
 
+export interface BlaxelImageProviderMetadata {
+  /** A Blaxel hub image or template; plain registry images do not boot there. */
+  image?: string;
+  /** Memory in MB; Blaxel gives one vCPU per 2 GB. */
+  memory?: number;
+  /** Blocking agent installation commands. */
+  setupCommands?: string[];
+}
+
 export interface ImageProviderMetadata {
   isDefault?: boolean;
   e2b?: PrebuiltSnapshot & {
@@ -327,6 +336,7 @@ export interface ImageProviderMetadata {
   vercel?: VercelImageProviderMetadata;
   boat?: BoatImageProviderMetadata;
   exedev?: ExeDevImageProviderMetadata;
+  blaxel?: BlaxelImageProviderMetadata;
   gcp?: { image?: string; setupCommands?: string[] };
   /** gitterm.dev's own sandboxes: the image name the sandbox service knows; set at startup. */
   gitterm?: { image?: string; size?: string };

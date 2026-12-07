@@ -163,6 +163,25 @@ const seedCloudProviders: Array<{
   },
   { name: "Google Cloud", providerKey: "gcp", isEnabled: false, ...GCP_CLOUD_PROVIDER },
   {
+    name: "Blaxel",
+    providerKey: "blaxel",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: true,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
+  {
     name: "exe.dev",
     providerKey: "exedev",
     isEnabled: false,
@@ -235,6 +254,8 @@ const GITTERM_CLI = `'@gitterm/cli@<${cliMajor === 0 ? `0.${cliMinor + 1}` : cli
  * How each agent installs on a provider without a prebuilt image: the default everywhere.
  * An admin can set a prebuilt `snapshot` (or an E2B `templateId`) per image instead.
  */
+/** Blaxel's Node image may not have git, which the checkout needs. */
+const BLAXEL_GIT = "command -v git >/dev/null || (apt-get update && apt-get install -y git)";
 const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
@@ -328,6 +349,7 @@ const seedImages = [
       boat: {
         setupCommands: [INSTALL_OPENCODE],
       },
+      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
@@ -363,6 +385,7 @@ const seedImages = [
       exedev: {
         setupCommands: [INSTALL_T3CODE],
       },
+      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
@@ -380,6 +403,7 @@ const seedImages = [
       vercel: { runtime: "node24" as const, setupCommands: [PI_INSTALL_COMMAND], vcpus: 2 },
       boat: { setupCommands: [PI_INSTALL_COMMAND] },
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
+      blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
@@ -493,6 +517,16 @@ const seedMachineProfiles: Array<{
       vcpus: cpu,
       memoryGb: memory,
       providerOptions: { cpu, memory: `${memory}GB`, disk: "20GB" },
+      isDefault,
+    },
+    {
+      providerName: "Blaxel",
+      key,
+      name,
+      // Blaxel gives one vCPU per 2 GB, and keeps the filesystem in that memory.
+      vcpus: cpu,
+      memoryGb: cpu * 2,
+      providerOptions: { memory: cpu * 2048 },
       isDefault,
     },
   ]),

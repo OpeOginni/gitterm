@@ -142,6 +142,22 @@ export async function managedSandboxTransport(
     case "exedev":
       if (!config.apiToken) throw missing();
       return createSandboxTransport({ provider, apiKey: config.apiToken });
+    case "blaxel":
+      if (!config.apiKey || !config.workspace) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiKey,
+        workspace: config.workspace,
+        ...(config.region ? { region: config.region } : {}),
+      });
+    // No pause: an idle workspace or managed sandbox could not be paused, so these run
+    // only on the caller's own account.
+    case "modal":
+    case "namespace":
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `${provider} sandboxes run only on your own ${provider} account.`,
+      });
     case "railway":
       if (!config.apiToken || !config.projectId || !config.environmentId) throw missing();
       return createSandboxTransport({

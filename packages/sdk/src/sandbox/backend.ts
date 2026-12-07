@@ -212,7 +212,7 @@ export function createDirectSandboxBackend(options: {
       await transport.destroy(id);
     },
     // Direct Vercel sandboxes are not persistent, so stopping one discards it.
-    ...(transport.provider === "vercel"
+    ...(transport.provider === "vercel" || transport.capabilities.pause === "none"
       ? {}
       : {
           async pause(id) {

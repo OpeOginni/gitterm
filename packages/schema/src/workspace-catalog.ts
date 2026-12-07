@@ -8,6 +8,7 @@ export const PROVIDER_KEYS = [
   "vercel",
   "boat",
   "exedev",
+  "blaxel",
   "gcp",
   /** gitterm.dev's own sandboxes; configured by env, never in the admin panel. */
   "gitterm",
@@ -110,6 +111,7 @@ export const providerMachineOptionsSchemas = {
       disk: z.string().trim().min(1).optional(),
     })
     .strict(),
+  blaxel: z.object({ memory: z.number().int().positive().optional() }).strict(),
   gcp: z
     .object({
       /** Families that boot from a balanced Persistent Disk and can be suspended. */
@@ -161,8 +163,8 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
       region: z.string().min(1).optional(),
     })
     .strict(),
-  ...(["e2b", "daytona", "vercel", "boat", "exedev", "gcp", "gitterm"] as const).map((type) =>
-    z.object({ type: z.literal(type), ...providerSelectionBase }).strict(),
+  ...(["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "gcp", "gitterm"] as const).map(
+    (type) => z.object({ type: z.literal(type), ...providerSelectionBase }).strict(),
   ),
 ]);
 

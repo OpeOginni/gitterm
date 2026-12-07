@@ -37,15 +37,18 @@ falls back to another mode or account.
 AWS is managed-only, because it
 runs on the deployment's ECS cluster and load balancer.
 
-| Provider | managed | direct                             | Image                                    | Abandoned sandbox                                             | Previews                                           |
-| -------- | ------- | ---------------------------------- | ---------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| E2B      | Yes     | Yes                                | `base` template                          | Deleted at the lifetime (`onTimeout: kill`)                   | Private (access header), or public if created so   |
-| Daytona  | Yes     | Yes                                | `node:22-bookworm-slim`                  | Deleted at the lifetime (`ttlMinutes`)                        | Private (access header), or public if created so   |
-| Vercel   | Yes     | Yes                                | `node24` runtime                         | Stopped at the timeout; files discarded                       | Public URL only; create with `publicPreviews`      |
-| Boat     | Yes     | Yes                                | Boat base (includes `opencode`, unused)  | Stopped and archived at the TTL; storage kept until destroyed | Private (`_port_auth` cookie)                      |
-| exe.dev  | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm`                       | Never deleted by the provider                                 | Private (VM key), ports 3000-9999                  |
-| Railway  | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
-| AWS      | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
+| Provider  | managed | direct                             | Image                                    | Abandoned sandbox                                             | Previews                                           |
+| --------- | ------- | ---------------------------------- | ---------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
+| E2B       | Yes     | Yes                                | `base` template                          | Deleted at the lifetime (`onTimeout: kill`)                   | Private (access header), or public if created so   |
+| Daytona   | Yes     | Yes                                | `node:22-bookworm-slim`                  | Deleted at the lifetime (`ttlMinutes`)                        | Private (access header), or public if created so   |
+| Vercel    | Yes     | Yes                                | `node24` runtime                         | Stopped at the timeout; files discarded                       | Public URL only; create with `publicPreviews`      |
+| Boat      | Yes     | Yes                                | Boat base (includes `opencode`, unused)  | Stopped and archived at the TTL; storage kept until destroyed | Private (`_port_auth` cookie)                      |
+| exe.dev   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm`                       | Never deleted by the provider                                 | Private (VM key), ports 3000-9999                  |
+| Modal     | No      | Yes                                | `node:22-bookworm`                       | Deleted at the lifetime; cannot be paused                     | Private (connect-token cookie), any port           |
+| Blaxel    | Yes     | Yes                                | `blaxel/ts-app` (Blaxel images only)     | Deleted at the lifetime; standby by itself when idle          | Private (`X-Blaxel-Preview-Token`)                 |
+| Namespace | No      | Yes                                | `node:22-bookworm`                       | Destroyed at its deadline; cannot be paused                   | Public URL only                                    |
+| Railway   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
+| AWS       | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
 
 In managed mode the Gitterm worker terminates every sandbox at its lifetime
 (`autoTerminateAt`), whatever the provider does. In direct mode only the provider can
@@ -65,6 +68,9 @@ Provider limits that change behaviour:
 - **Vercel:** five tags per sandbox, so the purpose and session labels may be dropped.
 - **Boat:** no labels, and files of at most 5 MiB returned per read.
 - **exe.dev:** no labels, 30 s and 64 KB per API request, rate-limited per token. Commands over 30 s run detached and are polled; uploads go up as parts, 16 at a time.
+- **Modal and Namespace:** no pause, so they are direct-only: Gitterm pauses idle managed sandboxes and workspaces, which these providers cannot do.
+- **Blaxel:** no pause call. A sandbox goes to standby about 15 s after its last connection, keeping memory and processes, and wakes on the next request; `pause` only checks it exists. Its files live in memory (half the sandbox's memory). Plain registry images do not boot.
+- **Namespace:** files move as base64 inside commands (64 KiB parts, 8 at a time), because its API has no file transfer.
 - **Boat and exe.dev:** the owning account is kept as a hash in the sandbox name, because there are no labels.
 
 ## Operations
@@ -292,15 +298,18 @@ The size is set per account, so only the user chooses it; the agent can't. `sand
 reports the selected account's size, so an agent that runs out of memory can tell the user
 which setting to change. To keep a small and a large option, configure two accounts.
 
-| Account          | Setting                                                                                                                                           | Default                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `managed`        | `"size"`: `"small" \| "medium"` on gitterm.dev, or one of a self-hosted deployment's machine profile keys. Limited by the plan                    | The plan's default profile |
-| `direct` E2B     | `"template": "<template ID or name>"`. E2B fixes CPU and memory when the template is built (`e2b template build --cpu-count 4 --memory-mb 8192`). | `base`: 2 vCPU, 512 MB     |
-| `direct` Daytona | `"resources": { "cpu": 4, "memory": 8, "disk": 10 }` (GiB), or `"snapshot"`, which carries its own size                                           | 1 vCPU, 1 GiB, 3 GiB disk  |
-| `direct` Vercel  | `"vcpus": 4` (1 to 8, 2 GB of memory each)                                                                                                        | 2 vCPU                     |
-| `direct` Boat    | `"size": "small" \| "default" \| "large"`                                                                                                         | `default`                  |
-| `direct` exe.dev | `"cpu": 4, "memory": "8GB", "disk": "20GB"`                                                                                                       | exe.dev's default          |
-| `direct` Railway | None: Railway applies your plan's limits                                                                                                          |                            |
+| Account            | Setting                                                                                                                                           | Default                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `managed`          | `"size"`: `"small" \| "medium"` on gitterm.dev, or one of a self-hosted deployment's machine profile keys. Limited by the plan                    | The plan's default profile |
+| `direct` E2B       | `"template": "<template ID or name>"`. E2B fixes CPU and memory when the template is built (`e2b template build --cpu-count 4 --memory-mb 8192`). | `base`: 2 vCPU, 512 MB     |
+| `direct` Daytona   | `"resources": { "cpu": 4, "memory": 8, "disk": 10 }` (GiB), or `"snapshot"`, which carries its own size                                           | 1 vCPU, 1 GiB, 3 GiB disk  |
+| `direct` Vercel    | `"vcpus": 4` (1 to 8, 2 GB of memory each)                                                                                                        | 2 vCPU                     |
+| `direct` Boat      | `"size": "small" \| "default" \| "large"`                                                                                                         | `default`                  |
+| `direct` exe.dev   | `"cpu": 4, "memory": "8GB", "disk": "20GB"`                                                                                                       | exe.dev's default          |
+| `direct` Modal     | `"tokenId"` (`apiKey` is the token secret); `"cpu": 2, "memoryMiB": 4096`, `"gpu": "L4"`                                                          | Modal's default            |
+| `direct` Blaxel    | `"workspace"`; `"memory": 8192` (MB, one vCPU per 2 GB)                                                                                           | 4096 MB, 2 vCPU            |
+| `direct` Namespace | `"vcpus": 4, "memoryMb": 8192, "arch": "arm64"`, `"region": "eu"`                                                                                 | 2 vCPU, 4096 MB, amd64     |
+| `direct` Railway   | None: Railway applies your plan's limits                                                                                                          |                            |
 
 ### Plugin permissions
 

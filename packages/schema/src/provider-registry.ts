@@ -460,6 +460,42 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  blaxel: {
+    name: "blaxel",
+    displayName: "Blaxel",
+    category: "sandbox",
+    configSchema: z.object({
+      workspace: z.string().min(1, "Workspace is required"),
+      apiKey: z.string().min(1, "API key is required"),
+      region: z.string().optional(),
+    }),
+    fields: [
+      {
+        fieldName: "workspace",
+        fieldLabel: "Workspace",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "apiKey",
+        fieldLabel: "API Key",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "region",
+        fieldLabel: "Region",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+    ],
+  },
 };
 
 export function getProviderDefinition(providerName: string): ProviderDefinition | undefined {
