@@ -37,6 +37,10 @@
       "pages": ["reference/opencode-plugin", "reference/cli", "reference/sdk"]
     },
     {
+      "title": "Gitterm Cloud",
+      "pages": ["cloud/overview", "cloud/plans-and-billing"]
+    },
+    {
       "title": "Self-hosting",
       "pages": [
         "self-hosting/overview",
@@ -44,10 +48,6 @@
         "self-hosting/google-cloud",
         "self-hosting/security"
       ]
-    },
-    {
-      "title": "Account",
-      "pages": ["account/plans-and-billing"]
     }
   ]
 }

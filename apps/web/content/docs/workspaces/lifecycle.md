@@ -30,10 +30,10 @@ Pausing stops compute and ends the current usage session. Resuming starts comput
 
 A running workspace pauses on its own after a period with no activity. Traffic through the workspace's URLs and agent runs in progress count as activity. Gitterm's own status checks do not: reading a run's state, waiting for the workspace to start, and the OpenCode plugin's status line only observe the workspace, so watching it doesn't stop it from pausing.
 
-| Deployment      | Idle timeout                                                                     |
-| --------------- | -------------------------------------------------------------------------------- |
-| Managed Gitterm | Set by your plan. See [Plans and billing](/docs/account/plans-and-billing#plans) |
-| Self-hosted     | Set by the admin under **Admin → System**. Default 30 minutes                    |
+| Deployment      | Idle timeout                                                                   |
+| --------------- | ------------------------------------------------------------------------------ |
+| Managed Gitterm | Set by your plan. See [Plans and billing](/docs/cloud/plans-and-billing#plans) |
+| Self-hosted     | Set by the admin under **Admin → System**. Default 30 minutes                  |
 
 A run that is waiting for your answer counts as a run in progress, so it keeps the workspace awake until you answer, cancel the run, or its deadline passes.
 
@@ -54,7 +54,7 @@ Running processes and terminals never survive a pause. Files depend on the provi
 
 The dashboard turns on persistent storage whenever the provider and your plan allow it. In the SDK, pass `persistent: true` to `workspaces.create()`.
 
-On managed Gitterm, a paused workspace is deleted after your plan's retention period. See [Plans and billing](/docs/account/plans-and-billing#plans). Self-hosted deployments keep paused workspaces until you terminate them.
+On managed Gitterm, a paused workspace is deleted after your plan's retention period. See [Plans and billing](/docs/cloud/plans-and-billing#plans). Self-hosted deployments keep paused workspaces until you terminate them.
 
 ## Terminate
 
@@ -96,5 +96,5 @@ gitterm workspace list --status all
 ## Related
 
 - [Cloud workspaces](/docs/workspaces/overview)
-- [Plans and billing](/docs/account/plans-and-billing)
+- [Plans and billing](/docs/cloud/plans-and-billing)
 - [CLI reference](/docs/reference/cli#workspaces)
