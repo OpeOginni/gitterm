@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.1.3
+
+### Patch Changes
+
+- Include the latest sandbox and Google Cloud provider updates. The OpenCode setup also offers to install GitTerm and uses the latest CLI with npx.
+
 ## 0.1.2
 
 ### Patch Changes

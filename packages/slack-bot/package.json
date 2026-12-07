@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/slack-bot",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Slack bot that runs a coding agent on your repository in a GitTerm sandbox",
   "keywords": [
     "agent",
@@ -47,8 +47,8 @@
     "start:local": "bun --watch src/cli.ts"
   },
   "dependencies": {
-    "@gitterm/bot": "workspace:^0.4.2",
-    "@gitterm/sdk": "workspace:^0.19.0",
+    "@gitterm/bot": "workspace:^0.4.3",
+    "@gitterm/sdk": "workspace:^0.20.0",
     "@slack/bolt": "^5.1.0"
   },
   "devDependencies": {
