@@ -88,9 +88,17 @@ function CtaButtons() {
 // ---------- Extend your laptop: the providers, which double as the demo's picker ----------
 
 /** The demo's order: the white logos split up by the coloured ones. */
-const DEMO_PROVIDERS = ["e2b", "daytona", "exe", "vercel", "boat", "aws"].flatMap((id) =>
-  SANDBOX_PROVIDERS.filter((p) => p.id === id),
-);
+const DEMO_PROVIDERS = [
+  "e2b",
+  "daytona",
+  "exe",
+  "vercel",
+  "modal",
+  "blaxel",
+  "boat",
+  "namespace",
+  "aws",
+].flatMap((id) => SANDBOX_PROVIDERS.filter((p) => p.id === id));
 
 export function ProvidersStrip() {
   return (
@@ -308,7 +316,16 @@ function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   );
 }
 
-const OWN_KEY_LOGOS = ["e2b", "daytona", "exe", "vercel", "boat"].flatMap((id) =>
+const OWN_KEY_LOGOS = [
+  "e2b",
+  "daytona",
+  "exe",
+  "vercel",
+  "modal",
+  "blaxel",
+  "boat",
+  "namespace",
+].flatMap((id) =>
   SANDBOX_PROVIDERS.filter((p) => p.id === id && p.byoKey).map((p) => ({ src: p.logo })),
 );
 
@@ -455,7 +472,7 @@ export function Desktop() {
 
 // ---------- Part 2: cloud agents ----------
 
-const WORKSPACE_LOGOS = SANDBOX_PROVIDERS.map((p) => p.logo);
+const WORKSPACE_LOGOS = SANDBOX_PROVIDERS.filter((p) => p.workspaces).map((p) => p.logo);
 
 function WorksWith({
   logo,

@@ -44,9 +44,9 @@ runs on the deployment's ECS cluster and load balancer.
 | Vercel    | Yes     | Yes                                | `node24` runtime                         | Stopped at the timeout; files discarded                       | Public URL only; create with `publicPreviews`      |
 | Boat      | Yes     | Yes                                | Boat base (includes `opencode`, unused)  | Stopped and archived at the TTL; storage kept until destroyed | Private (`_port_auth` cookie)                      |
 | exe.dev   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm`                       | Never deleted by the provider                                 | Private (VM key), ports 3000-9999                  |
-| Modal     | No      | Yes                                | `node:22-bookworm`                       | Deleted at the lifetime; cannot be paused                     | Private (connect-token cookie), any port           |
+| Modal     | Yes     | Yes                                | `node:22-bookworm`                       | Deleted at the lifetime; cannot be paused                     | Private (connect-token cookie), any port           |
 | Blaxel    | Yes     | Yes                                | `blaxel/ts-app` (Blaxel images only)     | Deleted at the lifetime; standby by itself when idle          | Private (`X-Blaxel-Preview-Token`)                 |
-| Namespace | No      | Yes                                | `node:22-bookworm`                       | Destroyed at its deadline; cannot be paused                   | Public URL only                                    |
+| Namespace | Yes     | Yes                                | `node:22-bookworm`                       | Destroyed at its deadline; cannot be paused                   | Public URL only                                    |
 | Railway   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
 | AWS       | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
 
@@ -68,7 +68,7 @@ Provider limits that change behaviour:
 - **Vercel:** five tags per sandbox, so the purpose and session labels may be dropped.
 - **Boat:** no labels, and files of at most 5 MiB returned per read.
 - **exe.dev:** no labels, 30 s and 64 KB per API request, rate-limited per token. Commands over 30 s run detached and are polled; uploads go up as parts, 16 at a time.
-- **Modal and Namespace:** no pause, so they are direct-only: Gitterm pauses idle managed sandboxes and workspaces, which these providers cannot do.
+- **Modal and Namespace:** no pause, so they run sandboxes only, never agent workspaces (no image supports them). An idle managed sandbox is terminated instead of paused (`pauseWorkspaceInternal`), and its provider timeout is the lifetime rather than the idle timeout. Their seeded provider rows are disabled; gitterm.dev doesn't enable them.
 - **Blaxel:** no pause call. A sandbox goes to standby about 15 s after its last connection, keeping memory and processes, and wakes on the next request; `pause` only checks it exists. Its files live in memory (half the sandbox's memory). Plain registry images do not boot.
 - **Namespace:** files move as base64 inside commands (64 KiB parts, 8 at a time), because its API has no file transfer.
 - **Boat and exe.dev:** the owning account is kept as a hash in the sandbox name, because there are no labels.

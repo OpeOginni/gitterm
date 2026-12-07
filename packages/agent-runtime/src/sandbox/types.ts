@@ -203,7 +203,6 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "daytona",
   "boat",
   "exedev",
-  "modal",
   "blaxel",
   "gcp",
   "gitterm",

@@ -452,12 +452,17 @@ export const sandboxRouter = router({
       try {
         const created = await transport.create({
           labels: { gitterm_workspace: id, gitterm_workload: "sandbox", gitterm_user: userId },
-          // Same as managed agent workspaces: idle time pauses, the lifetime terminates.
-          timeoutMs: Math.max(
-            60_000,
-            Math.min(lifetimeMs, await getWorkspaceIdleTimeoutMs(userId)),
-          ),
-          onTimeout: "pause",
+          // Same as managed agent workspaces: idle time pauses, the lifetime terminates. A
+          // provider without pause runs to its lifetime; the idle reaper terminates it sooner.
+          ...(SANDBOX_PROVIDER_PROFILES[providerKey].capabilities.pause === "none"
+            ? { timeoutMs: lifetimeMs, onTimeout: "kill" as const }
+            : {
+                timeoutMs: Math.max(
+                  60_000,
+                  Math.min(lifetimeMs, await getWorkspaceIdleTimeoutMs(userId)),
+                ),
+                onTimeout: "pause" as const,
+              }),
           // Where Gitterm proxies previews, it decides who sees them; the provider URL stays private.
           publicPreviews: GITTERM_PREVIEW_PROVIDERS.includes(providerKey)
             ? false

@@ -85,6 +85,9 @@ Whether a preview can be public depends on the provider and the kind of account:
 | E2B, Daytona | Private or public, chosen at creation | Private or public, served by Gitterm | An access header        |
 | Boat         | Always private                        | Private or public, served by Gitterm | A cookie (`_port_auth`) |
 | exe.dev      | Always private                        | Private or public, served by Gitterm | An access header        |
+| Blaxel       | Always private                        | Private or public, served by Gitterm | An access header        |
+| Modal        | Always private                        | Always private                       | A connect-token cookie  |
+| Namespace    | Always public                         | Always public                        | Not applicable          |
 | Vercel       | Always public                         | Always public                        | Not applicable          |
 | Railway      | Always private                        | Always private                       | An access header        |
 | AWS          | Not available                         | Always private                       | An access header        |
@@ -128,7 +131,7 @@ The Gitterm CLI reads the same `publicPreviews` setting from its accounts file. 
 
 ### Previews through Gitterm
 
-With a managed account on E2B, Daytona, Boat, or exe.dev, Gitterm serves each preview at `https://<port>-<subdomain>.<your Gitterm domain>`, for example `https://3000-<subdomain>.gitterm.dev`. Gitterm adds the provider's access header itself, so the provider URL stays private.
+With a managed account on E2B, Daytona, Boat, exe.dev, or Blaxel, Gitterm serves each preview at `https://<port>-<subdomain>.<your Gitterm domain>`, for example `https://3000-<subdomain>.gitterm.dev`. Gitterm adds the provider's access header itself, so the provider URL stays private.
 
 - A sandbox created with public previews gets URLs anyone can open.
 - Otherwise the URL opens only for you, signed in to Gitterm in a browser.

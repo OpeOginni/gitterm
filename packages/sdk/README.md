@@ -863,7 +863,7 @@ they appear under **API tokens** in the dashboard and can be revoked there.
 
 `@gitterm/sdk/sandbox` runs commands in a plain remote sandbox, with no coding agent
 inside, on behalf of a local agent or script. An account with `apiKey` (as `{env:VAR}` or `{file:path}`) uses
-your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, or Railway; no Gitterm login
+your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, or Railway; no Gitterm login
 needed). E2B, Daytona, and exe.dev can also use their provider CLI login. For your Gitterm
 plan, use `{ size: "medium" }` on gitterm.dev, or
 `{ serverUrl, provider? }` on a self-hosted server, which picks its default provider when
@@ -901,14 +901,17 @@ Direct mode runs an agent using your cloud-provider account without a Gitterm se
 
 All built-in compute providers use the same provisioning plan and workspace/run API:
 
-| Provider | Direct prerequisite                                            | Persistent pause | Keep-alive |
-| -------- | -------------------------------------------------------------- | ---------------- | ---------- |
-| E2B      | OpenCode-compatible template                                   | Yes              | Yes        |
-| Daytona  | Public Gitterm OpenCode server image by default                | Yes              | Yes        |
-| Vercel   | Vercel Sandbox project                                         | Yes              | Yes        |
-| Boat     | Boat API key (provider type `boat`)                            | Yes              | Yes        |
-| exe.dev  | Lifecycle token, or an existing VM with `ls,ssh,share,ssh-key` | Yes              | No         |
-| Railway  | Project/environment and public service domains                 | With a volume    | No         |
+| Provider  | Direct prerequisite                                                     | Persistent pause | Keep-alive |
+| --------- | ----------------------------------------------------------------------- | ---------------- | ---------- |
+| E2B       | OpenCode-compatible template                                            | Yes              | Yes        |
+| Daytona   | Public Gitterm OpenCode server image by default                         | Yes              | Yes        |
+| Vercel    | Vercel Sandbox project                                                  | Yes              | Yes        |
+| Boat      | Boat API key (provider type `boat`)                                     | Yes              | Yes        |
+| exe.dev   | Lifecycle token, or an existing VM with `ls,ssh,share,ssh-key`          | Yes              | No         |
+| Modal     | Token id and secret                                                     | No               | No         |
+| Blaxel    | Workspace and API key; the agent installs on Blaxel's Node image        | Yes              | No         |
+| Namespace | API token; the agent URL is public, protected by the workspace password | No               | Yes        |
+| Railway   | Project/environment and public service domains                          | With a volume    | No         |
 
 AWS remains available through `createGittermClient()` and the Gitterm control plane; it is intentionally not exposed in direct mode.
 

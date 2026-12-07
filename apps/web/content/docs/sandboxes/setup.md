@@ -11,7 +11,7 @@ This page walks you through giving your local agent remote sandboxes: set up you
 - OpenCode, Pi, or Codex or Claude Code (in T3 Code or on their own), and a project that is a Git checkout. Syncing uses Git to decide which files to upload.
 - One of:
   - a Gitterm account, for a **managed** account billed to your plan, or
-  - a key for E2B, Daytona, Vercel, Boat, exe.dev, or Railway, for a **direct** account.
+  - a key for E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, or Railway, for a **direct** account.
 
 Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
 
@@ -94,14 +94,17 @@ An account with `serverUrl`, `token`, or `size` is a managed account and never u
 
 Some providers need more than `apiKey`:
 
-| Provider | `provider` | Also required                                                  |
-| -------- | ---------- | -------------------------------------------------------------- |
-| E2B      | `e2b`      | Nothing                                                        |
-| Daytona  | `daytona`  | Nothing                                                        |
-| Vercel   | `vercel`   | `teamId`, `projectId`                                          |
-| Boat     | `boat`     | Nothing                                                        |
-| exe.dev  | `exedev`   | `"allowUnboundedLifetime": true`                               |
-| Railway  | `railway`  | `projectId`, `environmentId`, `"allowUnboundedLifetime": true` |
+| Provider  | `provider`  | Also required                                                  |
+| --------- | ----------- | -------------------------------------------------------------- |
+| E2B       | `e2b`       | Nothing                                                        |
+| Daytona   | `daytona`   | Nothing                                                        |
+| Vercel    | `vercel`    | `teamId`, `projectId`                                          |
+| Boat      | `boat`      | Nothing                                                        |
+| exe.dev   | `exedev`    | `"allowUnboundedLifetime": true`                               |
+| Modal     | `modal`     | `tokenId` (`apiKey` is the token secret)                       |
+| Blaxel    | `blaxel`    | `workspace`                                                    |
+| Namespace | `namespace` | Nothing                                                        |
+| Railway   | `railway`   | `projectId`, `environmentId`, `"allowUnboundedLifetime": true` |
 
 exe.dev and Railway never delete a sandbox on their own. `allowUnboundedLifetime` is how you accept that a sandbox left behind by a crash keeps running and billing until you destroy it. Without it, creation is refused. Optional fields, such as an E2B template or a Vercel runtime, are in [Account fields](/docs/reference/opencode-plugin#account-fields).
 

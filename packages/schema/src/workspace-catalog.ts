@@ -9,6 +9,9 @@ export const PROVIDER_KEYS = [
   "boat",
   "exedev",
   "blaxel",
+  /** Sandboxes only: no pause, so no agent workspaces. */
+  "modal",
+  "namespace",
   "gcp",
   /** gitterm.dev's own sandboxes; configured by env, never in the admin panel. */
   "gitterm",
@@ -112,6 +115,20 @@ export const providerMachineOptionsSchemas = {
     })
     .strict(),
   blaxel: z.object({ memory: z.number().int().positive().optional() }).strict(),
+  modal: z
+    .object({
+      cpu: positiveResourceSchema.optional(),
+      memoryMiB: z.number().int().positive().optional(),
+      gpu: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+  namespace: z
+    .object({
+      vcpus: z.number().int().positive().optional(),
+      memoryMb: z.number().int().positive().optional(),
+      arch: z.enum(["amd64", "arm64"]).optional(),
+    })
+    .strict(),
   gcp: z
     .object({
       /** Families that boot from a balanced Persistent Disk and can be suspended. */

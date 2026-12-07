@@ -104,6 +104,9 @@ export type ProviderKey =
   | "boat"
   | "exedev"
   | "blaxel"
+  /** Sandboxes only: they can't pause, so no workspace runs there. */
+  | "modal"
+  | "namespace"
   | "gcp"
   /** gitterm.dev's own sandboxes: pick a size (`small` or `medium`) as the machine. */
   | "gitterm";

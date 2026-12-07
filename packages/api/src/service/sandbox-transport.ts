@@ -150,13 +150,21 @@ export async function managedSandboxTransport(
         workspace: config.workspace,
         ...(config.region ? { region: config.region } : {}),
       });
-    // No pause: an idle workspace or managed sandbox could not be paused, so these run
-    // only on the caller's own account.
+    // No pause: the idle reaper terminates these instead (see pauseWorkspaceInternal).
     case "modal":
+      if (!config.tokenId || !config.tokenSecret) throw missing();
+      return createSandboxTransport({
+        provider,
+        tokenId: config.tokenId,
+        apiKey: config.tokenSecret,
+        ...(config.environment ? { environment: config.environment } : {}),
+      });
     case "namespace":
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: `${provider} sandboxes run only on your own ${provider} account.`,
+      if (!config.apiToken) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiToken,
+        ...(config.region === "eu" ? { region: "eu" as const } : {}),
       });
     case "railway":
       if (!config.apiToken || !config.projectId || !config.environmentId) throw missing();

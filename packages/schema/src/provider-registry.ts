@@ -496,6 +496,69 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  modal: {
+    name: "modal",
+    displayName: "Modal",
+    category: "sandbox",
+    configSchema: z.object({
+      tokenId: z.string().min(1, "Token ID is required"),
+      tokenSecret: z.string().min(1, "Token secret is required"),
+      environment: z.string().optional(),
+    }),
+    fields: [
+      {
+        fieldName: "tokenId",
+        fieldLabel: "Token ID",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "tokenSecret",
+        fieldLabel: "Token Secret",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "environment",
+        fieldLabel: "Environment",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+    ],
+  },
+  namespace: {
+    name: "namespace",
+    displayName: "Namespace",
+    category: "sandbox",
+    configSchema: z.object({
+      apiToken: z.string().min(1, "API token is required"),
+      region: z.enum(["us", "eu"]).optional(),
+    }),
+    fields: [
+      {
+        fieldName: "apiToken",
+        fieldLabel: "API Token",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "region",
+        fieldLabel: "Region (us or eu)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+    ],
+  },
 };
 
 export function getProviderDefinition(providerName: string): ProviderDefinition | undefined {
