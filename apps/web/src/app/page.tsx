@@ -12,6 +12,7 @@ import {
   HowItWorks,
   Keys,
   ProvidersStrip,
+  RunIt,
 } from "@/components/landing/sections";
 
 // The OpenCode desktop and phone mocks use OpenCode's own type: Inter and IBM Plex Mono.
@@ -36,6 +37,7 @@ export default function Home() {
         <Agents />
         <Anywhere />
         <Features />
+        <RunIt />
         <Cta />
       </LandingRoot>
     </SiteShell>

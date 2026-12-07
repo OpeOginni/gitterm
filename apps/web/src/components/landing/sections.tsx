@@ -1,3 +1,4 @@
+import type { Route } from "next";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { Band, PartHeading, SectionHead, Wrap } from "@/components/site/section";
@@ -17,6 +18,10 @@ const h3 = "m-0 mb-2 text-[17px] font-medium text-fg";
 const cellText = "text-[15px] leading-[1.6] text-fg-3 [&_code]:text-fg";
 /** Hairline grid: cells sit on the page colour with 1px gaps showing the line between them. */
 const cells = "grid gap-px border border-line bg-line [&>*]:bg-background";
+/** Gitterm Cloud's heading: the brand gold, muted towards the text colour so it marks without shouting. */
+const cloudHeading = "text-[color:color-mix(in_oklab,var(--primary)_55%,var(--fg))]";
+const linkText =
+  "font-medium text-fg-2 underline decoration-line-2 underline-offset-4 transition-colors hover:text-fg hover:decoration-fg-3";
 
 // ---------- Hero ----------
 
@@ -71,7 +76,7 @@ function CtaButtons() {
         href="/dashboard"
         className="inline-flex h-11 items-center rounded-lg bg-primary px-5 text-[14.5px] font-medium text-primary-foreground transition-colors hover:bg-[#c09a45]"
       >
-        Start a cloud workspace
+        Try for free
       </Link>
       <a
         href={GITHUB_URL}
@@ -316,29 +321,46 @@ export function Keys() {
   return (
     <Band>
       <Wrap>
-        <SectionHead title="Your key, our plan, or your server" />
+        <SectionHead title="Sign in, or bring your own key">
+          Sign in to Gitterm Cloud and it runs the provider side for you, or use your own provider
+          key. Add <code>limits</code> to any account, so a busy agent cannot run up a surprise
+          bill.
+        </SectionHead>
         <div className={cn(cells, "grid-cols-3 max-[1100px]:grid-cols-1")}>
           {[
             {
-              title: "Bring your own provider key",
-              body: "No Gitterm account needed. It uses your provider's CLI login if it finds one, or takes the key, and the provider bills you directly.",
-              logos: OWN_KEY_LOGOS,
-              command: "gitterm sandbox setup",
-            },
-            {
-              title: "Use your Gitterm plan",
+              title: "Gitterm Cloud",
+              cloud: true,
               body: (
                 <>
-                  No provider account needed. Sandboxes count against your plan, and Gitterm stops
-                  anything that outlives its deadline.
+                  No provider accounts and one bill. Gitterm stops anything that outlives its
+                  deadline and pauses idle sandboxes. Free to start, no card.{" "}
+                  <Link href="/pricing" className={linkText}>
+                    See plans
+                  </Link>
                 </>
               ),
               logos: [{ src: "/gitterm.svg" }],
               command: "gitterm login",
             },
             {
-              title: "Use your own Gitterm",
-              body: "Replace the example URL with your server's API URL, then pick from the providers it offers.",
+              title: "Your provider key",
+              body: "No Gitterm account needed. It uses your provider's CLI login if it finds one, or takes the key, and the provider bills you directly.",
+              logos: OWN_KEY_LOGOS,
+              command: "gitterm sandbox setup",
+            },
+            {
+              title: "Your own Gitterm server",
+              body: (
+                <>
+                  Point at a{" "}
+                  <Link href={"/docs/self-hosting/overview" as Route} className={linkText}>
+                    self-hosted
+                  </Link>{" "}
+                  server: replace the example URL with its API URL, then pick from the providers it
+                  offers.
+                </>
+              ),
               logos: [{ src: "/gitterm.svg" }, { src: "/E2B.svg", demo: true }],
               command: "gitterm login -s https://acme.dev/api",
             },
@@ -349,7 +371,7 @@ export function Keys() {
               className="group row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 px-6 py-[26px] max-[640px]:px-[18px] max-[640px]:py-5"
             >
               <LogoStack logos={k.logos} />
-              <h3 className={cn(h3, "mb-1.5")}>{k.title}</h3>
+              <h3 className={cn(h3, "mb-1.5", k.cloud && cloudHeading)}>{k.title}</h3>
               <p className={cn(cellText, "mb-[18px]")}>{k.body}</p>
               <div className="flex min-w-0 items-center gap-2 self-end rounded-[10px] border border-line bg-[#0b0b0e] py-2 pr-2 pl-3">
                 <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap text-fg max-[640px]:text-[12px]">
@@ -808,6 +830,84 @@ export function Features() {
   );
 }
 
+// ---------- Cloud or self-host ----------
+
+const WE_RUN = [
+  "The server, database, proxy and workers, kept up to date",
+  "Provider accounts, webhooks and a public HTTPS address",
+  "Billing, spend limits and cleanup of anything left running",
+];
+
+const SELF_RUN = [
+  "Postgres, Redis and five services, with Docker Compose or Railway",
+  "Your own provider accounts and a public HTTPS address",
+  "Every feature unlocked, with no plans or quotas",
+];
+
+function RunList({ items }: { items: string[] }) {
+  return (
+    <ul className="m-0 mb-7 grid list-none gap-2.5 p-0">
+      {items.map((i) => (
+        <li key={i} className="flex gap-3 text-[15px] leading-[1.5] text-fg-3">
+          <Mark className="mt-[5px] size-[11px] shrink-0 text-fg-4" />
+          {i}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RunIt() {
+  return (
+    <Band id="open-source">
+      <Wrap>
+        <SectionHead title="Open source. Run it yourself, or let us.">
+          The plugins, the SDK and the server are MIT licensed. Gitterm Cloud runs the same code, so
+          you can start today and move to your own server whenever you like.
+        </SectionHead>
+        <div className={cn(cells, "grid-cols-2 max-[860px]:grid-cols-1")}>
+          <div className="flex flex-col px-7 pt-7 pb-8 bg-card! max-[640px]:px-[18px] max-[640px]:py-6">
+            <h3 className={cn(h3, "text-[20px]", cloudHeading)}>Gitterm Cloud</h3>
+            <p className={cn(cellText, "mb-5")}>
+              Sign in with GitHub and start a workspace. We run:
+            </p>
+            <RunList items={WE_RUN} />
+            <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3">
+              <Link
+                href="/dashboard"
+                className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-[14.5px] font-medium text-primary-foreground transition-colors hover:bg-[#c09a45]"
+              >
+                Try for free
+              </Link>
+              <Link href="/pricing" className={linkText}>
+                See plans
+              </Link>
+            </div>
+          </div>
+          <div className="flex flex-col px-7 pt-7 pb-8 max-[640px]:px-[18px] max-[640px]:py-6">
+            <h3 className={cn(h3, "text-[20px]")}>Self-hosted</h3>
+            <p className={cn(cellText, "mb-5")}>
+              Deploy with Docker Compose or on Railway. You run:
+            </p>
+            <RunList items={SELF_RUN} />
+            <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3">
+              <Link
+                href={"/docs/self-hosting/overview" as Route}
+                className="inline-flex h-10 items-center rounded-lg bg-fill-2 px-4 text-[14.5px] font-medium text-fg-2 transition-colors hover:bg-line-2 hover:text-fg"
+              >
+                Self-hosting guide
+              </Link>
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={linkText}>
+                View on GitHub
+              </a>
+            </div>
+          </div>
+        </div>
+      </Wrap>
+    </Band>
+  );
+}
+
 // ---------- Closing call to action ----------
 
 export function Cta() {
@@ -817,6 +917,10 @@ export function Cta() {
         <h2 className="mx-auto max-w-[16ch] text-[clamp(2.2rem,5vw,3.8rem)] leading-[1.02] font-display font-medium tracking-[-0.03em] text-balance text-fg">
           Give your agents more computers.
         </h2>
+        <p className="mx-auto mt-[18px] max-w-[34rem] text-fg-3">
+          Start free on Gitterm Cloud, no card needed. Or set up the plugin with your own provider
+          key.
+        </p>
         <SetupCommand location="cta" className="mx-auto mt-8 max-w-[560px]" />
         <CtaButtons />
       </Wrap>
