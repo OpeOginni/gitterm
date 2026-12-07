@@ -21,6 +21,7 @@ const PROVIDERS = [
   "vercel",
   "boat",
   "exedev",
+  "gcp",
 ] as const satisfies readonly ProviderKey[];
 
 const HOSTED_PROVIDERS = ["e2b", "daytona", "vercel"] as const satisfies readonly ProviderKey[];

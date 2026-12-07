@@ -19,12 +19,28 @@ import {
 export const EXEC_SERVER_SOURCE = String.raw`
 const http = require("http"), cp = require("child_process"), fs = require("fs"), path = require("path"), crypto = require("crypto");
 const token = Buffer.from(process.env.GITTERM_EXEC_TOKEN || "");
+const previewToken = Buffer.from(process.env.GITTERM_PREVIEW_TOKEN || "");
+const envFile = process.env.GITTERM_EXEC_ENV_FILE;
+const listenPort = Number(process.env.PORT || 8080);
 delete process.env.GITTERM_EXEC_TOKEN;
+delete process.env.GITTERM_PREVIEW_TOKEN;
+delete process.env.GITTERM_EXEC_ENV_FILE;
 delete process.env.GITTERM_EXEC_SERVER;
+if (envFile) {
+  process.umask(0o077);
+  delete process.env.PORT;
+}
 const MAX = 32 * 1024 * 1024;
-const authorized = (req) => {
+const authorized = (req, expected = token) => {
   const given = Buffer.from(String(req.headers["x-gitterm-token"] || ""));
-  return token.length > 0 && given.length === token.length && crypto.timingSafeEqual(given, token);
+  return expected.length > 0 && given.length === expected.length && crypto.timingSafeEqual(given, expected);
+};
+const previewRequest = (req) => {
+  const port = Number(req.headers["x-gitterm-port"]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || port === listenPort) return null;
+  const headers = { ...req.headers };
+  delete headers["x-gitterm-token"]; delete headers["x-gitterm-port"];
+  return { host: "127.0.0.1", port, method: req.method, path: req.url, headers };
 };
 const body = (req) => new Promise((resolve, reject) => {
   const chunks = []; let size = 0;
@@ -33,26 +49,28 @@ const body = (req) => new Promise((resolve, reject) => {
   req.on("error", reject);
 });
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://sandbox");
+  let url;
+  try { url = new URL(req.url, "http://sandbox"); } catch { return res.writeHead(400).end(); }
   if (url.pathname === "/healthz" && !req.headers["x-gitterm-port"]) return res.end("ok");
-  if (!authorized(req)) return res.writeHead(401).end();
-  const port = Number(req.headers["x-gitterm-port"]);
-  if (port) {
-    const headers = { ...req.headers };
-    delete headers["x-gitterm-token"]; delete headers["x-gitterm-port"];
-    const upstream = http.request({ host: "127.0.0.1", port, method: req.method, path: req.url, headers }, (reply) => {
+  if (req.headers["x-gitterm-port"]) {
+    if (!authorized(req, previewToken.length ? previewToken : token)) return res.writeHead(401).end();
+    const target = previewRequest(req);
+    if (!target) return res.writeHead(400).end();
+    const upstream = http.request(target, (reply) => {
       res.writeHead(reply.statusCode || 502, reply.headers);
       reply.pipe(res);
     });
     upstream.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    res.on("close", () => upstream.destroy());
     return req.pipe(upstream);
   }
+  if (!authorized(req)) return res.writeHead(401).end();
   try {
     if (url.pathname === "/run" && req.method === "POST") {
       const input = JSON.parse((await body(req)).toString());
       const child = cp.spawn("sh", ["-c", input.command], {
         cwd: input.cwd || process.env.HOME || "/",
-        env: { ...process.env, ...(input.env || {}) },
+        env: { ...process.env, ...(envFile && fs.existsSync(envFile) ? JSON.parse(fs.readFileSync(envFile, "utf8")) : {}), ...(input.env || {}) },
       });
       const out = [], err = []; let kept = 0;
       const keep = (into) => (chunk) => { if (kept < 16 * 1024 * 1024) { into.push(chunk); kept += chunk.length; } };
@@ -81,8 +99,27 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(error && error.code === "ENOENT" ? 404 : 500).end();
   }
 });
-server.on("upgrade", (req, socket) => socket.destroy());
-server.listen(Number(process.env.PORT || 8080), "::");
+server.on("upgrade", (req, socket, head) => {
+  const target = previewToken.length && authorized(req, previewToken) && previewRequest(req);
+  if (!target) return socket.destroy();
+  const upstream = http.request(target);
+  socket.on("error", () => upstream.destroy());
+  socket.on("close", () => upstream.destroy());
+  upstream.on("error", () => socket.destroy());
+  upstream.on("response", (reply) => { reply.resume(); socket.destroy(); });
+  upstream.on("upgrade", (reply, peer, bytes) => {
+    socket.write("HTTP/1.1 101 Switching Protocols\r\n" +
+      reply.rawHeaders.reduce((out, item, i) => out + item + (i % 2 ? "\r\n" : ": "), "") + "\r\n");
+    if (bytes.length) socket.write(bytes);
+    if (head.length) peer.write(head);
+    peer.on("error", () => socket.destroy());
+    peer.on("close", () => socket.destroy());
+    socket.on("close", () => peer.destroy());
+    peer.pipe(socket).pipe(peer);
+  });
+  upstream.end();
+});
+server.listen(listenPort, "::");
 `;
 
 export const EXEC_SERVER_PORT = 8080;

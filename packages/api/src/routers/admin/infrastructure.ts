@@ -23,6 +23,8 @@ import { getProviderConfigService } from "../../service/config/provider-config";
 import {
   agentProvisionerKeySchema,
   getAllProviderDefinitions,
+  GCP_CLOUD_PROVIDER,
+  GCP_MACHINE_PROFILES,
   parseProviderMachineOptions,
   providerKeySchema,
 } from "@gitterm/schema";
@@ -260,22 +262,32 @@ export const infrastructureRouter = router({
     };
   }),
 
-  createProvider: adminProcedure.input(createCloudProviderSchema).mutation(async ({ input }) => {
-    const [newProvider] = await db
-      .insert(cloudProvider)
-      .values({
-        name: input.name,
-        providerKey: input.providerKey,
-        supportsRegions: input.supportsRegions,
-        allowUserRegionSelection: input.allowUserRegionSelection,
-        isEnabled: false,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as NewCloudProvider)
-      .returning();
-
-    return newProvider;
-  }),
+  createProvider: adminProcedure.input(createCloudProviderSchema).mutation(({ input }) =>
+    db.transaction(async (tx) => {
+      const isGcp = input.providerKey === "gcp";
+      const [newProvider] = await tx
+        .insert(cloudProvider)
+        .values({
+          name: input.name,
+          providerKey: input.providerKey,
+          supportsRegions: input.supportsRegions,
+          allowUserRegionSelection: input.allowUserRegionSelection,
+          isEnabled: false,
+          ...(isGcp && GCP_CLOUD_PROVIDER),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as NewCloudProvider)
+        .returning();
+      if (isGcp && newProvider)
+        await tx.insert(machineProfile).values(
+          GCP_MACHINE_PROFILES.map((profile) => ({
+            cloudProviderId: newProvider.id,
+            ...profile,
+          })),
+        );
+      return newProvider;
+    }),
+  ),
 
   updateProvider: adminProcedure.input(updateCloudProviderSchema).mutation(async ({ input }) => {
     const { id, ...updates } = input;
@@ -288,6 +300,10 @@ export const infrastructureRouter = router({
     }
 
     if (existingProvider.providerKey === "aws") {
+      updates.allowUserRegionSelection = false;
+    }
+    if (existingProvider.providerKey === "gcp") {
+      updates.supportsRegions = false;
       updates.allowUserRegionSelection = false;
     }
 

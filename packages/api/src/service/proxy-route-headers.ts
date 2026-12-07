@@ -8,6 +8,8 @@ export function proxyRouteHeaders(headers: Record<string, string>): Record<strin
     "x-daytona-preview-token",
     "x-daytona-skip-preview-warning",
     "x-exedev-authorization",
+    "x-gitterm-token",
+    "x-gitterm-port",
   ]);
   const routed: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {

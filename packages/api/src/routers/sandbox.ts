@@ -321,8 +321,10 @@ export const sandboxRouter = router({
       }
 
       const sandboxImage = await loadSandboxImage();
+      // With several entries for one provider (e.g. two Google Cloud projects), the oldest.
       const provider = await db.query.cloudProvider.findFirst({
         where: and(eq(cloudProvider.providerKey, providerKey), eq(cloudProvider.isEnabled, true)),
+        orderBy: asc(cloudProvider.createdAt),
       });
       if (!sandboxImage || !provider)
         throw new TRPCError({

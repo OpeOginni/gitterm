@@ -13,6 +13,7 @@ export type SandboxProviderKey =
   | "exedev"
   | "railway"
   | "aws"
+  | "gcp"
   | "gitterm";
 
 export type SandboxCapabilities = {

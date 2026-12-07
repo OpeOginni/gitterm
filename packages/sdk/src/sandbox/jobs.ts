@@ -219,6 +219,10 @@ export async function readJobState(
       LIVENESS,
       `J=${q(dir)}`,
       `[ -e "$J/started" ] || { echo missing=1; exit 0; }`,
+      // The runner writes the exit file before it exits, so check it is alive first: a job
+      // finishing between the two reads is then never taken for lost.
+      `R=$(cat "$J/runner.pid" 2>/dev/null || true)`,
+      `[ -z "$R" ] || ! pid_alive "$R" || echo runner_alive=1`,
       `echo "started=$(cat "$J/started")"`,
       `echo "finished=$(cat "$J/finished" 2>/dev/null)"`,
       `echo "exit=$(cat "$J/exit" 2>/dev/null)"`,
@@ -226,8 +230,6 @@ export async function readJobState(
       `[ ! -e "$J/timed_out" ] || echo timed_out=1`,
       `P=$(cat "$J/pgid" 2>/dev/null || true)`,
       `[ -z "$P" ] || ! group_alive "$P" || echo group_alive=1`,
-      `R=$(cat "$J/runner.pid" 2>/dev/null || true)`,
-      `[ -z "$R" ] || ! pid_alive "$R" || echo runner_alive=1`,
       `echo "log_bytes=$(wc -c < "$J/output.log" 2>/dev/null || echo 0)"`,
     ].join("\n"),
     { timeoutMs: 30_000 },

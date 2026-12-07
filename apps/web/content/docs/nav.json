@@ -38,7 +38,12 @@
     },
     {
       "title": "Self-hosting",
-      "pages": ["self-hosting/overview", "self-hosting/configuration", "self-hosting/security"]
+      "pages": [
+        "self-hosting/overview",
+        "self-hosting/configuration",
+        "self-hosting/google-cloud",
+        "self-hosting/security"
+      ]
     },
     {
       "title": "Account",

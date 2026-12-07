@@ -20,6 +20,7 @@ const availableProviders: Record<string, ComputeProvider> = {
   vercel: new TransportWorkspaceProvider("vercel", { label: "Vercel" }),
   boat: new TransportWorkspaceProvider("boat", { label: "Boat" }),
   exedev: new TransportWorkspaceProvider("exedev", { label: "exe.dev" }),
+  gcp: new TransportWorkspaceProvider("gcp", { label: "Google Cloud" }),
   // gitterm.dev only: there is no cloud provider row for it elsewhere, so nothing offers it.
   gitterm: gittermProvider,
   aws: awsProvider,
@@ -71,6 +72,11 @@ export async function getProviderByCloudProviderId(
 ): Promise<ComputeProvider> {
   if (cloudProviderKey === "aws" && providerId)
     return withSandboxHandles(new AwsProvider(providerId), providerId);
+  if (cloudProviderKey === "gcp")
+    return withSandboxHandles(
+      new TransportWorkspaceProvider("gcp", { label: "Google Cloud", cloudProviderId: providerId }),
+      providerId,
+    );
   // Railway hosts only managed sandboxes, whose `sandbox:` handles `withSandboxHandles` serves.
   if (cloudProviderKey === "railway")
     return withSandboxHandles(

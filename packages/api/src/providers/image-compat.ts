@@ -1,6 +1,14 @@
 import type { ImageProviderMetadata } from "@gitterm/db/schema/cloud";
 
-export const IMAGE_PROVIDER_KEYS = ["e2b", "aws", "daytona", "vercel", "boat", "exedev"] as const;
+export const IMAGE_PROVIDER_KEYS = [
+  "e2b",
+  "aws",
+  "daytona",
+  "vercel",
+  "boat",
+  "exedev",
+  "gcp",
+] as const;
 
 export type ImageProviderKey = (typeof IMAGE_PROVIDER_KEYS)[number];
 
@@ -58,6 +66,8 @@ export function imageSupportsProvider(
       return Boolean(metadata?.boat?.setupCommands?.length);
     case "exedev":
       return Boolean(metadata?.exedev);
+    case "gcp":
+      return Boolean(metadata?.gcp);
     case "gitterm":
       return Boolean((metadata?.gitterm as { image?: string } | undefined)?.image);
     case "local":

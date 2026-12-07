@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { inArray } from "@gitterm/db";
+import { db, eq, inArray } from "@gitterm/db";
+import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import {
   createSandboxTransport,
@@ -11,6 +12,11 @@ import { getProviderConfigService } from "./config/provider-config";
 import { createAwsSandboxTransport } from "../providers/aws/sandbox";
 import { createGittermComputeTransport } from "@gitterm/agent-runtime/sandbox/gitterm";
 import env, { isComputeEnabled } from "@gitterm/env/server";
+import { GoogleAuth } from "google-auth-library";
+import { validateProviderConfig } from "@gitterm/schema";
+import { createGcpSandboxTransport } from "../providers/gcp/sandbox";
+
+const googleAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/compute"] });
 
 /**
  * Managed sandboxes keep their provider handle as `sandbox:<provider>:<id>` in
@@ -64,6 +70,41 @@ export async function managedSandboxTransport(
         message: "AWS sandboxes need a configured AWS provider.",
       });
     return createAwsSandboxTransport(cloudProviderId);
+  }
+  if (provider === "gcp") {
+    const service = getProviderConfigService();
+    const row = cloudProviderId
+      ? await db.query.cloudProvider.findFirst({
+          where: eq(cloudProvider.id, cloudProviderId),
+          columns: { providerConfigId: true },
+        })
+      : undefined;
+    const config = row?.providerConfigId
+      ? await service.getProviderConfigById(row.providerConfigId)
+      : cloudProviderId
+        ? null
+        : await service.getProviderConfigByName("gcp");
+    const parsed = validateProviderConfig("gcp", config?.config ?? {});
+    if (
+      !config?.isEnabled ||
+      config.providerType.name !== "gcp" ||
+      !parsed.success ||
+      !env.INTERNAL_API_KEY
+    )
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "Configure a Google Cloud project, zone and subnet in the provider settings.",
+      });
+    return createGcpSandboxTransport({
+      ...parsed.data,
+      deploymentId: config.id,
+      secret: env.INTERNAL_API_KEY,
+      accessToken: async () => {
+        const token = await googleAuth.getAccessToken();
+        if (!token) throw new Error("No Google Cloud access token.");
+        return token;
+      },
+    });
   }
   const config = (await getProviderConfigService().getProviderConfigForUse(provider)) as Record<
     string,
