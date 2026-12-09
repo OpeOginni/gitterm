@@ -36,7 +36,7 @@ Cloud workspaces always run through a Gitterm account.
 
 ## Providers
 
-A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, Modal, Namespace, and Railway with either kind of account, and AWS with managed accounts only. Modal and Namespace run sandboxes only, not workspaces, and gitterm.dev doesn't offer them on its plans. See [Providers](/docs/sandboxes/providers).
+A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, Modal, Namespace, boxd, and Railway with either kind of account, and AWS with managed accounts only. Modal and Namespace run sandboxes only, not workspaces, and gitterm.dev doesn't offer them on its plans. See [Providers](/docs/sandboxes/providers).
 
 ## Sandbox terms
 

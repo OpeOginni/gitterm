@@ -264,7 +264,7 @@ The Gitterm sandbox calls are also on the main client: `client.sandboxes.provide
 
 ## Direct provider mode
 
-`@gitterm/sdk/direct` runs the same workspace and run API against your own provider account, with no Gitterm server. Your app owns state, cleanup and credentials. It supports E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace and Railway.
+`@gitterm/sdk/direct` runs the same workspace and run API against your own provider account, with no Gitterm server. Your app owns state, cleanup and credentials. It supports E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd and Railway.
 
 ```ts
 import { createDirectGittermClient } from "@gitterm/sdk/direct";

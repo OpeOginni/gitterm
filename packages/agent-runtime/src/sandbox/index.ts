@@ -1,5 +1,6 @@
 import { createBlaxelSandboxTransport } from "./blaxel";
 import { createBoatSandboxTransport } from "./boat";
+import { createBoxdSandboxTransport } from "./boxd";
 import { createDaytonaSandboxTransport } from "./daytona";
 import { createE2BSandboxTransport } from "./e2b";
 import { createExeDevSandboxTransport } from "./exedev";
@@ -76,6 +77,17 @@ export type SandboxTransportConfig =
       vcpus?: number;
       memoryMb?: number;
       arch?: "amd64" | "arm64";
+    }
+  | {
+      provider: "boxd";
+      apiKey: string;
+      region?: string;
+      org?: string;
+      baseURL?: string;
+      image?: string;
+      snapshot?: string;
+      vcpu?: number;
+      memory?: string;
     };
 
 export function createSandboxTransport(config: SandboxTransportConfig): SandboxTransport {
@@ -98,5 +110,7 @@ export function createSandboxTransport(config: SandboxTransportConfig): SandboxT
       return createBlaxelSandboxTransport(config);
     case "namespace":
       return createNamespaceSandboxTransport(config);
+    case "boxd":
+      return createBoxdSandboxTransport(config);
   }
 }

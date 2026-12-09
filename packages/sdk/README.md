@@ -863,7 +863,7 @@ they appear under **API tokens** in the dashboard and can be revoked there.
 
 `@gitterm/sdk/sandbox` runs commands in a plain remote sandbox, with no coding agent
 inside, on behalf of a local agent or script. An account with `apiKey` (as `{env:VAR}` or `{file:path}`) uses
-your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, or Railway; no Gitterm login
+your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, or Railway; no Gitterm login
 needed). E2B, Daytona, and exe.dev can also use their provider CLI login. For your Gitterm
 plan, use `{ size: "medium" }` on gitterm.dev, or
 `{ serverUrl, provider? }` on a self-hosted server, which picks its default provider when
@@ -911,6 +911,7 @@ All built-in compute providers use the same provisioning plan and workspace/run 
 | Modal     | Token id and secret                                                     | No               | No         |
 | Blaxel    | Workspace and API key; the agent installs on Blaxel's Node image        | Yes              | No         |
 | Namespace | API token; the agent URL is public, protected by the workspace password | No               | Yes        |
+| boxd      | API key; the agent URL is public, protected by the workspace password   | Yes              | Yes        |
 | Railway   | Project/environment and public service domains                          | With a volume    | No         |
 
 AWS remains available through `createGittermClient()` and the Gitterm control plane; it is intentionally not exposed in direct mode.

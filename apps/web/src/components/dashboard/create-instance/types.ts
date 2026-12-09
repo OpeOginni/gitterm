@@ -132,6 +132,7 @@ export const ICON_MAP: Record<string, string> = {
   daytona: "/daytona.svg",
   boat: "/boat.svg",
   blaxel: "/blaxel.svg",
+  boxd: "/boxd.svg",
   modal: "/modal.svg",
   namespace: "/namespace.svg",
   "exe.dev": "/exe.png",

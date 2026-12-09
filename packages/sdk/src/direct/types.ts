@@ -357,6 +357,28 @@ export type NamespaceDirectProviderConfig = {
   timeoutMs?: number;
 };
 
+export type BoxdDirectProviderConfig = {
+  type: "boxd";
+  apiKey: string;
+  /** Region id, e.g. `fra` or `nyc`. Defaults to the cluster's home region. */
+  region?: string;
+  /** Organization slug/name or id; defaults to the key's organization. */
+  org?: string;
+  /** Cluster endpoint for self-hosted boxd. */
+  baseURL?: string;
+  /** Boxd image name; defaults to Ubuntu 24.04. */
+  image?: string;
+  /** Named snapshot every machine starts from. */
+  snapshot?: string;
+  /** vCPU size class (`1`, `2`, `4`, `8`); boxd pairs 4 GiB RAM per vCPU. */
+  vcpu?: number;
+  /** Memory size class (`"4G"`, `"8G"`, `"16G"`, `"32G"`). */
+  memory?: string;
+  runtimeSetupCommands?: string[];
+  /** Lifetime of an ephemeral workspace. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
 /** @deprecated Railway will be removed in a later release; use another provider. */
 export type RailwayDirectProviderConfig = {
   type: "railway";
@@ -379,6 +401,7 @@ export type DirectProviderConfig =
   | ModalDirectProviderConfig
   | BlaxelDirectProviderConfig
   | NamespaceDirectProviderConfig
+  | BoxdDirectProviderConfig
   | RailwayDirectProviderConfig;
 
 export type DirectRunCreateInput = {

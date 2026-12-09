@@ -9,6 +9,7 @@ export const PROVIDER_KEYS = [
   "boat",
   "exedev",
   "blaxel",
+  "boxd",
   /** Sandboxes only: no pause, so no agent workspaces. */
   "modal",
   "namespace",
@@ -115,6 +116,12 @@ export const providerMachineOptionsSchemas = {
     })
     .strict(),
   blaxel: z.object({ memory: z.number().int().positive().optional() }).strict(),
+  boxd: z
+    .object({
+      vcpu: z.number().int().positive().optional(),
+      memory: z.string().trim().min(1).optional(),
+    })
+    .strict(),
   modal: z
     .object({
       cpu: positiveResourceSchema.optional(),
@@ -180,9 +187,9 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
       region: z.string().min(1).optional(),
     })
     .strict(),
-  ...(["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "gcp", "gitterm"] as const).map(
-    (type) => z.object({ type: z.literal(type), ...providerSelectionBase }).strict(),
-  ),
+  ...(
+    ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gcp", "gitterm"] as const
+  ).map((type) => z.object({ type: z.literal(type), ...providerSelectionBase }).strict()),
 ]);
 
 export type WorkspaceProviderSelection = z.infer<typeof workspaceProviderSelectionSchema>;

@@ -121,6 +121,10 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "4096" },
     { path: "arch", label: "Architecture", type: "select", options: ["amd64", "arm64"] },
   ],
+  boxd: [
+    { path: "vcpu", label: "vCPUs (1, 2, 4, or 8)", type: "number", placeholder: "2" },
+    { path: "memory", label: "Memory", placeholder: "8G" },
+  ],
 };
 
 function setNestedOption(options: Record<string, any>, path: string, value: string) {

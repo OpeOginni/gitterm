@@ -18,6 +18,7 @@ This page compares the providers that can run a sandbox for your local agent. Us
 | Modal     | Managed, direct | `node:22-bookworm`                                    | Deleted at the lifetime                                            | Always private                     |
 | Blaxel    | Managed, direct | `blaxel/ts-app`                                       | Deleted at the lifetime                                            | Always private                     |
 | Namespace | Managed, direct | `node:22-bookworm`                                    | Destroyed at the lifetime                                          | Always public                      |
+| boxd      | Managed, direct | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
 | Railway   | Managed, direct | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
 | AWS       | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
 
@@ -41,11 +42,11 @@ The "Abandoned sandbox" column matters most for direct accounts:
 
 A managed sandbox pauses after your plan's idle timeout. Paused time is not billed as active. It resumes on its next use: when the agent syncs, runs a command, reads a job, opens a preview, or downloads an artifact. From the CLI you can also run `gitterm sandbox resume <sandboxId>`.
 
-| Provider                                    | On pause                                                                                         |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel | Files are kept.                                                                                  |
-| Railway, AWS                                | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
-| Modal, Namespace                            | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
+| Provider                                          | On pause                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Files are kept.                                                                                  |
+| Railway, AWS                                      | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
+| Modal, Namespace                                  | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
 
 Direct sandboxes are never paused or resumed.
 
@@ -68,6 +69,8 @@ Each exe.dev request is limited to 30 seconds and 64 KB and takes about 2 second
 **Blaxel.** The account needs `workspace`. Only Blaxel's own images boot, not plain registry images; the default is `blaxel/ts-app` (Node 22). About 15 seconds after its last connection a sandbox goes to standby by itself, keeping memory and processes, and wakes on the next request. Files are kept in memory, which takes up to half of the sandbox's memory. Private previews need the `X-Blaxel-Preview-Token` header.
 
 **Namespace.** Previews are always public URLs, so create the sandbox with public previews or `sandbox_preview` fails. Namespace has no file API, so files move inside commands, in 64 KiB parts. Set `arch` to `arm64` for an Arm machine.
+
+**boxd.** Each sandbox is an isolated KVM microVM running boxd's Ubuntu 24.04 image (or a custom `image` or named `snapshot`). Pausing hibernates the VM to disk, keeping memory and running processes while billing only for disk written. Previews use subdomain proxies (`p<port>.<machine>.boxd.sh`): private previews require a member API key (boxd issues a short-lived `bxdm_` machine token sent in `Authorization: Bearer`); public previews work with any key. Set `region` (such as `fra` or `nyc`), `org`, or `baseURL` for a self-hosted cluster.
 
 **Railway.** Railway has no command API, so the sandbox runs a small Gitterm command server. It is not an agent. It accepts requests only with a token derived from your Railway token and the sandbox name. Port 8080 is reserved for it.
 

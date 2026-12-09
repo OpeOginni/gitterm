@@ -166,6 +166,15 @@ export async function managedSandboxTransport(
         apiKey: config.apiToken,
         ...(config.region === "eu" ? { region: "eu" as const } : {}),
       });
+    case "boxd":
+      if (!config.apiKey) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiKey,
+        ...(config.region ? { region: config.region } : {}),
+        ...(config.org ? { org: config.org } : {}),
+        ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      });
     case "railway":
       if (!config.apiToken || !config.projectId || !config.environmentId) throw missing();
       return createSandboxTransport({

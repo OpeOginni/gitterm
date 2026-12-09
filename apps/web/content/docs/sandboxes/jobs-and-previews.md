@@ -88,6 +88,7 @@ Whether a preview can be public depends on the provider and the kind of account:
 | Blaxel       | Always private                        | Private or public, served by Gitterm | An access header        |
 | Modal        | Always private                        | Always private                       | A connect-token cookie  |
 | Namespace    | Always public                         | Always public                        | Not applicable          |
+| boxd         | Private or public                     | Private or public                    | `Authorization: Bearer` |
 | Vercel       | Always public                         | Always public                        | Not applicable          |
 | Railway      | Always private                        | Always private                       | An access header        |
 | AWS          | Not available                         | Always private                       | An access header        |

@@ -35,6 +35,8 @@ export type TransportDirectProviderOptions = {
   timeoutMs: number;
   /** Install the agent on the image; skipped when the template has it. */
   setupCommands?: string[];
+  /** Expose the agent port publicly when the provider's private preview auth collides with Basic auth. */
+  publicPreviews?: boolean;
   /** An existing sandbox to use instead of creating one. */
   existing?: (input: DirectProviderWorkspaceInput) => string | undefined;
 };
@@ -89,6 +91,7 @@ export function createTransportDirectProvider(
           labels: { gitterm_workspace: input.id },
           timeoutMs: options.timeoutMs,
           onTimeout: input.lifecycle === "persistent" ? "pause" : "kill",
+          ...(options.publicPreviews ? { publicPreviews: true } : {}),
           template: await options.template?.(),
           ...(options.machine ? { machine: options.machine } : {}),
           env: plan.agent.environmentVariables,

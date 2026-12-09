@@ -21,6 +21,7 @@ const availableProviders: Record<string, ComputeProvider> = {
   boat: new TransportWorkspaceProvider("boat", { label: "Boat" }),
   exedev: new TransportWorkspaceProvider("exedev", { label: "exe.dev" }),
   blaxel: new TransportWorkspaceProvider("blaxel", { label: "Blaxel" }),
+  boxd: new TransportWorkspaceProvider("boxd", { label: "boxd" }),
   // Sandboxes only: no image supports them, so no agent workspace is offered or created.
   modal: new TransportWorkspaceProvider("modal", { label: "Modal" }),
   namespace: new TransportWorkspaceProvider("namespace", { label: "Namespace" }),

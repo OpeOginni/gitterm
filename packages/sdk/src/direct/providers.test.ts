@@ -13,6 +13,7 @@ const configs: DirectProviderConfig[] = [
   { type: "modal", tokenId: "id", tokenSecret: "secret" },
   { type: "blaxel", apiKey: "key", workspace: "workspace" },
   { type: "namespace", apiToken: "key" },
+  { type: "boxd", apiKey: "key" },
   {
     type: "railway",
     apiToken: "key",
@@ -34,6 +35,7 @@ describe("built-in direct providers", () => {
       "modal",
       "blaxel",
       "namespace",
+      "boxd",
       "railway",
     ]);
   });

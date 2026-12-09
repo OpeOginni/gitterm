@@ -40,6 +40,7 @@ const PROVIDER_KEYS = [
   "boat",
   "exedev",
   "blaxel",
+  "boxd",
   "modal",
   "namespace",
 ];

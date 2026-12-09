@@ -14,6 +14,7 @@ export type SandboxProviderId =
   | "modal"
   | "blaxel"
   | "namespace"
+  | "boxd"
   | "aws";
 
 export type SandboxProvider = {
@@ -102,6 +103,15 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     workspaces: false,
     publicPreviews: true,
     note: "Sandboxes only. Public preview URLs. Deleted at the end of its lifetime, or when idle on a Gitterm server.",
+  },
+  {
+    id: "boxd",
+    name: "boxd",
+    logo: "/boxd.svg",
+    byoKey: true,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Private or public previews. Hibernates on pause, deleted at the end of its lifetime.",
   },
   {
     id: "aws",

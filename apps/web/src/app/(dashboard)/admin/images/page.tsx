@@ -43,6 +43,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   boat: "Boat",
   exedev: "exe.dev",
   blaxel: "Blaxel",
+  boxd: "boxd",
 };
 
 const PROVIDER_DEFINITIONS = [
@@ -95,6 +96,13 @@ const PROVIDER_DEFINITIONS = [
     description:
       "Install commands on Blaxel's Node image, or image: a Blaxel hub image or template.",
     initial: { setupCommands: [], memory: 4096 },
+  },
+  {
+    key: "boxd",
+    label: "boxd",
+    description:
+      "Install commands on boxd's Ubuntu 24.04 VM, or snapshot: a prebuilt boxd snapshot.",
+    initial: { setupCommands: [], vcpu: 2 },
   },
 ] as const;
 

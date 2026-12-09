@@ -6,6 +6,7 @@ export {
 export { createE2BDirectProvider } from "./e2b.js";
 export { createBlaxelDirectProvider } from "./blaxel.js";
 export { createBoatDirectProvider } from "./boat.js";
+export { createBoxdDirectProvider } from "./boxd.js";
 export { createDaytonaDirectProvider } from "./daytona.js";
 export { createExeDevDirectProvider } from "./exedev.js";
 export { createModalDirectProvider } from "./modal.js";
@@ -15,6 +16,7 @@ export { createVercelDirectProvider } from "./vercel.js";
 export type {
   BlaxelDirectProviderConfig,
   BoatDirectProviderConfig,
+  BoxdDirectProviderConfig,
   DirectAuthAttempt,
   DirectAuthAttemptStatus,
   DirectAuthIntegration,

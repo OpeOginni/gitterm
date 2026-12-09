@@ -16,6 +16,7 @@ export const SANDBOX_PROVIDERS = [
   "modal",
   "blaxel",
   "namespace",
+  "boxd",
   "railway",
   "aws",
   "gcp",
@@ -316,6 +317,19 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
     workspaceRoot: "/workspace",
+  },
+  boxd: {
+    home: "/home/boxd",
+    capabilities: {
+      expiry: "hard",
+      previews: "either",
+      pause: "stateful",
+      maxLifetimeMs: DAY,
+      snapshots: "pauses",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/home/boxd",
   },
   railway: {
     home: "/root",

@@ -78,6 +78,7 @@ The deployment's admin enables providers, and you can pick only from those. Set 
 | Boat           | `boat`    | Sandbox |
 | exe.dev        | `exedev`  | Sandbox |
 | Blaxel         | `blaxel`  | Sandbox |
+| boxd           | `boxd`    | Sandbox |
 | AWS            | `aws`     | Compute |
 
 - Sandbox providers return a `running` workspace right away.

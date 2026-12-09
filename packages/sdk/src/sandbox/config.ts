@@ -116,6 +116,23 @@ export type OwnKeyAccountConfig =
       arch?: "amd64" | "arm64";
     } & OwnKey)
   | ({
+      provider: "boxd";
+      /** Region id, e.g. `fra` or `nyc`. Defaults to the cluster's home region. */
+      region?: string;
+      /** Organization slug/name or id; defaults to the key's organization. */
+      org?: string;
+      /** Cluster endpoint for self-hosted boxd. */
+      baseURL?: string;
+      /** Boxd image name; defaults to Ubuntu 24.04. */
+      image?: string;
+      /** A named snapshot every machine starts from. */
+      snapshot?: string;
+      /** vCPU size class (`1`, `2`, `4`, `8`); boxd pairs 4 GiB RAM per vCPU. */
+      vcpu?: number;
+      /** Memory size class (`"4G"`, `"8G"`, `"16G"`, `"32G"`). */
+      memory?: string;
+    } & OwnKey)
+  | ({
       /** @deprecated Railway sandboxes will be removed in a later release; use another provider. */
       provider: "railway";
       projectId: string;
@@ -208,6 +225,7 @@ const OWN_KEY_PROVIDERS = [
   "modal",
   "blaxel",
   "namespace",
+  "boxd",
   "railway",
 ] as const;
 const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
@@ -219,6 +237,7 @@ const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
   modal: "Modal",
   blaxel: "Blaxel",
   namespace: "Namespace",
+  boxd: "boxd",
   gcp: "Google Cloud",
   railway: "Railway",
   aws: "AWS",
@@ -471,6 +490,14 @@ function describeMachine(account: SandboxAccount): string {
     case "namespace": {
       const vcpus = config.vcpus ?? 2;
       return `${vcpus} vCPU, ${config.memoryMb ?? vcpus * 2048} MB memory, ${config.arch ?? "amd64"}.`;
+    }
+    case "boxd": {
+      const size = config.vcpu
+        ? `${config.vcpu} vCPU, ${config.vcpu * 4} GB memory`
+        : config.memory
+          ? `${config.memory} memory`
+          : "boxd's default size (2 vCPU, 8 GB memory)";
+      return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     }
     case "railway":
       return "Railway's per-service limits for your Railway plan.";

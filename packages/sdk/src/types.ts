@@ -104,6 +104,7 @@ export type ProviderKey =
   | "boat"
   | "exedev"
   | "blaxel"
+  | "boxd"
   /** Sandboxes only: they can't pause, so no workspace runs there. */
   | "modal"
   | "namespace"
@@ -122,7 +123,16 @@ export type WorkspaceProviderSelection =
   | { type: "railway"; providerId?: string; region?: string }
   | ({ type: "aws"; region?: string; accessProfile?: string } & ProviderSelectionBase)
   | ({
-      type: "daytona" | "vercel" | "exedev" | "blaxel" | "e2b" | "boat" | "gcp" | "gitterm";
+      type:
+        | "daytona"
+        | "vercel"
+        | "exedev"
+        | "blaxel"
+        | "boxd"
+        | "e2b"
+        | "boat"
+        | "gcp"
+        | "gitterm";
     } & ProviderSelectionBase);
 
 export type BuiltInAgentKey = "opencode-ttyd" | "opencode" | "t3code" | "pi";

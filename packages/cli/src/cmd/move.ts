@@ -145,8 +145,8 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       !sandboxSettings &&
       (await confirm(
         signedIn
-          ? "Run sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace) instead of your GitTerm plan?"
-          : "Set up sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace)?",
+          ? "Run sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd) instead of your GitTerm plan?"
+          : "Set up sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd)?",
       ))
     )
       await setUpOwnProvider();

@@ -559,6 +559,51 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  boxd: {
+    name: "boxd",
+    displayName: "boxd",
+    category: "sandbox",
+    configSchema: z.object({
+      apiKey: z.string().min(1, "API key is required"),
+      region: z.string().optional(),
+      org: z.string().optional(),
+      baseURL: z.url("Must be a valid URL").optional(),
+    }),
+    fields: [
+      {
+        fieldName: "apiKey",
+        fieldLabel: "API Key",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "region",
+        fieldLabel: "Region (e.g. fra or nyc)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "org",
+        fieldLabel: "Organization",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+      {
+        fieldName: "baseURL",
+        fieldLabel: "Base URL (self-hosted)",
+        fieldType: "url",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 4,
+      },
+    ],
+  },
 };
 
 export function getProviderDefinition(providerName: string): ProviderDefinition | undefined {

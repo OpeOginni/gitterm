@@ -37,18 +37,19 @@ falls back to another mode or account.
 AWS is managed-only, because it
 runs on the deployment's ECS cluster and load balancer.
 
-| Provider  | managed | direct                             | Image                                    | Abandoned sandbox                                             | Previews                                           |
-| --------- | ------- | ---------------------------------- | ---------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| E2B       | Yes     | Yes                                | `base` template                          | Deleted at the lifetime (`onTimeout: kill`)                   | Private (access header), or public if created so   |
-| Daytona   | Yes     | Yes                                | `node:22-bookworm-slim`                  | Deleted at the lifetime (`ttlMinutes`)                        | Private (access header), or public if created so   |
-| Vercel    | Yes     | Yes                                | `node24` runtime                         | Stopped at the timeout; files discarded                       | Public URL only; create with `publicPreviews`      |
-| Boat      | Yes     | Yes                                | Boat base (includes `opencode`, unused)  | Stopped and archived at the TTL; storage kept until destroyed | Private (`_port_auth` cookie)                      |
-| exe.dev   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm`                       | Never deleted by the provider                                 | Private (VM key), ports 3000-9999                  |
-| Modal     | Yes     | Yes                                | `node:22-bookworm`                       | Deleted at the lifetime; cannot be paused                     | Private (connect-token cookie), any port           |
-| Blaxel    | Yes     | Yes                                | `blaxel/ts-app` (Blaxel images only)     | Deleted at the lifetime; standby by itself when idle          | Private (`X-Blaxel-Preview-Token`)                 |
-| Namespace | Yes     | Yes                                | `node:22-bookworm`                       | Destroyed at its deadline; cannot be paused                   | Public URL only                                    |
-| Railway   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
-| AWS       | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved |
+| Provider  | managed | direct                             | Image                                    | Abandoned sandbox                                             | Previews                                                                 |
+| --------- | ------- | ---------------------------------- | ---------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| E2B       | Yes     | Yes                                | `base` template                          | Deleted at the lifetime (`onTimeout: kill`)                   | Private (access header), or public if created so                         |
+| Daytona   | Yes     | Yes                                | `node:22-bookworm-slim`                  | Deleted at the lifetime (`ttlMinutes`)                        | Private (access header), or public if created so                         |
+| Vercel    | Yes     | Yes                                | `node24` runtime                         | Stopped at the timeout; files discarded                       | Public URL only; create with `publicPreviews`                            |
+| Boat      | Yes     | Yes                                | Boat base (includes `opencode`, unused)  | Stopped and archived at the TTL; storage kept until destroyed | Private (`_port_auth` cookie)                                            |
+| exe.dev   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm`                       | Never deleted by the provider                                 | Private (VM key), ports 3000-9999                                        |
+| Modal     | Yes     | Yes                                | `node:22-bookworm`                       | Deleted at the lifetime; cannot be paused                     | Private (connect-token cookie), any port                                 |
+| Blaxel    | Yes     | Yes                                | `blaxel/ts-app` (Blaxel images only)     | Deleted at the lifetime; standby by itself when idle          | Private (`X-Blaxel-Preview-Token`)                                       |
+| Namespace | Yes     | Yes                                | `node:22-bookworm`                       | Destroyed at its deadline; cannot be paused                   | Public URL only                                                          |
+| boxd      | Yes     | Yes                                | boxd Ubuntu 24.04 VM                     | Deleted at the lifetime (`deleteAfter`); hibernates on pause  | Private (`Authorization: Bearer` machine token), or public if created so |
+| Railway   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved                       |
+| AWS       | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                 | Private (command-server token); port 8080 reserved                       |
 
 In managed mode the Gitterm worker terminates every sandbox at its lifetime
 (`autoTerminateAt`), whatever the provider does. In direct mode only the provider can
@@ -71,6 +72,7 @@ Provider limits that change behaviour:
 - **Modal and Namespace:** no pause, so they run sandboxes only, never agent workspaces (no image supports them). An idle managed sandbox is terminated instead of paused (`pauseWorkspaceInternal`), and its provider timeout is the lifetime rather than the idle timeout. Their seeded provider rows are disabled; gitterm.dev doesn't enable them.
 - **Blaxel:** no pause call. A sandbox goes to standby about 15 s after its last connection, keeping memory and processes, and wakes on the next request; `pause` only checks it exists. Its files live in memory (half the sandbox's memory). Plain registry images do not boot.
 - **Namespace:** files move as base64 inside commands (64 KiB parts, 8 at a time), because its API has no file transfer.
+- **boxd:** each machine is created isolated (`isolated: true`, SSH off) with `deleteAfter` on direct sandboxes (omitted on managed ones so paused workspaces aren't deleted). Pause hibernates to disk keeping memory and processes. Previews use subdomain proxies (`p<port>.<machine>.<domain>`); private previews mint a 24h `bxdm_` machine token (`Authorization: Bearer`, requires a member API key). Agent workspaces use public subdomain proxies protected by the workspace password because `Authorization: Bearer` collides with OpenCode/Pi Basic auth.
 - **Boat and exe.dev:** the owning account is kept as a hash in the sandbox name, because there are no labels.
 
 ## Operations
@@ -309,6 +311,7 @@ which setting to change. To keep a small and a large option, configure two accou
 | `direct` Modal     | `"tokenId"` (`apiKey` is the token secret); `"cpu": 2, "memoryMiB": 4096`, `"gpu": "L4"`                                                          | Modal's default            |
 | `direct` Blaxel    | `"workspace"`; `"memory": 8192` (MB, one vCPU per 2 GB)                                                                                           | 4096 MB, 2 vCPU            |
 | `direct` Namespace | `"vcpus": 4, "memoryMb": 8192, "arch": "arm64"`, `"region": "eu"`                                                                                 | 2 vCPU, 4096 MB, amd64     |
+| `direct` boxd      | `"vcpu": 4` (or `"memory": "16G"`, 4 GiB per vCPU), `"region": "nyc"`, `"org"`, `"baseURL"`, `"snapshot"`                                         | 2 vCPU, 8 GB, 100 GB disk  |
 | `direct` Railway   | None: Railway applies your plan's limits                                                                                                          |                            |
 
 ### Plugin permissions
@@ -334,7 +337,7 @@ With `"snapshots": true` in the plugin options, the agent can save a sandbox as 
 snapshot** once a slow setup (dependencies, toolchains, services) works, and later sandboxes
 start from it instead of redoing it. Off by default.
 
-- **Providers:** E2B, Daytona, Vercel, and Boat, with your own key or as a managed account,
+- **Providers:** E2B, Daytona, Vercel, Boat, and boxd, with your own key or as a managed account,
   and Gitterm's own sandboxes once the Compute service has its snapshot endpoints. exe.dev,
   Railway, and AWS can't snapshot, so the option is ignored there and the agent is never
   told about it. Saving pauses the sandbox briefly; on

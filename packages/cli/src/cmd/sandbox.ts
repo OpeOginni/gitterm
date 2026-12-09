@@ -666,6 +666,7 @@ const DIRECT = [
   { provider: "modal", name: "Modal (token secret)", env: "MODAL_TOKEN_SECRET" },
   { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
   { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
+  { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
 ] as const;
 
 /** Account fields; everything else in the settings applies to every account. */

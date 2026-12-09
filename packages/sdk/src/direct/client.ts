@@ -11,6 +11,7 @@ import {
 import type { IntegrationAttemptStatus } from "@opencode/client";
 import { createBlaxelDirectProvider } from "./blaxel.js";
 import { createBoatDirectProvider } from "./boat.js";
+import { createBoxdDirectProvider } from "./boxd.js";
 import { createDaytonaDirectProvider } from "./daytona.js";
 import { createE2BDirectProvider } from "./e2b.js";
 import { createExeDevDirectProvider } from "./exedev.js";
@@ -65,6 +66,8 @@ function resolveProvider(provider: DirectGittermClientOptions["provider"]): Dire
       return createBlaxelDirectProvider(provider);
     case "namespace":
       return createNamespaceDirectProvider(provider);
+    case "boxd":
+      return createBoxdDirectProvider(provider);
     case "railway":
       return createRailwayDirectProvider(provider);
     case "vercel":

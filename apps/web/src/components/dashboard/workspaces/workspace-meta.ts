@@ -13,6 +13,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   e2b: "/E2B.svg",
   boat: "/boat.svg",
   blaxel: "/blaxel.svg",
+  boxd: "/boxd.svg",
   modal: "/modal.svg",
   namespace: "/namespace.svg",
   exedev: "/exe.png",

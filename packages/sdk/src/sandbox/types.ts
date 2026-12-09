@@ -14,6 +14,7 @@ export type SandboxProviderKey =
   | "modal"
   | "blaxel"
   | "namespace"
+  | "boxd"
   | "railway"
   | "aws"
   | "gcp"

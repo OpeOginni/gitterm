@@ -240,6 +240,25 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
+  {
+    name: "boxd",
+    providerKey: "boxd",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: true,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
 ];
 
 const seedAgentTypes = [
@@ -390,6 +409,7 @@ const seedImages = [
         setupCommands: [INSTALL_OPENCODE],
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
+      boxd: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
@@ -426,6 +446,7 @@ const seedImages = [
         setupCommands: [INSTALL_T3CODE],
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
+      boxd: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
@@ -444,6 +465,7 @@ const seedImages = [
       boat: { setupCommands: [PI_INSTALL_COMMAND] },
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
       blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
+      boxd: { setupCommands: [PI_INSTALL_COMMAND] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
@@ -585,6 +607,16 @@ const seedMachineProfiles: Array<{
       vcpus: cpu,
       memoryGb: memory,
       providerOptions: { vcpus: cpu, memoryMb: memory * 1024 },
+      isDefault,
+    },
+    {
+      providerName: "boxd",
+      key,
+      name,
+      // boxd pairs 4 GiB RAM per vCPU (1/4G, 2/8G, 4/16G, 8/32G).
+      vcpus: cpu,
+      memoryGb: cpu * 4,
+      providerOptions: { vcpu: cpu },
       isDefault,
     },
   ]),
