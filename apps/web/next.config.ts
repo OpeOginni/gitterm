@@ -53,17 +53,14 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     // @gitterm/opencode replaced the sandbox and cloud plugins, and their two reference pages.
-    return ["sandbox-plugin", "cloud-plugin"].flatMap((page) => [
-      {
-        source: `/docs/reference/${page}`,
-        destination: "/docs/reference/opencode-plugin",
-        permanent: true,
-      },
-      {
-        source: `/docs/reference/${page}.md`,
-        destination: "/docs/reference/opencode-plugin.md",
-        permanent: true,
-      },
+    // Plans and billing moved from Account to the Gitterm Cloud section.
+    return [
+      ["/docs/reference/sandbox-plugin", "/docs/reference/opencode-plugin"],
+      ["/docs/reference/cloud-plugin", "/docs/reference/opencode-plugin"],
+      ["/docs/account/plans-and-billing", "/docs/cloud/plans-and-billing"],
+    ].flatMap(([source, destination]) => [
+      { source, destination, permanent: true },
+      { source: `${source}.md`, destination: `${destination}.md`, permanent: true },
     ]);
   },
   async headers() {

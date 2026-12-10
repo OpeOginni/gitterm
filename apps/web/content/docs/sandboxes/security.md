@@ -82,6 +82,6 @@ Direct sandboxes are listed only from the provider; there is no central Gitterm 
 > Closing OpenCode does not stop a sandbox. It keeps running, and can be charged, until destroyed or until its lifetime ends.
 
 - **Direct:** your provider bills your account while the sandbox exists. No Gitterm account or credits are used.
-- **Managed:** your Gitterm plan is charged for active time. A sandbox pauses after your plan's idle timeout, and paused time is not billed as active. Plan limits apply, including the workspace limit, which counts sandboxes. See [Plans and billing](/docs/account/plans-and-billing).
+- **Managed:** your Gitterm plan is charged for active time. A sandbox pauses after your plan's idle timeout, and paused time is not billed as active. Plan limits apply, including the workspace limit, which counts sandboxes. See [Plans and billing](/docs/cloud/plans-and-billing).
 
 `sandbox_list` shows who is charged for the account and for each sandbox.

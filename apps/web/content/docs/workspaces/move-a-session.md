@@ -88,7 +88,7 @@ When you [return a session](/docs/workspaces/return-a-session), you can keep the
 
 - A snapshot is used only when the new workspace would get the same provider, image and machine size. Otherwise the workspace is created fresh.
 - If a snapshot no longer starts, `/cloud` creates the workspace fresh instead.
-- Project snapshots work on E2B, Daytona, Vercel, Boat and Gitterm's own machines, on plans that include snapshots. See [Plans and billing](/docs/account/plans-and-billing#plans).
+- Project snapshots work on E2B, Daytona, Vercel, Boat and Gitterm's own machines, on plans that include snapshots. See [Plans and billing](/docs/cloud/plans-and-billing#plans).
 
 ## Choose the provider and connections
 

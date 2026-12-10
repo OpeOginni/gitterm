@@ -15,11 +15,18 @@ Gitterm gives your coding agents more computers, from the cloud providers you ch
 
 - You use OpenCode locally and want heavy or slow commands to run on another machine, without handing the conversation to a remote agent.
 - You want an agent that keeps running when your laptop is closed, or that you can reach from another device.
-- You want to run Gitterm yourself. It is open source and self-hostable; see [Self-hosting](/docs/self-hosting/overview).
 
-## Who pays for compute
+## Choose how to run it
 
-Sandboxes work without a Gitterm account. Use your own provider key (a **direct** account) and the provider bills you, or use your Gitterm plan (a **managed** account). Cloud workspaces always run through a Gitterm account. See [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
+Gitterm is open source. You can use it three ways, and switch later:
+
+| Way                                                        | You need                                                  | Good for                                                               |
+| ---------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [Gitterm Cloud](/docs/cloud/overview)                      | A Gitterm account, free plan to start                     | The fastest start. No provider accounts, one bill, and cleanup handled |
+| [Your provider key](/docs/sandboxes/setup#direct-accounts) | A key from E2B, Daytona, Vercel, Boat, exe.dev or Railway | Sandboxes only, billed by your provider                                |
+| [Self-hosted](/docs/self-hosting/overview)                 | Your own server and provider accounts                     | Keeping everything on your infrastructure, with no plan limits         |
+
+Cloud workspaces and `/cloud` need a Gitterm server: Gitterm Cloud or your own. For who pays in each case, see [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
 
 ## Where to go next
 

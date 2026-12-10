@@ -132,7 +132,7 @@ export const markdownComponents: Partial<Components> = {
   blockquote: Blockquote,
   table: ({ children }) => (
     <div className="my-6 overflow-x-auto [scrollbar-width:thin]">
-      <table className="w-full border-collapse text-left text-[14.5px] leading-[1.55]">
+      <table className="w-full border-collapse text-left text-[15.5px] leading-[1.6]">
         {children}
       </table>
     </div>
@@ -140,13 +140,19 @@ export const markdownComponents: Partial<Components> = {
   th: ({ children, style }) => (
     <th
       style={style}
-      className="border-b border-line-2 py-2.5 pr-6 align-bottom font-medium whitespace-nowrap text-fg"
+      className="border-b border-line-2 py-3 pr-5 align-bottom font-medium whitespace-nowrap text-fg"
     >
       {children}
     </th>
   ),
   td: ({ children, style }) => (
-    <td style={style} className="border-b border-line py-2.5 pr-6 align-top text-fg-2">
+    // Floors on column width: phones scroll the table instead of squeezing a column to one word
+    // per line, and the last column (usually the description) never gets crushed by the rest.
+    // Row labels read in full colour.
+    <td
+      style={style}
+      className="border-b border-line py-3 pr-5 align-top text-fg-2 first:text-fg last:min-w-[13rem] max-sm:min-w-[8.5rem]"
+    >
       {children}
     </td>
   ),
