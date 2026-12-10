@@ -55,13 +55,14 @@ export function Hero() {
         <SetupCommand location="hero" className="mx-auto mt-10 max-w-[480px]" />
         {/* For people who'd rather hand setup to their agent: copy a prompt, no steps to follow. */}
         <p className="m-0 mt-5 text-[14px] text-fg-4">
-          Or{" "}
+          Or hand it to your agent:{" "}
+          {/* Label first, icon after; only the label is underlined. "Copied" sits where the label starts. */}
           <CopyButton
             value={SETUP_PROMPT}
-            label="copy a prompt"
-            className="inline h-auto rounded-none bg-transparent px-0 text-[14px] font-normal text-fg-2 underline decoration-line-2 underline-offset-4 hover:bg-transparent hover:decoration-fg-3"
-          />{" "}
-          and let your agent set it up.
+            label="copy the prompt"
+            icon
+            className="h-auto rounded-none bg-transparent px-0 align-baseline text-[14px] font-normal text-fg-2 hover:bg-transparent [&_[data-label]]:order-first [&_[data-label]]:underline [&_[data-label]]:decoration-line-2 [&_[data-label]]:underline-offset-4 hover:[&_[data-label]]:decoration-fg-3 [&_span]:gap-2 [&>span]:justify-items-start"
+          />
         </p>
       </Wrap>
     </section>
@@ -917,9 +918,8 @@ export function Cta() {
         <h2 className="mx-auto max-w-[16ch] text-[clamp(2.2rem,5vw,3.8rem)] leading-[1.02] font-display font-medium tracking-[-0.03em] text-balance text-fg">
           Give your agents more computers.
         </h2>
-        <p className="mx-auto mt-[18px] max-w-[34rem] text-fg-3">
-          Start free on Gitterm Cloud, no card needed. Or set up the plugin with your own provider
-          key.
+        <p className="mx-auto mt-[18px] text-balance text-fg-3">
+          Start free on Gitterm Cloud, or bring your own sandbox key.
         </p>
         <SetupCommand location="cta" className="mx-auto mt-8 max-w-[560px]" />
         <CtaButtons />
