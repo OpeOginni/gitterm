@@ -51,6 +51,12 @@ app.onError((error, context) => {
     : context.text("Internal Server Error", 500);
 });
 
+// Keep search engines from indexing API endpoints (including the root healthcheck).
+app.use("/*", async (c, next) => {
+  await next();
+  c.header("X-Robots-Tag", "noindex, nofollow");
+});
+
 // app.use(logger());
 app.use(
   "/*",
@@ -322,6 +328,10 @@ app.use("/trpc/*", trpcHandler);
 app.use("/api/trpc/*", trpcHandler);
 
 app.get("/api/internal/proxy-resolve", async (c) => await proxyResolverRouter(c));
+
+app.get("/robots.txt", (c) => {
+  return c.text("User-agent: *\nDisallow: /\n");
+});
 
 app.get("/", (c) => {
   return c.text("OK");

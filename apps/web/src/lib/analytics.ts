@@ -12,9 +12,10 @@
 
 import env from "@gitterm/env/web";
 import { useSyncExternalStore } from "react";
-import { getConsent } from "@/lib/consent";
+import { getConsent, hasConsentDecision } from "@/lib/consent";
 import { createAnalytics } from "@gitterm/analytics";
-import type { AnalyticsEvents } from "@gitterm/analytics";
+import type { AcquisitionProperties, AnalyticsEvents } from "@gitterm/analytics";
+import { extractAcquisition, sanitizeAcquisition } from "@gitterm/analytics/policy";
 
 export const POSTHOG_KEY = env.NEXT_PUBLIC_POSTHOG_KEY;
 export const POSTHOG_HOST = env.NEXT_PUBLIC_POSTHOG_HOST;
@@ -41,6 +42,66 @@ export const captureException = analytics.captureException;
 
 const AUTH_ATTEMPT_KEY = "gitterm:analytics-auth-method";
 const INTEGRATION_ADDED_KEY = "gitterm:analytics-integration-added";
+const ATTRIBUTION_KEY = "gitterm:analytics-attribution";
+
+export function clearLandingAttribution() {
+  try {
+    sessionStorage.removeItem(ATTRIBUTION_KEY);
+  } catch {
+    /* Storage may be disabled. */
+  }
+}
+
+export function getLandingAttribution(): AcquisitionProperties | null {
+  if (!ANALYTICS_ENABLED || typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(ATTRIBUTION_KEY);
+    if (!raw) return null;
+    const safe = sanitizeAcquisition(JSON.parse(raw) as AcquisitionProperties);
+    return Object.keys(safe).length > 0 ? safe : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remember the first-touch sanitized entry source (referrer hostname + `ref`/`utm_*`) for this
+ * tab so it survives navigation before cookie consent or an OAuth redirect. No network calls run
+ * here, and an explicit rejection clears it.
+ */
+export function captureLandingAttribution(): AcquisitionProperties | null {
+  if (!ANALYTICS_ENABLED || typeof window === "undefined") return null;
+  if (hasConsentDecision() && getConsent().analytics !== "granted") {
+    clearLandingAttribution();
+    return null;
+  }
+  const existing = getLandingAttribution();
+  const current = extractAcquisition({
+    url: window.location.href,
+    referrer: document.referrer,
+    currentHost: window.location.hostname,
+  });
+
+  let next: AcquisitionProperties;
+  if (!existing) {
+    next = current;
+  } else if (
+    existing.acquisition_source === "direct" &&
+    current.acquisition_source &&
+    current.acquisition_source !== "direct"
+  ) {
+    next = { ...current, landing_path: existing.landing_path ?? current.landing_path };
+  } else {
+    return existing;
+  }
+
+  try {
+    sessionStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(next));
+  } catch {
+    /* Storage may be disabled. */
+  }
+  return next;
+}
 
 /** Preserve a consented callback outcome while the SDK loads and the router redirects. */
 export function trackIntegrationAdded(

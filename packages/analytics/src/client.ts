@@ -1,6 +1,22 @@
-import { analyticsPath, eventProperties, type AnalyticsEvents } from "./policy";
+import {
+  acquisitionEventProperties,
+  acquisitionPersonProperties,
+  analyticsPath,
+  eventProperties,
+  sanitizeAcquisition,
+  type AcquisitionProperties,
+  type AnalyticsEvents,
+} from "./policy";
 
-export type { AnalyticsEvents, WorkspaceProperties } from "./policy";
+export type { AcquisitionProperties, AnalyticsEvents, WorkspaceProperties } from "./policy";
+
+const FUNNEL_EVENTS = new Set<keyof AnalyticsEvents>([
+  "install_command_copied",
+  "auth_started",
+  "auth_completed",
+  "checkout_started",
+  "checkout_returned",
+]);
 
 /** Adapter boundary keeps the SDK out of the application's initial bundle. */
 export interface AnalyticsAdapter {
@@ -8,7 +24,7 @@ export interface AnalyticsAdapter {
   optIn: () => void;
   optOut: () => void;
   reset: () => void;
-  identify: (userId: string | null) => void;
+  identify: (userId: string | null, setOnce?: Record<string, unknown>) => void;
   capture: (event: string, properties: Record<string, unknown>) => void;
   captureException: (error: unknown) => void;
 }
@@ -37,6 +53,7 @@ export function createAnalytics(config: AnalyticsConfig) {
   let initialized = false;
   let active = false;
   let generation = 0;
+  let acquisition: AcquisitionProperties | null = null;
   const listeners = new Set<() => void>();
   const isBrowser = config.isBrowser ?? (() => typeof window !== "undefined");
   const enabled = config.enabled && !!config.key && !!config.host;
@@ -55,6 +72,7 @@ export function createAnalytics(config: AnalyticsConfig) {
     active = false;
     notify();
     if (!granted || !hasPermission()) {
+      acquisition = null;
       if (initialized && adapter) {
         safely(() => adapter!.optOut());
         safely(() => adapter!.reset());
@@ -95,14 +113,33 @@ export function createAnalytics(config: AnalyticsConfig) {
         listeners.delete(listener);
       };
     },
+    setAcquisition(next: AcquisitionProperties | null) {
+      if (!next) {
+        acquisition = null;
+        return;
+      }
+      const safe = sanitizeAcquisition(next);
+      acquisition = Object.keys(safe).length > 0 ? safe : null;
+    },
     track<E extends keyof AnalyticsEvents>(event: E, properties: AnalyticsEvents[E]) {
       if (!canTrack()) return;
+      const attribution =
+        acquisition && FUNNEL_EVENTS.has(event)
+          ? acquisitionEventProperties(acquisition, "funnel")
+          : {};
       safely(() =>
-        adapter!.capture(event, { ...eventProperties(event, properties), schema_version: 2 }),
+        adapter!.capture(event, {
+          ...attribution,
+          ...eventProperties(event, properties),
+          schema_version: 2,
+        }),
       );
     },
     identify(userId: string | null) {
-      if (canTrack()) safely(() => adapter!.identify(userId));
+      if (!canTrack()) return;
+      const setOnce = acquisition ? acquisitionPersonProperties(acquisition) : undefined;
+      const hasSetOnce = setOnce && Object.keys(setOnce).length > 0;
+      safely(() => adapter!.identify(userId, hasSetOnce ? setOnce : undefined));
     },
     captureException(error: unknown) {
       if (canTrack()) safely(() => adapter!.captureException(error));
@@ -110,8 +147,14 @@ export function createAnalytics(config: AnalyticsConfig) {
     pageview(pathname: string) {
       if (!canTrack()) return;
       const path = analyticsPath(pathname);
+      const attribution = acquisition ? acquisitionEventProperties(acquisition, "pageview") : {};
       safely(() =>
-        adapter!.capture("$pageview", { $current_url: path, $pathname: path, schema_version: 2 }),
+        adapter!.capture("$pageview", {
+          ...attribution,
+          $current_url: path,
+          $pathname: path,
+          schema_version: 2,
+        }),
       );
     },
   };

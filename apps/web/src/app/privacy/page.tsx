@@ -3,9 +3,10 @@ import { SiteShell } from "@/components/site/site-shell";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
-  title: "GitTerm · Privacy Policy ",
+  title: "GitTerm · Privacy Policy",
   description:
     "How GitTerm collects, uses, and protects your data, including cookies, analytics, and authentication.",
+  alternates: { canonical: "/privacy" },
 };
 
 const linkClass =
@@ -147,7 +148,10 @@ export default function PrivacyPage() {
               <li>not auto-capture form inputs or session recordings,</li>
               <li>use an internal user identifier, not your email, for signed-in analytics,</li>
               <li>
-                exclude query strings, repository URLs, prompts, code, credentials, and raw errors,
+                record only the referring site&apos;s domain and allowlisted campaign tags (
+                <code>ref</code>, <code>via</code>, and <code>utm_*</code>), while excluding full
+                referrer URLs, arbitrary query strings, ad click IDs, repository URLs, prompts,
+                code, credentials, and raw errors,
               </li>
               <li>
                 report unexpected browser errors only with consent, using redacted messages and

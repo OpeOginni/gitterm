@@ -62,10 +62,16 @@ export const posthogAdapter: AnalyticsAdapter = {
   reset: () => {
     posthog.reset();
   },
-  identify(userId) {
+  identify(userId, setOnce) {
     const previousUserId = posthog.get_property("$user_id");
     if (previousUserId && previousUserId !== userId) posthog.reset();
-    if (userId && posthog.get_distinct_id() !== userId) posthog.identify(userId);
+    if (userId && posthog.get_distinct_id() !== userId) {
+      if (setOnce && Object.keys(setOnce).length > 0) {
+        posthog.identify(userId, undefined, setOnce);
+      } else {
+        posthog.identify(userId);
+      }
+    }
   },
   capture: (event, properties) => {
     posthog.capture(event, properties);
