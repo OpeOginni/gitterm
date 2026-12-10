@@ -301,7 +301,7 @@
     },
     "packages/cli": {
       "name": "@gitterm/cli",
-      "version": "0.6.3",
+      "version": "0.7.0",
       "bin": {
         "gitterm": "dist/index.js",
       },
@@ -391,7 +391,7 @@
     },
     "packages/opencode": {
       "name": "@gitterm/opencode",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "dependencies": {
         "@opencode/client": "^2.3.0",
       },

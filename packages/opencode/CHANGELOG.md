@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.1.4
+
+### Patch Changes
+
+- Include the updated OpenCode adapter that refreshes an already-configured GitTerm plugin during setup.
+
 ## 0.1.3
 
 ### Patch Changes
