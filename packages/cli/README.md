@@ -44,8 +44,9 @@ one project on this machine, and every agent integration honours it.
 gitterm upgrade
 ```
 
-Updates the global CLI to the latest version, then refreshes agent integrations and skills.
-It skips sign-in and provider-setup prompts. It does not update the agents themselves.
+Updates the global CLI to the latest version, then refreshes the integrations and skills for
+every agent found on this machine. It skips sign-in and provider-setup prompts. It does not
+update the agents themselves.
 
 ## Quick Start
 

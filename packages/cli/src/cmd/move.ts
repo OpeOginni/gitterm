@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { assertProjectAllows, createGittermClient, DEFAULT_GITTERM_SERVER_URL } from "@gitterm/sdk";
@@ -53,46 +53,66 @@ function onPath() {
     .find((file) => existsSync(file));
 }
 
+const windows = process.platform === "win32";
+
+/** Runs a command file; Windows needs a shell for .cmd files, and quotes for paths with spaces. */
+function run(file: string, args: string[], options: { inherit?: boolean } = {}) {
+  return spawnSync(windows ? `"${file}"` : file, args, {
+    encoding: "utf8",
+    stdio: options.inherit ? "inherit" : "pipe",
+    shell: windows,
+  });
+}
+
+/** A file's real path: npm's command is a link (or a .cmd shim) into its package. */
+function realpath(file: string) {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
+
 /** The installed command's version, when it is older than this run's. */
 function olderVersion(file: string) {
-  const installed = spawnSync(file, ["--version"], {
-    encoding: "utf8",
-    shell: process.platform === "win32",
-  }).stdout?.trim();
+  const installed = run(file, ["--version"]).stdout?.trim();
   return installed && pkg.version.localeCompare(installed, undefined, { numeric: true }) > 0
     ? installed
     : undefined;
 }
 
-/** Installs the CLI globally; on failure (often a global folder only root can write) says how. */
+/**
+ * Installs the CLI globally with npm and returns npm's copy; on failure (often a global folder
+ * only root can write) says how. Warns when another copy on PATH would still run instead.
+ */
 function installCli() {
   const [command, ...args] = INSTALL_CLI.split(" ");
-  const result = spawnSync(command!, args, {
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
-  if (result.status === 0) success("Installed the gitterm command.");
-  else warn(`Could not install the gitterm command. Run \`${INSTALL_CLI}\` yourself.`);
-  return result.status === 0;
+  if (run(command!, args, { inherit: true }).status !== 0) {
+    warn(`Could not install the gitterm command. Run \`${INSTALL_CLI}\` yourself.`);
+    return undefined;
+  }
+  success("Installed the gitterm command.");
+  const prefix = run("npm", ["prefix", "-g"]).stdout?.trim();
+  const installed = prefix
+    ? path.join(windows ? prefix : path.join(prefix, "bin"), windows ? "gitterm.cmd" : "gitterm")
+    : undefined;
+  const first = onPath();
+  if (!first) warn("npm's global bin directory is not on PATH, so `gitterm` won't run yet.");
+  else if (installed && realpath(first) !== realpath(installed))
+    warn(
+      `\`gitterm\` still runs ${first}, which comes before npm's copy on PATH. Remove it, or update it with the tool that installed it.`,
+    );
+  return installed && existsSync(installed) ? installed : first;
 }
 
+/** Updates the CLI, then refreshes agent integrations with the new version's setup. */
 export function runUpgrade() {
-  if (!installCli()) {
-    process.exitCode = 1;
-    return;
-  }
-  const command = onPath();
+  const command = installCli();
   if (!command) {
-    warn(
-      "The gitterm command is not on PATH. Add npm's global bin directory, then run `gitterm setup --yes`.",
-    );
     process.exitCode = 1;
     return;
   }
-  const result = spawnSync(command, ["setup", "--yes"], {
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
+  const result = run(command, ["setup", "--yes"], { inherit: true });
   if (result.error) warn(result.error.message);
   process.exitCode = result.status ?? 1;
 }
