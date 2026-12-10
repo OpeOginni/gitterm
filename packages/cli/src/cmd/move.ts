@@ -71,8 +71,30 @@ function installCli() {
     stdio: "inherit",
     shell: process.platform === "win32",
   });
-  if (result.status === 0) success(`Installed gitterm ${pkg.version}.`);
+  if (result.status === 0) success("Installed the gitterm command.");
   else warn(`Could not install the gitterm command. Run \`${INSTALL_CLI}\` yourself.`);
+  return result.status === 0;
+}
+
+export function runUpgrade() {
+  if (!installCli()) {
+    process.exitCode = 1;
+    return;
+  }
+  const command = onPath();
+  if (!command) {
+    warn(
+      "The gitterm command is not on PATH. Add npm's global bin directory, then run `gitterm setup --yes`.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const result = spawnSync(command, ["setup", "--yes"], {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (result.error) warn(result.error.message);
+  process.exitCode = result.status ?? 1;
 }
 
 export async function runSetup(args: JsonArgs & { yes?: boolean }) {

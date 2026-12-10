@@ -1,6 +1,10 @@
 # @gitterm/cli
 
-## 0.6.4
+## 0.7.0
+
+### Minor Changes
+
+- Add `gitterm upgrade` to update the global CLI and refresh agent integrations and skills without sign-in or provider-setup prompts.
 
 ### Patch Changes
 
