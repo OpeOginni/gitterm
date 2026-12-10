@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import { SiteShell } from "@/components/site/site-shell";
 
 export const metadata: Metadata = {
-  title: "GitTerm· Terms of Service",
+  title: "GitTerm · Terms of Service",
   description: "The terms that govern your use of the GitTerm hosted service.",
+  alternates: { canonical: "/terms" },
 };
 
 const linkClass =

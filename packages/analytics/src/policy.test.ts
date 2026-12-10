@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  acquisitionEventProperties,
+  acquisitionPersonProperties,
+  analyticsCampaignValue,
   analyticsErrorCode,
   analyticsPath,
+  analyticsReferrerHost,
   eventProperties,
+  extractAcquisition,
   sanitizeAnalyticsProperties,
 } from "./policy";
 
@@ -22,25 +27,130 @@ describe("analytics privacy policy", () => {
     ["/unknown/private-repository", "/other"],
   ])("sanitizes %s", (input, expected) => expect(analyticsPath(input)).toBe(expected));
 
-  test("sanitizes initial and current SDK metadata, not just explicit pageviews", () => {
+  test("extracts host-only external referrers and ignores same-site or private values", () => {
+    expect(
+      analyticsReferrerHost("https://www.toolhunt.eu/tools/gitterm?token=secret", "gitterm.dev"),
+    ).toBe("toolhunt.eu");
+    expect(analyticsReferrerHost("https://github.com/private/repo?code=123", "gitterm.dev")).toBe(
+      "github.com",
+    );
+    expect(analyticsReferrerHost("https://gitterm.dev/docs/introduction", "gitterm.dev")).toBe(
+      undefined,
+    );
+    expect(analyticsReferrerHost("https://abc123.gitterm.dev/", "gitterm.dev")).toBe(undefined);
+    expect(analyticsReferrerHost("http://127.0.0.1:3000/secret", "gitterm.dev")).toBe(undefined);
+    expect(analyticsReferrerHost("javascript:alert(1)", "gitterm.dev")).toBe(undefined);
+  });
+
+  test("sanitizes campaign tags and rejects emails, paths, and opaque tokens", () => {
+    expect(analyticsCampaignValue("toolhunt.eu")).toBe("toolhunt.eu");
+    expect(analyticsCampaignValue("Product Hunt")).toBe("product-hunt");
+    expect(analyticsCampaignValue("https://www.toolhunt.eu/listing/gitterm?x=1")).toBe(
+      "toolhunt.eu",
+    );
+    expect(analyticsCampaignValue("user@example.com")).toBe(undefined);
+    expect(analyticsCampaignValue("/private/repo")).toBe(undefined);
+    expect(analyticsCampaignValue("a1b2c3d4e5f678901234567890abcdef1234")).toBe(undefined);
+  });
+
+  test("extracts first-touch acquisition from ?ref=, utm_*, and document.referrer", () => {
+    expect(
+      extractAcquisition({
+        url: "https://gitterm.dev/?ref=toolhunt.eu&token=secret",
+        referrer: "https://www.toolhunt.eu/tools/gitterm",
+        currentHost: "gitterm.dev",
+      }),
+    ).toEqual({
+      referrer_host: "toolhunt.eu",
+      ref: "toolhunt.eu",
+      landing_path: "/",
+      acquisition_source: "toolhunt.eu",
+    });
+
+    expect(
+      extractAcquisition({
+        url: "https://gitterm.dev/pricing?utm_source=hacker_news&utm_medium=social&utm_campaign=launch-2026&gclid=abc123",
+        referrer: "https://news.ycombinator.com/item?id=12345",
+        currentHost: "gitterm.dev",
+      }),
+    ).toEqual({
+      referrer_host: "news.ycombinator.com",
+      utm_source: "hacker_news",
+      utm_medium: "social",
+      utm_campaign: "launch-2026",
+      landing_path: "/pricing",
+      acquisition_source: "hacker_news",
+    });
+
+    expect(
+      extractAcquisition({
+        url: "https://gitterm.dev/docs/quickstart",
+        referrer: "",
+        currentHost: "gitterm.dev",
+      }),
+    ).toEqual({
+      referrer_host: "direct",
+      landing_path: "/docs",
+      acquisition_source: "direct",
+    });
+  });
+
+  test("builds safe PostHog event and person properties from acquisition", () => {
+    const acquisition = extractAcquisition({
+      url: "https://gitterm.dev/?ref=toolhunt.eu&utm_medium=directory",
+      referrer: "https://toolhunt.eu/item/gitterm",
+      currentHost: "gitterm.dev",
+    });
+    expect(acquisitionEventProperties(acquisition, "pageview")).toEqual({
+      acquisition_source: "toolhunt.eu",
+      referrer_host: "toolhunt.eu",
+      $referring_domain: "toolhunt.eu",
+      ref: "toolhunt.eu",
+      utm_medium: "directory",
+      landing_path: "/",
+    });
+    expect(acquisitionPersonProperties(acquisition)).toEqual({
+      initial_acquisition_source: "toolhunt.eu",
+      initial_referrer_host: "toolhunt.eu",
+      $initial_referring_domain: "toolhunt.eu",
+      initial_ref: "toolhunt.eu",
+      initial_landing_path: "/",
+      $initial_utm_medium: "directory",
+    });
+  });
+
+  test("sanitizes initial and current SDK metadata, keeping safe host/UTM while stripping secrets", () => {
     expect(
       sanitizeAnalyticsProperties({
         $current_url: "https://site.example/login?token=secret",
         $pathname: "/dashboard/bots/private-id",
         $referrer: "https://github.com/private/repo?code=secret",
+        $referring_domain: "https://www.github.com/private/repo?code=secret",
         $title: "Private repository",
         $browser: "Firefox",
+        gclid: "click-id",
+        fbclid: "fb-id",
+        utm_source: "toolhunt.eu",
+        utm_campaign: "user@example.com",
         $set_once: {
           $initial_current_url: "https://site.example/?token=secret",
           $initial_referrer: "private",
-          $initial_utm_source: "private",
+          $initial_referring_domain: "https://toolhunt.eu/item/1",
+          $initial_utm_source: "toolhunt.eu",
+          $initial_utm_term: "/private/path",
         },
       }),
     ).toEqual({
       $current_url: "/login",
       $pathname: "/dashboard/bots/:id",
+      $referring_domain: "github.com",
       $browser: "Firefox",
-      $set_once: { $initial_current_url: "/" },
+      utm_source: "toolhunt.eu",
+      $set_once: {
+        $initial_current_url: "/",
+        $initial_referring_domain: "toolhunt.eu",
+        $initial_utm_source: "toolhunt.eu",
+      },
     });
   });
 

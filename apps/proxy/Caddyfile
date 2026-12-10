@@ -23,6 +23,10 @@
 # - INTERNAL_API_KEY -> Shared key for internal API calls
 # - COMPUTE_UPSTREAM -> Compute's HTTPS origin, not its public proxy hostname
 
+http://www.gitterm.dev {
+	redir https://gitterm.dev{uri} permanent
+}
+
 http://compute.gitterm.dev {
 	reverse_proxy {$COMPUTE_UPSTREAM:localhost:4100} {
 		header_up Host {http.reverse_proxy.upstream.host}
@@ -57,9 +61,13 @@ http://compute.gitterm.dev {
 	# These should already be blocked at workspace creation, but this provides an extra layer
 	@reserved_subdomain header_regexp subdomain Host ^(api|cloud|compute)\.gitterm\.dev$|^\d+-compute\.gitterm\.dev$
 	handle @reserved_subdomain {
+		header X-Robots-Tag "noindex, nofollow"
 		root * /srv/errors
 		rewrite * /unavailable.html
-		file_server
+		method GET
+		file_server {
+			status 404
+		}
 	}
 
 	# Main proxy handler
@@ -252,6 +260,7 @@ http://compute.gitterm.dev {
 	# Error handling with nice HTML pages
 	# Security: Group 401/403/404 together to prevent workspace enumeration
 	handle_errors {
+		header X-Robots-Tag "noindex, nofollow"
 		# file_server rejects non-GET methods with 405, which masked the real
 		# error status on failing POSTs. Rewrite to GET and serve the page
 		# with the original error status.
