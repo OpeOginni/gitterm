@@ -23,6 +23,7 @@ import {
   success,
   warn,
 } from "../ui.js";
+import pkg from "../../package.json" with { type: "json" };
 import { signIn } from "./auth.js";
 import { setUpOwnProvider } from "./sandbox.js";
 
@@ -48,7 +49,19 @@ function onPath() {
   return (process.env.PATH ?? "")
     .split(path.delimiter)
     .filter((dir) => dir && !/[\\/]_npx[\\/]|bunx-/.test(dir))
-    .some((dir) => names.some((name) => existsSync(path.join(dir, name))));
+    .flatMap((dir) => names.map((name) => path.join(dir, name)))
+    .find((file) => existsSync(file));
+}
+
+/** The installed command's version, when it is older than this run's. */
+function olderVersion(file: string) {
+  const installed = spawnSync(file, ["--version"], {
+    encoding: "utf8",
+    shell: process.platform === "win32",
+  }).stdout?.trim();
+  return installed && pkg.version.localeCompare(installed, undefined, { numeric: true }) > 0
+    ? installed
+    : undefined;
 }
 
 /** Installs the CLI globally; on failure (often a global folder only root can write) says how. */
@@ -58,7 +71,7 @@ function installCli() {
     stdio: "inherit",
     shell: process.platform === "win32",
   });
-  if (result.status === 0) success("Installed the gitterm command.");
+  if (result.status === 0) success(`Installed gitterm ${pkg.version}.`);
   else warn(`Could not install the gitterm command. Run \`${INSTALL_CLI}\` yourself.`);
 }
 
@@ -116,7 +129,15 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       success(
         "Installed the gitterm-cloud and gitterm-sandbox skills for agents that read skills.",
       );
-    if (ask && !onPath() && (await confirm(`Install the gitterm command? (${INSTALL_CLI})`, true)))
+    const installed = onPath();
+    const older = installed && olderVersion(installed);
+    if (
+      ask &&
+      (installed
+        ? older &&
+          (await confirm(`Update the gitterm command from ${older} to ${pkg.version}?`, true))
+        : await confirm(`Install the gitterm command? (${INSTALL_CLI})`, true))
+    )
       installCli();
 
     let signedIn = await Promise.resolve()

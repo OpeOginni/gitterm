@@ -229,12 +229,40 @@ function sessionOps(machine: OpenCodeMachine): SessionOps {
   };
 }
 
+/**
+ * Fetches the newest GitTerm plugin; OpenCode loads it the next time it starts. The update runs
+ * in OpenCode's background service, which can report the plugin as not configured while it is
+ * still loading this folder's plugins, so that answer is retried for a few seconds.
+ */
+async function updatePlugin(): Promise<{ line: string } | { error: string }> {
+  let error = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await delay(1_000);
+    try {
+      const { stdout } = await promisify(execFile)("opencode", ["plugin", "update", PLUGIN], {
+        timeout: 180_000,
+      });
+      const line = stdout.trim().split("\n").at(-1) ?? "";
+      return {
+        line: line.startsWith("Updated")
+          ? `Updated ${PLUGIN}. Restart OpenCode to load it.`
+          : `${PLUGIN} is up to date.`,
+      };
+    } catch (failure) {
+      const { stderr, message } = failure as { stderr?: string; message: string };
+      error = (stderr || message).trim().split("\n")[0] ?? message;
+      if (!/not configured/.test(error)) break;
+    }
+  }
+  return { error: error.replace(/^Error:\s*/, "") };
+}
+
 export const opencodeAgent: AgentAdapter = {
   key: "opencode",
   label: "OpenCode",
   installed: () => runs("opencode", ["--version"]),
   howToMove: "Type /cloud in a session; /cloud-return brings it back.",
-  /** Installs GitTerm's plugin into OpenCode's global configuration; again is harmless. */
+  /** Installs GitTerm's plugin into OpenCode's global configuration, or updates it if it's there. */
   async setup() {
     const added = await promisify(execFile)("opencode", ["plugin", "add", PLUGIN], {
       timeout: 180_000,
@@ -242,14 +270,25 @@ export const opencodeAgent: AgentAdapter = {
       const reason = (error.stderr || error.message).trim().split("\n").at(-1);
       throw new Error(`opencode plugin add ${PLUGIN} failed: ${reason}`);
     });
+    // `plugin add` leaves a configured plugin at the version OpenCode cached when it first loaded
+    // it, so a second setup run updates it instead.
+    const updated = /already configured/.test(added.stdout) ? await updatePlugin() : undefined;
     // Their options (a provider key, a server) are the user's: say what to do, change nothing.
     const config = await globalConfig();
     const warnings = REPLACED.filter((name) => config.includes(`"${name}"`)).map(
       (name) =>
         `${name} is still in your OpenCode config, and ${PLUGIN} replaces it. Move its options to ${PLUGIN}${name.endsWith("sandbox") ? ' under "sandbox"' : ""}, then run: opencode plugin remove ${name}`,
     );
+    if (updated && "error" in updated)
+      warnings.push(
+        `Could not update ${PLUGIN} (${updated.error}). Run: opencode plugin update ${PLUGIN}`,
+      );
     return {
-      changes: [added.stdout.trim().split("\n").at(-1) || `Installed ${PLUGIN}.`],
+      changes: [
+        updated && "line" in updated
+          ? updated.line
+          : added.stdout.trim().split("\n").at(-1) || `Installed ${PLUGIN}.`,
+      ],
       warnings,
     };
   },

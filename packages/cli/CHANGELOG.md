@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.6.4
+
+### Patch Changes
+
+- Setup now offers to update an older global GitTerm CLI and updates the GitTerm OpenCode plugin when it is already configured.
+
 ## 0.6.3
 
 ### Patch Changes
