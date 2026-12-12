@@ -71,28 +71,27 @@ export const authClient: AppAuthClient = (isBillingEnabled
 /**
  * Checkout slug types
  */
-type CheckoutSlug = "pro" | "growth";
+/** The credit packs sold at checkout; the server maps each to a Polar product. */
+export const CREDIT_PACKS = [
+  { slug: "credits-10", priceCents: 1000 },
+  { slug: "credits-25", priceCents: 2500 },
+  { slug: "credits-50", priceCents: 5000 },
+] as const;
+export type CheckoutSlug = (typeof CREDIT_PACKS)[number]["slug"];
 
-/**
- * Initiate checkout for a subscription plan
- * Redirects to Polar checkout page
- *
- * @param slug - Product slug ("pro", "growth")
- *
- * @example
- * await initiateCheckout("pro");
- * await initiateCheckout("growth");
- */
+export const isCheckoutSlug = (value: string | null): value is CheckoutSlug =>
+  CREDIT_PACKS.some((pack) => pack.slug === value);
+
+/** Redirects to Polar checkout for a credit pack. */
 export async function initiateCheckout(slug: CheckoutSlug) {
   if (!isBillingEnabled) {
     console.warn("[auth-client] Billing is not enabled. Checkout unavailable.");
     return;
   }
 
-  // Store the selected plan in sessionStorage so the success page can display it
-  // This is needed because the webhook may not have updated the user's plan yet
+  // The success page shows what was bought; the webhook may not have credited it yet.
   if (typeof window !== "undefined") {
-    sessionStorage.setItem("checkout_plan", slug.replace("_", " "));
+    sessionStorage.setItem("checkout_plan", slug);
   }
 
   // The checkout method is added by the polarClient plugin

@@ -55,7 +55,9 @@ export type RunDenialCode =
   | "allowance_exhausted"
   | "allowance_reserved"
   | "spend_cap_reached"
-  | "spend_cap_reserved";
+  | "spend_cap_reserved"
+  | "credits_exhausted"
+  | "credits_reserved";
 
 export type RunAllowance =
   | { allowed: true }
@@ -115,6 +117,24 @@ export interface ComputeUsage {
   runningCentsPerHour: number;
 }
 
+/** Prepaid compute. Amounts are in cents. */
+export interface CreditUsage {
+  /** Every credit granted (signup credit and purchases), minus refunds. */
+  creditedCents: number;
+  /** Compute used since the first credit, at list prices, including what's running. */
+  usedCents: number;
+  balanceCents: number;
+  /** Hourly cost of the workspaces and sandboxes running now. */
+  runningCentsPerHour: number;
+}
+
+/** A credit pack offered at checkout. */
+export interface CreditPack {
+  /** Passed to checkout. */
+  slug: string;
+  priceCents: number;
+}
+
 /** Dashboard view of a user's plan. Only returned while billing is on. */
 export interface BillingAccount {
   plan: string;
@@ -122,10 +142,12 @@ export interface BillingAccount {
   priceCents: number;
   /** ISO timestamps of the current billing period. */
   period: { start: string; end: string };
-  /** Paid plans: monthly compute balance. */
+  /** Legacy subscriptions: monthly compute balance. */
   compute: ComputeUsage | null;
-  /** Free plan: runtime used today and the daily limit (null when unlimited). */
-  dailyMinutes: { used: number; limit: number | null } | null;
+  /** Prepaid accounts: the credit balance. */
+  credits: CreditUsage | null;
+  /** Packs the user can buy. */
+  creditPacks: CreditPack[];
 }
 
 export interface BillingSettings {

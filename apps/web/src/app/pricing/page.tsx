@@ -1,116 +1,52 @@
 "use client";
 
-import { initiateCheckout, isBillingEnabled, authClient } from "@/lib/auth-client";
+import {
+  authClient,
+  CREDIT_PACKS,
+  initiateCheckout,
+  isBillingEnabled,
+  isCheckoutSlug,
+  type CheckoutSlug,
+} from "@/lib/auth-client";
+import { useQuery } from "@tanstack/react-query";
+import { trpc } from "@/utils/trpc";
 import { Check, Minus, ArrowRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, Suspense } from "react";
 import { cn } from "@/lib/utils";
 import { track } from "@/lib/analytics";
-import { useCurrentPlan } from "@/lib/billing";
 import { SiteShell } from "@/components/site/site-shell";
 import { Band, SectionHead, Wrap } from "@/components/site/section";
 
-type UserPlan = "free" | "pro" | "growth" | "starter";
-type CheckoutPlanSlug = "pro" | "growth";
+type Pack = (typeof CREDIT_PACKS)[number];
 
-interface PlanCard {
-  id: "free" | "pro" | "growth";
-  name: string;
-  slug?: CheckoutPlanSlug;
-  price: number;
-  tagline: string;
-  /** `**text**` renders bold. The first line is the included compute. */
-  features: string[];
-  cta: string;
-  featured?: boolean;
-}
+const FEATURED_PACK: CheckoutSlug = "credits-25";
 
-const PLANS: PlanCard[] = [
-  {
-    id: "free",
-    name: "Free",
-    price: 0,
-    tagline: "Try GitTerm. No card needed.",
-    features: [
-      "**60 min** of compute a day",
-      "**Small** machines · 2 vCPU, 4 GB",
-      "**2** workspaces · **2-day** retention",
-    ],
-    cta: "Start free",
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    slug: "pro",
-    price: 25,
-    tagline: "For builders who ship every day.",
-    features: [
-      "**$25** of compute every month",
-      "**Every** machine size",
-      "**Always-on** workspaces, no daily limit",
-      "Pay-as-you-go with **your** spending cap",
-      "**15** workspaces · **15-day** retention",
-      "**20** sandbox snapshots",
-      "Custom subdomains and persistence",
-    ],
-    cta: "Get Pro",
-  },
-  {
-    id: "growth",
-    name: "Growth",
-    slug: "growth",
-    price: 200,
-    tagline: "For teams running workspaces all month.",
-    features: [
-      "**$250** of compute every month",
-      "**10% off** pay-as-you-go",
-      "**Every** machine size",
-      "**Always-on** workspaces, no daily limit",
-      "**50** workspaces · **30-day** retention",
-      "**100** sandbox snapshots",
-      "Custom subdomains and persistence",
-    ],
-    cta: "Get Growth",
-    featured: true,
-  },
-];
-
-const COMPARISON_ROWS: Array<{
-  label: string;
-  free: string | boolean;
-  pro: string | boolean;
-  growth: string | boolean;
-}> = [
-  {
-    label: "Compute included",
-    free: "**60 min**/day",
-    pro: "**$25**/month",
-    growth: "**$250**/month",
-  },
-  { label: "Pay-as-you-go", free: false, pro: "List price", growth: "**10% off**" },
-  { label: "Daily runtime limit", free: "60 min", pro: "None", growth: "None" },
-  { label: "Machine sizes", free: "Small", pro: "All", growth: "All" },
-  { label: "Always-on workspaces", free: false, pro: true, growth: true },
-  { label: "Workspaces", free: "**2**", pro: "**15**", growth: "**50**" },
-  { label: "Idle retention", free: "2 days", pro: "15 days", growth: "30 days" },
-  { label: "Sandbox snapshots", free: false, pro: "**20**", growth: "**100**" },
-  { label: "Persistent workspaces", free: false, pro: true, growth: true },
-  { label: "Custom subdomains", free: false, pro: true, growth: true },
-];
+const COMPARISON_ROWS: Array<{ label: string; free: string | boolean; credits: string | boolean }> =
+  [
+    { label: "Compute", free: "**$3** signup credit", credits: "What you buy" },
+    { label: "Machine sizes", free: "Small", credits: "All" },
+    { label: "Always-on workspaces", free: false, credits: true },
+    { label: "Workspaces", free: "**2**", credits: "**15**" },
+    { label: "Idle retention", free: "2 days", credits: "15 days" },
+    { label: "Sandbox snapshots", free: false, credits: "**20**" },
+    { label: "Persistent workspaces", free: false, credits: true },
+    { label: "Custom subdomains", free: false, credits: true },
+  ];
 
 const HOW_BILLING_WORKS = [
   {
     title: "Billed by the second",
-    body: "Running workspaces draw from your balance at each machine's hourly rate.",
+    body: "Running workspaces and sandboxes draw from your credit at each machine's hourly rate.",
   },
   {
     title: "Stopped costs nothing",
-    body: "Paused workspaces keep your files and use no compute.",
+    body: "Paused workspaces keep your files and use no credit.",
   },
   {
-    title: "You set the cap",
-    body: "Stop at your balance, or turn on pay-as-you-go with a monthly limit.",
+    title: "No surprise bills",
+    body: "When your credit runs out, workspaces pause. Credits never expire.",
   },
 ];
 
@@ -151,107 +87,104 @@ function ComparisonValue({ value }: { value: string | boolean }) {
   );
 }
 
-function PlanCardView({
-  plan,
-  currentPlan,
-  onUpgrade,
-  isLoading,
-  loadingPlan,
+function PackCard({
+  pack,
+  onBuy,
+  loadingPack,
 }: {
-  plan: PlanCard;
-  currentPlan?: UserPlan;
-  onUpgrade: (slug: CheckoutPlanSlug) => void;
-  isLoading: boolean;
-  loadingPlan?: CheckoutPlanSlug | null;
+  pack: Pack;
+  onBuy: (slug: CheckoutSlug) => void;
+  loadingPack: CheckoutSlug | null;
 }) {
-  const isCurrent = currentPlan === plan.id;
-  const isThisPlanLoading = isLoading && loadingPlan === plan.slug;
-  const buttonClass = cn(
-    "inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg text-[14.5px] font-medium transition-colors",
-    "disabled:cursor-not-allowed disabled:opacity-70",
-  );
-
+  const featured = pack.slug === FEATURED_PACK;
+  const dollarsOf = pack.priceCents / 100;
   return (
     <div
       className={cn(
         "flex flex-col rounded-2xl px-6 py-8 sm:px-8",
-        plan.featured
+        featured
           ? "bg-card shadow-[inset_0_0_0_1px_rgba(255,255,255,0.09),0_30px_80px_-40px_rgba(0,0,0,0.8)] md:-my-5 md:py-[52px]"
           : "",
       )}
     >
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-[19px] font-medium tracking-[-0.02em] text-fg">{plan.name}</h2>
-        {plan.featured ? (
-          <span className="text-[13px] font-medium text-[#e2c47c]">Best value</span>
+        <h2 className="text-[19px] font-medium tracking-[-0.02em] text-fg">Credit pack</h2>
+        {featured ? (
+          <span className="text-[13px] font-medium text-[#e2c47c]">Most popular</span>
         ) : null}
       </div>
-      <p className="mt-1.5 text-[15px] text-fg-3">{plan.tagline}</p>
-
+      <p className="mt-1.5 text-[15px] text-fg-3">${dollarsOf} of compute, never expires.</p>
       <div className="mt-7 flex items-baseline gap-1.5">
         <span className="text-[3rem] leading-none font-normal tracking-[-0.04em] text-fg tabular-nums">
-          ${plan.price}
+          ${dollarsOf}
         </span>
-        <span className="text-[15px] text-fg-4">/month</span>
+        <span className="text-[15px] text-fg-4">once</span>
       </div>
-
-      <div className="mt-7">
-        {isCurrent ? (
-          <span
-            className={cn(buttonClass, "text-fg-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]")}
-          >
-            Current plan
-          </span>
-        ) : plan.slug ? (
-          <button
-            type="button"
-            onClick={() => onUpgrade(plan.slug!)}
-            disabled={isLoading}
-            className={cn(
-              buttonClass,
-              "cursor-pointer",
-              plan.featured ? primaryButton : secondaryButton,
-            )}
-          >
-            {isThisPlanLoading ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Processing…
-              </>
-            ) : (
-              <>
-                {plan.cta}
-                <ArrowRight className="size-4" />
-              </>
-            )}
-          </button>
-        ) : (
-          <Link href="/dashboard" className={cn(buttonClass, secondaryButton)}>
-            {plan.cta}
-            <ArrowRight className="size-4" />
-          </Link>
+      <button
+        type="button"
+        onClick={() => onBuy(pack.slug)}
+        disabled={loadingPack !== null}
+        className={cn(
+          "mt-7 inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-[14.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70",
+          featured ? primaryButton : secondaryButton,
         )}
-      </div>
+      >
+        {loadingPack === pack.slug ? (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            Processing…
+          </>
+        ) : (
+          <>
+            Buy ${dollarsOf}
+            <ArrowRight className="size-4" />
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
 
-      <ul className="mt-8 flex flex-col gap-3.5">
-        {plan.features.map((feature) => (
-          <li key={feature} className="flex items-start gap-3 text-[15px] leading-[1.5] text-fg-3">
-            <Check className="mt-[3px] size-4 shrink-0 text-[#e2c47c]" />
-            <span>
-              <Rich text={feature} />
-            </span>
-          </li>
-        ))}
-      </ul>
+/** Each machine's hourly rate, from the deployment's price list. */
+function RateTable() {
+  const { data: rates } = useQuery(trpc.billing.rates.queryOptions());
+  if (!rates?.length) return null;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-[13.5px] sm:text-[15px]">
+        <thead>
+          <tr className="border-b border-line-2 text-fg-2">
+            <th className="py-3.5 pr-4 text-left font-medium">Machine</th>
+            <th className="px-3 py-3.5 text-left font-medium">Size</th>
+            <th className="py-3.5 pl-3 text-right font-medium">Per hour</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rates.map((rate) => (
+            <tr
+              key={`${rate.provider}-${rate.name}`}
+              className="border-b border-line last:border-b-0"
+            >
+              <td className="py-4 pr-4 text-fg-2">{rate.name}</td>
+              <td className="px-3 py-4 text-fg-3">
+                {[rate.vcpus && `${rate.vcpus} vCPU`, rate.memoryGb && `${rate.memoryGb} GB`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </td>
+              <td className="py-4 pl-3 text-right text-fg tabular-nums">
+                ${(rate.priceMicrosPerHour / 1_000_000).toFixed(2)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
 
 function PricingPageContent() {
-  const [isLoading, setIsLoading] = useState(false);
-  const [loadingPlan, setLoadingPlan] = useState<CheckoutPlanSlug | null>(null);
+  const [loadingPack, setLoadingPack] = useState<CheckoutSlug | null>(null);
   const { data: session } = authClient.useSession();
-  const currentPlan = useCurrentPlan() as UserPlan;
   const router = useRouter();
   const searchParams = useSearchParams();
   const pricingEnabled = isBillingEnabled;
@@ -262,59 +195,37 @@ function PricingPageContent() {
     }
   }, [pricingEnabled, router]);
 
-  useEffect(() => {
-    const planParam = searchParams.get("plan");
-    if (
-      planParam &&
-      (planParam === "pro" || planParam === "growth") &&
-      session?.user &&
-      !isLoading
-    ) {
-      const triggerCheckout = async () => {
-        setIsLoading(true);
-        setLoadingPlan(planParam);
-        try {
-          await initiateCheckout(planParam);
-          router.replace("/pricing");
-        } catch (error) {
-          console.error("Checkout failed:", error);
-          router.replace("/pricing");
-        } finally {
-          setIsLoading(false);
-          setLoadingPlan(null);
-        }
-      };
-      triggerCheckout();
-    }
-  }, [searchParams, session?.user, router, isLoading]);
-
-  if (!pricingEnabled) {
-    return null;
-  }
-
-  const handleUpgrade = async (slug: CheckoutPlanSlug) => {
-    if (!isBillingEnabled) {
-      window.location.href = "/dashboard";
-      return;
-    }
-
-    if (!session?.user) {
-      const redirectUrl = `/pricing?plan=${slug}`;
-      router.push(`/login?redirect=${encodeURIComponent(redirectUrl)}`);
-      return;
-    }
-
-    track("checkout_started", { plan: slug, source: "pricing" });
-    setIsLoading(true);
-    setLoadingPlan(slug);
+  const buy = async (slug: CheckoutSlug, source: "pricing" | "pricing_after_login") => {
+    track("checkout_started", { plan: slug, source });
+    setLoadingPack(slug);
     try {
       await initiateCheckout(slug);
     } catch (error) {
       console.error("Checkout failed:", error);
     } finally {
-      setIsLoading(false);
-      setLoadingPlan(null);
+      setLoadingPack(null);
     }
+  };
+
+  // Back from signing in with a pack chosen: continue to checkout.
+  useEffect(() => {
+    const pack = searchParams.get("pack");
+    if (!isCheckoutSlug(pack) || !session?.user || loadingPack) return;
+    router.replace("/pricing");
+    void buy(pack, "pricing_after_login");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, session?.user]);
+
+  if (!pricingEnabled) {
+    return null;
+  }
+
+  const handleBuy = (slug: CheckoutSlug) => {
+    if (!session?.user) {
+      router.push(`/login?redirect=${encodeURIComponent(`/pricing?pack=${slug}`)}`);
+      return;
+    }
+    void buy(slug, "pricing");
   };
 
   return (
@@ -325,21 +236,14 @@ function PricingPageContent() {
             Pay for the compute. Nothing else.
           </h1>
           <p className="mx-auto mt-6 max-w-[36rem] text-[clamp(16px,1.5vw,18px)] leading-[1.65] text-pretty text-fg-3">
-            Every paid plan is a monthly compute balance, billed by the second. Bring your own model
-            keys: we never mark up AI.
+            Buy credits once and spend them by the second. Every account starts with $3 free. Bring
+            your own model keys: we never mark up AI.
           </p>
         </div>
 
         <div className="mx-auto mt-[clamp(48px,6vw,80px)] grid max-w-[440px] grid-cols-1 gap-4 md:max-w-none md:grid-cols-3 md:items-stretch md:gap-2">
-          {PLANS.map((plan) => (
-            <PlanCardView
-              key={plan.id}
-              plan={plan}
-              currentPlan={session ? currentPlan : undefined}
-              onUpgrade={handleUpgrade}
-              isLoading={isLoading}
-              loadingPlan={loadingPlan}
-            />
+          {CREDIT_PACKS.map((pack) => (
+            <PackCard key={pack.slug} pack={pack} onBuy={handleBuy} loadingPack={loadingPack} />
           ))}
         </div>
 
@@ -355,7 +259,16 @@ function PricingPageContent() {
 
       <Band>
         <Wrap>
-          <SectionHead title="Same product, bigger balance.">
+          <SectionHead title="What each machine costs.">
+            Billed by the second while it runs. A paused machine costs nothing.
+          </SectionHead>
+          <RateTable />
+        </Wrap>
+      </Band>
+
+      <Band>
+        <Wrap>
+          <SectionHead title="Buying credits unlocks the rest.">
             Workspaces count every cloud workspace you keep, running or paused.
           </SectionHead>
           <div className="overflow-x-auto">
@@ -365,10 +278,9 @@ function PricingPageContent() {
                   <th className="py-3.5 pr-2 text-left sm:pr-4 font-medium">
                     <span className="sr-only">Feature</span>
                   </th>
-                  <th className="w-[22%] px-1 py-3.5 sm:px-3 text-center font-medium">Free</th>
-                  <th className="w-[22%] px-1 py-3.5 sm:px-3 text-center font-medium">Pro</th>
-                  <th className="w-[22%] rounded-t-xl bg-card px-1 py-3.5 sm:px-3 text-center font-medium text-[#e2c47c]">
-                    Growth
+                  <th className="w-[28%] px-1 py-3.5 sm:px-3 text-center font-medium">Free</th>
+                  <th className="w-[28%] rounded-t-xl bg-card px-1 py-3.5 sm:px-3 text-center font-medium text-[#e2c47c]">
+                    With credits
                   </th>
                 </tr>
               </thead>
@@ -379,11 +291,8 @@ function PricingPageContent() {
                     <td className="px-1 py-4 text-center sm:px-3">
                       <ComparisonValue value={row.free} />
                     </td>
-                    <td className="px-1 py-4 text-center sm:px-3">
-                      <ComparisonValue value={row.pro} />
-                    </td>
                     <td className="bg-card px-1 py-4 text-center sm:px-3">
-                      <ComparisonValue value={row.growth} />
+                      <ComparisonValue value={row.credits} />
                     </td>
                   </tr>
                 ))}
@@ -401,7 +310,7 @@ function PricingPageContent() {
                 No AI markup. No middleman.
               </h2>
               <p className="mt-4 max-w-[34rem] text-[16px] leading-[1.6] text-fg-3">
-                Your model keys and subscriptions stay yours. Plans only cover the workspace:
+                Your model keys and subscriptions stay yours. Credits only pay for the workspace:
                 compute, storage, and orchestration.
               </p>
             </div>

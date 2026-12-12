@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { db, eq } from "@gitterm/db";
 import { user } from "@gitterm/db/schema/auth";
-import { billingMachineRate, billingOverage } from "@gitterm/db/schema/billing";
+import { billingCredit, billingMachineRate, billingOverage } from "@gitterm/db/schema/billing";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
 import { usageSession, workspace } from "@gitterm/db/schema/workspace";
 import { createBilling } from "./index";
@@ -10,6 +10,9 @@ import { PLANS, type PlanId } from "./plans";
 import { setPlan } from "./accounts";
 import { getMinutesUsedToday } from "./usage";
 import { closeEndedPeriods } from "./overage";
+import { creditOrder, debitRefund } from "./auth";
+import { recordRefund } from "./analytics/payments";
+import { SIGNUP_CREDIT_CENTS } from "./credits";
 
 // Opt-in: runs only against an explicit, disposable database.
 const testUrl = process.env.BILLING_DATABASE_TEST_URL;
@@ -91,6 +94,16 @@ async function addSession(
   return workspaceId;
 }
 
+/** Moves a user's credits back in time, so sessions started since then are paid from them. */
+async function backdateCredits(userId: string, agoMinutes: number) {
+  await db
+    .update(billingCredit)
+    .set({ createdAt: new Date(Date.now() - minutes(agoMinutes)) })
+    .where(eq(billingCredit.userId, userId));
+}
+
+const packProduct = process.env.POLAR_CREDITS_25_PRODUCT_ID;
+
 describe("managed billing", () => {
   const billing = createBilling();
 
@@ -158,14 +171,95 @@ describe("managed billing", () => {
     expect(Math.abs(used - expected)).toBeLessThanOrEqual(1);
   });
 
-  integration("stops free users at their daily runtime limit", async () => {
+  integration("a new account gets the signup credit once and stops when it runs out", async () => {
     const userId = await createUser();
-    await addSession(userId, 30, 0);
-    expect((await billing.checkRunAllowance(userId)).allowed).toBe(true);
-    await addSession(userId, 45, 0);
-    expect((await billing.getUsersOverAllowance([userId])).has(userId)).toBe(true);
+    expect((await billing.getAccount(userId))?.credits).toMatchObject({
+      creditedCents: SIGNUP_CREDIT_CENTS,
+      balanceCents: SIGNUP_CREDIT_CENTS,
+    });
+    expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(SIGNUP_CREDIT_CENTS);
     expect((await billing.getEntitlements(userId)).machineAccess).toBe("smallest");
+
+    await backdateCredits(userId, 120);
+    await addSession(userId, minutesFor(SIGNUP_CREDIT_CENTS / 2), 0);
+    expect((await billing.checkRunAllowance(userId)).allowed).toBe(true);
+    // 50 cents left; 15 reserved minutes of the $6/hour size cost $1.50.
+    await addSession(userId, minutesFor(SIGNUP_CREDIT_CENTS / 2 - 50), 0);
+    const starting = await billing.checkRunAllowance(userId, {
+      action: "create",
+      machineProfileId: profileId,
+    });
+    expect(starting.allowed ? null : starting.code).toBe("credits_reserved");
+    await addSession(userId, minutesFor(50), 0);
+    expect((await billing.getUsersOverAllowance([userId])).has(userId)).toBe(true);
+    const spent = await billing.checkRunAllowance(userId);
+    expect(spent.allowed ? null : spent.code).toBe("credits_exhausted");
+    expect((await billing.getAccount(userId))?.credits?.balanceCents).toBe(0);
   });
+
+  (packProduct ? integration : test.skip)(
+    "a paid pack adds its pre-tax amount once and unlocks Credits; a refund takes it back",
+    async () => {
+      const userId = await createUser();
+      const order = {
+        id: `order-${randomUUID()}`,
+        currency: "usd",
+        paid: true,
+        product_id: packProduct!,
+        net_amount: 2500,
+        created_at: new Date().toISOString(),
+        customer: { external_id: userId },
+      } as unknown as Parameters<typeof creditOrder>[0];
+      await creditOrder(order);
+      await creditOrder(order);
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 2500,
+      );
+      expect((await billing.getEntitlements(userId)).plan).toBe("credits");
+      expect((await billing.getEntitlements(userId)).machineAccess).toBe("any");
+
+      // Another product, or an unpaid order, credits nothing.
+      await creditOrder({ ...order, id: `order-${randomUUID()}`, product_id: "other" });
+      await creditOrder({ ...order, id: `order-${randomUUID()}`, paid: false });
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 2500,
+      );
+
+      const refund = {
+        id: `refund-${randomUUID()}`,
+        order_id: order.id,
+        amount: 1000,
+        status: "pending",
+      } as unknown as Parameters<typeof debitRefund>[0];
+      await debitRefund(refund);
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 2500,
+      );
+      await debitRefund({ ...refund, status: "succeeded" });
+      await debitRefund({ ...refund, status: "succeeded" });
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 1500,
+      );
+
+      const late = { ...order, id: `order-${randomUUID()}` };
+      const early = {
+        ...refund,
+        id: `refund-${randomUUID()}`,
+        order_id: late.id,
+        created_at: order.created_at,
+        currency: "usd",
+        status: "succeeded" as const,
+      };
+      await recordRefund(early, "webhook", null);
+      await debitRefund(early);
+      await creditOrder(late);
+      await creditOrder(late);
+      await debitRefund(early);
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 3000,
+      );
+    },
+  );
 
   integration("spends paid plans' included compute at each size's price", async () => {
     const userId = await createUser();
@@ -174,7 +268,7 @@ describe("managed billing", () => {
     const usedCents = proIncluded * 0.9;
     await addSession(userId, minutesFor(usedCents), 0);
     const account = await billing.getAccount(userId);
-    expect(account?.dailyMinutes).toBeNull();
+    expect(account?.credits).toBeNull();
     expect(account?.compute).toMatchObject({ includedCents: proIncluded, overageCents: 0 });
     expect(Math.abs(account!.compute!.usedCents - usedCents)).toBeLessThanOrEqual(2);
     expect((await billing.checkRunAllowance(userId)).allowed).toBe(true);

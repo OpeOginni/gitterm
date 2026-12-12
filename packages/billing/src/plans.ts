@@ -1,16 +1,19 @@
 import type { Entitlements } from "@gitterm/schema/billing";
 
 /**
- * Managed plans. Free gets a daily runtime allowance on small machines. Paid
- * plans get a monthly compute balance in dollars, spent at each machine
- * size's hourly price, with optional pay-as-you-go beyond it.
+ * Managed plans. Compute is prepaid: users buy credits, spent at each machine size's hourly
+ * price. Free is an account that hasn't bought any yet (it starts with a signup credit);
+ * buying credits moves it to Credits. Pro, Growth and Starter are legacy subscriptions with a
+ * monthly compute balance and optional pay-as-you-go; they are no longer sold.
  */
-export const PLAN_IDS = ["free", "pro", "growth", "starter"] as const;
+export const PLAN_IDS = ["free", "credits", "pro", "growth", "starter"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
 export interface Plan {
   name: string;
   priceCents: number;
+  /** Spends a prepaid credit balance instead of a monthly allowance. */
+  prepaid: boolean;
   /** Free only: daily runtime minutes (the admin-tunable system setting overrides it). */
   dailyMinutes: number | null;
   /** Paid only: compute included each billing period, at list prices. */
@@ -36,7 +39,8 @@ export const PLANS: Record<PlanId, Plan> = {
   free: {
     name: "Free",
     priceCents: 0,
-    dailyMinutes: 60,
+    prepaid: true,
+    dailyMinutes: null,
     includedComputeCents: null,
     overageDiscountPercent: 0,
     entitlements: {
@@ -51,17 +55,30 @@ export const PLANS: Record<PlanId, Plan> = {
       retentionDays: 2,
     },
   },
+  credits: {
+    name: "Credits",
+    priceCents: 0,
+    prepaid: true,
+    dailyMinutes: null,
+    includedComputeCents: null,
+    overageDiscountPercent: 0,
+    entitlements: paidEntitlements,
+  },
+  /** Legacy subscription; not offered at checkout. */
   pro: {
     name: "Pro",
     priceCents: 2500,
+    prepaid: false,
     dailyMinutes: null,
     includedComputeCents: 2500,
     overageDiscountPercent: 0,
     entitlements: paidEntitlements,
   },
+  /** Legacy subscription; not offered at checkout. */
   growth: {
     name: "Growth",
     priceCents: 20000,
+    prepaid: false,
     dailyMinutes: null,
     includedComputeCents: 25000,
     overageDiscountPercent: 10,
@@ -71,6 +88,7 @@ export const PLANS: Record<PlanId, Plan> = {
   starter: {
     name: "Starter",
     priceCents: 1000,
+    prepaid: false,
     dailyMinutes: null,
     includedComputeCents: 1000,
     overageDiscountPercent: 0,

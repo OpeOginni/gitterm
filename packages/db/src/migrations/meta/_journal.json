@@ -372,6 +372,13 @@
       "when": 1795429075692,
       "tag": "0052_providers_on_transports",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797084363876,
+      "tag": "0053_prepaid_credits",
+      "breakpoints": true
     }
   ]
 }

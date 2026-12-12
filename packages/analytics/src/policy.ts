@@ -35,12 +35,13 @@ export interface AnalyticsEvents {
   model_provider_connected: { provider: string; auth_type: "api_key" | "oauth" };
   /** Persisted addition, not necessarily passing its connection test. Excludes edits. */
   integration_added: { integration_type: "github" | "google" | "mcp" | "executor" };
+  /** `plan` is the credit pack bought. */
   checkout_started: {
-    plan: "pro" | "growth";
-    source: "pricing" | "settings_billing" | "settings_usage";
+    plan: "credits-10" | "credits-25" | "credits-50";
+    source: "pricing" | "pricing_after_login" | "settings_billing";
   };
   /** Browser return only. Payment/revenue must be verified by a billing webhook. */
-  checkout_returned: { plan: "pro" | "growth" };
+  checkout_returned: { plan: "credits-10" | "credits-25" | "credits-50" };
   bot_created: { platform: "slack" | "discord" };
   /**
    * Intent only: a copied command is not an install. `setup` is `npx @gitterm/cli@latest setup`,

@@ -39,7 +39,10 @@ export function currentPlanTerms(plan: PlanId, freeDailyMinutes: number | null):
     priceCents: definition.priceCents,
     includedComputeCents: definition.includedComputeCents,
     overageDiscountPercent: definition.overageDiscountPercent,
-    dailyMinutes: plan === "free" ? freeDailyMinutes : definition.dailyMinutes,
+    dailyMinutes:
+      plan === "free" && definition.dailyMinutes !== null
+        ? freeDailyMinutes
+        : definition.dailyMinutes,
     entitlements: definition.entitlements as unknown as Record<string, unknown>,
   };
 }

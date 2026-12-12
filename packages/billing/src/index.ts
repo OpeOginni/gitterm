@@ -3,6 +3,7 @@ import type {
   Billing,
   BillingNotice,
   ComputeUsage,
+  CreditUsage,
   Entitlements,
   RunAllowance,
   RunDenialCode,
@@ -12,7 +13,7 @@ import {
   deleteAccount,
   getAccount,
   getAccounts,
-  listPaidAccounts,
+  listBillingAccounts,
   recordAlerts,
   resolvePeriod,
   setPlan,
@@ -27,10 +28,11 @@ import { deleteSubject } from "./analytics/subjects";
 import { runAnalyticsTasks } from "./analytics/jobs";
 import { getReport } from "./analytics/reports";
 import { simulatePricing } from "./analytics/simulate";
-import { deletePolarCustomer } from "./polar";
+import { CREDIT_PACKS, deletePolarCustomer } from "./polar";
 import { closeEndedPeriods, recordPeriodOverage, reportUnsettledOverage } from "./overage";
 import { getMachinePrices, setMachinePrice } from "./rates";
-import { getMinutesUsedToday, getRetailUsage, type RetailUsage } from "./usage";
+import { getRetailUsage, type RetailUsage } from "./usage";
+import { ensureSignupCredits, getCreditTotals, type CreditTotals } from "./credits";
 import { billableOverageCents, MICROS_PER_CENT } from "./money";
 
 /**
@@ -46,8 +48,10 @@ const formatDollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 interface Standing {
   account: Account;
   period: { start: Date; end: Date };
+  /** Legacy subscriptions: the period's included compute. */
   compute: ComputeUsage | null;
-  dailyMinutes: { used: number; limit: number | null } | null;
+  /** Prepaid accounts: the credit balance. */
+  credits: CreditUsage | null;
   /** Why the user may not run compute now; null when they may. */
   blocked: { code: RunDenialCode; reason: string } | null;
   /** Running compute reserved by the balance check, in cents. */
@@ -106,6 +110,48 @@ function getComputeUsage(
   };
 }
 
+function getCreditUsage(
+  credit: CreditTotals,
+  cost: RetailUsage,
+): { usage: CreditUsage; blocked: Standing["blocked"]; reserveCents: number } {
+  const usedCents = cost.micros / MICROS_PER_CENT;
+  const reserveCents = (cost.runningMicrosPerHour * RESERVE_MINUTES) / 60 / MICROS_PER_CENT;
+  const blocked: Standing["blocked"] =
+    usedCents >= credit.totalCents
+      ? {
+          code: "credits_exhausted",
+          reason:
+            "Your GitTerm credits have run out. Buy credits in Billing to keep running workspaces.",
+        }
+      : usedCents + reserveCents >= credit.totalCents
+        ? {
+            code: "credits_reserved",
+            reason:
+              "Your GitTerm credit balance is too low to keep this running. Buy credits in Billing to keep going.",
+          }
+        : null;
+  return {
+    usage: {
+      creditedCents: credit.totalCents,
+      usedCents: Math.round(usedCents),
+      balanceCents: Math.max(0, Math.round(credit.totalCents - usedCents)),
+      runningCentsPerHour: Math.round(cost.runningMicrosPerHour / MICROS_PER_CENT),
+    },
+    blocked,
+    reserveCents,
+  };
+}
+
+/** Each prepaid account's credit, granting the signup credit to accounts seen for the first time. */
+async function getCredits(userIds: string[]): Promise<Map<string, CreditTotals>> {
+  const credits = await getCreditTotals(userIds);
+  const fresh = userIds.filter((userId) => !credits.has(userId));
+  if (fresh.length === 0) return credits;
+  await ensureSignupCredits(fresh);
+  for (const [userId, totals] of await getCreditTotals(fresh)) credits.set(userId, totals);
+  return credits;
+}
+
 async function getStandings(
   userIds: string[],
   now = new Date(),
@@ -113,54 +159,51 @@ async function getStandings(
   startingMicrosPerHour = new Map<string, number>(),
 ): Promise<Map<string, Standing>> {
   const accounts = [...(await getAccounts(userIds)).values()];
-  const free = accounts.filter((account) => PLANS[account.plan].includedComputeCents === null);
-  const paid = accounts.filter((account) => PLANS[account.plan].includedComputeCents !== null);
+  const prepaid = accounts.filter((account) => PLANS[account.plan].prepaid);
+  const subscribed = accounts.filter((account) => !PLANS[account.plan].prepaid);
   const periods = new Map(accounts.map((account) => [account.userId, resolvePeriod(account, now)]));
-
-  const [minutesUsed, dailyLimit, costs] = await Promise.all([
-    getMinutesUsedToday(
-      free.map((account) => account.userId),
-      now,
-    ),
-    free.length > 0 ? getFreeDailyMinuteLimit() : Promise.resolve(null),
-    getRetailUsage(
-      paid.map((account) => ({
+  const credits = await getCredits(prepaid.map((account) => account.userId));
+  const costs = await getRetailUsage(
+    [
+      ...subscribed.map((account) => ({
         userId: account.userId,
         start: periods.get(account.userId)!.start,
       })),
-      now,
-    ),
-  ]);
+      // Credit pays for compute from the first grant on.
+      ...prepaid.map((account) => ({
+        userId: account.userId,
+        start: credits.get(account.userId)!.firstAt,
+      })),
+    ],
+    now,
+  );
+  const costOf = (userId: string): RetailUsage => {
+    const cost = costs.get(userId) ?? { micros: 0, runningMicrosPerHour: 0 };
+    return {
+      ...cost,
+      runningMicrosPerHour: cost.runningMicrosPerHour + (startingMicrosPerHour.get(userId) ?? 0),
+    };
+  };
 
   const standings = new Map<string, Standing>();
-  for (const account of free) {
-    const used = minutesUsed.get(account.userId) ?? 0;
+  for (const account of prepaid) {
+    const credit = credits.get(account.userId)!;
+    const { usage, blocked, reserveCents } = getCreditUsage(credit, costOf(account.userId));
     standings.set(account.userId, {
       account,
-      period: periods.get(account.userId)!,
+      // Alerts restart with each grant, so a top-up can warn again later.
+      period: { start: credit.lastAt, end: now },
       compute: null,
-      dailyMinutes: { used, limit: dailyLimit },
-      blocked:
-        dailyLimit !== null && used >= dailyLimit
-          ? {
-              code: "daily_runtime_limit",
-              reason:
-                "Daily cloud runtime limit reached. It resets at midnight UTC, or upgrade for more runtime.",
-            }
-          : null,
-      reserveCents: null,
+      credits: usage,
+      blocked,
+      reserveCents,
     });
   }
-  for (const account of paid) {
+  for (const account of subscribed) {
     const period = periods.get(account.userId)!;
-    const cost = costs.get(account.userId) ?? { micros: 0, runningMicrosPerHour: 0 };
     const { usage, blocked, reserveCents } = getComputeUsage(
       account,
-      {
-        ...cost,
-        runningMicrosPerHour:
-          cost.runningMicrosPerHour + (startingMicrosPerHour.get(account.userId) ?? 0),
-      },
+      costOf(account.userId),
       period,
       now,
     );
@@ -168,7 +211,7 @@ async function getStandings(
       account,
       period,
       compute: usage,
-      dailyMinutes: null,
+      credits: null,
       blocked,
       reserveCents,
     });
@@ -186,6 +229,8 @@ function policyOf(standing: Standing) {
     overageCents: compute?.overageCents ?? null,
     spendCapCents: compute?.spendCapCents ?? null,
     payAsYouGo: compute?.payAsYouGo ?? null,
+    creditedCents: standing.credits?.creditedCents ?? null,
+    balanceCents: standing.credits?.balanceCents ?? null,
   };
 }
 
@@ -200,7 +245,42 @@ const INCLUDED_ALERTS = [75, 90, 100] as const;
 const CAP_ALERTS = [90, 100] as const;
 
 /** The newest usage alert a user should get, recording every threshold they crossed. */
+const CREDIT_ALERTS = [75, 90, 100] as const;
+
+/** A low-balance or out-of-credit alert, once per threshold since the latest grant. */
+async function collectCreditNotice(
+  standing: Standing & { credits: CreditUsage },
+): Promise<BillingNotice | null> {
+  const { account, credits, period } = standing;
+  const alreadySent =
+    account.alertsPeriodStart?.getTime() === period.start.getTime() ? account.alertsSent : [];
+  const reached = CREDIT_ALERTS.filter(
+    (percent) =>
+      credits.creditedCents > 0 && credits.usedCents >= (credits.creditedCents * percent) / 100,
+  ).map((percent) => `credits-${percent}`);
+  const fresh = reached.filter((key) => !alreadySent.includes(key));
+  if (fresh.length === 0) return null;
+  await recordAlerts(account.userId, period.start, [...new Set([...alreadySent, ...reached])]);
+  const latest = fresh.at(-1)!;
+  const key = `${account.userId}:${period.start.toISOString()}:${latest}`;
+  if (latest === "credits-100")
+    return {
+      key,
+      userId: account.userId,
+      subject: "Your GitTerm credits have run out",
+      message:
+        "Your GitTerm credits are used up, so running workspaces and sandboxes are paused and new ones won't start. Buy credits in Billing to keep working; paused workspaces keep their files.",
+    };
+  return {
+    key,
+    userId: account.userId,
+    subject: "Your GitTerm credit balance is low",
+    message: `You have ${formatDollars(credits.balanceCents)} of GitTerm credit left. Workspaces and sandboxes pause when it runs out. Buy credits in Billing to keep going.`,
+  };
+}
+
 async function collectNotice(standing: Standing): Promise<BillingNotice | null> {
+  if (standing.credits) return collectCreditNotice({ ...standing, credits: standing.credits });
   const { account, compute, period } = standing;
   if (!compute) return null;
   const alreadySent =
@@ -321,11 +401,7 @@ export function createBilling(): Billing {
           reasonCode: standing.blocked.code,
           planVersionId: await currentPlanVersionId(standing.account.plan),
           policy: policyOf(standing),
-          metadata: {
-            action: attempt.action,
-            dailyMinutesUsed: standing.dailyMinutes?.used ?? null,
-            dailyMinuteLimit: standing.dailyMinutes?.limit ?? null,
-          },
+          metadata: { action: attempt.action },
         });
       }
       return { allowed: false, ...standing.blocked };
@@ -350,14 +426,15 @@ export function createBilling(): Billing {
           end: standing.period.end.toISOString(),
         },
         compute: standing.compute,
-        dailyMinutes: standing.dailyMinutes,
+        credits: standing.credits,
+        creditPacks: CREDIT_PACKS,
       };
     },
 
     async updateSettings(userId, settings) {
       const account = await getAccount(userId);
-      if (PLANS[account.plan].includedComputeCents === null) {
-        throw new Error("Pay-as-you-go is only available on paid plans");
+      if (PLANS[account.plan].prepaid) {
+        throw new Error("Pay-as-you-go is only available on legacy subscription plans");
       }
       if (settings.payAsYouGo) {
         const cap = settings.spendCapCents;
@@ -448,7 +525,7 @@ export function createBilling(): Billing {
     simulatePricing: (scenario) => simulatePricing(scenario),
 
     async runPeriodicTasks() {
-      const accounts = await listPaidAccounts();
+      const accounts = await listBillingAccounts();
       const standings = [
         ...(await getStandings(accounts.map((account) => account.userId))).values(),
       ];

@@ -24,7 +24,7 @@ console.log(JSON.stringify(auth.options.plugins.map((plugin) => plugin.id)));`,
         ...(polar
           ? {
               POLAR_ACCESS_TOKEN: "polar-startup-test-token",
-              POLAR_PRO_PRODUCT_ID: "polar-startup-test-product",
+              POLAR_CREDITS_25_PRODUCT_ID: "polar-startup-test-product",
               POLAR_WEBHOOK_SECRET: "polar-startup-test-webhook-secret",
             }
           : {}),
