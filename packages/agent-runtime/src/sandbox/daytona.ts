@@ -1,4 +1,6 @@
 import { Daytona, Image, type Sandbox } from "@daytonaio/sdk";
+import { daytonaV0 } from "@computesdk/daytona";
+import { directInstances } from "./computesdk";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -53,6 +55,14 @@ export function createDaytonaSandboxTransport(config: {
     apiKey: config.apiKey,
     ...(config.target ? { target: config.target } : {}),
   });
+  // The two SDK generations read different endpoint variables. Never split one account
+  // between a self-hosted control plane and Daytona Cloud.
+  const cloud = "https://app.daytona.io/api";
+  const endpoint = process.env.DAYTONA_API_URL || process.env.DAYTONA_SERVER_URL || cloud;
+  const direct =
+    endpoint === (process.env.DAYTONA_V0_API_URL || cloud)
+      ? directInstances("Daytona", daytonaV0({ apiKey: config.apiKey }).instances)
+      : undefined;
 
   const get = async (id: string) => {
     try {
@@ -160,6 +170,11 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async pause(id) {
+      if (direct)
+        return direct.pause(id, async (instance) => {
+          const sandbox = instance.getInstance();
+          if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
+        });
       try {
         const sandbox = await get(id);
         // Prevent stop() from auto-deleting direct sandboxes; TTL still applies.
@@ -172,10 +187,13 @@ export function createDaytonaSandboxTransport(config: {
 
     async resume(id) {
       try {
-        const sandbox = await get(id);
+        const instance = await direct?.get(id);
+        const sandbox = instance?.getInstance() ?? (await get(id));
         const state = String(sandbox.state);
         if (state === "error" && sandbox.recoverable) {
           await sandbox.recover();
+        } else if (instance?.resume) {
+          await instance.resume();
         } else {
           await sandbox.start();
         }
@@ -195,8 +213,20 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async run(id, command, options = {}) {
-      const sandbox = await running(id);
       try {
+        if (direct) {
+          const instance = await direct.get(id);
+          const state = instance.getInstance().state;
+          if (state !== "started")
+            throw new SandboxProviderError("not_found", `The Daytona sandbox is ${state}.`);
+          const { exitCode, stdout, stderr } = await instance.runCommand(command, {
+            cwd: options.cwd,
+            env: options.env,
+            timeout: options.timeoutMs ?? 60_000,
+          });
+          return { exitCode, stdout, stderr };
+        }
+        const sandbox = await running(id);
         const result = await sandbox.process.executeCommand(
           command,
           options.cwd,

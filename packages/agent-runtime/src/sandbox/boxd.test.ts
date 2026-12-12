@@ -370,7 +370,7 @@ describe("boxd sandbox transport", () => {
 
     const pubProxies: Array<{ name: string; domain: string; port: number; auth: boolean }> = [];
     const pub = fakeBoxd({
-      machine: { labels: { gitterm_public_previews: "true" } },
+      machine: { labels: { gitterm_public_previews: "true", gitterm_agent_port: "4096" } },
       proxiesList: async () => pubProxies,
       proxiesCreate: async (_id: string, name: string, port: number, opts?: { auth?: string }) => {
         pubProxies.push({
@@ -388,6 +388,10 @@ describe("boxd sandbox transport", () => {
       headers: {},
     });
     expect(pub.calls.filter((c) => c.method === "machineTokens.create")).toHaveLength(0);
+    expect((await pubTransport.preview("vm_123", 3000)).headers.Authorization).toBe(
+      "Bearer bxdm_secret_token",
+    );
+    expect(pubProxies.find((proxy) => proxy.port === 3000)?.auth).toBe(true);
   });
 
   test("snapshots create waits until ready and delete ignores missing snapshots", async () => {

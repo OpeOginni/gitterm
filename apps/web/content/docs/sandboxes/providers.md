@@ -26,7 +26,7 @@ This page compares the providers that can run a sandbox for your local agent. Us
 - **Modal** and **Namespace** can't pause a sandbox, so they run sandboxes but not workspaces. gitterm.dev doesn't offer them on its plans; a self-hosted deployment can. See [Pausing](#pausing-managed-only).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours on every provider except Vercel, where it is 5 hours.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
-- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, and Blaxel previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
+- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, and boxd previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 
 ## Cleanup after a crash
 
@@ -58,7 +58,7 @@ Direct sandboxes are never paused or resumed.
 
 **Vercel.** Previews are always public URLs. Create the sandbox with public previews, approved when the agent asks or by the `publicPreviews` option, or `sandbox_preview` fails. A Vercel sandbox allows five tags, so the purpose and session labels may be dropped.
 
-**Boat.** The base image cannot be replaced. It includes coding agent CLIs (`claude`, `codex`, `opencode`). Gitterm never starts them and gives them no credentials. At its lifetime the sandbox is archived, not deleted, and the storage remains until you destroy it. A file read returns at most 5 MiB, which limits artifacts. Boat has no labels, so the owning account is kept as a hash in the sandbox name.
+**Boat.** The base image cannot be replaced. It includes coding agent CLIs (`claude`, `codex`, `opencode`). Gitterm never starts them and gives them no credentials. At its lifetime the sandbox is archived, not deleted, and the storage remains until you destroy it. Boat has no labels, so the owning account is kept as a hash in the sandbox name.
 
 **exe.dev.** Without `apiKey`, the account signs its own token with the SSH key that `ssh exe.dev` uses. A token you create yourself needs the commands `new`, `ls`, `ssh`, `pause`, `resume`, and `rm`, plus `ssh-key generate-api-key` for private previews. List subcommands in full: `ssh-key` alone allows none of them. Each private preview adds a key for its VM to your exe.dev account. If the token also has `ssh-key list` and `ssh-key remove`, destroying the sandbox removes that key; otherwise it stays until it expires with your token. Self-signed tokens include all of these commands.
 

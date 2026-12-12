@@ -207,7 +207,12 @@ export type GittermClient = {
     run(
       sandboxId: string,
       command: string,
-      options?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },
+      options?: {
+        cwd?: string;
+        timeoutMs?: number;
+        env?: Record<string, string>;
+        jobTimeoutSeconds?: number;
+      },
     ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
     writeFile(sandboxId: string, path: string, data: Uint8Array): Promise<void>;
     readFile(sandboxId: string, path: string): Promise<Uint8Array>;

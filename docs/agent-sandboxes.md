@@ -34,6 +34,12 @@ falls back to another mode or account.
 
 ## Supported providers
 
+GitTerm uses ComputeSDK's direct adapters for Daytona Cloud commands and pause/resume,
+and for Boat pause, deletion, binary transfers, private previews and named snapshots.
+These calls use the selected provider account without going through ComputeSDK's hosted
+router. GitTerm handles ownership, expiry and preview credentials. Custom Daytona endpoints
+use the native SDK when the two clients resolve different endpoints.
+
 AWS is managed-only, because it
 runs on the deployment's ECS cluster and load balancer.
 
@@ -67,10 +73,10 @@ never stored.
 Provider limits that change behaviour:
 
 - **Vercel:** five tags per sandbox, so the purpose and session labels may be dropped.
-- **Boat:** no labels, and files of at most 5 MiB returned per read.
+- **Boat:** no labels. Binary transfers use signed URLs under `/home/user` and `/tmp`.
 - **exe.dev:** no labels, 30 s and 64 KB per API request, rate-limited per token. Commands over 30 s run detached and are polled; uploads go up as parts, 16 at a time.
 - **Modal and Namespace:** no pause, so they run sandboxes only, never agent workspaces (no image supports them). An idle managed sandbox is terminated instead of paused (`pauseWorkspaceInternal`), and its provider timeout is the lifetime rather than the idle timeout. Their seeded provider rows are disabled; gitterm.dev doesn't enable them.
-- **Blaxel:** no pause call. A sandbox goes to standby about 15 s after its last connection, keeping memory and processes, and wakes on the next request; `pause` only checks it exists. Its files live in memory (half the sandbox's memory). Plain registry images do not boot.
+- **Blaxel:** an explicit pause requests standby and waits for confirmation. An idle sandbox enters standby automatically after about 15 seconds. Background jobs keep it awake until they finish. Its files live in memory (half the sandbox's memory). Plain registry images do not boot.
 - **Namespace:** files move as base64 inside commands (64 KiB parts, 8 at a time), because its API has no file transfer.
 - **boxd:** each machine is created isolated (`isolated: true`, SSH off) with `deleteAfter` on direct sandboxes (omitted on managed ones so paused workspaces aren't deleted). Pause hibernates to disk keeping memory and processes. Previews use subdomain proxies (`p<port>.<machine>.<domain>`); private previews mint a 24h `bxdm_` machine token (`Authorization: Bearer`, requires a member API key). Agent workspaces use public subdomain proxies protected by the workspace password because `Authorization: Bearer` collides with OpenCode/Pi Basic auth.
 - **Boat and exe.dev:** the owning account is kept as a hash in the sandbox name, because there are no labels.
@@ -183,7 +189,7 @@ status of a request made without the access header.
 - **Private (default where the provider allows it):** without the access header the provider answers 401 or 403 (E2B, Daytona, Boat, and the command server; see the provider table). Give it to tools through the loopback proxy (`startPreviewProxy`, the plugin's `localProxy`, or `gitterm sandbox preview --serve`), never to a model. Each preview gets its own hostname, `p-<random>.localhost` (browsers and Node resolve it to loopback), served from `/`, so root-relative assets and client-side routes work. Cookies are scoped by host, so the preview's cookies and its JavaScript never see those of other local apps or other previews, and the app's own cookie names keep working. Opening the returned URL exchanges its one-time token for an HttpOnly cookie; requests without it get 401, and requests for any other host (including plain `127.0.0.1`) get 421. Requests always go to the provider's host: a path that normalizes to `//other-host/...` cannot redirect the access headers. The proxy lasts as long as the process. It does not carry WebSockets.
 - **Public:** chosen at creation (`publicPreviews`) and fixed for the sandbox's life, because E2B cannot change it later. It needs a separate approval, unless `"publicPreviews": true` in the settings makes every sandbox public (the setting is the approval). In direct mode only E2B and Daytona can do both; Vercel is always public, and Boat, exe.dev, Railway, and AWS are always private. Managed sandboxes do better; see below.
 
-**Managed previews go through Gitterm.** For managed E2B, Daytona, Boat, and exe.dev
+**Managed previews go through Gitterm.** For managed E2B, Daytona, Boat, exe.dev, Blaxel, and boxd
 sandboxes, Gitterm serves each preview at `https://<port>-<subdomain>.<domain>` and adds
 the provider's access header itself, so the provider URL stays private. A sandbox created
 with public previews gets URLs anyone can open; otherwise they open only for the owner
@@ -337,7 +343,7 @@ With `"snapshots": true` in the plugin options, the agent can save a sandbox as 
 snapshot** once a slow setup (dependencies, toolchains, services) works, and later sandboxes
 start from it instead of redoing it. Off by default.
 
-- **Providers:** E2B, Daytona, Vercel, Boat, and boxd, with your own key or as a managed account,
+- **Providers:** E2B, Daytona, Vercel, Boat, Modal, and boxd, with your own key or as a managed account,
   and Gitterm's own sandboxes once the Compute service has its snapshot endpoints. exe.dev,
   Railway, and AWS can't snapshot, so the option is ignored there and the agent is never
   told about it. Saving pauses the sandbox briefly; on

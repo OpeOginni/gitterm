@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { AGENT_PORT_LABEL } from "./workspace";
 import {
   AuthenticationError,
   Boxd,
@@ -357,7 +358,10 @@ export function createBoxdSandboxTransport(
     async preview(id, port) {
       validatePort(port);
       const machine = await running(id);
-      const isPublic = machine.labels[PUBLIC_PREVIEWS_LABEL] === "true";
+      const agentPort = machine.labels[AGENT_PORT_LABEL];
+      const isPublic =
+        machine.labels[PUBLIC_PREVIEWS_LABEL] === "true" &&
+        (!agentPort || agentPort === String(port));
       const proxyName = `p${port}`;
       const desiredAuth = isPublic ? "off" : "on";
 

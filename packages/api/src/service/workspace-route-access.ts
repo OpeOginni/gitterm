@@ -3,7 +3,9 @@ import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceRouteAccess } from "@gitterm/db/schema/workspace-route-access";
 import { encryptionContext, getEncryptionService } from "./encryption";
 import { invalidateAllProxyRouteAccessCache, invalidateProxyRouteAccessCache } from "./proxy-cache";
-import { parseSandboxHandle } from "./sandbox-transport";
+import { AGENT_PORT_LABEL } from "@gitterm/agent-runtime/sandbox/workspace";
+import { managedSandboxTransport, parseSandboxHandle } from "./sandbox-transport";
+import { proxyRouteHeaders } from "./proxy-route-headers";
 
 const encryption = getEncryptionService();
 
@@ -107,37 +109,38 @@ export async function getWorkspaceRouteAccess(
   workspaceId: string,
   port?: number | null,
 ): Promise<UpstreamHeaders | null> {
-  if (port !== undefined && port !== null) {
-    const [exactMatch] = await db
-      .select({ encryptedHeaders: workspaceRouteAccess.encryptedHeaders })
-      .from(workspaceRouteAccess)
-      .where(getRouteAccessCondition(workspaceId, port))
-      .limit(1);
-
-    if (exactMatch) {
-      return JSON.parse(
-        encryption.decryptForRecord(
-          exactMatch.encryptedHeaders,
-          encryptionContext("workspace-route", workspaceId, String(port)),
-        ),
-      ) as UpstreamHeaders;
-    }
-  }
-
-  const [workspaceLevelAccess] = await db
-    .select({ encryptedHeaders: workspaceRouteAccess.encryptedHeaders })
+  const [access] = await db
+    .select({
+      encryptedHeaders: workspaceRouteAccess.encryptedHeaders,
+      updatedAt: workspaceRouteAccess.updatedAt,
+    })
     .from(workspaceRouteAccess)
-    .where(getRouteAccessCondition(workspaceId, null))
+    .where(getRouteAccessCondition(workspaceId, port ?? null))
     .limit(1);
 
-  if (!workspaceLevelAccess) {
-    return null;
-  }
-
-  return JSON.parse(
+  if (!access) return port == null ? null : getWorkspaceRouteAccess(workspaceId);
+  const headers = JSON.parse(
     encryption.decryptForRecord(
-      workspaceLevelAccess.encryptedHeaders,
-      encryptionContext("workspace-route", workspaceId, "null"),
+      access.encryptedHeaders,
+      encryptionContext("workspace-route", workspaceId, String(port ?? null)),
     ),
   ) as UpstreamHeaders;
+  // Both credentials last 24 hours, including time spent paused.
+  if (
+    !(headers["X-Blaxel-Preview-Token"] || headers["X-GitTerm-Boxd-Auth"]) ||
+    Date.now() - access.updatedAt.getTime() < 23 * 60 * 60_000
+  )
+    return headers;
+  const [row] = await db
+    .select({ handle: workspace.externalInstanceId, providerId: workspace.cloudProviderId })
+    .from(workspace)
+    .where(eq(workspace.id, workspaceId))
+    .limit(1);
+  const handle = row && parseSandboxHandle(row.handle);
+  if (!handle || !row) return null;
+  const transport = await managedSandboxTransport(handle.provider, row.providerId ?? undefined);
+  const target = port ?? Number((await transport.info(handle.id)).labels[AGENT_PORT_LABEL]);
+  const refreshed = proxyRouteHeaders((await transport.preview(handle.id, target)).headers);
+  await upsertWorkspaceRouteAccess(workspaceId, port ?? null, refreshed);
+  return refreshed;
 }

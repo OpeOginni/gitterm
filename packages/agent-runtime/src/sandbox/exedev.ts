@@ -338,10 +338,10 @@ export function createExeDevSandboxTransport(config: {
         await write(`mkdir -p "$(dirname ${target})" && mkdir -m 700 ${parts}`);
         await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, count) }, worker));
         await write(
-          `cat ${parts}/* > ${target}.tmp && [ "$(wc -c < ${target}.tmp)" -eq ${data.byteLength} ] && mv -f ${target}.tmp ${target} && rm -rf ${parts}`,
+          `cat ${parts}/* > ${parts}/.upload && [ "$(wc -c < ${parts}/.upload)" -eq ${data.byteLength} ] && mv -f ${parts}/.upload ${target} && rm -rf ${parts}`,
         );
       } catch (error) {
-        await ssh(id, `rm -rf ${parts} ${target}.tmp`).catch(() => {});
+        await ssh(id, `rm -rf ${parts}`).catch(() => {});
         throw error;
       }
     },

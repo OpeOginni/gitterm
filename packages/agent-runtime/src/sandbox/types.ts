@@ -174,7 +174,12 @@ export interface SandboxTransport {
   run(
     id: string,
     command: string,
-    options?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },
+    options?: {
+      cwd?: string;
+      timeoutMs?: number;
+      env?: Record<string, string>;
+      jobTimeoutSeconds?: number;
+    },
   ): Promise<SandboxCommandResult>;
   writeFile(id: string, path: string, data: Uint8Array): Promise<void>;
   readFile(id: string, path: string): Promise<Uint8Array>;
@@ -205,6 +210,7 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "boat",
   "exedev",
   "blaxel",
+  "boxd",
   "gcp",
   "gitterm",
 ];

@@ -564,6 +564,7 @@ export const sandboxRouter = router({
         command: z.string().min(1).max(200_000),
         cwd: sandboxPathSchema.optional(),
         timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+        jobTimeoutSeconds: z.number().int().min(1).max(86_430).optional(),
         // Transits this server for the call only; never stored or logged.
         env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
       }),
@@ -574,6 +575,7 @@ export const sandboxRouter = router({
         return await transport.run(id, input.command, {
           cwd: input.cwd,
           timeoutMs: input.timeoutMs,
+          jobTimeoutSeconds: input.jobTimeoutSeconds,
           env: input.env,
         });
       } catch (error) {

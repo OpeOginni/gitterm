@@ -46,9 +46,14 @@ afterEach(() => fetchSpy?.mockRestore());
 afterAll(() => rm(scratch, { recursive: true, force: true }));
 
 test("create asks for one long-running container and waits until it runs commands", async () => {
-  mockApi((method) =>
-    method === "CreateInstance" ? Response.json({ metadata: running }) : undefined,
-  );
+  let labels: { name: string; value: string }[] = [];
+  mockApi((method, body) => {
+    if (method === "CreateInstance") {
+      labels = body.labels;
+      return Response.json({ metadata: running });
+    }
+    if (method === "DescribeInstance") return Response.json({ metadata: { ...running, labels } });
+  });
   const info = await transport.create({
     labels: { gitterm_workspace: "ws1" },
     timeoutMs: 30 * 60_000,
@@ -64,9 +69,15 @@ test("create asks for one long-running container and waits until it runs command
     virtualCpu: 4,
     memoryMegabytes: 8192,
   });
-  expect(create.body.labels).toContainEqual({ name: "gitterm_workspace", value: "ws1" });
+  for (const { name } of labels) expect(name).toMatch(/^[a-z]([a-z0-9-.]*[a-z0-9])?$/);
+  expect(info.labels.gitterm_workspace).toBe("ws1");
+  await transport.list({ gitterm_workspace: "ws1" });
+  expect(calls.at(-1)!.body.labelFilter).toEqual(
+    labels.map((label) => ({ ...label, op: "EQUAL" })),
+  );
   expect(create.body.containers[0]).toMatchObject({
     name: "main",
+    network: "HOST",
     entrypoint: ["sleep", "infinity"],
     envVars: [{ name: "FOO", value: "bar" }],
   });
@@ -89,7 +100,9 @@ test("files over one command's limit go up in parts and come back intact", async
   mockApi(() => undefined);
   const data = new Uint8Array(randomBytes(300 * 1024));
   const target = path.join(scratch, "nested", "file.bin");
+  await Bun.write(`${target}.tmp`, "unrelated");
   await transport.writeFile("inst1", target, data);
+  expect(await Bun.file(`${target}.tmp`).text()).toBe("unrelated");
   const uploads = calls.filter((call) => call.method === "RunCommandSync");
   // Every command stays under Linux's 128 KiB limit for one argument.
   for (const call of uploads)

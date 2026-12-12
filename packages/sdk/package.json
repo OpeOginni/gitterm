@@ -45,15 +45,17 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && bun build src/index.ts src/direct/index.ts src/sandbox/index.ts src/sandbox/store.ts --outdir dist --target node --format esm --external @trpc/client --external eventsource --external e2b --external @boatdev/sdk --external @boxd-sh/sdk --external @daytonaio/sdk --external @vercel/sandbox --external modal --external @blaxel/core && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && bun build src/index.ts src/direct/index.ts src/sandbox/index.ts src/sandbox/store.ts --outdir dist --target node --format esm --external @trpc/client --external eventsource --external e2b --external @boatdev/sdk --external @boxd-sh/sdk --external '@computesdk/*' --external @daytonaio/sdk --external @vercel/sandbox --external modal --external @blaxel/core && tsc -p tsconfig.build.json",
     "prepublishOnly": "bun run check-types && bun run build",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {
     "@blaxel/core": "^0.3.42",
-    "@boatdev/sdk": "^1.13.0",
+    "@boatdev/sdk": "^1.16.1",
     "@boxd-sh/sdk": "^0.3.9",
-    "@daytonaio/sdk": "^0.207.0",
+    "@computesdk/boat": "1.0.21",
+    "@computesdk/daytona": "1.7.77",
+    "@daytonaio/sdk": "^0.224.0",
     "@trpc/client": "^11.8.1",
     "@vercel/sandbox": "^3.2.1",
     "e2b": "^2.46.1",

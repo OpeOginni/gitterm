@@ -32,7 +32,7 @@ Every sandbox belongs to the account that created it. Gitterm never falls back t
 Cloud workspaces always run through a Gitterm account, on [Gitterm Cloud](/docs/cloud/overview) or a [self-hosted](/docs/self-hosting/overview) server. To compare all three ways, see [Gitterm Cloud](/docs/cloud/overview#three-ways-to-run-gitterm).
 
 > [!NOTE]
-> With a managed account on E2B, Daytona, Boat, exe.dev, or Blaxel, Gitterm serves sandbox previews itself. A private preview opens in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
+> With a managed account on E2B, Daytona, Boat, exe.dev, Blaxel, or boxd, Gitterm serves sandbox previews itself. A private preview opens in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
 
 ## Providers
 

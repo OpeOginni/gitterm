@@ -29,6 +29,13 @@ const UPLOAD_CONCURRENCY = 8;
 const READ_CHUNK_BYTES = 1024 * 1024;
 
 type Label = { name: string; value: string };
+// Namespace forbids underscores. Preserve distinct keys such as a_b and a-b.
+function wireLabels(labels: Record<string, string>): Label[] {
+  return Object.entries({ ...labels, gitterm_sandbox: "1" }).map(([name, value]) => ({
+    name: `gt-${Buffer.from(name).toString("hex")}`,
+    value,
+  }));
+}
 type InstanceMetadata = {
   instanceId: string;
   createdAt?: string;
@@ -53,7 +60,11 @@ function infoFrom(metadata: InstanceMetadata): SandboxProviderInfo {
   return {
     id: metadata.instanceId,
     state: stateFrom(metadata.status),
-    labels: Object.fromEntries((metadata.labels ?? []).map(({ name, value }) => [name, value])),
+    labels: Object.fromEntries(
+      (metadata.labels ?? [])
+        .filter(({ name }) => name.startsWith("gt-"))
+        .map(({ name, value }) => [Buffer.from(name.slice(3), "hex").toString(), value]),
+    ),
     startedAt: metadata.createdAt ?? null,
     expiresAt: metadata.deadline ?? null,
   };
@@ -215,12 +226,12 @@ export function createNamespaceSandboxTransport(config: {
             },
             deadline: new Date(Date.now() + input.timeoutMs).toISOString(),
             documentedPurpose: "GitTerm sandbox",
-            labels: Object.entries({ ...input.labels, gitterm_sandbox: "1" }).map(
-              ([name, value]) => ({ name, value }),
-            ),
+            labels: wireLabels(input.labels),
             containers: [
               {
                 name: CONTAINER,
+                // Dynamic ingress targets the instance's loopback, not a bridged container.
+                network: "HOST",
                 imageRef: input.template ?? config.image ?? DEFAULT_NAMESPACE_SANDBOX_IMAGE,
                 // Keeps the container, and so the instance, alive.
                 entrypoint: ["sleep", "infinity"],
@@ -266,11 +277,7 @@ export function createNamespaceSandboxTransport(config: {
         "ListInstances",
         {
           maxEntries: "500",
-          labelFilter: Object.entries({ ...labels, gitterm_sandbox: "1" }).map(([name, value]) => ({
-            name,
-            value,
-            op: "EQUAL",
-          })),
+          labelFilter: wireLabels(labels).map((label) => ({ ...label, op: "EQUAL" })),
         },
         "list sandboxes",
       );
@@ -346,10 +353,10 @@ export function createNamespaceSandboxTransport(config: {
         await must(`mkdir -p "$(dirname ${target})" && mkdir -m 700 ${parts}`);
         await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, count) }, worker));
         await must(
-          `cat ${parts}/* > ${target}.tmp && [ "$(wc -c < ${target}.tmp)" -eq ${data.byteLength} ] && mv -f ${target}.tmp ${target} && rm -rf ${parts}`,
+          `cat ${parts}/* > ${parts}/.upload && [ "$(wc -c < ${parts}/.upload)" -eq ${data.byteLength} ] && mv -f ${parts}/.upload ${target} && rm -rf ${parts}`,
         );
       } catch (error) {
-        await exec(id, `rm -rf ${parts} ${target}.tmp`, 30_000).catch(() => {});
+        await exec(id, `rm -rf ${parts}`, 30_000).catch(() => {});
         throw error;
       }
     },

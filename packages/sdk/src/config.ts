@@ -12,7 +12,7 @@ export type CliConfig = {
 };
 
 export function getConfigPath(configPath?: string): string {
-  return configPath ?? join(homedir(), ".config", "gitterm", "cli.json");
+  return configPath ?? join(process.env.HOME || homedir(), ".config", "gitterm", "cli.json");
 }
 
 async function ensureConfigDir(path: string) {

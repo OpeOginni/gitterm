@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { BoatApi, Configuration, ResponseError, waitUntilReady, type Sandbox } from "@boatdev/sdk";
+import { boat, getBoatUrl, readBoatFile, writeBoatFile } from "@computesdk/boat";
+import { directInstances } from "./computesdk";
 import {
   accountHash,
   classifyFailure,
@@ -17,8 +19,6 @@ import {
 const profile = SANDBOX_PROVIDER_PROFILES.boat;
 const BASE_URL = "https://boat.dev/api/v1";
 const NAME_PREFIX = "gitterm-sbx-";
-/** Boat's file write limit is unpublished; larger uploads are split and joined in the box. */
-const WRITE_CHUNK_BYTES = 4 * 1024 * 1024;
 const failure = (error: unknown, action: string) => classifyFailure("Boat", error, action);
 
 function infoFrom(box: Sandbox): SandboxProviderInfo {
@@ -53,6 +53,8 @@ export function createBoatSandboxTransport(config: {
 }): SandboxTransport {
   if (!config.apiKey?.trim()) throw new SandboxProviderError("auth", "Boat apiKey is empty.");
   const client = new BoatApi(new Configuration({ basePath: BASE_URL, accessToken: config.apiKey }));
+  const provider = boat({ apiKey: config.apiKey, baseURL: BASE_URL, snapshotTimeout: 30 * 60_000 });
+  const direct = directInstances("Boat", provider.instances);
 
   const get = async (id: string) => {
     try {
@@ -65,6 +67,7 @@ export function createBoatSandboxTransport(config: {
     const box = await get(id);
     if (infoFrom(box).state !== "running")
       throw new SandboxProviderError("not_found", `The Boat box is ${box.state}.`);
+    return { api: client, id, name: box.name };
   };
 
   async function command(
@@ -74,15 +77,16 @@ export function createBoatSandboxTransport(config: {
     env?: Record<string, string>,
   ) {
     try {
-      const commandRequest = {
-        command: script,
-        timeoutSeconds: Math.min(600, Math.max(1, Math.ceil(timeoutMs / 1000))),
-      };
-      // SDK 1.13 omits Boat's per-command env, which is kept out of command history.
-      const result = (await client.command(
-        { sandboxId: id, commandRequest },
-        env ? { body: { ...commandRequest, env } as unknown as BodyInit } : undefined,
-      )) as { exitCode?: number | null; stdout?: string; stderr?: string; timedOut?: boolean };
+      // Keep secrets in the native env field, out of shell history.
+      const result = await client.command({
+        sandboxId: id,
+        commandRequest: {
+          command: script,
+          env,
+          timeoutSeconds: Math.min(600, Math.max(1, Math.ceil(timeoutMs / 1000))),
+        },
+      });
+      if (!("exitCode" in result)) throw new Error("Boat returned no command result");
       return {
         exitCode: result.timedOut ? 124 : (result.exitCode ?? 1),
         stdout: result.stdout ?? "",
@@ -94,23 +98,11 @@ export function createBoatSandboxTransport(config: {
   }
 
   async function destroy(id: string) {
-    const response = await fetch(`${BASE_URL}/sandboxes/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      // Boat requires the box id again as an explicit confirmation.
-      headers: { Authorization: `Bearer ${config.apiKey}`, "X-Ascii-Confirm-Delete": id },
-    }).catch((error) => {
+    try {
+      await provider.instances.destroy(id);
+    } catch (error) {
       throw failure(error, "delete the sandbox");
-    });
-    if (response.status === 401 || response.status === 403)
-      throw new SandboxProviderError(
-        "auth",
-        "Boat rejected the API key while trying to delete the sandbox.",
-      );
-    if (!response.ok && response.status !== 404)
-      throw new SandboxProviderError(
-        "provider",
-        `Boat failed to delete the sandbox (${response.status}).`,
-      );
+    }
   }
 
   return {
@@ -181,20 +173,7 @@ export function createBoatSandboxTransport(config: {
 
     destroy,
 
-    async pause(id) {
-      try {
-        await client.stop({ sandboxId: id });
-      } catch (error) {
-        throw failure(error, "stop the sandbox");
-      }
-      // Boat replies before it has archived the box, and resuming until then fails.
-      const deadline = Date.now() + 120_000;
-      while ((await get(id)).state !== "archived") {
-        if (Date.now() > deadline)
-          throw new SandboxProviderError("timeout", "Boat did not finish pausing the sandbox.");
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
-      }
-    },
+    pause: direct.pause,
 
     async resume(id) {
       try {
@@ -232,40 +211,18 @@ export function createBoatSandboxTransport(config: {
     },
 
     async writeFile(id, path, data) {
-      await running(id);
-      const parts: string[] = [];
+      const sandbox = await running(id);
       try {
-        for (let offset = 0; offset < Math.max(1, data.byteLength); offset += WRITE_CHUNK_BYTES) {
-          const part = data.byteLength <= WRITE_CHUNK_BYTES ? path : `${path}.part${parts.length}`;
-          await client.writeFile({
-            sandboxId: id,
-            fileWriteRequest: {
-              path: part,
-              content: Buffer.from(data.subarray(offset, offset + WRITE_CHUNK_BYTES)).toString(
-                "base64",
-              ),
-              encoding: "base64",
-            },
-          });
-          parts.push(part);
-        }
+        await writeBoatFile(sandbox, path, data);
       } catch (error) {
         throw failure(error, "upload a file");
-      }
-      if (parts.length > 1) {
-        const quoted = parts.map(shellQuote).join(" ");
-        const joined = await command(id, `cat ${quoted} > ${shellQuote(path)} && rm -f ${quoted}`);
-        if (joined.exitCode !== 0)
-          throw new SandboxProviderError("provider", "Could not assemble the upload in the box.");
       }
     },
 
     async readFile(id, path) {
-      await running(id);
+      const sandbox = await running(id);
       try {
-        // Boat returns files up to 5 MiB through this API.
-        const result = await client.readFile({ sandboxId: id, path, encoding: "base64" });
-        return new Uint8Array(Buffer.from(result.content, "base64"));
+        return await readBoatFile(sandbox, path);
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -273,45 +230,30 @@ export function createBoatSandboxTransport(config: {
 
     async preview(id, port) {
       validatePort(port);
-      await running(id);
-      // Same as the Boat workspace provider: host the port, then read its protected URL.
-      const hosted = await command(id, `host ${port} --private >/dev/null && host url ${port}`);
-      const url = hosted.stdout.match(/https:\/\/\S+/)?.[0];
-      if (hosted.exitCode !== 0 || !url)
-        throw new SandboxProviderError("provider", `Boat did not return a URL for port ${port}.`);
-      // The access token travels as Boat's _port_auth cookie, never in the shown URL.
-      const parsed = new URL(url);
-      const token = parsed.searchParams.get("_token");
-      parsed.searchParams.delete("_token");
-      const headers: Record<string, string> = token ? { cookie: `_port_auth=${token}` } : {};
-      return { url: parsed.toString(), headers };
+      const sandbox = await running(id);
+      try {
+        const url = new URL(await getBoatUrl(sandbox, { port, public: false }));
+        const token = url.searchParams.get("_token");
+        if (!token) throw new Error("Missing private preview token");
+        url.searchParams.delete("_token");
+        return { url: url.toString(), headers: { cookie: `_port_auth=${token}` } };
+      } catch (error) {
+        throw failure(error, "get a private preview");
+      }
     },
 
     snapshots: {
       async create(id, name) {
         try {
-          await client.saveNamedSnapshot({ namedSnapshotSaveRequest: { sandboxId: id, name } });
-          // Saving runs in the background; the name is usable once it is ready.
-          const deadline = Date.now() + 30 * 60_000;
-          while (true) {
-            const { snapshot } = await client.getNamedSnapshot({ name });
-            if (snapshot.status === "ready") return name;
-            if (snapshot.status === "failed")
-              throw new SandboxProviderError(
-                "provider",
-                `Boat could not save the snapshot${snapshot.error ? `: ${snapshot.error}` : "."}`,
-              );
-            if (Date.now() > deadline)
-              throw new SandboxProviderError("timeout", "Boat did not finish saving the snapshot.");
-            await new Promise((resolve) => setTimeout(resolve, 2_000));
-          }
+          const key = name.length > 63 ? `${name.slice(0, 52)}-${accountHash(name)}` : name;
+          return (await provider.snapshot.create(id, { name: key })).id;
         } catch (error) {
           throw failure(error, "snapshot the sandbox");
         }
       },
       async delete(snapshotId) {
         try {
-          await client.deleteNamedSnapshot({ name: snapshotId });
+          await provider.snapshot.delete(snapshotId);
         } catch (error) {
           const classified = failure(error, "delete the snapshot");
           if (classified.code !== "not_found") throw classified;

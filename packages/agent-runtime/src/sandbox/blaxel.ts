@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   getBlaxelErrorCode,
   getBlaxelErrorStatus,
+  getSandbox,
   initialize,
   SandboxInstance,
 } from "@blaxel/core";
@@ -30,6 +31,7 @@ const DEFAULT_MEMORY_MB = 4096;
 const NAME_PREFIX = "gitterm-sbx-";
 const EXPIRES_LABEL = "gitterm_expires_at";
 const STARTED_LABEL = "gitterm_started_at";
+const PAUSED_LABEL = "gitterm_paused";
 /** Blaxel's edge ends a request that waits on a command after 120 s; longer ones are polled. */
 const WAIT_LIMIT_MS = 100_000;
 
@@ -71,9 +73,9 @@ function configure(workspace: string, apiKey: string) {
 }
 
 /**
- * Blaxel sandboxes. Blaxel has no pause call: a sandbox goes to standby by itself about 15 s
+ * A Blaxel sandbox goes to standby by itself about 15 s
  * after its last connection, keeping memory and processes, and the next request wakes it in
- * milliseconds. So `pause` only stops talking to it and `resume` makes a request. Its
+ * milliseconds. A label distinguishes explicit pauses from automatic standby. Its
  * filesystem lives in memory (half the sandbox's memory by default). Snapshots are in
  * private preview and not used.
  */
@@ -107,7 +109,9 @@ export function createBlaxelSandboxTransport(config: {
       // DEPLOYED covers both active and standby; standby wakes on the next request.
       state:
         status === "DEPLOYED"
-          ? "running"
+          ? labels[PAUSED_LABEL] === "true"
+            ? "paused"
+            : "running"
           : status === "TERMINATED" || status === "FAILED" || status === "DELETING"
             ? "terminated"
             : "pending",
@@ -127,7 +131,7 @@ export function createBlaxelSandboxTransport(config: {
   async function run(
     id: string,
     command: string,
-    options: { cwd?: string; timeoutMs?: number; env?: Record<string, string> } = {},
+    options: NonNullable<Parameters<SandboxTransport["run"]>[2]> = {},
   ) {
     const sandbox = await running(id);
     const timeoutMs = options.timeoutMs ?? 60_000;
@@ -136,9 +140,11 @@ export function createBlaxelSandboxTransport(config: {
         command: `bash -c ${shellQuote(command)}`,
         ...(options.cwd ? { workingDir: options.cwd } : {}),
         ...(options.env ? { env: options.env } : {}),
-        timeout: Math.ceil(timeoutMs / 1000),
-        waitForCompletion: timeoutMs <= WAIT_LIMIT_MS,
+        keepAlive: true,
+        timeout: options.jobTimeoutSeconds ?? Math.ceil(timeoutMs / 1000),
+        waitForCompletion: !options.jobTimeoutSeconds && timeoutMs <= WAIT_LIMIT_MS,
       });
+      if (options.jobTimeoutSeconds) return { exitCode: 0, stdout: "", stderr: "" };
       const done =
         started.status === "running"
           ? await sandbox.process.wait(started.pid, { maxWait: timeoutMs + 5_000 })
@@ -171,7 +177,9 @@ export function createBlaxelSandboxTransport(config: {
           labels: {
             ...input.labels,
             [STARTED_LABEL]: new Date(now).toISOString(),
-            [EXPIRES_LABEL]: new Date(now + input.timeoutMs).toISOString(),
+            ...(input.onTimeout === "pause"
+              ? {}
+              : { [EXPIRES_LABEL]: new Date(now + input.timeoutMs).toISOString() }),
           },
           // Deleted at the lifetime, like the other providers' hard expiry. A sandbox that
           // should pause instead keeps no policy: standby is its pause.
@@ -181,8 +189,8 @@ export function createBlaxelSandboxTransport(config: {
                 lifecycle: {
                   expirationPolicies: [
                     {
-                      type: "ttl-max-age",
-                      value: `${Math.ceil(input.timeoutMs / 60_000)}m`,
+                      type: "date",
+                      value: new Date(now + input.timeoutMs).toISOString(),
                       action: "delete",
                     },
                   ],
@@ -242,13 +250,45 @@ export function createBlaxelSandboxTransport(config: {
       }
     },
 
-    // Standby happens on its own once nothing is connected; there is nothing to call.
     async pause(id) {
-      await running(id);
+      const sandbox = await get(id);
+      if (infoFrom(sandbox).state === "paused") return;
+      try {
+        const status = async () =>
+          (await getSandbox({ path: { sandboxName: id }, throwOnError: true })).data.state;
+        if ((await status()) !== "STANDBY") {
+          await sandbox.system.client.post({
+            baseUrl: sandbox.system.url,
+            url: "/standby",
+            query: { force: true },
+            throwOnError: true,
+          });
+          // A 202 only acknowledges the request; new sandboxes may ignore it.
+          const deadline = Date.now() + 30_000;
+          while ((await status()) !== "STANDBY") {
+            if (Date.now() >= deadline)
+              throw new SandboxProviderError("timeout", "Blaxel did not enter standby.");
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+        await SandboxInstance.updateMetadata(id, {
+          labels: { ...infoFrom(sandbox).labels, [PAUSED_LABEL]: "true" },
+        });
+      } catch (error) {
+        if (error instanceof SandboxProviderError) throw error;
+        throw failure(error, "pause the sandbox");
+      }
     },
 
     // Any request wakes a sandbox in standby.
     async resume(id) {
+      const { labels } = infoFrom(await get(id));
+      if (labels[PAUSED_LABEL]) {
+        delete labels[PAUSED_LABEL];
+        await SandboxInstance.updateMetadata(id, { labels }).catch((error) => {
+          throw failure(error, "resume the sandbox");
+        });
+      }
       const check = await run(id, "true");
       if (check.exitCode !== 0)
         throw new SandboxProviderError("provider", "The Blaxel sandbox did not wake up.");
