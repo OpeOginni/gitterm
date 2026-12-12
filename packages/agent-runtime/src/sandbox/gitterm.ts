@@ -25,8 +25,8 @@ const info = (sandbox: {
 
 /**
  * Gitterm's own sandboxes, on gitterm.dev only (self-hosted deployments never configure them).
- * Callers ask for a size: `small` or `medium`, from the machine profile's `size`
- * option. A thin client for the service's API, authenticated with the token the Gitterm
+ * Callers ask for a machine by key (such as `small` or `medium`), from the machine profile's
+ * `size` option; Compute lists them at `GET /v1/machines`. A thin client for the service's API, authenticated with the token the Gitterm
  * server holds.
  */
 export function createGittermComputeTransport(config: {
