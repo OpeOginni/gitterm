@@ -4,14 +4,18 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import {
   analytics,
+  captureLandingAttribution,
   clearAuthAttempt,
+  clearLandingAttribution,
   clearPendingIntegration,
+  getLandingAttribution,
   trackAuthCompleted,
   trackPendingIntegration,
   useAnalyticsReady,
 } from "@/lib/analytics";
 import { analyticsPath } from "@gitterm/analytics/policy";
 import { authClient } from "@/lib/auth-client";
+import { hasConsentDecision } from "@/lib/consent";
 import { useConsent } from "@/hooks/use-consent";
 
 /** The SDK lives in @gitterm/analytics and is lazy-loaded only after consent. */
@@ -21,18 +25,34 @@ export function AnalyticsProvider() {
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
   const granted = ready && consent.analytics === "granted";
+  const rejected = ready && hasConsentDecision() && !granted;
   const analyticsReady = useAnalyticsReady();
   const lastPage = useRef<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
-    void analytics.setConsent(granted);
-    if (!granted) {
+    if (rejected) {
+      clearLandingAttribution();
+      analytics.setAcquisition(null);
+      return;
+    }
+    const attribution = captureLandingAttribution();
+    if (granted) analytics.setAcquisition(attribution);
+  }, [pathname, ready, granted, rejected]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (granted) {
+      analytics.setAcquisition(captureLandingAttribution() ?? getLandingAttribution());
+    } else {
       lastPage.current = null;
       clearAuthAttempt();
       clearPendingIntegration();
+      analytics.setAcquisition(null);
+      if (rejected) clearLandingAttribution();
     }
-  }, [granted, ready]);
+    void analytics.setConsent(granted);
+  }, [granted, ready, rejected]);
 
   useEffect(() => {
     if (!analyticsReady || isPending) return;

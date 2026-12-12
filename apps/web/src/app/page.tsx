@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { IBM_Plex_Mono, Inter } from "next/font/google";
 import { SiteShell } from "@/components/site/site-shell";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
 import { LandingRoot } from "@/components/landing/landing-root";
 import { Demo } from "@/components/landing/demo";
 import {
@@ -12,6 +17,7 @@ import {
   HowItWorks,
   Keys,
   ProvidersStrip,
+  RunIt,
 } from "@/components/landing/sections";
 
 // The OpenCode desktop and phone mocks use OpenCode's own type: Inter and IBM Plex Mono.
@@ -36,6 +42,7 @@ export default function Home() {
         <Agents />
         <Anywhere />
         <Features />
+        <RunIt />
         <Cta />
       </LandingRoot>
     </SiteShell>

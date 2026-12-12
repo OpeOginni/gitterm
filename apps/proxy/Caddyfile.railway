@@ -36,6 +36,10 @@
 # IMPORTANT: For Railway internal networking, service names must match exactly.
 # The format is: <service-name>.railway.internal (no port needed for internal)
 
+http://www.{$BASE_DOMAIN:gitterm.dev} {
+	redir https://{$BASE_DOMAIN:gitterm.dev}{uri} permanent
+}
+
 http://compute.{$BASE_DOMAIN:gitterm.dev} {
 	reverse_proxy {$COMPUTE_UPSTREAM:localhost:4100} {
 		header_up Host {http.reverse_proxy.upstream.host}
@@ -77,9 +81,13 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 		}
 	}
 	handle @reserved_subdomain {
+		header X-Robots-Tag "noindex, nofollow"
 		root * /srv/errors
 		rewrite * /unavailable.html
-		file_server
+		method GET
+		file_server {
+			status 404
+		}
 	}
 
 	# ============================================
@@ -327,6 +335,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 
 	# Error handling
 	handle_errors {
+		header X-Robots-Tag "noindex, nofollow"
 		@502_503 expression {err.status_code} == 502 || {err.status_code} == 503
 		handle @502_503 {
 			header Content-Type text/html

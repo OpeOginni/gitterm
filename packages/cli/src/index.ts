@@ -31,7 +31,15 @@ import {
   runSandboxSnapshotSave,
   runSandboxSync,
 } from "./cmd/sandbox.js";
-import { runMove, runMoves, runReturn, runSetup, runT3Link, runT3Unlink } from "./cmd/move.js";
+import {
+  runMove,
+  runMoves,
+  runReturn,
+  runSetup,
+  runT3Link,
+  runT3Unlink,
+  runUpgrade,
+} from "./cmd/move.js";
 import { runProjectReset, runProjectSet, runProjectStatus } from "./cmd/project.js";
 import {
   runCurrentWorkspaceInfo,
@@ -185,6 +193,12 @@ if (workspaceEnvironment) {
         )
         .demandCommand(1, "Please specify an auth command")
         .strict(),
+    )
+    .command(
+      "upgrade",
+      "Update GitTerm and refresh agent integrations",
+      () => {},
+      () => runUpgrade(),
     )
     .command(
       "setup",

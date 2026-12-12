@@ -54,7 +54,7 @@ export default async function DocPage({ params }: Props) {
           )}
           <div className="mt-6 flex flex-wrap gap-2">
             <CopyButton value={pageMarkdown(page)} label="Copy page" icon className={ACTION} />
-            <a href={`/docs/${page.slug}.md`} className={ACTION}>
+            <a href={`/docs/${page.slug}.md`} rel="nofollow" className={ACTION}>
               <Markdown className="h-[11px] w-auto shrink-0" />
               View as markdown
             </a>

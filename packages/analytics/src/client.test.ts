@@ -110,6 +110,54 @@ describe("analytics lifecycle", () => {
     });
   });
 
+  test("attaches sanitized acquisition to pageviews, funnel events, and identify $set_once", async () => {
+    const context = setup();
+    context.consent(true);
+    await context.analytics.setConsent(true);
+    context.analytics.setAcquisition({
+      referrer_host: "https://www.toolhunt.eu/private/listing?token=secret",
+      ref: "toolhunt.eu",
+      landing_path: "/docs/quickstart",
+    });
+
+    context.analytics.pageview("/");
+    expect(context.adapter.capture).toHaveBeenCalledWith("$pageview", {
+      acquisition_source: "toolhunt.eu",
+      referrer_host: "toolhunt.eu",
+      $referring_domain: "toolhunt.eu",
+      ref: "toolhunt.eu",
+      landing_path: "/docs",
+      $current_url: "/",
+      $pathname: "/",
+      schema_version: 2,
+    });
+
+    context.analytics.track("auth_completed", { method: "github" });
+    expect(context.adapter.capture).toHaveBeenCalledWith("auth_completed", {
+      acquisition_source: "toolhunt.eu",
+      referrer_host: "toolhunt.eu",
+      ref: "toolhunt.eu",
+      method: "github",
+      schema_version: 2,
+    });
+
+    context.analytics.identify("user-123");
+    expect(context.adapter.identify).toHaveBeenCalledWith("user-123", {
+      initial_acquisition_source: "toolhunt.eu",
+      initial_referrer_host: "toolhunt.eu",
+      $initial_referring_domain: "toolhunt.eu",
+      initial_ref: "toolhunt.eu",
+      initial_landing_path: "/docs",
+    });
+
+    // Non-funnel events stay focused on their own allowlisted properties.
+    context.analytics.track("integration_added", { integration_type: "github" });
+    expect(context.adapter.capture).toHaveBeenCalledWith("integration_added", {
+      integration_type: "github",
+      schema_version: 2,
+    });
+  });
+
   test("rechecks consent at every call, resets on revocation, and reuses the SDK on regrant", async () => {
     const context = setup();
     context.consent(true);

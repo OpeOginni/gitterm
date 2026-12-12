@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "GitTerm · Self-host",
   description:
     "Run GitTerm on your own infrastructure. Open source and self-hostable: your cloud, your keys, your data.",
+  alternates: { canonical: "/self-host" },
 };
 
 export default function SelfHostPage() {

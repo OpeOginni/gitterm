@@ -20,7 +20,8 @@ npx @gitterm/cli@latest setup
 ```
 
 It finds the agents on this machine and asks before setting up each one. If the `gitterm`
-command isn't installed, it also offers to install it globally.
+command isn't installed, it also offers to install it globally. If an older version is
+installed, it offers to update it.
 
 - **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/cloud` and
   `/cloud-return`.
@@ -36,6 +37,16 @@ run sandboxes on your own provider account instead of your GitTerm plan: the sam
 edit a config file. `gitterm project disable sandbox` (or `cloud`, `all`) turns either off for
 one project on this machine, and every agent integration honours it.
 `--yes` sets up every agent found without asking.
+
+## Upgrade
+
+```bash
+gitterm upgrade
+```
+
+Updates the global CLI to the latest version, then refreshes the integrations and skills for
+every agent found on this machine. It skips sign-in and provider-setup prompts. It does not
+update the agents themselves.
 
 ## Quick Start
 

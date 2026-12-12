@@ -1,5 +1,15 @@
 # @gitterm/cli
 
+## 0.7.0
+
+### Minor Changes
+
+- Add `gitterm upgrade` to update the global CLI and refresh integrations and skills for every agent found, without sign-in or provider-setup prompts.
+
+### Patch Changes
+
+- Setup now offers to update an older global GitTerm CLI and updates the GitTerm OpenCode plugin when it is already configured.
+
 ## 0.6.3
 
 ### Patch Changes
