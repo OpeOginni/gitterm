@@ -11,12 +11,11 @@ export const COMPUTE_PROVIDER_KEY = "gitterm";
 
 /**
  * The sizes gitterm.dev sells. Others already in the database are disabled, not deleted.
- * A size still needs a price before it can be offered.
+ * `large` (8 vCPU, 16 GB) comes back once Compute has the machines.
  */
 const SIZES = [
   { key: "small", name: "Small", vcpus: 2, memoryGb: 4, isDefault: false },
   { key: "medium", name: "Medium", vcpus: 4, memoryGb: 8, isDefault: true },
-  { key: "large", name: "Large", vcpus: 8, memoryGb: 16, isDefault: false },
 ] as const;
 
 /** Workspaces keep their files while paused (always persistent), have no SSH, and are ready
