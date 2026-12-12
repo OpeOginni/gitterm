@@ -97,14 +97,16 @@ function CtaButtons() {
 const DEMO_PROVIDERS = [
   "e2b",
   "daytona",
-  "exe",
+  "exedev",
   "vercel",
   "modal",
   "blaxel",
   "boat",
   "namespace",
   "boxd",
+  "gitterm",
   "aws",
+  "gcp",
 ].flatMap((id) => SANDBOX_PROVIDERS.filter((p) => p.id === id));
 
 export function ProvidersStrip() {
@@ -115,16 +117,16 @@ export function ProvidersStrip() {
       className="mt-6 mb-[30px] scroll-mt-20 text-center"
     >
       <Wrap>
-        <PartHeading className="mb-2.5">Extend your laptop</PartHeading>
+        <PartHeading className="mb-2.5 justify-center">Extend your laptop</PartHeading>
         <p id="prov-h" className="mx-auto max-w-[40rem] text-[15px] text-balance text-fg-3">
-          Sandboxes run on the provider you choose.
+          Pick a provider to try it in the demo.
         </p>
         {/* engine.ts lights the provider the demo is on and moves to one when it's clicked. */}
         <div
           data-prov-strip
           role="group"
           aria-label="Sandbox providers"
-          className="mt-7 flex flex-wrap justify-center gap-x-[clamp(8px,3vw,28px)] gap-y-3 lg:gap-x-11"
+          className="mx-auto mt-6 grid max-w-4xl grid-cols-3 gap-y-2 sm:grid-cols-4 md:grid-cols-6 md:gap-y-4"
         >
           {DEMO_PROVIDERS.map((p) => (
             <button
@@ -132,16 +134,25 @@ export function ProvidersStrip() {
               type="button"
               data-prov={p.id}
               aria-pressed={p.id === "e2b"}
-              className="group flex min-w-[76px] cursor-pointer max-[640px]:basis-[30%] flex-col items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-fg-4 transition-colors duration-500 hover:text-fg-2 aria-pressed:text-fg max-[420px]:text-[12.5px]"
+              className="group flex cursor-pointer flex-col items-center gap-2.5 rounded-lg py-2 text-[14px] text-fg-3 transition-colors hover:text-fg-2 aria-pressed:text-fg max-[420px]:text-[12.5px]"
             >
               <Logo
                 src={p.logo}
-                className="size-8 object-contain opacity-40 grayscale transition-[filter,opacity,translate] duration-500 group-hover:opacity-80 group-hover:grayscale-0 group-aria-pressed:-translate-y-0.5 group-aria-pressed:opacity-100 group-aria-pressed:grayscale-0 max-[420px]:size-7 lg:size-9"
+                className="size-8 object-contain opacity-70 transition-[opacity,translate] duration-500 group-hover:opacity-100 group-aria-pressed:-translate-y-0.5 group-aria-pressed:opacity-100 max-[420px]:size-7 lg:size-9"
               />
-              {p.name}
+              <span className="group-aria-pressed:text-primary">{p.name}</span>
             </button>
           ))}
         </div>
+        <p className="mx-auto mt-5 min-h-[4.5rem] max-w-2xl text-balance text-[14px] leading-6 text-fg-3 sm:min-h-12">
+          <strong className="font-medium text-fg">
+            <span data-pname>E2B</span>:{" "}
+          </strong>
+          <span id="provider-note">{DEMO_PROVIDERS[0]?.note}</span>
+        </p>
+        <Link href={"/docs/sandboxes/providers" as Route} className={cn(linkText, "text-sm")}>
+          Compare providers
+        </Link>
       </Wrap>
     </section>
   );
@@ -323,19 +334,7 @@ function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   );
 }
 
-const OWN_KEY_LOGOS = [
-  "e2b",
-  "daytona",
-  "exe",
-  "vercel",
-  "modal",
-  "blaxel",
-  "boat",
-  "namespace",
-  "boxd",
-].flatMap((id) =>
-  SANDBOX_PROVIDERS.filter((p) => p.id === id && p.byoKey).map((p) => ({ src: p.logo })),
-);
+const OWN_KEY_LOGOS = DEMO_PROVIDERS.filter((p) => p.byoKey).map((p) => ({ src: p.logo }));
 
 export function Keys() {
   return (

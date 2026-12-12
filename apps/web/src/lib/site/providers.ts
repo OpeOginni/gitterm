@@ -6,11 +6,13 @@
  */
 
 export type SandboxProviderId =
+  | "gitterm"
+  | "gcp"
   | "e2b"
   | "daytona"
   | "vercel"
   | "boat"
-  | "exe"
+  | "exedev"
   | "modal"
   | "blaxel"
   | "namespace"
@@ -21,11 +23,11 @@ export type SandboxProvider = {
   id: SandboxProviderId;
   name: string;
   logo: string;
-  /** Bring-your-own-key ("direct") accounts are supported. AWS is managed only. */
+  /** Supports direct accounts. */
   byoKey: boolean;
   /** Runs cloud workspaces. Modal and Namespace can't pause, so they run sandboxes only. */
   workspaces: boolean;
-  /** Previews are always public (Vercel). Otherwise they start private. */
+  /** Previews are always public. Otherwise they start private. */
   publicPreviews: boolean;
   /** One-line summary for captions. */
   note: string;
@@ -39,7 +41,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private or public previews. Deleted at the end of its lifetime.",
+    note: "Choose private or public previews. The sandbox expires even if a job is still running.",
   },
   {
     id: "daytona",
@@ -48,7 +50,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private or public previews. Deleted at the end of its lifetime.",
+    note: "Start from a snapshot with your dependencies installed. Previews can be private or public.",
   },
   {
     id: "vercel",
@@ -57,7 +59,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: true,
-    note: "Public preview URLs. Stopped at the timeout, files discarded.",
+    note: "Previews are public. Sandboxes run for up to five hours.",
   },
   {
     id: "boat",
@@ -66,16 +68,16 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private previews, public on a Gitterm plan. Archived at the TTL, storage kept until you destroy it.",
+    note: "Boat archives expired sandboxes. Destroy the sandbox to release its storage.",
   },
   {
-    id: "exe",
+    id: "exedev",
     name: "exe.dev",
     logo: "/exe.png",
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private previews on ports 3000 to 9999, public on a Gitterm plan. Never deleted by the provider.",
+    note: "Preview ports 3000 to 9999. With your own key, destroy the VM yourself to stop billing.",
   },
   {
     id: "modal",
@@ -84,7 +86,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: false,
     publicPreviews: false,
-    note: "Sandboxes only. Private previews. Deleted at the end of its lifetime, or when idle on a Gitterm server.",
+    note: "Request a GPU for your sandbox. Previews are private.",
   },
   {
     id: "blaxel",
@@ -93,7 +95,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private previews. Sleeps on its own when idle, deleted at the end of its lifetime.",
+    note: "Idle sandboxes go into standby and wake on the next request with processes intact.",
   },
   {
     id: "namespace",
@@ -102,7 +104,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: false,
     publicPreviews: true,
-    note: "Sandboxes only. Public preview URLs. Deleted at the end of its lifetime, or when idle on a Gitterm server.",
+    note: "Choose Arm or x86 for your build. Preview URLs are always public.",
   },
   {
     id: "boxd",
@@ -111,7 +113,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: false,
-    note: "Private or public previews. Hibernates on pause, deleted at the end of its lifetime.",
+    note: "Pause a microVM and resume with its memory and running processes intact.",
   },
   {
     id: "aws",
@@ -120,7 +122,25 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: false,
     workspaces: true,
     publicPreviews: false,
-    note: "Runs on your Gitterm plan only. Private previews, port 8080 reserved.",
+    note: "Run on an ECS cluster configured by your admin. Previews are private.",
+  },
+  {
+    id: "gcp",
+    name: "Google Cloud",
+    logo: "/google-cloud.svg",
+    byoKey: false,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Self-host Gitterm to run private Compute Engine VMs in your own VPC.",
+  },
+  {
+    id: "gitterm",
+    name: "Gitterm",
+    logo: "/gitterm.svg",
+    byoKey: false,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Use Gitterm Cloud without a provider key. Get job updates as commands finish.",
   },
 ];
 

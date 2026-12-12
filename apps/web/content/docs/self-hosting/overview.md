@@ -197,6 +197,7 @@ For AWS, use **Add a region** in the AWS section of **Admin → Cloud providers*
 | Blaxel         | No       | Workspace name and an API key from the Blaxel console                                                  |
 | Modal          | No       | Token ID and secret from `modal token new`. Sandboxes only                                             |
 | Namespace      | No       | An API token from the Namespace dashboard. Sandboxes only                                              |
+| Google Cloud   | No       | [Configure a Compute Engine project, zone and subnet](/docs/self-hosting/google-cloud)                 |
 | boxd           | No       | An API key from https://app.boxd.sh/keys (plus optional region, organization, or self-hosted base URL) |
 | AWS            | No       | [AWS](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/aws/README.md)         |
 
