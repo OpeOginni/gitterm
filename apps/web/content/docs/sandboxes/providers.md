@@ -4,29 +4,37 @@ nav: Providers
 description: Which providers run Gitterm sandboxes, what each one supports, and the limits that change how you use them.
 ---
 
-This page compares the providers that can run a sandbox for your local agent. Use it to pick a provider, and to know what happens to a sandbox you forget about. The account fields each provider needs are in [Account fields](/docs/reference/opencode-plugin#account-fields).
+## Choose a provider
+
+- **Use Gitterm Cloud** to run jobs without a provider key. Pick a size on Gitterm or choose another provider available on [your plan](/docs/cloud/plans-and-billing#plans).
+- **Bring your own key** to pay the provider directly. Check the [account fields](/docs/reference/opencode-plugin#account-fields) before setup. Modal needs a token ID and secret, and Blaxel needs a workspace name as well as a key.
+- **Self-host Gitterm** to run in your own infrastructure, including [Google Cloud](/docs/self-hosting/google-cloud) and [AWS](/docs/self-hosting/overview#enable-a-provider). Your admin decides which providers you can use.
+
+For GPU jobs, try Modal. For Arm builds, choose Namespace and set `arch` to `arm64`. Both run sandboxes only. To move the agent itself with `/cloud`, choose a [workspace provider](/docs/workspaces/overview#providers).
 
 ## Capabilities
 
-| Provider  | Accounts        | Image                                                 | Abandoned sandbox                                                  | Previews                           |
-| --------- | --------------- | ----------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------- |
-| E2B       | Managed, direct | `base` template                                       | Deleted at the lifetime                                            | Private or public                  |
-| Daytona   | Managed, direct | `node:22-bookworm-slim`                               | Deleted at the lifetime                                            | Private or public                  |
-| Vercel    | Managed, direct | `node24` runtime                                      | Stopped at the lifetime; files discarded                           | Always public                      |
-| Boat      | Managed, direct | Boat base image                                       | Stopped and archived at the lifetime; storage kept until destroyed | Always private                     |
-| exe.dev   | Managed, direct | `node:22-bookworm`                                    | Never deleted by the provider                                      | Always private, ports 3000 to 9999 |
-| Modal     | Managed, direct | `node:22-bookworm`                                    | Deleted at the lifetime                                            | Always private                     |
-| Blaxel    | Managed, direct | `blaxel/ts-app`                                       | Deleted at the lifetime                                            | Always private                     |
-| Namespace | Managed, direct | `node:22-bookworm`                                    | Destroyed at the lifetime                                          | Always public                      |
-| boxd      | Managed, direct | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
-| Railway   | Managed, direct | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
-| AWS       | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
+| Provider     | Accounts           | Default environment                                   | Abandoned sandbox                                                  | Previews                           |
+| ------------ | ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------- |
+| Gitterm      | Gitterm Cloud only | Gitterm sandbox                                       | Gitterm enforces the deadline                                      | Private or public                  |
+| E2B          | Managed, direct    | `base` template                                       | Deleted at the lifetime                                            | Private or public                  |
+| Daytona      | Managed, direct    | `node:22-bookworm-slim`                               | Deleted at the lifetime                                            | Private or public                  |
+| Vercel       | Managed, direct    | `node24` runtime                                      | Stopped at the lifetime; files discarded                           | Always public                      |
+| Boat         | Managed, direct    | Boat base image                                       | Stopped and archived at the lifetime; storage kept until destroyed | Always private                     |
+| exe.dev      | Managed, direct    | `node:22-bookworm`                                    | Never deleted by the provider                                      | Always private, ports 3000 to 9999 |
+| Modal        | Managed, direct    | `node:22-bookworm`                                    | Deleted at the lifetime                                            | Always private                     |
+| Blaxel       | Managed, direct    | `blaxel/ts-app`                                       | Deleted at the lifetime                                            | Always private                     |
+| Namespace    | Managed, direct    | `node:22-bookworm`                                    | Destroyed at the lifetime                                          | Always public                      |
+| boxd         | Managed, direct    | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
+| Railway      | Managed, direct    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
+| AWS          | Managed only       | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
+| Google Cloud | Self-hosted only   | Private Compute Engine VM                             | Never deleted by the provider                                      | Private or public                  |
 
 - **Railway** is deprecated and will be removed in a later release. Use another provider for new accounts.
 - **Modal** and **Namespace** can't pause a sandbox, so they run sandboxes but not workspaces. gitterm.dev doesn't offer them on its plans; a self-hosted deployment can. See [Pausing](#pausing-managed-only).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours on every provider except Vercel, where it is 5 hours.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
-- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, and boxd previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
+- **Previews:** the column shows direct accounts where available. Choose `publicPreviews` when creating a sandbox. With a managed account, Boat, exe.dev and Blaxel also support public previews through Gitterm. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 
 ## Cleanup after a crash
 
@@ -45,12 +53,17 @@ A managed sandbox pauses after your plan's idle timeout. Paused time is not bill
 | Provider                                          | On pause                                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Files are kept.                                                                                  |
+| Gitterm, Google Cloud                             | Files are kept. Google Cloud also preserves processes on suspend, but not on a cold start.       |
 | Railway, AWS                                      | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
 | Modal, Namespace                                  | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
 
 Direct sandboxes are never paused or resumed.
 
 ## Provider notes
+
+**Gitterm.** On gitterm.dev, choose a machine size without setting up a separate provider account. Gitterm sends job updates as commands finish.
+
+**Google Cloud.** The server and worker need access to your project. Choose a zone and subnet in [Google Cloud setup](/docs/self-hosting/google-cloud). Suspended VMs still incur storage charges.
 
 **E2B.** E2B deletes the sandbox at its lifetime even while it is busy. Reconnecting cannot extend that deadline.
 

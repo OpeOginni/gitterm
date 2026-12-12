@@ -80,18 +80,19 @@ A preview server is a job that runs until the sandbox's lifetime ends. In a sand
 
 Whether a preview can be public depends on the provider and the kind of account:
 
-| Provider     | Direct account                        | Managed account                      | Private previews check  |
-| ------------ | ------------------------------------- | ------------------------------------ | ----------------------- |
-| E2B, Daytona | Private or public, chosen at creation | Private or public, served by Gitterm | An access header        |
-| Boat         | Always private                        | Private or public, served by Gitterm | A cookie (`_port_auth`) |
-| exe.dev      | Always private                        | Private or public, served by Gitterm | An access header        |
-| Blaxel       | Always private                        | Private or public, served by Gitterm | An access header        |
-| Modal        | Always private                        | Always private                       | A connect-token cookie  |
-| Namespace    | Always public                         | Always public                        | Not applicable          |
-| boxd         | Private or public                     | Private or public, served by Gitterm | `Authorization: Bearer` |
-| Vercel       | Always public                         | Always public                        | Not applicable          |
-| Railway      | Always private                        | Always private                       | An access header        |
-| AWS          | Not available                         | Always private                       | An access header        |
+| Provider              | Direct account                        | Managed account                      | Private previews check  |
+| --------------------- | ------------------------------------- | ------------------------------------ | ----------------------- |
+| E2B, Daytona          | Private or public, chosen at creation | Private or public, served by Gitterm | An access header        |
+| Boat                  | Always private                        | Private or public, served by Gitterm | A cookie (`_port_auth`) |
+| exe.dev               | Always private                        | Private or public, served by Gitterm | An access header        |
+| Blaxel                | Always private                        | Private or public, served by Gitterm | An access header        |
+| Modal                 | Always private                        | Always private                       | A connect-token cookie  |
+| Namespace             | Always public                         | Always public                        | Not applicable          |
+| boxd                  | Private or public                     | Private or public, served by Gitterm | `Authorization: Bearer` |
+| Vercel                | Always public                         | Always public                        | Not applicable          |
+| Railway               | Always private                        | Always private                       | An access header        |
+| AWS                   | Not available                         | Always private                       | An access header        |
+| Gitterm, Google Cloud | Not available                         | Private or public, served by Gitterm | Gitterm sign-in         |
 
 Where previews are always private, `publicPreviews` has no effect: open previews through the [local proxy](#private-previews). Previews served by Gitterm are described in [Previews through Gitterm](#previews-through-gitterm).
 
@@ -132,7 +133,7 @@ The Gitterm CLI reads the same `publicPreviews` setting from its accounts file. 
 
 ### Previews through Gitterm
 
-With a managed account on E2B, Daytona, Boat, exe.dev, Blaxel, or boxd, Gitterm serves each preview at `https://<port>-<subdomain>.<your Gitterm domain>`, for example `https://3000-<subdomain>.gitterm.dev`. Gitterm adds the provider's access header itself, so the provider URL stays private.
+On Gitterm, Google Cloud, E2B, Daytona, Boat, exe.dev, Blaxel and boxd, a managed account gives you preview URLs like `https://3000-<subdomain>.gitterm.dev`. Gitterm handles access to the provider, so its URL stays private.
 
 - A sandbox created with public previews gets URLs anyone can open.
 - Otherwise the URL opens only for you, signed in to Gitterm in a browser.

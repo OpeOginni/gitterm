@@ -77,8 +77,9 @@ const color = (line: string) => {
   if (/fail|expected 400/.test(line)) return `<span class="f">${e}</span>`;
   return e;
 };
-// The demo uses a managed account, so Gitterm serves the preview.
-const acctOf = (_P: SandboxProvider) => "your Gitterm plan";
+const acctOf = (p: SandboxProvider) =>
+  p.id === "gcp" || !p.workspaces ? "your Gitterm server" : "your Gitterm plan";
+const workspaceFor = (p: SandboxProvider) => (p.workspaces ? p : PROVIDERS.gitterm);
 
 const TESTS = [
   "$ bun test",
@@ -235,7 +236,7 @@ function withSteps(P: SandboxProvider, id: SandboxProviderId): Script {
       {
         tool: "plugin",
         name: "sandbox_create",
-        argsHtml: `provider="<span data-pid>${id}</span>" template="node-22" lifetime=60`,
+        argsHtml: `provider="<span data-pid>${id}</span>" lifetime=60`,
         resHtml: `sbx_7f3a2c ready in 1.8s, <span data-pacct>${esc(acctOf(P))}</span>`,
         dur: 1500,
         attach: "sandbox",
@@ -383,7 +384,7 @@ function scenesFor(P: SandboxProvider, id: SandboxProviderId) {
     user(ASK) + text("I'll run this in a sandbox so nothing heavy runs on your laptop."),
     tool(
       "sandbox_create",
-      `provider="${id}" template="node-22" lifetime=60`,
+      `provider="${id}" lifetime=60`,
       esc(`sbx_7f3a2c ready in 1.8s, ${acctOf(P)}`),
       true,
     ) + tool("sandbox_sync", `from="~/code/shop"`, "1,284 files, 18.2 MB, .gitignore respected"),
@@ -824,7 +825,7 @@ export function startLanding(root: HTMLElement): () => void {
       }
       if (st.text) {
         addEl(
-          `<p class="t-text">${md(st.text).replace(/\{P\}/g, `<span data-pname>${esc(PROVIDERS[prov].name)}</span>`)}</p>`,
+          `<p class="t-text">${md(st.text).replace(/\{P\}/g, `<span data-workspace-name>${esc(workspaceFor(PROVIDERS[prov]).name)}</span>`)}</p>`,
         );
         sfx.say();
         setLaptop(st.laptop);
@@ -917,7 +918,7 @@ export function startLanding(root: HTMLElement): () => void {
         sfx.teleport();
         addLine(
           o,
-          `<br><span class="hl">→ <span data-pname>${esc(PROVIDERS[prov].name)}</span> workspace ready on checkout-coupons</span>\n${esc(pad("Pair your phone"))}<span class="url">gitterm.dev/pair/7QK-4M2</span>`,
+          `<br><span class="hl">→ <span data-workspace-name>${esc(workspaceFor(PROVIDERS[prov]).name)}</span> workspace ready on checkout-coupons</span>\n${esc(pad("Pair your phone"))}<span class="url">gitterm.dev/pair/7QK-4M2</span>`,
         );
         slots.cloud.classList.add("on", "fresh");
         if (!(await wait(600, id))) return;
@@ -987,7 +988,8 @@ export function startLanding(root: HTMLElement): () => void {
         html.push(
           `<div class="oc-user${st.user === "/cloud" ? " cmd" : ""}"><div>${esc(st.user)}</div></div>`,
         );
-      else if (st.text) html.push(`<p class="oc-text">${md(st.text.replace("{P}", P.name))}</p>`);
+      else if (st.text)
+        html.push(`<p class="oc-text">${md(st.text.replace("{P}", workspaceFor(P).name))}</p>`);
       else if (st.tool === "plugin")
         html.push(
           ocRow(
@@ -1022,7 +1024,7 @@ export function startLanding(root: HTMLElement): () => void {
         );
     }
     $("desk").innerHTML = html.join("");
-    $("desk-loc").textContent = `${P.name} workspace`;
+    $("desk-loc").textContent = `${workspaceFor(P).name} workspace`;
     const ds = $("desk-scroll");
     ds.scrollTop = ds.scrollHeight;
   }
@@ -1686,6 +1688,10 @@ export function startLanding(root: HTMLElement): () => void {
   function setProvider(id: SandboxProviderId) {
     prov = id;
     const P = PROVIDERS[id];
+    $("provider-note").textContent = P.workspaces ? P.note : `Sandboxes only. ${P.note}`;
+    const workspace = workspaceFor(P);
+    for (const n of all("[data-workspace-name]")) n.textContent = workspace.name;
+    for (const img of all<HTMLImageElement>("img[data-workspace-logo]")) img.src = workspace.logo;
     for (const b of all("[data-prov]", strip))
       b.setAttribute("aria-pressed", String(b.dataset.prov === id));
     syncStatus();
@@ -1697,7 +1703,7 @@ export function startLanding(root: HTMLElement): () => void {
     for (const n of all("[data-pid]")) n.textContent = id;
     for (const n of all("[data-pacct]")) n.textContent = acctOf(P);
     for (const n of all("[data-ppub]")) n.textContent = P.publicPreviews ? "public" : "private";
-    $("sbxfoot").textContent = "Gitterm plan, 60 minute lifetime";
+    $("sbxfoot").textContent = `${acctOf(P)}, 60 minute lifetime`;
     const pv = $("pvfoot");
     pv.classList.toggle("pub", P.publicPreviews);
     pv.title = P.publicPreviews
@@ -1753,7 +1759,7 @@ export function startLanding(root: HTMLElement): () => void {
     if (
       stage.querySelector(".fw.open:not([data-auto]), .fw.peek") ||
       stage.matches(":hover") ||
-      strip.matches(":hover")
+      strip.matches(":hover, :focus-within")
     )
       return;
     setProvider(order[(order.indexOf(prov) + 1) % order.length] ?? "e2b");
