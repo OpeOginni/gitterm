@@ -13,7 +13,6 @@ import { AgentRoll, SetupCommand } from "./hero";
 import { SoundToggle } from "./sound-toggle";
 import { WorkspacesCard } from "./workspaces-card";
 import { Logo } from "./logo";
-import { CloudRates, FreeTrial } from "./cloud-rates";
 
 const h3 = "m-0 mb-2 text-[17px] font-medium text-fg";
 const cellText = "text-[15px] leading-[1.6] text-fg-3 [&_code]:text-fg";
@@ -53,7 +52,6 @@ export function Hero() {
     <section className="flex min-h-[calc(100svh-64px-220px)] flex-col text-center">
       <Wrap className="relative flex-1 content-center py-12">
         <AgentRoll />
-        <FreeTrial />
         <SetupCommand location="hero" className="mx-auto mt-10 max-w-[480px]" />
         {/* For people who'd rather hand setup to their agent: copy a prompt, no steps to follow. */}
         <p className="m-0 mt-5 text-[14px] text-fg-4">
@@ -305,20 +303,19 @@ export function HowItWorks() {
  */
 function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   return (
-    <div className="mb-5 flex">
-      {logos.map((l, i) => (
+    <div className="mb-5 flex min-w-0">
+      {logos.map((l) => (
         <span
           key={l.src}
-          className={cn(
-            "grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            i > 0 && "-ml-4 group-hover:ml-2.5",
-          )}
+          className="min-w-0 basis-8 transition-[flex-basis] duration-500 ease-out last:flex-none group-hover:not-last:basis-14"
         >
-          <Logo
-            src={l.src}
-            className="size-6 object-contain"
-            {...(l.demo ? { "data-plogo": true } : {})}
-          />
+          <span className="grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur">
+            <Logo
+              src={l.src}
+              className="size-6 object-contain"
+              {...(l.demo ? { "data-plogo": true } : {})}
+            />
+          </span>
         </span>
       ))}
     </div>
@@ -925,7 +922,6 @@ export function RunIt() {
             </div>
           </div>
         </div>
-        <CloudRates />
       </Wrap>
     </Band>
   );
