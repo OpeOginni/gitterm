@@ -29,7 +29,10 @@ export function summarize(files: RunFile[]): Summary {
   const [first] = files;
   if (!first) throw new Error("No result files");
   for (const file of files)
-    if (JSON.stringify(file.config) !== JSON.stringify(first.config))
+    if (
+      file.runner.label !== first.runner.label ||
+      JSON.stringify(file.config) !== JSON.stringify(first.config)
+    )
       throw new Error(`Run ${file.runId} used different settings and cannot be merged.`);
   const providers: Summary["providers"] = {};
   for (const file of files) {
@@ -65,8 +68,6 @@ export function summarize(files: RunFile[]): Summary {
         max: Math.max(...values),
         n: values.length,
       };
-      // A metric that has a value is not reported as failing.
-      delete entry.errors[metric.id];
     }
   }
   return {
@@ -155,7 +156,7 @@ export function printSummary(summary: Summary) {
   for (const key of keys) {
     const errors = Object.entries(summary.providers[key]!.errors);
     if (!errors.length) continue;
-    console.log(`\n${summary.providers[key]!.label} did not complete:`);
+    console.log(`\n${summary.providers[key]!.label} sample failures:`);
     for (const [id, reason] of errors) console.log(`  ${id}: ${reason}`);
   }
 }

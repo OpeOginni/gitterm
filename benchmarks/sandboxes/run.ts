@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import dotenv from "dotenv";
 import {
   BASE_IMAGE,
@@ -24,16 +25,23 @@ const STATE = path.join(here, "state.json");
 const PREPARED = path.join(RESULTS, "prepare.json");
 
 const args = process.argv.slice(2);
-const command = args[0] && !args[0].startsWith("--") ? args[0] : "run";
-const flag = (name: string) => {
-  const index = args.indexOf(`--${name}`);
-  return index === -1 ? undefined : args[index + 1];
-};
+const command = args[0] && !args[0].startsWith("--") ? args.shift()! : "run";
+const { values, positionals } = parseArgs({
+  args,
+  allowPositionals: command === "summarize",
+  options: {
+    provider: { type: "string", default: "all" },
+    samples: { type: "string" },
+    label: { type: "string" },
+    "no-snapshots": { type: "boolean" },
+    out: { type: "string" },
+  },
+});
 const readJson = <T>(file: string, fallback: T): T =>
   existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as T) : fallback;
 
 function selected(): Provider[] {
-  const value = flag("provider") ?? "all";
+  const value = values.provider;
   if (value === "all") return [...PROVIDERS];
   const names = value.split(",").map((name) => name.trim());
   for (const name of names)
@@ -60,16 +68,20 @@ const tracker = (provider: Provider): Tracker => ({
 });
 
 async function cleanup() {
-  const entries = readJson<Entry[]>(STATE, []);
+  const providers = selected();
+  const entries = readJson<Entry[]>(STATE, []).filter((entry) =>
+    providers.includes(entry.provider),
+  );
   if (!entries.length) return console.log("Nothing to clean up.");
   for (const entry of entries) {
-    const driver = createDriver(entry.provider);
     try {
+      const driver = createDriver(entry.provider);
       if (entry.kind === "sandbox") await driver.destroyById(entry.id);
       else await driver.deleteSnapshot?.(entry.id);
       tracker(entry.provider).remove(entry.kind, entry.id);
       console.log(`Deleted ${entry.provider} ${entry.kind} ${entry.id}`);
     } catch (error) {
+      process.exitCode = 1;
       console.log(
         `Could not delete ${entry.provider} ${entry.kind} ${entry.id}: ${(error as Error).message}`,
       );
@@ -86,7 +98,7 @@ async function prepare() {
       continue;
     }
     console.log(`${driver.label}: preparing ${driver.base}`);
-    const ms = Math.round(await driver.prepare());
+    const ms = Math.round(await driver.prepare(tracker(provider)));
     writeFileSync(
       PREPARED,
       JSON.stringify(
@@ -100,16 +112,16 @@ async function prepare() {
 }
 
 async function run() {
-  const samples = Number(flag("samples") ?? 1);
+  const samples = Number(values.samples ?? 1);
   if (!Number.isInteger(samples) || samples < 1) throw new Error("--samples must be 1 or more");
-  const label = flag("label");
+  const label = values.label;
   if (!label)
     throw new Error(
       '--label is required: say where this runs from, e.g. --label "Frankfurt, home fibre". Latency depends on it.',
     );
-  const snapshots = !args.includes("--no-snapshots");
+  const snapshots = !values["no-snapshots"];
   // `all` means every provider with credentials; a provider named outright must have them.
-  const everyone = (flag("provider") ?? "all") === "all";
+  const everyone = values.provider === "all";
   const drivers: Driver[] = selected().flatMap((provider) => {
     try {
       return [createDriver(provider)];
@@ -187,13 +199,11 @@ async function run() {
 }
 
 function summary() {
-  const files = args
-    .slice(1)
-    .filter((arg, index, all) => !arg.startsWith("--") && all[index - 1] !== "--out");
+  const files = positionals;
   if (!files.length) throw new Error("Give one or more result files to summarize.");
   const result = summarize(files.map((file) => readJson<RunFile | null>(file, null)!));
   printSummary(result);
-  const out = flag("out");
+  const out = values.out;
   if (out) {
     mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
     writeFileSync(out, `${JSON.stringify(result, null, 2)}\n`);

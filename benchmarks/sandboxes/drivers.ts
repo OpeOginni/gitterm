@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Tracker } from "./suite.ts";
 import { createExeDevSandboxTransport } from "../../packages/agent-runtime/src/sandbox/exedev.ts";
 import {
   BoatApi,
@@ -62,8 +63,8 @@ export interface Driver {
   /** `stops`: saving a snapshot ends the box (Vercel). */
   readonly snapshots: "keeps-running" | "stops" | "none";
   /** One-time work excluded from cold starts, such as building the image. Returns its duration. */
-  prepare?(): Promise<number>;
-  create(options?: { snapshot?: string }): Promise<Box>;
+  prepare?(tracker: Tracker): Promise<number>;
+  create(options: { snapshot?: string; onAllocated: (box: Box) => void }): Promise<Box>;
   /** Reattaches to a sandbox by id, for cleanup after a crash. */
   destroyById(id: string): Promise<void>;
   deleteSnapshot?(id: string): Promise<void>;
@@ -133,7 +134,7 @@ function e2b(): Driver {
       });
       return performance.now() - started;
     },
-    create: async (options = {}) =>
+    create: async (options) =>
       box(
         await E2BSandbox.create(options.snapshot ?? E2B_TEMPLATE, {
           apiKey,
@@ -202,17 +203,19 @@ function daytona(): Driver {
     sameImage: true,
     snapshots: "keeps-running",
     // Daytona builds a plain image into a snapshot the first time it is used.
-    async prepare() {
+    async prepare(tracker) {
       const started = performance.now();
       const sandbox = await client.create(
         { image: image(), resources, labels: TAG, ...lifetime },
         { timeout: 600 },
       );
       const elapsed = performance.now() - started;
+      tracker.add("sandbox", sandbox.id);
       await sandbox.delete(180);
+      tracker.remove("sandbox", sandbox.id);
       return elapsed;
     },
-    create: async (options = {}) =>
+    create: async (options) =>
       box(
         options.snapshot
           ? await client.create(
@@ -242,6 +245,7 @@ function vercel(): Driver {
   type Sandbox = Awaited<ReturnType<typeof VercelSandbox.get>>;
   const box = (initial: Sandbox): Box => {
     let sandbox = initial;
+    let saved = false;
     return {
       id: sandbox.name,
       async run(command, options = {}) {
@@ -277,9 +281,13 @@ function vercel(): Driver {
       async resume() {
         sandbox = await VercelSandbox.get({ ...credentials, name: sandbox.name, resume: true });
       },
-      snapshot: async () => (await sandbox.snapshot({ expiration: 0 })).snapshotId,
+      async snapshot() {
+        const snapshot = await sandbox.snapshot({ expiration: 0 });
+        saved = true;
+        return snapshot.snapshotId;
+      },
       async destroy() {
-        await sandbox.delete();
+        await sandbox.delete({ deleteOrphanSnapshots: !saved });
       },
     };
   };
@@ -290,7 +298,7 @@ function vercel(): Driver {
     base: "Vercel node22 runtime (Amazon Linux 2023)",
     sameImage: false,
     snapshots: "stops",
-    create: async (options = {}) =>
+    create: async (options) =>
       box(
         await VercelSandbox.create({
           ...credentials,
@@ -307,7 +315,9 @@ function vercel(): Driver {
         }),
       ),
     async destroyById(id) {
-      await (await VercelSandbox.get({ ...credentials, name: id })).delete();
+      await (
+        await VercelSandbox.get({ ...credentials, name: id })
+      ).delete({ deleteOrphanSnapshots: true });
     },
     async deleteSnapshot(id) {
       await (await VercelSnapshot.get({ ...credentials, snapshotId: id })).delete();
@@ -406,7 +416,7 @@ function boat(): Driver {
     base: "Boat stock box image",
     sameImage: false,
     snapshots: "keeps-running",
-    async create(options = {}) {
+    async create(options) {
       const { sandbox } = await client.create({
         createSandboxRequest: {
           type: "small",
@@ -415,8 +425,10 @@ function boat(): Driver {
           ...(options.snapshot ? { from: options.snapshot } : {}),
         },
       });
+      const allocated = box(sandbox.id);
+      options.onAllocated(allocated);
       await boatWaitUntilReady(client, sandbox.id);
-      return box(sandbox.id);
+      return allocated;
     },
     destroyById,
     async deleteSnapshot(id) {

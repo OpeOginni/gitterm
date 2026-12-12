@@ -31,7 +31,9 @@ const message = (error: unknown) =>
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 const quantile = (values: number[], q: number) => {
   const sorted = values.toSorted((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
+  const index = q * (sorted.length - 1);
+  const low = sorted[Math.floor(index)]!;
+  return low + (sorted[Math.ceil(index)]! - low) * (index % 1);
 };
 
 /** Runs a command that must succeed. */
@@ -147,17 +149,21 @@ export async function runSample(
 
   /** Sandboxes and the snapshot still to delete. Closures fill these, so they are not `let`s. */
   const live = new Map<string, Box>();
-  const saved: { snapshot?: string } = {};
-  const create = async (metric: string, snapshot?: string) => {
-    const created = await timed(metric, () => driver.create(snapshot ? { snapshot } : {}));
+  const saved: { snapshot?: string; cleanupId?: string } = {};
+  const onAllocated = (created: Box) => {
+    if (live.has(created.id)) return;
     live.set(created.id, created);
     tracker.add("sandbox", created.id);
+  };
+  const create = async (snapshot?: string) => {
+    const created = await driver.create({ snapshot, onAllocated });
+    onAllocated(created);
     return created;
   };
   try {
     // Cold start. Nothing else can run without it.
     const coldStarted = performance.now();
-    const first = await create("cold.create_ms");
+    const first = await timed("cold.create_ms", () => create());
     await sh(first, "echo ok");
     metrics["cold.first_command_ms"] = Math.round(performance.now() - coldStarted);
     log(`cold.first_command_ms ${metrics["cold.first_command_ms"]}`);
@@ -328,7 +334,7 @@ export async function runSample(
         await first.resume();
         await sh(first, "echo ok");
       });
-      if (errors.agent) return;
+      if (metrics["agent.api_p50_ms"] === undefined) return;
       const kept = (await first.run(answersInside)).exitCode === 0;
       metrics["resume.processes_kept"] = kept ? 1 : 0;
       if (!kept) await startAgent(first, move);
@@ -340,11 +346,18 @@ export async function runSample(
     if (options.snapshots && driver.snapshots !== "none") {
       await block("snapshot", async () => {
         // Every provider boots the snapshot without a running agent and starts it.
-        await first.run("pkill -f 'opencode serve'; sleep 1; true");
-        saved.snapshot = await timed("snapshot.save_ms", () =>
-          first.snapshot(`gitterm-bench-${randomBytes(5).toString("hex")}`),
-        );
-        tracker.add("snapshot", saved.snapshot);
+        await sh(first, "pkill -f '[o]pencode serve' || true; sleep 1");
+        const name = `gitterm-bench-${randomBytes(5).toString("hex")}`;
+        // Named snapshots can outlive a timeout while the provider finishes saving.
+        if (driver.provider === "boat" || driver.provider === "daytona") {
+          saved.cleanupId = name;
+          tracker.add("snapshot", name);
+        }
+        saved.snapshot = await timed("snapshot.save_ms", () => first.snapshot(name));
+        if (!saved.cleanupId) {
+          saved.cleanupId = saved.snapshot;
+          tracker.add("snapshot", saved.snapshot);
+        }
       });
     }
 
@@ -360,9 +373,7 @@ export async function runSample(
         // The first boot of a new snapshot can be slower than every later one, and a snapshot
         // is made once and booted many times. Record the first, measure the second.
         const firstBoot = performance.now();
-        const warm = await driver.create({ snapshot: from });
-        live.set(warm.id, warm);
-        tracker.add("sandbox", warm.id);
+        const warm = await create(from);
         await sh(warm, "echo ok");
         metrics["snap.first_boot_ms"] = Math.round(performance.now() - firstBoot);
         log(`snap.first_boot_ms ${metrics["snap.first_boot_ms"]}`);
@@ -371,7 +382,7 @@ export async function runSample(
         tracker.remove("sandbox", warm.id);
 
         const started = performance.now();
-        const booted = await create("snap.create_ms", from);
+        const booted = await timed("snap.create_ms", () => create(from));
         await sh(booted, "echo ok");
         metrics["snap.first_command_ms"] = Math.round(performance.now() - started);
         log(`snap.first_command_ms ${metrics["snap.first_command_ms"]}`);
@@ -399,8 +410,8 @@ export async function runSample(
         (error) => log(`could not delete sandbox ${id}: ${message(error)}`),
       );
     }
-    if (saved.snapshot) {
-      const id = saved.snapshot;
+    if (saved.cleanupId) {
+      const id = saved.cleanupId;
       await driver.deleteSnapshot?.(id).then(
         () => tracker.remove("snapshot", id),
         (error) => log(`could not delete snapshot ${id}: ${message(error)}`),
