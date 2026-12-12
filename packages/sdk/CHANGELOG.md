@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.22.0
+
+### Minor Changes
+
+- Discover and select machines for workspaces and sandboxes. Supported providers now offer Windows, reserved macOS, GPU, ARM64 and larger Linux machines.
+
 ## 0.21.0
 
 ### Minor Changes

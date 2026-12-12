@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.9.0
+
+### Minor Changes
+
+- Discover and select machines for workspaces and sandboxes. Supported providers now offer Windows, reserved macOS, GPU, ARM64 and larger Linux machines.
+
 ## 0.8.0
 
 ### Minor Changes
