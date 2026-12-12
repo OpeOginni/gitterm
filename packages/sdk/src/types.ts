@@ -109,7 +109,7 @@ export type ProviderKey =
   | "modal"
   | "namespace"
   | "gcp"
-  /** gitterm.dev's own sandboxes: pick a size (`small` or `medium`) as the machine. */
+  /** gitterm.dev's own sandboxes: pick one of its machines (such as `small` or `medium`). */
   | "gitterm";
 
 type ProviderSelectionBase = {

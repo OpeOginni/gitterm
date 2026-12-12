@@ -194,7 +194,18 @@ export const providerMachineOptionsSchemas = {
       diskGb: z.number().int().min(20).max(500).optional(),
     })
     .strict(),
-  gitterm: z.object({ size: z.enum(["small", "medium"]).optional() }).strict(),
+  // A machine key from Gitterm Compute's catalog (`GET /v1/machines`), with its platform.
+  gitterm: z
+    .object({
+      size: z
+        .string()
+        .regex(/^[a-z0-9-]+$/)
+        .optional(),
+      os: z.enum(["linux", "macos", "windows"]).optional(),
+      arch: z.enum(["x86_64", "arm64"]).optional(),
+      gpu: z.string().min(1).optional(),
+    })
+    .strict(),
 } satisfies Record<ProviderKey, z.ZodType<Record<string, unknown>>>;
 
 export type ProviderMachineOptions = {
