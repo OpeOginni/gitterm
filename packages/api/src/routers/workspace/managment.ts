@@ -1966,35 +1966,6 @@ export const workspaceRouter = router({
   // Metering & Quota Endpoints
   // ============================================================================
 
-  // Get daily usage for the authenticated user
-  getDailyUsage: protectedProcedure.query(async ({ ctx }) => {
-    const userId = ctx.session.user.id;
-
-    if (!userId) {
-      throw new TRPCError({
-        code: "UNAUTHORIZED",
-        message: "User not authenticated",
-      });
-    }
-
-    try {
-      const account = await (await getBilling()).getAccount(userId);
-      const { used, limit } = account?.dailyMinutes ?? { used: 0, limit: null };
-      return {
-        success: true,
-        minutesUsed: used,
-        minutesRemaining: limit === null ? null : Math.max(0, limit - used),
-        dailyLimit: limit,
-      };
-    } catch (error) {
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Failed to fetch daily usage",
-        cause: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
-  }),
-
   /**
    * Runtime from usage sessions: minutes per UTC day for the window, and totals per
    * workspace. An open session counts up to now only while its workspace is live;

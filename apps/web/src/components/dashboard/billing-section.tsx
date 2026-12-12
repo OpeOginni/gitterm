@@ -3,10 +3,14 @@
 import type React from "react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { initiateCheckout, openCustomerPortal, isBillingEnabled } from "@/lib/auth-client";
-import { ArrowRight, ExternalLink, Loader2 } from "lucide-react";
-import Link from "next/link";
-import type { Route } from "next";
+import {
+  CREDIT_PACKS,
+  initiateCheckout,
+  openCustomerPortal,
+  isBillingEnabled,
+  type CheckoutSlug,
+} from "@/lib/auth-client";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { useBillingAccount } from "@/lib/billing";
 import { Input } from "@/components/ui/input";
@@ -17,8 +21,6 @@ import { trpc } from "@/utils/trpc";
 import { SettingsSaveBar } from "@/components/dashboard/settings/settings-page";
 import { Panel, PanelRow, StatusDot } from "@/components/dashboard/kit";
 import { Skeleton } from "@/components/ui/skeleton";
-
-type CheckoutPlan = "pro" | "growth";
 
 export const dollars = (cents: number) =>
   `$${(cents / 100).toFixed(cents % 100 === 0 && cents >= 1000 ? 0 : 2)}`;
@@ -79,7 +81,7 @@ export function BillingSection() {
   const { data, isPending } = useBillingAccount();
   const account = data?.account ?? null;
   const [isPortalLoading, setIsPortalLoading] = useState(false);
-  const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
+  const [checkoutPack, setCheckoutPack] = useState<CheckoutSlug | null>(null);
 
   if (!isBillingEnabled) {
     return (
@@ -103,18 +105,31 @@ export function BillingSection() {
     }
   };
 
-  const handleUpgrade = async (slug: CheckoutPlan) => {
-    if (isCheckoutLoading) return;
+  const handleBuy = async (slug: CheckoutSlug) => {
+    if (checkoutPack) return;
     track("checkout_started", { plan: slug, source: "settings_billing" });
-    setIsCheckoutLoading(true);
+    setCheckoutPack(slug);
     try {
       await initiateCheckout(slug);
     } catch (error) {
       console.error("Checkout failed:", error);
     } finally {
-      setIsCheckoutLoading(false);
+      setCheckoutPack(null);
     }
   };
+
+  const manage = (label: string) => (
+    <Button
+      variant="secondary"
+      className="gap-1.5"
+      onClick={handleOpenPortal}
+      disabled={isPortalLoading}
+    >
+      {isPortalLoading ? <Loader2 className="size-3.5 animate-spin" /> : null}
+      {label}
+      <ExternalLink className="size-3" />
+    </Button>
+  );
 
   if (account?.compute) {
     return (
@@ -123,49 +138,39 @@ export function BillingSection() {
           name={account.planName}
           price={`${dollars(account.priceCents)} a month`}
           detail={`Includes ${dollars(account.compute.includedCents)} of compute each period.`}
-          action={
-            <>
-              {account.plan !== "growth" ? (
-                <Button
-                  variant="ghost"
-                  disabled={isCheckoutLoading}
-                  onClick={() => handleUpgrade("growth")}
-                  className="text-primary hover:text-primary"
-                >
-                  Upgrade to Growth
-                </Button>
-              ) : null}
-              <Button
-                variant="secondary"
-                className="gap-1.5"
-                onClick={handleOpenPortal}
-                disabled={isPortalLoading}
-              >
-                {isPortalLoading ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                Manage
-                <ExternalLink className="size-3" />
-              </Button>
-            </>
-          }
+          action={manage("Manage")}
         />
       </PayAsYouGoSettings>
     );
   }
 
+  const credits = account?.credits;
   return (
     <Panel>
       <PlanRow
-        name="Free"
-        detail="Small machines for 60 minutes a day. Upgrade for every machine size, always-on workspaces, sandbox snapshots, and a monthly compute balance."
-        action={
-          <Button asChild className="gap-1.5">
-            <Link href={"/pricing" as Route}>
-              Upgrade
-              <ArrowRight className="size-3" />
-            </Link>
-          </Button>
+        name={credits ? `${dollars(credits.balanceCents)} of credit` : "Credits"}
+        detail={
+          account?.plan === "free"
+            ? "Your signup credit runs small machines. Buying credits unlocks every machine size, always-on workspaces and sandbox snapshots. Credits never expire."
+            : "Spent by the second at each machine's hourly rate. Workspaces pause when it runs out. Credits never expire."
         }
+        action={account?.plan === "free" ? undefined : manage("Receipts")}
       />
+      <PanelRow className="flex-wrap gap-2 py-4">
+        <span className="flex-1 text-[14px] text-fg-2">Buy credits</span>
+        {(account?.creditPacks.length ? account.creditPacks : CREDIT_PACKS).map((pack) => (
+          <Button
+            key={pack.slug}
+            variant={pack.slug === "credits-25" ? "default" : "secondary"}
+            disabled={checkoutPack !== null}
+            onClick={() => handleBuy(pack.slug as CheckoutSlug)}
+            className="gap-1.5 tabular-nums"
+          >
+            {checkoutPack === pack.slug ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            {dollars(pack.priceCents)}
+          </Button>
+        ))}
+      </PanelRow>
     </Panel>
   );
 }

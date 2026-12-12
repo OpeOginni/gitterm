@@ -4,6 +4,7 @@ import { ingestEvents } from "@polar-sh/sdk/2026-10/services/events";
 import { iterListOrders } from "@polar-sh/sdk/2026-10/services/orders";
 import { iterListRefunds } from "@polar-sh/sdk/2026-10/services/refunds";
 import env, { isBillingEnabled } from "@gitterm/env/auth";
+import type { CreditPack } from "@gitterm/schema/billing";
 import type { PlanId } from "./plans";
 
 /**
@@ -20,17 +21,33 @@ export const polarClient = isBillingEnabled()
     })
   : null;
 
-/** Subscription products. Starter is a legacy plan: recognized, but not offered at checkout. */
+/** Legacy subscription products: recognized for existing subscribers, not offered at checkout. */
 const products: Array<{ productId: string | undefined; slug: Exclude<PlanId, "free"> }> = [
   { productId: env.POLAR_PRO_PRODUCT_ID, slug: "pro" },
   { productId: env.POLAR_GROWTH_PRODUCT_ID, slug: "growth" },
   { productId: env.POLAR_STARTER_PRODUCT_ID, slug: "starter" },
 ];
 
+/** One-time credit packs, the only products offered at checkout. */
+const creditPacks = [
+  { productId: env.POLAR_CREDITS_10_PRODUCT_ID, slug: "credits-10", priceCents: 1000 },
+  { productId: env.POLAR_CREDITS_25_PRODUCT_ID, slug: "credits-25", priceCents: 2500 },
+  { productId: env.POLAR_CREDITS_50_PRODUCT_ID, slug: "credits-50", priceCents: 5000 },
+].filter((pack): pack is CreditPack & { productId: string } => !!pack.productId);
+
+export const CREDIT_PACKS: CreditPack[] = creditPacks.map(({ slug, priceCents }) => ({
+  slug,
+  priceCents,
+}));
+
+export const isCreditPack = (productId: string | null | undefined) =>
+  creditPacks.some((pack) => pack.productId === productId);
+
 /** Products offered at checkout, with the slug the web app passes. */
-export const polarCheckoutProducts = products.flatMap(({ productId, slug }) =>
-  productId && slug !== "starter" ? [{ productId, slug }] : [],
-);
+export const polarCheckoutProducts = creditPacks.map(({ productId, slug }) => ({
+  productId,
+  slug,
+}));
 
 export const getPlanForProduct = (productId: string): PlanId =>
   products.find((product) => product.productId === productId)?.slug ?? "free";

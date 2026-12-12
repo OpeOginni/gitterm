@@ -11,8 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Seg } from "@/components/site/seg";
 import { trpc } from "@/utils/trpc";
-import { initiateCheckout } from "@/lib/auth-client";
-import { track } from "@/lib/analytics";
 import { useBillingAccount } from "@/lib/billing";
 import { cn } from "@/lib/utils";
 import { getIcon } from "@/components/dashboard/create-instance/types";
@@ -30,11 +28,6 @@ import { SettingsEmpty } from "./settings-page";
 
 const TERMINATED_PAGE_SIZE = 10;
 
-/** Used to suggest Growth when Pro plus pay-as-you-go would cost more. */
-const GROWTH_PRICE_CENTS = 20000;
-const GROWTH_INCLUDED_CENTS = 25000;
-const PRO_PRICE_CENTS = 2500;
-const PRO_INCLUDED_CENTS = 2500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const BAR_FILL: Record<Tone, string> = {
@@ -79,11 +72,9 @@ function shortDate(date: Date): string {
  * pay-as-you-go spend against its cap.
  */
 function ComputeUsageSummary({
-  plan,
   period,
   compute,
 }: {
-  plan: string;
   period: { start: string; end: string };
   compute: ComputeUsage;
 }) {
@@ -105,9 +96,6 @@ function ComputeUsageSummary({
 
   const cap = compute.spendCapCents;
   const capPercent = cap ? (compute.overageCents / Math.max(cap, 1)) * 100 : 0;
-
-  const proBill = PRO_PRICE_CENTS + Math.max(0, compute.projectedCents - PRO_INCLUDED_CENTS);
-  const recommendGrowth = plan === "pro" && proBill > GROWTH_PRICE_CENTS;
 
   return (
     <div className="space-y-4">
@@ -204,85 +192,51 @@ function ComputeUsageSummary({
           </span>
         </LineCell>
       </LineGrid>
-
-      {recommendGrowth ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-primary/30 px-4 py-3.5 sm:px-5">
-          <p className="min-w-0 flex-1 text-[13.5px] leading-relaxed text-fg-2">
-            At this pace you&apos;ll use about {dollars(compute.projectedCents)} of compute, about{" "}
-            {dollars(proBill)} on Pro. Growth covers up to {dollars(GROWTH_INCLUDED_CENTS)} for{" "}
-            {dollars(GROWTH_PRICE_CENTS)}.
-          </p>
-          <Button
-            size="sm"
-            onClick={() => {
-              track("checkout_started", { plan: "growth", source: "settings_usage" });
-              void initiateCheckout("growth");
-            }}
-          >
-            Switch to Growth
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
 
-/* ─────────────────────────── Free plan ──────────────────────────────── */
+/* ─────────────────────────── Prepaid credit ─────────────────────────── */
 
-function UsageQuota() {
-  const { data, isLoading } = useQuery(trpc.workspace.getDailyUsage.queryOptions());
-  if (isLoading) return <Skeleton className="h-[118px] w-full rounded-xl bg-fill" />;
+type CreditUsage = NonNullable<
+  NonNullable<NonNullable<ReturnType<typeof useBillingAccount>["data"]>["account"]>["credits"]
+>;
 
-  const usage = data || { minutesUsed: 0, minutesRemaining: 60, dailyLimit: 60 };
-  const minutesRemaining = usage.minutesRemaining ?? Infinity;
-  const isUnlimited = minutesRemaining === Infinity || usage.dailyLimit === null;
-
-  if (isUnlimited) {
-    return (
-      <StatStrip
-        className="lg:grid-cols-2"
-        stats={[
-          { label: "Runtime today", value: `${usage.minutesUsed} min` },
-          { label: "Daily limit", value: "Unlimited", tone: "busy" },
-        ]}
-      />
-    );
-  }
-
-  const percent = usage.dailyLimit ? (usage.minutesUsed / usage.dailyLimit) * 100 : 0;
-  const isExhausted = minutesRemaining === 0;
-  const isLow = !isExhausted && minutesRemaining < 15;
-
+function CreditUsageSummary({ credits }: { credits: CreditUsage }) {
+  const percent = credits.creditedCents ? (credits.usedCents / credits.creditedCents) * 100 : 100;
+  const isExhausted = credits.balanceCents === 0;
+  const hoursLeft =
+    credits.runningCentsPerHour > 0 ? credits.balanceCents / credits.runningCentsPerHour : null;
   return (
     <LineGrid className="grid-cols-2">
       <LineCell className="gap-1">
-        <span className="text-[12.5px] text-fg-3">Runtime today</span>
+        <span className="text-[12.5px] text-fg-3">Credit left</span>
         <span className="flex items-baseline gap-2">
-          <span className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em] text-fg tabular-nums">
-            {usage.minutesUsed}
+          <span
+            className={cn(
+              "font-display text-[26px] leading-tight font-semibold tracking-[-0.02em] tabular-nums",
+              isExhausted ? "text-destructive" : "text-fg",
+            )}
+          >
+            {dollars(credits.balanceCents)}
           </span>
-          <span className="text-[13.5px] text-fg-3">of {usage.dailyLimit} min</span>
+          <span className="text-[13.5px] text-fg-3">of {dollars(credits.creditedCents)}</span>
         </span>
         <div className="mt-2.5">
           <Meter percent={percent} tone={toneFor(percent)} />
         </div>
       </LineCell>
       <LineCell className="gap-1">
-        <span className="text-[12.5px] text-fg-3">Left today</span>
-        <span
-          className={cn(
-            "font-display text-[26px] leading-tight font-semibold tracking-[-0.02em] tabular-nums",
-            isExhausted ? "text-destructive" : isLow ? "text-[#fb923c]" : "text-fg",
-          )}
-        >
-          {minutesRemaining} min
+        <span className="text-[12.5px] text-fg-3">Running now</span>
+        <span className="font-display text-[26px] leading-tight font-semibold tracking-[-0.02em] text-fg tabular-nums">
+          {dollars(credits.runningCentsPerHour)}/h
         </span>
         <span className="text-[12.5px] text-fg-4">
           {isExhausted
-            ? "Limit reached. Resets at midnight UTC."
-            : isLow
-              ? "Running low. Wrap up idle workspaces."
-              : "Resets at midnight UTC"}
+            ? "Out of credit. Workspaces are paused until you buy more."
+            : hoursLeft !== null
+              ? `About ${hoursLeft < 1 ? "under an hour" : `${Math.floor(hoursLeft)} h`} left at this rate`
+              : "Nothing running"}
         </span>
       </LineCell>
     </LineGrid>
@@ -839,7 +793,7 @@ function WorkspaceRow({
 
 /* ─────────────────────────── Public Export ──────────────────────────── */
 
-/** The Account page's usage: monthly compute on paid plans, today's minutes on Free. */
+/** The Account page's usage: the credit balance, or a legacy plan's monthly compute. */
 function UsageSkeleton() {
   return (
     <LineGrid className="grid-cols-2 lg:grid-cols-4">
@@ -858,9 +812,7 @@ export function UsageSection() {
   const { data: billing, isLoading } = useBillingAccount();
   const account = billing?.account;
   if (isLoading) return <UsageSkeleton />;
-  return account?.compute ? (
-    <ComputeUsageSummary plan={account.plan} period={account.period} compute={account.compute} />
-  ) : (
-    <UsageQuota />
-  );
+  if (account?.compute)
+    return <ComputeUsageSummary period={account.period} compute={account.compute} />;
+  return account?.credits ? <CreditUsageSummary credits={account.credits} /> : null;
 }

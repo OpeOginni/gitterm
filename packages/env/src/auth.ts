@@ -38,6 +38,10 @@ const schema = z.object({
   POLAR_STARTER_PRODUCT_ID: optional,
   POLAR_PRO_PRODUCT_ID: optional,
   POLAR_GROWTH_PRODUCT_ID: optional,
+  /** One-time credit packs; the amount paid (before tax) is credited. */
+  POLAR_CREDITS_10_PRODUCT_ID: optional,
+  POLAR_CREDITS_25_PRODUCT_ID: optional,
+  POLAR_CREDITS_50_PRODUCT_ID: optional,
 
   ENABLE_BILLING: boolWithDefault(false),
 });

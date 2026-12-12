@@ -2,9 +2,10 @@ import { polar, checkout, portal, webhooks } from "@polar-sh/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import type { models } from "@polar-sh/sdk/2026-10";
 import env from "@gitterm/env/auth";
-import { recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
+import { getAccount, recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
+import { getPurchaser, grantCredit } from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
-import { getPlanForProduct, polarCheckoutProducts, polarClient } from "./polar";
+import { getPlanForProduct, isCreditPack, polarCheckoutProducts, polarClient } from "./polar";
 
 /** Polar subscription (API version 2026-10): snake_case fields, ISO date strings. */
 type PolarSubscription = models.Subscription;
@@ -102,6 +103,41 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
 const saveOrder = (order: PolarOrder) =>
   recordOrder(order, "webhook", order.customer.external_id ?? null);
 
+/** A paid credit pack adds what was paid before tax, once, and unlocks the Credits plan. */
+export async function creditOrder(order: PolarOrder): Promise<void> {
+  const userId = order.customer.external_id;
+  if (!order.paid || !isCreditPack(order.product_id) || !userId) return;
+  const granted = await grantCredit({
+    userId,
+    amountCents: order.net_amount,
+    kind: "purchase",
+    reference: `order:${order.id}`,
+  });
+  if (!granted) return;
+  console.log(`[polar] Credited ${order.net_amount}c to user=${userId} (order ${order.id})`);
+  if ((await getAccount(userId)).plan !== "free") return;
+  await setPlan(userId, "credits", null, {
+    source: "polar_webhook",
+    actor: "payment_provider",
+    category: "paid",
+    occurredAt: new Date(order.created_at),
+    idempotencyKey: `polar:order:${order.id}:credits`,
+  });
+}
+
+/** A refund takes back what it returned (before tax) from the purchase's credit. */
+export async function debitRefund(refund: PolarRefund): Promise<void> {
+  if (refund.status !== "succeeded" || !refund.order_id) return;
+  const userId = await getPurchaser(refund.order_id);
+  if (!userId) return;
+  await grantCredit({
+    userId,
+    amountCents: -refund.amount,
+    kind: "refund",
+    reference: `refund:${refund.id}`,
+  });
+}
+
 // Refunds carry no customer external id; reports link them through their order.
 const saveRefund = (refund: PolarRefund) => recordRefund(refund, "webhook", null);
 
@@ -136,10 +172,19 @@ export function createBillingAuthPlugins(): BetterAuthPlugin[] {
                 onSubscriptionRevoked: (payload) => revokeSubscription(payload.data),
                 onOrderCreated: (payload) => saveOrder(payload.data),
                 onOrderUpdated: (payload) => saveOrder(payload.data),
-                onOrderPaid: (payload) => saveOrder(payload.data),
+                onOrderPaid: async (payload) => {
+                  await saveOrder(payload.data);
+                  await creditOrder(payload.data);
+                },
                 onOrderRefunded: (payload) => saveOrder(payload.data),
-                onRefundCreated: (payload) => saveRefund(payload.data),
-                onRefundUpdated: (payload) => saveRefund(payload.data),
+                onRefundCreated: async (payload) => {
+                  await saveRefund(payload.data);
+                  await debitRefund(payload.data);
+                },
+                onRefundUpdated: async (payload) => {
+                  await saveRefund(payload.data);
+                  await debitRefund(payload.data);
+                },
               }),
             ]
           : []),
