@@ -11,6 +11,7 @@ import { setPlan } from "./accounts";
 import { getMinutesUsedToday } from "./usage";
 import { closeEndedPeriods } from "./overage";
 import { creditOrder, debitRefund } from "./auth";
+import { recordRefund } from "./analytics/payments";
 import { SIGNUP_CREDIT_CENTS } from "./credits";
 
 // Opt-in: runs only against an explicit, disposable database.
@@ -238,6 +239,24 @@ describe("managed billing", () => {
       await debitRefund({ ...refund, status: "succeeded" });
       expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
         SIGNUP_CREDIT_CENTS + 1500,
+      );
+
+      const late = { ...order, id: `order-${randomUUID()}` };
+      const early = {
+        ...refund,
+        id: `refund-${randomUUID()}`,
+        order_id: late.id,
+        created_at: order.created_at,
+        currency: "usd",
+        status: "succeeded" as const,
+      };
+      await recordRefund(early, "webhook", null);
+      await debitRefund(early);
+      await creditOrder(late);
+      await creditOrder(late);
+      await debitRefund(early);
+      expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
+        SIGNUP_CREDIT_CENTS + 3000,
       );
     },
   );
