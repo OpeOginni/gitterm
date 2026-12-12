@@ -54,20 +54,27 @@ export function BuyCredits({ balanceCents }: { balanceCents: number }) {
         >
           <div className="space-y-2">
             <label htmlFor="credit-amount" className="text-sm font-medium">
-              Amount in USD
+              Amount
             </label>
-            <Input
-              id="credit-amount"
-              inputMode="decimal"
-              className="text-right tabular-nums"
-              onFocus={(event) => event.target.select()}
-              value={amount}
-              aria-describedby="credit-limits"
-              aria-invalid={!valid}
-              onChange={(event) => setAmount(event.target.value.replace(",", "."))}
-            />
+            <div className="relative">
+              <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3">
+                $
+              </span>
+              <Input
+                id="credit-amount"
+                inputMode="decimal"
+                className="pl-7 tabular-nums"
+                onFocus={(event) => event.target.select()}
+                value={amount}
+                aria-describedby="credit-limits"
+                aria-invalid={!valid}
+                onChange={(event) =>
+                  setAmount(event.target.value.replace("$", "").replace(",", ".").trim())
+                }
+              />
+            </div>
             <p id="credit-limits" className="text-sm text-fg-3">
-              Enter $10 to $1,000, with up to two decimal places.
+              Between $10 and $1,000.
             </p>
           </div>
           <dl className="space-y-2 text-sm tabular-nums">
@@ -77,7 +84,7 @@ export function BuyCredits({ balanceCents }: { balanceCents: number }) {
             </div>
             <div className="flex justify-between font-medium">
               <dt>Balance after payment</dt>
-              <dd>{valid ? `$${((balanceCents + cents) / 100).toFixed(2)}` : "Pending amount"}</dd>
+              <dd>{valid ? `$${((balanceCents + cents) / 100).toFixed(2)}` : "Enter an amount"}</dd>
             </div>
           </dl>
           {checkout.isError && (
@@ -86,9 +93,11 @@ export function BuyCredits({ balanceCents }: { balanceCents: number }) {
             </p>
           )}
           <Button type="submit" className="w-full" disabled={!valid || busy}>
-            {busy ? "Opening checkout…" : "Continue to Polar"}
+            {busy ? "Opening checkout…" : "Continue to checkout"}
           </Button>
-          <p className="text-center text-sm text-fg-3">Polar calculates any tax at checkout.</p>
+          <p className="text-center text-sm text-fg-3">
+            Secure payment by Polar. Tax is calculated at checkout.
+          </p>
         </form>
       </DialogContent>
     </Dialog>
