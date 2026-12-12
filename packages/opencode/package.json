@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/opencode",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "GitTerm for OpenCode: run builds, tests and previews in remote sandboxes, and move sessions to cloud workspaces with /cloud",
   "keywords": [
     "e2b",
