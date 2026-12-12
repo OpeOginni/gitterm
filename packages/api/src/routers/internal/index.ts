@@ -304,6 +304,7 @@ export const internalRouter = router({
           cloudProviderId: workspace.cloudProviderId,
           regionId: workspace.regionId,
           domain: workspace.domain,
+          machineProfileId: workspace.machineProfileId,
         })
         .from(workspace)
         .where(and(eq(workspace.id, input.workspaceId), eq(workspace.status, "running")));
@@ -347,7 +348,17 @@ export const internalRouter = router({
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
       await finalizeWorkspaceAgentRuns(input.workspaceId, ws.userId);
       // Modal and Namespace can't pause, and only run sandboxes, which are disposable: end them.
+      const ephemeralGpu =
+        provider.providerKey === "daytona" &&
+        ws.machineProfileId &&
+        (
+          await db.query.machineProfile.findFirst({
+            where: (p) => eq(p.id, ws.machineProfileId!),
+            columns: { providerOptions: true },
+          })
+        )?.providerOptions.gpu;
       const cannotPause =
+        ephemeralGpu ||
         (SANDBOX_PROVIDER_PROFILES as Record<string, { capabilities: { pause: string } }>)[
           provider.providerKey
         ]?.capabilities.pause === "none";

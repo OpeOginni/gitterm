@@ -7,6 +7,7 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  listSandboxMachines,
   projectDir,
   resolveSandboxAccount,
   sourceLimitBytes,
@@ -164,6 +165,7 @@ export async function registerSandboxTools(
   }
   const sandbox = async () => (await selected()).client;
   const summary = async () => describeSandboxAccount((await selected()).account);
+  const machines = async () => listSandboxMachines((await selected()).account);
 
   /** A sandbox created under another account resolves to that account, which then fails explicitly. */
   async function refFor(id: string): Promise<SandboxRef> {
@@ -405,6 +407,11 @@ export async function registerSandboxTools(
       description:
         "Create a remote sandbox (billable). No coding agent runs in it. Sync the checkout with the sandbox_sync tool before running commands on local changes.",
       input: object({
+        machine: {
+          type: "string",
+          description:
+            "Managed machine key from sandbox_list. Omit for the configured default. A snapshot fixes the machine.",
+        },
         name: { type: "string" },
         purpose: { type: "string", description: "Why it exists, e.g. 'run integration tests'" },
         lifetimeMinutes: {
@@ -432,20 +439,22 @@ export async function registerSandboxTools(
         const args = (input ?? {}) as Record<string, unknown>;
         const current = await sandbox();
         const { account, provider } = current.identity;
+        const machine = typeof args.machine === "string" ? args.machine.trim() : undefined;
+        const offer = machine ? (await machines()).find((m) => m.key === machine) : undefined;
+        if (machine && !offer)
+          throw new Error(
+            `Machine "${machine}" is unavailable for this account. Check sandbox_list for eligible machines.`,
+          );
+        const permission = machine ? `${account}:${provider}:${machine}` : `${account}:${provider}`;
         const lifetimeMinutes =
           optionalNumber(args.lifetimeMinutes) ?? current.limits.defaultLifetimeMinutes;
         const { chargedTo } = await summary();
-        await assert(
-          context,
-          "gitterm.sandbox.provision",
-          [`${account}:${provider}`],
-          [`${account}:${provider}`],
-          {
-            chargedTo,
-            lifetimeMinutes,
-            maxSandboxes: current.limits.maxSandboxes,
-          },
-        );
+        await assert(context, "gitterm.sandbox.provision", [permission], [permission], {
+          chargedTo,
+          ...(offer ? { machine: offer.name, priceMicrosPerHour: offer.priceMicrosPerHour } : {}),
+          lifetimeMinutes,
+          maxSandboxes: current.limits.maxSandboxes,
+        });
         // `publicPreviews` in the plugin options is the user's standing approval and the default;
         // an explicit false asks for a private sandbox. Where previews are always private there
         // is nothing to approve.
@@ -470,7 +479,7 @@ export async function registerSandboxTools(
             `No setup snapshot ${wanted} for this checkout. Pick one from sandbox_list, or 'none'.`,
           );
         const fromSnapshot =
-          wanted === "none"
+          wanted === "none" || (machine && !wanted)
             ? null
             : (wanted ??
               snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
@@ -478,6 +487,7 @@ export async function registerSandboxTools(
         const record = await current
           .create({
             name: typeof args.name === "string" && args.name ? args.name : "OpenCode sandbox",
+            ...(machine ? { machine } : {}),
             purpose: typeof args.purpose === "string" ? args.purpose : "",
             project: directory,
             sessionId: context.sessionID,
@@ -513,12 +523,13 @@ export async function registerSandboxTools(
       name: "sandbox_list",
       options: PINNED,
       description:
-        "Show the selected account (provider, who is charged, limits; never credentials) and its sandboxes, reconciled with the provider.",
+        "Show the selected account, machine keys, operating systems, GPUs, hourly rates and live sandboxes. Check before choosing a specialty machine.",
       input: object({}),
       async execute(_input, context) {
         if (!settings)
           return { content: "Gitterm sandboxes are not configured in the plugin options." };
         const account = await summary();
+        const offers = await machines();
         const current = await sandbox();
         const records = await current.list();
         const live = records.filter((record) => record.state !== "terminated");
@@ -533,6 +544,9 @@ export async function registerSandboxTools(
         return {
           content: [
             `Account: ${JSON.stringify({ ...account, limits: current.limits })}`,
+            offers.length
+              ? `Machine choices (hourly rates in millionths of a dollar): ${JSON.stringify(offers)}`
+              : "",
             live.length
               ? live.map((record) => describeRecord(record, context.sessionID)).join("\n")
               : "No live sandboxes.",
@@ -564,7 +578,8 @@ export async function registerSandboxTools(
         const maxBytes = sourceLimitBytes(settings?.maxSourceMiB);
         const ref = await refFor(str((input as Record<string, unknown>).sandboxId, "sandboxId"));
         const current = await sandbox();
-        await current.get(ref);
+        const record = await current.get(ref);
+        const directory = projectDir(record.macOS ? "/Users/Shared/gitterm" : current.home);
         const captured = await captureSource(await sessionDirectory(context), {
           exclude: settings?.exclude,
           maxBytes,
@@ -592,13 +607,13 @@ export async function registerSandboxTools(
             snapshot.excluded.length
               ? `Excluded: ${snapshot.excluded.map((item) => `${item.path} (${item.reason})`).join(", ")}`
               : "",
-            `Project directory in the sandbox: ${projectDir(current.home)}`,
+            `Project directory in the sandbox: ${directory}`,
           ]
             .filter(Boolean)
             .join("\n"),
           output: {
             snapshotId: snapshot.id,
-            projectDir: projectDir(current.home),
+            projectDir: directory,
             files: snapshot.files.length,
             excluded: snapshot.excluded.map((item) => `${item.path} (${item.reason})`),
           },

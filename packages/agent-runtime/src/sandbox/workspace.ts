@@ -127,7 +127,9 @@ export async function provisionWorkspace(
 ): Promise<ProvisionedWorkspace> {
   const step = hooks.step ?? (<T>(_name: string, run: () => Promise<T>) => run());
   const profile = SANDBOX_PROVIDER_PROFILES[transport.provider];
-  const directory = workspaceDirectory(transport, plan.name);
+  const directory = plan.create.machine?.macModel
+    ? `/Users/Shared/gitterm/workspace/${plan.name}`
+    : workspaceDirectory(transport, plan.name);
   const resume = startAgentCommand(plan.serve, directory);
 
   let id = plan.existingId;
@@ -338,7 +340,11 @@ export async function afterResume(
     if (result.exitCode !== 0)
       throw new WorkspaceSetupError("start", lastLines(result.stderr || result.stdout));
   }
-  if (!profile.resumeChangesPreviewUrls) return undefined;
+  if (
+    !profile.resumeChangesPreviewUrls &&
+    !(transport.provider === "daytona" && id.startsWith("mac-"))
+  )
+    return undefined;
   const port = Number((await transport.info(id)).labels[AGENT_PORT_LABEL]);
   return port ? transport.preview(id, port) : undefined;
 }

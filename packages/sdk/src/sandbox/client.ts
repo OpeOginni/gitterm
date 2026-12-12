@@ -57,6 +57,7 @@ export type SandboxCreateOptions = {
   project?: string | null;
   sessionId?: string | null;
   lifetimeMinutes?: number;
+  machine?: string;
   publicPreviews?: boolean;
   /** Start from this snapshot, e.g. the project's setup snapshot. */
   snapshot?: string;
@@ -155,6 +156,8 @@ export function createSandboxClient(options: {
   }
 
   const refOf = (id: string): SandboxRef => ({ ...identity, id });
+  const guest = (record: SandboxRecord) =>
+    record.macOS ? { ...backend, home: "/Users/Shared/gitterm" } : backend;
 
   function recordFrom(info: SandboxInfo, existing: SandboxRecord | null): SandboxRecord {
     return {
@@ -170,6 +173,7 @@ export function createSandboxClient(options: {
         previews: {},
       }),
       ...refOf(info.id),
+      macOS: info.macOS,
       state: info.state,
       expiresAt: info.expiresAt ?? existing?.expiresAt ?? null,
       updatedAt: new Date().toISOString(),
@@ -178,6 +182,7 @@ export function createSandboxClient(options: {
 
   const applyInfo = (info: SandboxInfo) => (record: SandboxRecord) => {
     record.state = info.state;
+    record.macOS = info.macOS;
     record.expiresAt = info.expiresAt ?? record.expiresAt;
   };
 
@@ -245,13 +250,13 @@ export function createSandboxClient(options: {
   ): Promise<JobView> {
     const job = record.jobs[jobId];
     if (!job) throw new Error(`Unknown job ${jobId} for sandbox ${record.id}`);
-    const state = await readJobState(backend, record.id, jobId);
+    const state = await readJobState(guest(record), record.id, jobId);
     if (!state) throw new Error(`Job ${jobId} was not found in the sandbox`);
     const limit = Math.min(read.limit ?? read.tailBytes ?? DEFAULT_LOG_TAIL_BYTES, 1024 * 1024);
     const offset = read.offset ?? Math.max(0, state.logBytes - limit);
     const bytes =
       state.logBytes > offset
-        ? await readJobLog(backend, record.id, jobId, offset, limit)
+        ? await readJobLog(guest(record), record.id, jobId, offset, limit)
         : Buffer.alloc(0);
     const progress = {
       status: state.status,
@@ -288,7 +293,7 @@ export function createSandboxClient(options: {
       throw new Error(`Job timeout must be between 0 and ${maxMinutes} minutes`);
     for (const piece of redactablePieces(input.env)) secrets.add(piece);
     const id = newJobId();
-    const cwd = resolveCwd(backend.home, input.cwd);
+    const cwd = resolveCwd(guest(record).home, input.cwd);
     const job: JobRecord = {
       id,
       command: input.command,
@@ -308,7 +313,7 @@ export function createSandboxClient(options: {
     await store.update(record, (stored) => {
       stored.jobs[id] = job;
     });
-    await startJob(backend, ref.id, id, {
+    await startJob(guest(record), ref.id, id, {
       command: input.command,
       cwd,
       timeoutMs: job.timeoutMs,
@@ -341,6 +346,7 @@ export function createSandboxClient(options: {
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
       const info = await backend.create({
+        machine: input.machine,
         name: input.name,
         lifetimeMs: lifetimeMinutes * 60_000,
         publicPreviews: input.publicPreviews === true,
@@ -362,9 +368,13 @@ export function createSandboxClient(options: {
       try {
         await store.put(record);
         // The synced project lives here; commands default to it even before the first sync.
-        const prepared = await backend.run(info.id, `mkdir -p '${projectDir(backend.home)}'`, {
-          timeoutMs: 30_000,
-        });
+        const prepared = await backend.run(
+          info.id,
+          `mkdir -p '${projectDir(guest(record).home)}'`,
+          {
+            timeoutMs: 30_000,
+          },
+        );
         if (prepared.exitCode !== 0)
           throw new Error("Could not prepare the sandbox project directory");
       } catch (error) {
@@ -405,7 +415,7 @@ export function createSandboxClient(options: {
     async sync(ref: SandboxRef, captured: CapturedSource) {
       const record = await running(ref, "sync");
       await store.putSnapshot(captured.snapshot);
-      const result = await uploadSource(backend, ref.id, captured);
+      const result = await uploadSource(guest(record), ref.id, captured);
       await store.update(record, (stored) => {
         stored.snapshot = {
           id: captured.snapshot.id,
@@ -445,7 +455,7 @@ export function createSandboxClient(options: {
     async cancel(ref: SandboxRef, jobId: string): Promise<JobView> {
       const record = await running(ref);
       if (!record.jobs[jobId]) throw new Error(`Unknown job ${jobId} for sandbox ${ref.id}`);
-      await cancelJob(backend, ref.id, jobId);
+      await cancelJob(guest(record), ref.id, jobId);
       return view(record, jobId, {});
     },
 
@@ -532,7 +542,7 @@ export function createSandboxClient(options: {
         ready = status > 0 && ![502, 503, 504].includes(status);
         if (!ready) {
           if (jobId) {
-            const state = await readJobState(backend, ref.id, jobId);
+            const state = await readJobState(guest(record), ref.id, jobId);
             if (state && state.status !== "running")
               throw new Error(
                 `Preview command exited (${state.status}, exit ${state.exitCode}) before port ${input.port} answered. Read job ${jobId} logs.`,
@@ -582,7 +592,7 @@ export function createSandboxClient(options: {
       const record = await running(ref);
       if (!record.jobs[producedBy.jobId])
         throw new Error(`Unknown job ${producedBy.jobId} for sandbox ${ref.id}`);
-      const artifact = await fetchArtifact(backend, ref.id, file);
+      const artifact = await fetchArtifact(guest(record), ref.id, file);
       await store.update(record, (stored) => {
         stored.artifacts = {
           ...stored.artifacts,

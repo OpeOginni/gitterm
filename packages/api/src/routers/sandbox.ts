@@ -22,6 +22,7 @@ import {
   sandboxHandle,
 } from "../service/sandbox-transport";
 import {
+  describeMachines,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
 } from "../providers/machine-profile";
@@ -147,6 +148,9 @@ function present({ workspace: row, provider }: SandboxRow) {
     provider,
     /** Terminated in Gitterm and confirmed deleted at the provider (the handle is cleared only then). */
     deleted: row.status === "terminated" && row.externalInstanceId === "",
+    macOS:
+      provider === "daytona" &&
+      parseSandboxHandle(row.externalInstanceId)?.id.startsWith("mac-") === true,
     name: row.name,
     status: row.status,
     metadata: row.metadata,
@@ -272,6 +276,44 @@ async function sandboxProviders(entitlements: Entitlements) {
 }
 
 export const sandboxRouter = router({
+  machines: accountProcedure("workspace:read")
+    .input(z.object({ provider: z.enum(SANDBOX_PROVIDERS) }))
+    .query(async ({ ctx, input }) => {
+      const billing = await getBilling();
+      const entitlements = await billing.getEntitlements(ctx.session.user.id);
+      const offered = await sandboxProviders(entitlements);
+      if (!offered.providers.includes(input.provider))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This sandbox provider is unavailable on your account.",
+        });
+      const provider = await db.query.cloudProvider.findFirst({
+        where: and(
+          eq(cloudProvider.providerKey, input.provider),
+          eq(cloudProvider.isEnabled, true),
+          eq(cloudProvider.isSandbox, true),
+        ),
+        orderBy: asc(cloudProvider.createdAt),
+        with: {
+          machineProfiles: {
+            where: eq(machineProfile.isEnabled, true),
+            orderBy: [
+              asc(machineProfile.vcpus),
+              asc(machineProfile.memoryGb),
+              asc(machineProfile.name),
+            ],
+          },
+        },
+      });
+      if (!provider) return [];
+      const profiles = provider.machineProfiles;
+      return describeMachines(
+        profiles,
+        provider.machineSelectionPolicy.mode,
+        entitlements.machineAccess,
+        billing.enabled ? await billing.getMachinePrices(profiles.map((p) => p.id)) : null,
+      ).filter((p) => p.available);
+    }),
   /** Sandbox providers you can use here, and the one used when you don't name one. */
   providers: accountProcedure("workspace:read").query(async ({ ctx }) =>
     sandboxProviders(await (await getBilling()).getEntitlements(ctx.session.user.id)),
@@ -323,7 +365,11 @@ export const sandboxRouter = router({
       const sandboxImage = await loadSandboxImage();
       // With several entries for one provider (e.g. two Google Cloud projects), the oldest.
       const provider = await db.query.cloudProvider.findFirst({
-        where: and(eq(cloudProvider.providerKey, providerKey), eq(cloudProvider.isEnabled, true)),
+        where: and(
+          eq(cloudProvider.providerKey, providerKey),
+          eq(cloudProvider.isEnabled, true),
+          eq(cloudProvider.isSandbox, true),
+        ),
         orderBy: asc(cloudProvider.createdAt),
       });
       if (!sandboxImage || !provider)
@@ -355,6 +401,11 @@ export const sandboxRouter = router({
 
       // The sandbox is provisioned at the machine profile it is billed at.
       const profiles = await db.query.machineProfile.findMany({
+        orderBy: [
+          asc(machineProfile.vcpus),
+          asc(machineProfile.memoryGb),
+          asc(machineProfile.name),
+        ],
         where: and(
           eq(machineProfile.cloudProviderId, provider.id),
           eq(machineProfile.isEnabled, true),
@@ -378,6 +429,11 @@ export const sandboxRouter = router({
       const profile = wanted
         ? selectable.find((candidate) => candidate.key === wanted)
         : getDefaultMachineProfile(selectable);
+      if (!wanted && profiles.length && !profile)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "No default machine is available. Choose an eligible machine.",
+        });
       if (snapshot?.machineProfileId && (!snapshotProfile || !profile))
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -454,7 +510,8 @@ export const sandboxRouter = router({
           labels: { gitterm_workspace: id, gitterm_workload: "sandbox", gitterm_user: userId },
           // Same as managed agent workspaces: idle time pauses, the lifetime terminates. A
           // provider without pause runs to its lifetime; the idle reaper terminates it sooner.
-          ...(SANDBOX_PROVIDER_PROFILES[providerKey].capabilities.pause === "none"
+          ...(SANDBOX_PROVIDER_PROFILES[providerKey].capabilities.pause === "none" ||
+          profile?.providerOptions.gpu
             ? { timeoutMs: lifetimeMs, onTimeout: "kill" as const }
             : {
                 timeoutMs: Math.max(

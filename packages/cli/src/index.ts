@@ -397,6 +397,7 @@ if (workspaceEnvironment) {
                 type: "string",
                 description: "Why it exists, e.g. 'run integration tests'",
               },
+              machine: { type: "string", description: "Machine key from gitterm sandbox account" },
               lifetime: {
                 type: "number",
                 description:

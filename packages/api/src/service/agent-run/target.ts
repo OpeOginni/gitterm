@@ -75,7 +75,11 @@ async function buildTarget(record: RunWorkspace & { subdomain: string }): Promis
     .where(eq(cloudProvider.id, record.cloudProviderId));
   return {
     url: getWorkspaceUrl(record.subdomain),
-    directory: resolveProjectDirectory(record.repositoryUrl, provider?.providerKey),
+    directory: resolveProjectDirectory(
+      record.repositoryUrl,
+      provider?.providerKey,
+      record.externalInstanceId,
+    ),
     password: record.serverPassword
       ? decryptWorkspacePassword(record.serverPassword, record)
       : null,

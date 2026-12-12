@@ -50,6 +50,9 @@ export type OwnKeyAccountConfig =
     } & OwnKey)
   | ({
       provider: "daytona";
+      macModel?: string;
+      windows?: "windows-small" | "windows-medium" | "windows-large";
+      gpu?: string;
       target?: "us" | "eu";
       /** Daytona snapshot name. A snapshot carries its own size, so it excludes `resources`. */
       snapshot?: string;
@@ -68,7 +71,7 @@ export type OwnKeyAccountConfig =
     } & OwnKey)
   | ({
       provider: "boat";
-      size?: "small" | "default" | "large";
+      size?: "small" | "default" | "large" | "xlarge";
       /** A named snapshot every box starts from. */
       snapshot?: string;
     } & OwnKey)
@@ -82,6 +85,7 @@ export type OwnKeyAccountConfig =
     } & OwnKey)
   | ({
       provider: "modal";
+      windows?: boolean;
       /** The token id; `apiKey` is the token secret. */
       tokenId: string;
       /** Modal environment; your default one when omitted. */
@@ -467,6 +471,10 @@ function describeMachine(account: SandboxAccount): string {
         ? `E2B template "${config.template}" (its size is fixed when the template is built).`
         : "E2B base template: 2 vCPU, 512 MB memory.";
     case "daytona": {
+      if (config.macModel) return `macOS ${config.macModel} on an existing Daytona reservation.`;
+      if (config.windows)
+        return `Native Windows (${config.windows}), Bash with PowerShell available.`;
+      if (config.gpu) return `Linux with ${config.gpu} GPU. Ephemeral, no pause or snapshots.`;
       if (config.snapshot) return `Daytona snapshot "${config.snapshot}" (sized by the snapshot).`;
       const { cpu = 1, memory = 1, disk = 3 } = config.resources ?? {};
       return `${cpu} vCPU, ${memory} GiB memory, ${disk} GiB disk.`;
@@ -482,6 +490,7 @@ function describeMachine(account: SandboxAccount): string {
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memory && `${config.memory} memory`, config.disk && `${config.disk} disk`].filter(Boolean).join(", ")}.`
         : "exe.dev's default VM size.";
     case "modal":
+      if (config.windows) return "Windows Server 2025 (Bash with PowerShell available).";
       return config.cpu || config.memoryMiB || config.gpu
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
         : `Modal's default sandbox size${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
@@ -504,6 +513,12 @@ function describeMachine(account: SandboxAccount): string {
   }
 }
 
+export async function listSandboxMachines(account: SandboxAccount) {
+  if (account.ownKey) return [];
+  const offers = await account.client.sandboxes.machines(account.provider);
+  return offers.filter((m) => !account.config.size || account.config.size === m.key);
+}
+
 export function describeSandboxAccount(account: SandboxAccount): SandboxAccountSummary {
   const { name, provider } = account;
   const mode: SandboxMode = account.ownKey ? "direct" : "managed";
@@ -517,7 +532,10 @@ export function describeSandboxAccount(account: SandboxAccount): SandboxAccountS
     limitations: describeLimitations(provider, mode),
     pinnedSnapshot:
       account.ownKey && "snapshot" in account.config ? (account.config.snapshot ?? null) : null,
-    machine: `${describeMachine(account)} Only the user can change this, in the settings of sandbox account "${name}".`,
+    machine:
+      account.ownKey || account.config.size
+        ? `${describeMachine(account)} Only the user can change this, in the settings of sandbox account "${name}".`
+        : "Choose a listed machine or omit it for the default.",
   };
   if (account.ownKey) {
     const credential = directCredential(account.config);
