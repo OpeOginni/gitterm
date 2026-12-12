@@ -6,7 +6,7 @@ import { Brand } from "./site-header";
 
 const LINKS: { label: string; href: string; external?: boolean }[] = [
   { label: "Docs", href: "/docs" },
-  { label: "Pricing", href: "/pricing" },
+  { label: "Cloud rates", href: "/#credits" },
   { label: "Self-host", href: "/self-host" },
   { label: "Privacy", href: "/privacy" },
   { label: "Terms", href: "/terms" },

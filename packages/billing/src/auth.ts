@@ -1,11 +1,11 @@
-import { polar, checkout, portal, webhooks } from "@polar-sh/better-auth";
+import { polar, portal, webhooks } from "@polar-sh/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import type { models } from "@polar-sh/sdk/2026-10";
 import env from "@gitterm/env/auth";
 import { getAccount, recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
 import { ensureSignupCredits, getPurchaser, grantCredit, reconcileRefunds } from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
-import { getPlanForProduct, isCreditPack, polarCheckoutProducts, polarClient } from "./polar";
+import { getPlanForProduct, isCreditPack, polarClient } from "./polar";
 
 /** Polar subscription (API version 2026-10): snake_case fields, ISO date strings. */
 type PolarSubscription = models.Subscription;
@@ -151,11 +151,6 @@ export function createBillingAuthPlugins(): BetterAuthPlugin[] {
       client: polarClient,
       createCustomerOnSignUp: true,
       use: [
-        checkout({
-          authenticatedUsersOnly: true,
-          successUrl: "/checkout/success?checkout_id={CHECKOUT_ID}",
-          products: polarCheckoutProducts,
-        }),
         portal(),
         ...(env.POLAR_WEBHOOK_SECRET
           ? [

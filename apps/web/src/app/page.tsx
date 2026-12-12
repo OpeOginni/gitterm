@@ -7,6 +7,7 @@ export const metadata: Metadata = {
 };
 import { LandingRoot } from "@/components/landing/landing-root";
 import { Demo } from "@/components/landing/demo";
+import { CloudRates } from "@/components/landing/cloud-rates";
 import {
   Agents,
   Anywhere,
@@ -43,6 +44,7 @@ export default function Home() {
         <Anywhere />
         <Features />
         <RunIt />
+        <CloudRates />
         <Cta />
       </LandingRoot>
     </SiteShell>

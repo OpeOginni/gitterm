@@ -14,6 +14,9 @@ const billingDisabled = async (): Promise<never> => {
 
 export const unlimitedBilling: Billing = {
   enabled: false,
+  async checkoutCredits() {
+    throw new Error("Billing is not enabled");
+  },
   plans: [],
   getEntitlements: async () => UNLIMITED_ENTITLEMENTS,
   getEntitlementsForUsers: async (userIds) =>

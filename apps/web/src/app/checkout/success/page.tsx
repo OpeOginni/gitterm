@@ -4,7 +4,6 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Check, ArrowRight } from "lucide-react";
-import { CREDIT_PACKS, isCheckoutSlug } from "@/lib/auth-client";
 import { track, useAnalyticsReady } from "@/lib/analytics";
 import { SiteShell } from "@/components/site/site-shell";
 
@@ -12,7 +11,6 @@ function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
   const checkoutId = searchParams.get("checkout_id");
   const [showPing, setShowPing] = useState(true);
-  const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const analyticsReady = useAnalyticsReady();
   const trackedReturn = useRef(false);
 
@@ -22,24 +20,11 @@ function CheckoutSuccessContent() {
   }, []);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const storedPlan = sessionStorage.getItem("checkout_plan");
-      if (storedPlan) {
-        setCheckoutPlan(storedPlan);
-        sessionStorage.removeItem("checkout_plan");
-      }
-    }
-  }, []);
-
-  useEffect(() => {
     if (!analyticsReady || trackedReturn.current || !checkoutId) return;
-    if (!isCheckoutSlug(checkoutPlan)) return;
     trackedReturn.current = true;
     // This is a browser return, not proof of payment. Revenue belongs to webhooks.
-    track("checkout_returned", { plan: checkoutPlan });
-  }, [analyticsReady, checkoutId, checkoutPlan]);
-
-  const pack = CREDIT_PACKS.find((candidate) => candidate.slug === checkoutPlan);
+    track("checkout_returned", { plan: "credits" });
+  }, [analyticsReady, checkoutId]);
 
   return (
     <SiteShell footer={false}>
@@ -61,18 +46,6 @@ function CheckoutSuccessContent() {
             <p className="mt-3 text-[16px] leading-[1.6] text-fg-3">
               Your credits are added as soon as Polar confirms the payment, usually within seconds.
             </p>
-          </div>
-
-          <div className="mt-9 border-y border-line py-4">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-[15px] text-fg-3">Credits</span>
-              <span className="text-[15px] font-medium text-[#e2c47c]">
-                {pack ? `$${pack.priceCents / 100}` : "Added to your balance"}
-              </span>
-            </div>
-            {checkoutId && (
-              <p className="mt-2 truncate font-mono text-[12.5px] text-fg-4">ID: {checkoutId}</p>
-            )}
           </div>
 
           <div className="mt-7">

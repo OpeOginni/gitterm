@@ -303,20 +303,19 @@ export function HowItWorks() {
  */
 function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   return (
-    <div className="mb-5 flex">
-      {logos.map((l, i) => (
+    <div className="mb-5 flex min-w-0">
+      {logos.map((l) => (
         <span
           key={l.src}
-          className={cn(
-            "grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            i > 0 && "-ml-4 group-hover:ml-2.5",
-          )}
+          className="min-w-0 basis-8 transition-[flex-basis] duration-500 ease-out last:flex-none group-hover:not-last:basis-14"
         >
-          <Logo
-            src={l.src}
-            className="size-6 object-contain"
-            {...(l.demo ? { "data-plogo": true } : {})}
-          />
+          <span className="grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur">
+            <Logo
+              src={l.src}
+              className="size-6 object-contain"
+              {...(l.demo ? { "data-plogo": true } : {})}
+            />
+          </span>
         </span>
       ))}
     </div>
@@ -355,8 +354,8 @@ export function Keys() {
                 <>
                   No provider accounts and one bill. Gitterm stops anything that outlives its
                   deadline and pauses idle sandboxes. Free to start, no card.{" "}
-                  <Link href="/pricing" className={linkText}>
-                    See plans
+                  <Link href="/#credits" className={linkText}>
+                    See cloud rates
                   </Link>
                 </>
               ),
@@ -899,8 +898,8 @@ export function RunIt() {
               >
                 Try for free
               </Link>
-              <Link href="/pricing" className={linkText}>
-                See plans
+              <Link href="/#credits" className={linkText}>
+                See cloud rates
               </Link>
             </div>
           </div>

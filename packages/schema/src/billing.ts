@@ -128,13 +128,6 @@ export interface CreditUsage {
   runningCentsPerHour: number;
 }
 
-/** A credit pack offered at checkout. */
-export interface CreditPack {
-  /** Passed to checkout. */
-  slug: string;
-  priceCents: number;
-}
-
 /** Dashboard view of a user's plan. Only returned while billing is on. */
 export interface BillingAccount {
   plan: string;
@@ -146,8 +139,6 @@ export interface BillingAccount {
   compute: ComputeUsage | null;
   /** Prepaid accounts: the credit balance. */
   credits: CreditUsage | null;
-  /** Packs the user can buy. */
-  creditPacks: CreditPack[];
 }
 
 export interface BillingSettings {
@@ -167,6 +158,7 @@ export interface BillingNotice {
 
 export interface Billing {
   readonly enabled: boolean;
+  checkoutCredits(userId: string, cents: number): Promise<string>;
   /** Plan ids an admin may assign by hand; empty when billing is off. */
   readonly plans: readonly string[];
   getEntitlements(userId: string): Promise<Entitlements>;

@@ -36,7 +36,7 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
     { label: "Sandboxes", href: "/#providers" as Route },
     { label: "Cloud agents", href: "/#agents" as Route },
     { label: "Docs", href: "/docs" as Route },
-    { label: "Pricing", href: "/pricing" as Route, show: isBillingEnabled() },
+    { label: "Rates", href: "/#credits" as Route, show: isBillingEnabled() },
     { label: "Self-host", href: "/self-host" as Route },
   ];
   const items = nav.filter((n) => n.show !== false);
@@ -95,7 +95,7 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
             href="/dashboard"
             className="inline-flex h-9 items-center rounded-lg bg-primary px-3.5 text-[14px] font-medium text-primary-foreground transition-colors hover:bg-[#c09a45]"
           >
-            {session ? "Dashboard" : "Get started"}
+            {session ? "Dashboard" : isBillingEnabled() ? "Start free" : "Get started"}
           </Link>
           <button
             type="button"

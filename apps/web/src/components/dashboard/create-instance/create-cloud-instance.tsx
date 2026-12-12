@@ -573,11 +573,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                 Auto-generated.
                 {isBillingEnabled() && (
                   <Link
-                    href={"/pricing" as Route}
+                    href={"/dashboard/settings/account#billing" as Route}
                     className="inline-flex items-center gap-1 text-[#e2c47c] hover:underline underline-offset-2"
                   >
                     <Sparkles className="size-3" />
-                    Upgrade to Pro
+                    Add credits to choose a subdomain
                   </Link>
                 )}
               </span>
@@ -809,11 +809,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
               {isBillingEnabled() &&
                 usableMachineProfiles.length < availableMachineProfiles.length && (
                   <Link
-                    href={"/pricing" as Route}
+                    href={"/dashboard/settings/account#billing" as Route}
                     className="inline-flex items-center gap-1 text-[12.5px] text-[#e2c47c] hover:underline underline-offset-2"
                   >
                     <Sparkles className="size-3" />
-                    Upgrade for larger machines
+                    Add credits for larger machines
                   </Link>
                 )}
             </div>

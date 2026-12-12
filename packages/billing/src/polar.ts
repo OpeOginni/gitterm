@@ -1,10 +1,10 @@
 import { createPolarCore } from "@polar-sh/sdk/2026-10";
+import { createCheckouts } from "@polar-sh/sdk/2026-10/services/checkouts";
 import { deleteExternalCustomers } from "@polar-sh/sdk/2026-10/services/customers";
 import { ingestEvents } from "@polar-sh/sdk/2026-10/services/events";
 import { iterListOrders } from "@polar-sh/sdk/2026-10/services/orders";
 import { iterListRefunds } from "@polar-sh/sdk/2026-10/services/refunds";
 import env, { isBillingEnabled } from "@gitterm/env/auth";
-import type { CreditPack } from "@gitterm/schema/billing";
 import type { PlanId } from "./plans";
 
 /**
@@ -28,26 +28,32 @@ const products: Array<{ productId: string | undefined; slug: Exclude<PlanId, "fr
   { productId: env.POLAR_STARTER_PRODUCT_ID, slug: "starter" },
 ];
 
-/** One-time credit packs, the only products offered at checkout. */
-const creditPacks = [
-  { productId: env.POLAR_CREDITS_10_PRODUCT_ID, slug: "credits-10", priceCents: 1000 },
-  { productId: env.POLAR_CREDITS_25_PRODUCT_ID, slug: "credits-25", priceCents: 2500 },
-  { productId: env.POLAR_CREDITS_50_PRODUCT_ID, slug: "credits-50", priceCents: 5000 },
-].filter((pack): pack is CreditPack & { productId: string } => !!pack.productId);
-
-export const CREDIT_PACKS: CreditPack[] = creditPacks.map(({ slug, priceCents }) => ({
-  slug,
-  priceCents,
-}));
-
+// Also recognize orders from the former fixed-price checkout.
 export const isCreditPack = (productId: string | null | undefined) =>
-  creditPacks.some((pack) => pack.productId === productId);
+  !!productId &&
+  [
+    env.POLAR_CREDITS_10_PRODUCT_ID,
+    env.POLAR_CREDITS_25_PRODUCT_ID,
+    env.POLAR_CREDITS_50_PRODUCT_ID,
+  ].includes(productId);
 
-/** Products offered at checkout, with the slug the web app passes. */
-export const polarCheckoutProducts = creditPacks.map(({ productId, slug }) => ({
-  productId,
-  slug,
-}));
+export async function checkoutCredits(userId: string, cents: number) {
+  const id = env.POLAR_CREDITS_25_PRODUCT_ID;
+  if (!polarClient || !id) throw new Error("Credit checkout is unavailable");
+  const origin = env.CORS_ORIGIN || `https://${env.BASE_DOMAIN}`;
+  const checkout = await createCheckouts(polarClient)({
+    external_customer_id: userId,
+    products: [id],
+    prices: { [id]: [{ amount_type: "fixed", price_currency: "usd", price_amount: cents }] },
+    allow_discount_codes: false,
+    success_url: new URL("/checkout/success?checkout_id={CHECKOUT_ID}", origin).href,
+    return_url: new URL("/dashboard/settings/account#billing", origin).href,
+  });
+  if (checkout.amount !== cents || checkout.currency.toLowerCase() !== "usd") {
+    throw new Error("Checkout price does not match the requested credit amount");
+  }
+  return checkout.url;
+}
 
 export const getPlanForProduct = (productId: string): PlanId =>
   products.find((product) => product.productId === productId)?.slug ?? "free";

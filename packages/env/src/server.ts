@@ -153,15 +153,10 @@ const baseSchema = z
           message: "POLAR_WEBHOOK_SECRET is required in managed mode",
         });
       }
-      if (
-        !data.POLAR_CREDITS_10_PRODUCT_ID &&
-        !data.POLAR_CREDITS_25_PRODUCT_ID &&
-        !data.POLAR_CREDITS_50_PRODUCT_ID
-      ) {
+      if (!data.POLAR_CREDITS_25_PRODUCT_ID) {
         errors.push({
           path: "POLAR_CREDITS_25_PRODUCT_ID",
-          message:
-            "A credit pack (POLAR_CREDITS_{10,25,50}_PRODUCT_ID) is required in managed mode",
+          message: "The Polar credits product is required in managed mode",
         });
       }
     }

@@ -6,6 +6,13 @@ import { and, asc, db, eq } from "@gitterm/db";
 import { cloudProvider, machineProfile } from "@gitterm/db/schema/cloud";
 
 export const billingRouter = router({
+  checkoutCredits: protectedProcedure
+    .input(z.object({ cents: z.number().int().min(1000).max(100_000) }))
+    .mutation(async ({ ctx, input }) => {
+      const billing = await getBilling();
+      if (!billing.enabled) throw new TRPCError({ code: "NOT_FOUND" });
+      return billing.checkoutCredits(ctx.session.user.id, input.cents);
+    }),
   /** Public rate card: each enabled machine size's hourly price. Empty without billing. */
   rates: publicProcedure.query(async () => {
     const billing = await getBilling();

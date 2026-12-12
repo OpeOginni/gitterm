@@ -3,7 +3,7 @@ title: Plans and billing
 description: How prepaid credits and compute usage work on managed Gitterm, what buying credits unlocks, and what self-hosted deployments get.
 ---
 
-This page explains what you pay for on managed Gitterm and how compute is counted. Read it when you buy credits or want to keep usage down. For machine rates and credit packs, see [Pricing](/pricing).
+See [current machine rates](/#credits) for the hourly cost of each machine.
 
 On managed Gitterm you buy credits and spend them on the compute your workspaces and managed sandboxes use. There is no subscription. Model usage is billed by your model provider: workspaces run on your own keys, and Gitterm adds no markup.
 
@@ -12,9 +12,9 @@ Self-hosted deployments have no credits or quotas, and every feature is unlocked
 ## Credits
 
 - Every account starts with $3 of free credit.
-- Credit packs are $10, $25 or $50, paid once through Polar. Tax is added at checkout where it applies, and the full pack amount is credited.
+- In **Settings → Account**, click **Add credits** and enter any amount from $10 to $1,000. Polar adds tax at checkout where it applies.
 - Credits never expire.
-- A refunded pack takes its amount back off your balance.
+- Refunds reduce your balance by the amount refunded before tax.
 
 ## How compute is counted
 
@@ -52,7 +52,7 @@ Running out pauses workspaces even when **Keep running when idle** is on.
 
 ## Manage your credits
 
-Open **Settings → Account** in the dashboard. Under **Usage** and **Plan and billing** you can see your balance and the hourly cost of what is running now, buy a credit pack, and open **Receipts** for past purchases.
+Open **Settings → Account** in the dashboard to see your balance and the hourly cost of running machines, add credits, or open **Receipts** for past purchases.
 
 `gitterm auth status` in the CLI and `client.auth.status()` in the SDK also show your plan.
 
