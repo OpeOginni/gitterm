@@ -41,6 +41,7 @@ export type ArtifactRecord = {
 };
 
 export type SandboxRecord = SandboxRef & {
+  macOS?: boolean;
   name: string;
   purpose: string;
   /** Local checkout the sandbox serves, when known. */

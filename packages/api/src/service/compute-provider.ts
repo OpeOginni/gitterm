@@ -9,14 +9,26 @@ import { encryptionContext, getEncryptionService } from "./encryption";
 /** The provider key of gitterm.dev's own sandboxes. */
 export const COMPUTE_PROVIDER_KEY = "gitterm";
 
-/**
- * The sizes gitterm.dev sells. Others already in the database are disabled, not deleted.
- * `large` (8 vCPU, 16 GB) comes back once Compute has the machines.
- */
-const SIZES = [
-  { key: "small", name: "Small", vcpus: 2, memoryGb: 4, isDefault: false },
-  { key: "medium", name: "Medium", vcpus: 4, memoryGb: 8, isDefault: true },
-] as const;
+/** A machine Compute can run, as `GET /v1/machines` lists it. Compute never names providers. */
+type ComputeMachine = {
+  key: string;
+  name: string;
+  os: "linux" | "macos" | "windows";
+  arch: "x86_64" | "arm64";
+  gpu: string | null;
+  vcpus: number;
+  memoryGb: number;
+  default: boolean;
+};
+
+async function fromCompute<T>(path: string): Promise<T> {
+  const response = await fetch(`${env.COMPUTE_URL!.replace(/\/$/, "")}${path}`, {
+    headers: { authorization: `Bearer ${env.COMPUTE_SERVICE_TOKEN}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`GET ${path} failed: ${response.status}`);
+  return (await response.json()) as T;
+}
 
 /** Workspaces keep their files while paused (always persistent), have no SSH, and are ready
  * when creation returns. */
@@ -37,10 +49,11 @@ const PROVIDER = {
 };
 
 /**
- * gitterm.dev only: makes sure the Gitterm provider, its sizes, and its images exist so plans,
- * billing, sandboxes and workspaces treat it like any provider. Run by
+ * gitterm.dev only: makes sure the Gitterm provider, the machines Compute offers, and its images
+ * exist so plans, billing, sandboxes and workspaces treat it like any provider. Run by
  * `scripts/setup-gitterm-compute.ts`, never by the server or the seed, so self-hosted
- * deployments never see it. Safe to rerun; an admin's enable/disable of a sold size is kept.
+ * deployments never see it. Safe to rerun after Compute adds a machine or image. Compute owns a
+ * machine's specs; an admin's name, enable/disable, default and price are kept.
  */
 export async function ensureComputeProvider(): Promise<void> {
   if (!isComputeEnabled())
@@ -53,19 +66,34 @@ export async function ensureComputeProvider(): Promise<void> {
     .onConflictDoUpdate({ target: cloudProvider.name, set: { ...PROVIDER, updatedAt: new Date() } })
     .returning({ id: cloudProvider.id });
   await ensureProviderConfig(provider!.id);
-  for (const size of SIZES)
+  const machines = await fromCompute<ComputeMachine[]>("/v1/machines");
+  if (!machines.length) throw new Error("Compute offers no machines: check its provider keys.");
+  for (const machine of machines) {
+    const specs = {
+      vcpus: machine.vcpus,
+      memoryGb: machine.memoryGb,
+      providerOptions: {
+        size: machine.key,
+        os: machine.os,
+        arch: machine.arch,
+        ...(machine.gpu ? { gpu: machine.gpu } : {}),
+      },
+    };
+    // A new machine still can't start until an admin prices it (billing fails closed).
     await db
       .insert(machineProfile)
       .values({
         cloudProviderId: provider!.id,
-        key: size.key,
-        name: size.name,
-        vcpus: size.vcpus,
-        memoryGb: size.memoryGb,
-        providerOptions: { size: size.key },
-        isDefault: size.isDefault,
+        key: machine.key,
+        name: machine.name,
+        ...specs,
+        isDefault: machine.default,
       })
-      .onConflictDoNothing({ target: [machineProfile.cloudProviderId, machineProfile.key] });
+      .onConflictDoUpdate({
+        target: [machineProfile.cloudProviderId, machineProfile.key],
+        set: { ...specs, updatedAt: new Date() },
+      });
+  }
   // Disabled, not deleted: workspaces and billing history still point at them.
   await db
     .update(machineProfile)
@@ -76,7 +104,7 @@ export async function ensureComputeProvider(): Promise<void> {
         not(
           inArray(
             machineProfile.key,
-            SIZES.map((size) => size.key),
+            machines.map((machine) => machine.key),
           ),
         ),
       ),
@@ -142,12 +170,7 @@ async function warnUnpricedSizes(cloudProviderId: string): Promise<void> {
 
 /** Images the sandbox service can run become available on Gitterm, under the same name. */
 async function markComputeImages(): Promise<void> {
-  const response = await fetch(`${env.COMPUTE_URL!.replace(/\/$/, "")}/v1/images`, {
-    headers: { authorization: `Bearer ${env.COMPUTE_SERVICE_TOKEN}` },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`listing images failed: ${response.status}`);
-  const names = (await response.json()) as string[];
+  const names = await fromCompute<string[]>("/v1/images");
   if (!names.length) return;
   for (const row of await db.select().from(image).where(inArray(image.name, names))) {
     if ((row.providerMetadata?.gitterm as { image?: string } | undefined)?.image === row.name)

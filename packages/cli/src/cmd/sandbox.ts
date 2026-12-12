@@ -16,6 +16,7 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  listSandboxMachines,
   isOwnKey,
   loadSandboxSettingsFile,
   sandboxSettingsPath,
@@ -174,7 +175,11 @@ export async function runSandboxAccount(args: Common) {
     "Reading settings...",
     async () => {
       const account = await resolveSandboxAccount(await loadSettings(), args.account);
-      return { ...describeSandboxAccount(account), configFile: sandboxSettingsPath() };
+      return {
+        ...describeSandboxAccount(account),
+        machines: await listSandboxMachines(account),
+        configFile: sandboxSettingsPath(),
+      };
     },
     (summary) => {
       console.log(`${chalk.bold(summary.name)}  ${summary.provider}`);
@@ -182,6 +187,8 @@ export async function runSandboxAccount(args: Common) {
         `credential: ${summary.credentialSource}${summary.credentialPresent ? "" : chalk.red(" (missing)")}`,
       );
       console.log(`charged to: ${summary.chargedTo}`);
+      console.log(`machine: ${summary.machine}`);
+      for (const m of summary.machines) console.log(`${m.key}  ${m.name}  ${m.description ?? ""}`);
     },
   );
 }
@@ -191,6 +198,7 @@ export async function runSandboxCreate(
     name?: string;
     purpose?: string;
     lifetime?: number;
+    machine?: string;
     public?: boolean;
     snapshot?: string;
     session?: string;
@@ -212,7 +220,7 @@ export async function runSandboxCreate(
     const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
     await approve(
       args,
-      `Create a billable sandbox charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
+      `Create a billable sandbox${args.machine ? ` on ${args.machine}` : ""} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
       !askPublic,
     );
     const project = await checkout(args.dir);
@@ -230,7 +238,7 @@ export async function runSandboxCreate(
         `No setup snapshot ${args.snapshot} for this checkout. See \`gitterm sandbox snapshot list\`, or pass --snapshot none.`,
       );
     const startFrom =
-      args.snapshot === "none"
+      args.snapshot === "none" || (args.machine && !args.snapshot)
         ? null
         : (args.snapshot ??
           snapshots.find((item) => item.record.project === project)?.record.snapshotId ??
@@ -238,10 +246,11 @@ export async function runSandboxCreate(
     await guarded(
       args,
       "Creating sandbox...",
-      async () => ({
-        ...(await client
+      async () => {
+        const record = await client
           .create({
             name: args.name ?? "CLI sandbox",
+            ...(args.machine ? { machine: args.machine } : {}),
             purpose: args.purpose ?? "cli",
             project,
             sessionId: args.session ?? null,
@@ -253,10 +262,13 @@ export async function runSandboxCreate(
             if (startFrom && error instanceof Error)
               error.message = `${error.message} It was to start from setup snapshot ${startFrom}: retry with --snapshot none, and delete the snapshot if it is gone or broken.`;
             throw error;
-          })),
-        startedFrom: startFrom,
-        projectDir: projectDir(client.home),
-      }),
+          });
+        return {
+          ...record,
+          startedFrom: startFrom,
+          projectDir: projectDir(record.macOS ? "/Users/Shared/gitterm" : client.home),
+        };
+      },
       (record) =>
         success(
           `Sandbox ${chalk.bold(record.id)} (${record.account}) expires ${record.expiresAt ?? "-"}${record.startedFrom ? `, from setup snapshot ${record.startedFrom}` : ""}`,
@@ -795,14 +807,34 @@ async function gittermAccount(): Promise<{ name: string; account: Record<string,
       ]!;
     if (picked !== offered.default) provider = picked;
   }
-  const size = await ask("Machine size, such as small or medium (Enter for your plan's default):");
+  const selected = providers.find((key) => key === (provider ?? offered.default)) ?? providers[0]!;
+  // Servers older than the machine list only take a typed size.
+  const machines = await client.sandboxes.machines(selected).catch(() => []);
+  const size = machines.length
+    ? machines[
+        (await choose("Which machine should run sandboxes?", [
+          "Account default (allow the agent to choose)",
+          ...machines.map((m) =>
+            [
+              m.name,
+              m.vcpus && `${m.vcpus} vCPU`,
+              m.memoryGb && `${m.memoryGb} GB`,
+              m.priceMicrosPerHour != null ? `$${m.priceMicrosPerHour / 1e6}/hour` : null,
+              m.description,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ])) - 1
+      ]?.key
+    : await ask("Machine size, such as small or medium (Enter for your plan's default):");
   return {
     name: "gitterm",
     // What was asked; undefined clears it (the server's default provider, the plan's size).
     account: {
       // The server marks it a GitTerm account: { provider: "e2b" } alone is E2B's CLI login.
       serverUrl: client.serverUrl,
-      provider,
+      provider: machines.some((m) => m.key === size) ? selected : provider,
       size: size || undefined,
     },
   };

@@ -17,6 +17,9 @@ export type SandboxTransportConfig =
   | { provider: "e2b"; apiKey: string; template?: string; snapshot?: string }
   | {
       provider: "daytona";
+      macModel?: string;
+      windows?: string;
+      gpu?: string;
       apiKey: string;
       target?: "us" | "eu";
       snapshot?: string;
@@ -32,7 +35,12 @@ export type SandboxTransportConfig =
       vcpus?: number;
       snapshot?: string;
     }
-  | { provider: "boat"; apiKey: string; size?: "small" | "default" | "large"; snapshot?: string }
+  | {
+      provider: "boat";
+      apiKey: string;
+      size?: "small" | "default" | "large" | "xlarge";
+      snapshot?: string;
+    }
   | {
       provider: "exedev";
       apiKey: string;
@@ -51,6 +59,7 @@ export type SandboxTransportConfig =
     }
   | {
       provider: "modal";
+      windows?: boolean;
       tokenId: string;
       /** The token secret. */
       apiKey: string;

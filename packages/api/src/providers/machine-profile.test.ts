@@ -43,6 +43,22 @@ describe("getSelectableMachineProfiles", () => {
   const large = profile("large", 8, 16);
   const profiles = [standard, large, small];
 
+  test("native and GPU machines require an explicit choice and an eligible plan", () => {
+    const special = [
+      { macModel: "m4-10c-16g" },
+      { gpu: "H100" },
+      { windows: "windows-small" },
+      { os: "windows", arch: "x86_64" },
+      { os: "macos", arch: "arm64" },
+    ].map((providerOptions, i) => ({ ...profile(`special-${i}`, 1, 2, true), providerOptions }));
+    expect(getDefaultMachineProfile(special)).toBeUndefined();
+    expect(getDefaultMachineProfile([...special, small])).toBe(small);
+    expect(getSelectableMachineProfiles([...special, small], "profiles", "smallest")).toEqual([
+      small,
+    ]);
+    expect(getSelectableMachineProfiles(special, "profiles", "any")).toEqual(special);
+  });
+
   test("lets paid plans pick any size", () => {
     expect(getSelectableMachineProfiles(profiles, "profiles", "any")).toEqual(profiles);
   });

@@ -44,7 +44,8 @@ function jobDir(backend: SandboxBackend, id: string): string {
   return `${jobRoot(backend.home)}/${id}`;
 }
 
-const NOW = "date -u +%Y-%m-%dT%H:%M:%S.%3NZ";
+// BSD date (macOS) has no %N; it prints the letter instead, so fall back to whole seconds.
+const NOW = "{ date -u +%Y-%m-%dT%H:%M:%S.%3NZ | grep -v N || date -u +%Y-%m-%dT%H:%M:%SZ; }";
 
 /**
  * Liveness that ignores zombies: `kill -0` also succeeds for unreaped processes.
@@ -52,6 +53,10 @@ const NOW = "date -u +%Y-%m-%dT%H:%M:%S.%3NZ";
  */
 const LIVENESS = `group_alive() {
   g=$1
+  if [ ! -r /proc/self/stat ]; then
+    ps -axo pgid=,stat= | awk -v g="$g" '$1 == g && $2 !~ /^Z/ { alive=1 } END { exit !alive }'
+    return
+  fi
   for s in /proc/[0-9]*/stat; do
     read -r line < "$s" 2>/dev/null || continue
     set -- \${line##*) }
@@ -61,6 +66,7 @@ const LIVENESS = `group_alive() {
   return 1
 }
 pid_alive() {
+  if [ ! -r /proc/self/stat ]; then ps -p "$1" -o stat= | grep -q '^[^Z ]'; return; fi
   read -r line < "/proc/$1/stat" 2>/dev/null || return 1
   set -- \${line##*) }
   [ "$1" != Z ]
@@ -111,7 +117,8 @@ if [ -n "$P" ] && group_alive "$P"; then
   i=0; while [ $i -lt 50 ] && group_alive "$P"; do sleep 0.1; i=$((i+1)); done
   kill -KILL -"$P" 2>/dev/null
 fi
-kill -TERM -"$dog" 2>/dev/null || kill "$dog" 2>/dev/null
+# Reaped here, quietly: a bash sh (macOS) would print "Terminated" into the job's log.
+{ kill -TERM -"$dog" || kill "$dog"; wait "$dog"; } 2>/dev/null
 finish "$code"
 `;
 

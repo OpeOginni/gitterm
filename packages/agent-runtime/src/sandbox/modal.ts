@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
 import {
   ModalClient,
   NotFoundError,
@@ -64,6 +65,7 @@ export function createModalSandboxTransport(config: {
   memoryMiB?: number;
   /** A GPU type such as `L4` or `H100:2`. */
   gpu?: string;
+  windows?: boolean;
 }): SandboxTransport {
   if (!config.tokenId?.trim() || !config.apiKey?.trim())
     throw new SandboxProviderError("auth", "Modal tokenId and token secret (apiKey) are required.");
@@ -74,11 +76,13 @@ export function createModalSandboxTransport(config: {
   });
   // One handle per sandbox, so a call does not look the sandbox up again.
   const handles = new Map<string, Sandbox>();
+  const windowsIds = new Set<string>();
   const handle = async (id: string) => {
     const known = handles.get(id);
     if (known) return known;
     try {
       const sandbox = await client.sandboxes.fromId(id);
+      if ((await sandbox.getTags()).gitterm_windows === "true") windowsIds.add(id);
       handles.set(id, sandbox);
       return sandbox;
     } catch (error) {
@@ -124,12 +128,18 @@ export function createModalSandboxTransport(config: {
   ) {
     const sandbox = await running(id);
     try {
-      const process = await sandbox.exec(["bash", "-c", command], {
-        ...(options.cwd ? { workdir: options.cwd } : {}),
-        ...(options.env ? { env: options.env } : {}),
-        // Whole seconds, as Modal requires.
-        timeoutMs: Math.ceil((options.timeoutMs ?? 60_000) / 1000) * 1000,
-      });
+      const windows = windowsIds.has(id);
+      const process = await sandbox.exec(
+        windows
+          ? [WINDOWS_BASH, "-c", windowsScript(command, options.cwd ?? "/root")]
+          : ["bash", "-c", command],
+        {
+          ...(!windows && options.cwd ? { workdir: options.cwd } : {}),
+          ...(options.env ? { env: options.env } : {}),
+          // Whole seconds, as Modal requires.
+          timeoutMs: Math.ceil((options.timeoutMs ?? 60_000) / 1000) * 1000,
+        },
+      );
       const [stdout, stderr, exitCode] = await Promise.all([
         process.stdout.readText(),
         process.stderr.readText(),
@@ -151,22 +161,31 @@ export function createModalSandboxTransport(config: {
       const cpu = Number(machine.cpu ?? config.cpu ?? 0) || undefined;
       const memoryMiB = Number(machine.memoryMiB ?? config.memoryMiB ?? 0) || undefined;
       const gpu = (machine.gpu as string | undefined) ?? config.gpu;
+      const windows = machine.windows === true || config.windows === true;
+      if (windows && (gpu || input.snapshot || config.snapshot || input.template || config.image))
+        throw new SandboxProviderError(
+          "provider",
+          "Modal Windows uses the Server 2025 image and cannot combine with GPU, snapshots or Linux images.",
+        );
       const now = Date.now();
       let sandbox: Sandbox;
       try {
         const app = await client.apps.fromName(APP_NAME, { createIfMissing: true });
         const snapshot = input.snapshot ?? config.snapshot;
-        const image = snapshot
-          ? await client.images.fromId(snapshot)
-          : client.images.fromRegistry(
-              input.template ?? config.image ?? DEFAULT_MODAL_SANDBOX_IMAGE,
-            );
+        const image = windows
+          ? await client.images.fromName("modal/base/windows-server:latest")
+          : snapshot
+            ? await client.images.fromId(snapshot)
+            : client.images.fromRegistry(
+                input.template ?? config.image ?? DEFAULT_MODAL_SANDBOX_IMAGE,
+              );
         sandbox = await client.sandboxes.create(app, image, {
           name: `gitterm-sbx-${randomBytes(6).toString("hex")}`,
           // Modal takes whole seconds.
           timeoutMs: Math.floor(input.timeoutMs / 1000) * 1000,
           tags: {
             ...input.labels,
+            ...(windows ? { gitterm_windows: "true" } : {}),
             [STARTED_LABEL]: new Date(now).toISOString(),
             [EXPIRES_LABEL]: new Date(now + input.timeoutMs).toISOString(),
           },
@@ -180,6 +199,20 @@ export function createModalSandboxTransport(config: {
       }
       handles.set(sandbox.sandboxId, sandbox);
       try {
+        if (windows) {
+          windowsIds.add(sandbox.sandboxId);
+          const setup = await sandbox.exec(powershell(WINDOWS_SETUP), { timeoutMs: 600_000 });
+          const [code] = await Promise.all([
+            setup.wait(),
+            setup.stdout.readText(),
+            setup.stderr.readText(),
+          ]);
+          if (code !== 0)
+            throw new SandboxProviderError(
+              "provider",
+              "Modal Windows could not install Cygwin. Check network access and installer checksum.",
+            );
+        }
         const check = await run(sandbox.sandboxId, "true", { timeoutMs: 60_000 });
         if (check.exitCode !== 0) throw new Error("sandbox did not run a command");
         return await info(sandbox.sandboxId);
@@ -202,6 +235,8 @@ export function createModalSandboxTransport(config: {
         const items: SandboxProviderInfo[] = [];
         const app = await client.apps.fromName(APP_NAME, { createIfMissing: true });
         for await (const sandbox of client.sandboxes.list({ appId: app.appId, tags: labels })) {
+          if ((await sandbox.getTags()).gitterm_windows === "true")
+            windowsIds.add(sandbox.sandboxId);
           handles.set(sandbox.sandboxId, sandbox);
           const item = await info(sandbox.sandboxId);
           if (item.state !== "terminated") items.push(item);
@@ -236,7 +271,10 @@ export function createModalSandboxTransport(config: {
     async writeFile(id, path, data) {
       const sandbox = await running(id);
       try {
-        await sandbox.filesystem.writeBytes(data, path);
+        await sandbox.filesystem.writeBytes(
+          data,
+          windowsIds.has(id) ? windowsPath(path).slice(2) : path,
+        );
       } catch (error) {
         throw failure(error, "upload a file");
       }
@@ -245,7 +283,9 @@ export function createModalSandboxTransport(config: {
     async readFile(id, path) {
       const sandbox = await running(id);
       try {
-        return await sandbox.filesystem.readBytes(path);
+        return await sandbox.filesystem.readBytes(
+          windowsIds.has(id) ? windowsPath(path).slice(2) : path,
+        );
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -266,6 +306,11 @@ export function createModalSandboxTransport(config: {
     snapshots: {
       async create(id) {
         const sandbox = await running(id);
+        if (windowsIds.has(id))
+          throw new SandboxProviderError(
+            "provider",
+            "Modal Windows setup snapshots are not supported.",
+          );
         try {
           // Kept until deleted, like the other providers' snapshots.
           return (await sandbox.snapshotFilesystem({ ttlMs: null })).imageId;

@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.2.0
+
+### Minor Changes
+
+- Discover and select machines for workspaces and sandboxes. Supported providers now offer Windows, reserved macOS, GPU, ARM64 and larger Linux machines.
+
 ## 0.1.5
 
 ### Patch Changes

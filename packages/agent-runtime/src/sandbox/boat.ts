@@ -47,7 +47,7 @@ function infoFrom(box: Sandbox): SandboxProviderInfo {
  */
 export function createBoatSandboxTransport(config: {
   apiKey: string;
-  size?: "small" | "default" | "large";
+  size?: "small" | "default" | "large" | "xlarge";
   /** A named snapshot every box starts from, unless the create call names another. */
   snapshot?: string;
 }): SandboxTransport {

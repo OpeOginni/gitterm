@@ -109,7 +109,7 @@ export type ProviderKey =
   | "modal"
   | "namespace"
   | "gcp"
-  /** gitterm.dev's own sandboxes: pick a size (`small` or `medium`) as the machine. */
+  /** gitterm.dev's own sandboxes: pick one of its machines (such as `small` or `medium`). */
   | "gitterm";
 
 type ProviderSelectionBase = {
@@ -745,17 +745,7 @@ export type WorkspaceCatalog = {
     /** Where the provider runs workspaces (e.g. "EU", "US"); null when not set. */
     location: string | null;
     /** Sizes you may pick on this provider; `isDefault` is used when none is requested. */
-    machines: Array<{
-      id: string;
-      key: string;
-      name: string;
-      description: string | null;
-      vcpus: number | null;
-      memoryGb: number | null;
-      /** Hourly price in millionths of a dollar on managed GitTerm; null when unpriced. */
-      priceMicrosPerHour: number | null;
-      isDefault: boolean;
-    }>;
+    machines: MachineOffer[];
     agentKeys: string[];
     ssh: boolean;
     /**
@@ -797,8 +787,25 @@ export type SavedBot = {
   updatedAt?: string;
 };
 
+/** A machine profile you may pick for a workspace or sandbox. */
+export type MachineOffer = {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  os?: string;
+  arch?: string | null;
+  gpu?: string | null;
+  vcpus: number | null;
+  memoryGb: number | null;
+  /** Hourly price in millionths of a dollar on managed GitTerm; null when unpriced. */
+  priceMicrosPerHour: number | null;
+  isDefault: boolean;
+};
+
 /** A plain command sandbox billed to the signed-in Gitterm account. No agent runs inside it. */
 export type ManagedSandbox = {
+  macOS?: boolean;
   id: string;
   provider: SandboxProviderKey;
   name: string | null;

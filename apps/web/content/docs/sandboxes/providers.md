@@ -50,11 +50,25 @@ A managed sandbox pauses after your plan's idle timeout. Paused time is not bill
 
 Direct sandboxes are never paused or resumed.
 
+## Machines
+
+On a managed account, `sandbox_list` and `gitterm sandbox account` list the machines you can pick, with their operating system, CPU architecture, GPU and hourly price. The agent passes one as `machine` to `sandbox_create` (or `gitterm sandbox create --machine <key>`), and you approve it. Leave it out for your plan's default, which is always an ordinary Linux machine. If you set `size` on the account, that machine is the only one.
+
+| Machine      | Providers      | Notes                                                                                                                                                     |
+| ------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS (M4)   | Daytona        | Needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`.                           |
+| Windows      | Daytona, Modal | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots. |
+| GPU          | Daytona, Modal | Daytona GPU sandboxes can't pause or save snapshots, and are deleted at their lifetime.                                                                   |
+| Linux ARM64  | Namespace      |                                                                                                                                                           |
+| Larger Linux | Most providers | Up to 32 vCPU, depending on the provider.                                                                                                                 |
+
+When a specialty machine can't start, the error says why: no reservation or free slot, the feature isn't enabled on the provider account, or no capacity.
+
 ## Provider notes
 
 **E2B.** E2B deletes the sandbox at its lifetime even while it is busy. Reconnecting cannot extend that deadline.
 
-**Daytona.** Set `snapshot` to start from a Daytona snapshot instead of the default image.
+**Daytona.** Set `snapshot` to start from a Daytona snapshot instead of the default image. With your own key, set one of `macModel` (`m4-10c-16g`, `m4pro-12c-24g` or `m4pro-12c-48g`), `windows` (`windows-small`, `windows-medium` or `windows-large`) or `gpu` (such as `H100`) for a specialty machine. macOS uses Daytona's v2 API: on a self-hosted Daytona, set `DAYTONA_V2_API_URL`.
 
 **Vercel.** Previews are always public URLs. Create the sandbox with public previews, approved when the agent asks or by the `publicPreviews` option, or `sandbox_preview` fails. A Vercel sandbox allows five tags, so the purpose and session labels may be dropped.
 
@@ -64,7 +78,7 @@ Direct sandboxes are never paused or resumed.
 
 Each exe.dev request is limited to 30 seconds and 64 KB and takes about 2 seconds, so longer commands run detached and files upload in parts: a 10 MiB upload takes about 40 seconds. Previews support ports 3000 to 9999. exe.dev has no labels, so the owning account is kept as a hash in the sandbox name.
 
-**Modal.** The account needs `tokenId` as well as `apiKey`, which is the token secret. Previews are always private: they need a connect-token cookie, which the local proxy adds. Set `gpu`, such as `L4`, for a GPU sandbox.
+**Modal.** The account needs `tokenId` as well as `apiKey`, which is the token secret. Previews are always private: they need a connect-token cookie, which the local proxy adds. Set `gpu`, such as `L4`, for a GPU sandbox, or `windows: true` for Windows Server 2025.
 
 **Blaxel.** The account needs `workspace`. Only Blaxel's own images boot, not plain registry images; the default is `blaxel/ts-app` (Node 22). About 15 seconds after its last connection a sandbox goes to standby by itself, keeping memory and processes, and wakes on the next request. Files are kept in memory, which takes up to half of the sandbox's memory. Private previews need the `X-Blaxel-Preview-Token` header.
 

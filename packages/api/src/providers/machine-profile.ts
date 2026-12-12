@@ -23,6 +23,54 @@ interface MachineProfileLike {
   isDefault: boolean;
   vcpus: number | null;
   memoryGb: number | null;
+  providerOptions?: Record<string, unknown>;
+}
+
+export function machineSpecs(profile: MachineProfileLike) {
+  const o = profile.providerOptions ?? {};
+  const os =
+    o.macModel || o.os === "macos"
+      ? "macos"
+      : o.windows || o.os === "windows"
+        ? "windows"
+        : "linux";
+  const gpu = typeof o.gpu === "string" ? o.gpu : null;
+  const arch =
+    o.macModel || o.arch === "arm64" || o.architecture === "ARM64"
+      ? "arm64"
+      : o.windows || o.arch === "amd64" || o.arch === "x86_64" || o.architecture === "X86_64"
+        ? "amd64"
+        : null;
+  return { os, arch, gpu };
+}
+
+function ordinary(profile: MachineProfileLike) {
+  const { os, gpu } = machineSpecs(profile);
+  return os === "linux" && !gpu;
+}
+
+export function describeMachines(
+  profiles: import("@gitterm/db/schema/cloud").MachineProfileType[],
+  mode: MachineSelectionPolicy["mode"],
+  access: MachineAccess,
+  prices: Map<string, number> | null,
+) {
+  const allowed = getSelectableMachineProfiles(profiles, mode, access);
+  const preferred = getDefaultMachineProfile(allowed);
+  return getSelectableMachineProfiles(profiles, mode, "any")
+    .filter((p) => !prices || prices.has(p.id))
+    .map((p) => ({
+      id: p.id,
+      key: p.key,
+      name: p.name,
+      description: p.description,
+      vcpus: p.vcpus,
+      memoryGb: p.memoryGb,
+      ...machineSpecs(p),
+      priceMicrosPerHour: prices?.get(p.id) ?? null,
+      isDefault: p === preferred,
+      available: allowed.includes(p),
+    }));
 }
 
 const sizeOf = (profile: MachineProfileLike) =>
@@ -42,7 +90,7 @@ export function getSelectableMachineProfiles<T extends MachineProfileLike>(
   const byPolicy = mode === "standard" ? (pinned ? [pinned] : []) : profiles;
   if (access === "any") return byPolicy;
 
-  const smallest = byPolicy.reduce<T | undefined>((current, profile) => {
+  const smallest = byPolicy.filter(ordinary).reduce<T | undefined>((current, profile) => {
     if (!current) return profile;
     const [cpu, memory] = sizeOf(profile);
     const [currentCpu, currentMemory] = sizeOf(current);
@@ -55,5 +103,8 @@ export function getSelectableMachineProfiles<T extends MachineProfileLike>(
 export function getDefaultMachineProfile<T extends MachineProfileLike>(
   selectable: T[],
 ): T | undefined {
-  return selectable.find((profile) => profile.isDefault) ?? selectable[0];
+  return (
+    selectable.find((profile) => profile.isDefault && ordinary(profile)) ??
+    selectable.find(ordinary)
+  );
 }

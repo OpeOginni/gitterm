@@ -1,4 +1,5 @@
 import env from "@gitterm/env/server";
+import { npmInstallCommand } from "@gitterm/schema/agent-install";
 import type { SandboxProviderKey, SandboxTransport } from "@gitterm/agent-runtime/sandbox/types";
 import {
   provisionWorkspace,
@@ -31,6 +32,17 @@ import {
 } from "../service/sandbox-transport";
 import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
+
+/** Native Daytona machines skip the Linux image, so the agent is installed at setup. */
+function nativeAgentInstall(windows: boolean, image: string | undefined) {
+  const packages = image?.includes("t3code")
+    ? ["t3", "@anthropic-ai/claude-code", "@openai/codex", "@opencode/cli@2", "@gitterm/cli"]
+    : ["@opencode/cli@2", "@gitterm/cli"];
+  // Windows npm needs a Windows path; Node comes with the Cygwin setup.
+  return windows
+    ? `npm install -g --prefix "$(cygpath -w "$HOME/.local")" --no-audit --fund=false ${packages.join(" ")}`
+    : npmInstallCommand(packages);
+}
 
 const DEFAULT_AGENT_SERVE = {
   command: "opencode serve --hostname 0.0.0.0 --port 4096",
@@ -140,6 +152,11 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       ...profile
     } = metadata;
     const machine = Object.keys(profile).length ? profile : defaultMachine;
+    const native = this.name === "daytona" && (machine?.macModel || machine?.windows);
+    if (native && (config.snapshot || snapshot))
+      throw new Error(
+        "A Linux snapshot cannot start a native Daytona workspace. Choose a clean machine.",
+      );
     const repo = spec?.repo;
     const ref = repo?.checkoutRef || repo?.branch;
     const transport = await this.transport();
@@ -152,7 +169,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         // boxd private proxies require `Authorization: Bearer`, which collides with OpenCode/Pi's
         // Basic auth and expires after 24h; agent workspaces rely on their own credential behind Caddy.
         ...(this.name === "boxd" ? { publicPreviews: true } : {}),
-        template: image ?? template ?? templateId,
+        template: native ? undefined : (image ?? template ?? templateId),
         ...(machine ? { machine } : {}),
         env: Object.fromEntries(
           Object.entries({ ...spec?.agent.env, ...config.environmentVariables }).filter(
@@ -163,7 +180,11 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         ...((config.snapshot ?? snapshot) ? { snapshot: config.snapshot ?? snapshot } : {}),
       },
       // A prebuilt snapshot or E2B template already has the agent.
-      setupCommands: snapshot || templateId ? [] : setupCommands,
+      setupCommands: native
+        ? (setupCommands ?? [nativeAgentInstall(Boolean(machine?.windows), image)])
+        : snapshot || templateId
+          ? []
+          : setupCommands,
       name: repo?.name ?? "workspace",
       ...(repo ? { checkout: checkout(repo, ref, config.snapshot) } : {}),
       files: spec?.agent.files ?? [],
@@ -173,6 +194,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       postStart: spec?.agent.serve?.postStartCommand,
     };
 
+    if (machine?.macModel && plan.create.env)
+      plan.create.env.WORKSPACE_REPO_DIR = `/Users/Shared/gitterm/workspace/${plan.name}`;
     const workspace = await provisionWorkspace(transport, plan, {
       step: (name, run) => logger.step(name, run),
       // Recorded first, so a sandbox whose setup fails is still deleted if the cleanup fails.

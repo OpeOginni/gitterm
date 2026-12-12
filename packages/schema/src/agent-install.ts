@@ -18,7 +18,7 @@ export const ENSURE_NODE_COMMAND = [
   "if ! node -e 'const [a, b] = process.versions.node.split(\".\").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 0 : 1)' 2>/dev/null; then",
   '  case "$(uname -m)" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) echo "No Node build for $(uname -m)." >&2; exit 1 ;; esac',
   '  mkdir -p "$HOME/.local/node" "$HOME/.local/bin"',
-  `  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-$arch.tar.gz" | tar -xz -C "$HOME/.local/node" --strip-components=1`,
+  `  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-$(uname -s | tr "[:upper:]" "[:lower:]")-$arch.tar.gz" | tar -xz -C "$HOME/.local/node" --strip-components=1`,
   '  for bin in node npm npx; do ln -sf "$HOME/.local/node/bin/$bin" "$HOME/.local/bin/$bin"; done',
   "fi",
 ].join("\n");
