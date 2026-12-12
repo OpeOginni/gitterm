@@ -92,8 +92,8 @@ const initial = (user: SessionUser) => (user.name || user.email || "?").charAt(0
 function UserMenu({ user, onNavigate }: { user: SessionUser; onNavigate?: () => void }) {
   const router = useRouter();
   const account = useBillingAccount().data?.account;
-  // Paid plans show in place of the email (which stays in the menu below).
-  const paidPlan = account && account.plan !== "free" ? account.planName : null;
+  // Legacy subscription plans show in place of the email (which stays in the menu below).
+  const paidPlan = account && !account.credits ? account.planName : null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none hover:bg-fill focus-visible:bg-fill">
