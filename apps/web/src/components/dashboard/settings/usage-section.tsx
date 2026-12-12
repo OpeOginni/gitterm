@@ -15,6 +15,7 @@ import { useBillingAccount } from "@/lib/billing";
 import { cn } from "@/lib/utils";
 import { getIcon } from "@/components/dashboard/create-instance/types";
 import { dollars, type ComputeUsage } from "@/components/dashboard/billing-section";
+import { BuyCredits } from "@/components/buy-credits";
 import {
   LineCell,
   LineGrid,
@@ -225,6 +226,11 @@ function CreditUsageSummary({ credits }: { credits: CreditUsage }) {
         <div className="mt-2.5">
           <Meter percent={percent} tone={toneFor(percent)} />
         </div>
+        {isExhausted || (hoursLeft !== null && hoursLeft < 24) ? (
+          <div className="mt-3">
+            <BuyCredits balanceCents={credits.balanceCents} />
+          </div>
+        ) : null}
       </LineCell>
       <LineCell className="gap-1">
         <span className="text-[12.5px] text-fg-3">Running now</span>
@@ -233,7 +239,7 @@ function CreditUsageSummary({ credits }: { credits: CreditUsage }) {
         </span>
         <span className="text-[12.5px] text-fg-4">
           {isExhausted
-            ? "Out of credit. Workspaces are paused until you buy more."
+            ? "Out of credit. Workspaces are paused until you add credits."
             : hoursLeft !== null
               ? `About ${hoursLeft < 1 ? "under an hour" : `${Math.floor(hoursLeft)} h`} left at this rate`
               : "Nothing running"}

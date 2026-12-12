@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { DeleteAccountSection } from "@/components/dashboard/delete-account";
-import { BillingSection } from "@/components/dashboard/billing-section";
+import { BillingSection, dollars } from "@/components/dashboard/billing-section";
 import { UsageSection } from "@/components/dashboard/settings/usage-section";
 import { Panel, PanelRow } from "@/components/dashboard/kit";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,11 +19,12 @@ function memberSince(createdAt: Date | string | undefined): string | null {
   return date.toLocaleDateString(undefined, { month: "short", year: "numeric" });
 }
 
-/** Who is signed in, at a glance, with the plan one click from its settings. */
+/** Who is signed in, at a glance, with the credit or plan one click from its settings. */
 function ProfileRow() {
   const { data: session } = authClient.useSession();
   const billing = useBillingAccount();
-  const planName = billing.data?.account?.planName ?? "Free";
+  const account = billing.data?.account;
+  const credits = account?.credits;
   const user = session?.user;
 
   const initial = (user?.name || user?.email || "?").charAt(0).toUpperCase();
@@ -61,14 +62,16 @@ function ProfileRow() {
         {isBillingEnabled && (
           <Link
             href={"/dashboard/settings/account#billing" as Route}
-            aria-label="Manage current plan"
+            aria-label={credits ? "Manage credits" : "Manage current plan"}
             className="shrink-0 rounded-lg px-3 py-2 text-right transition-colors hover:bg-fill"
           >
-            <p className="text-[12.5px] text-fg-3">Plan</p>
+            <p className="text-[12.5px] text-fg-3">{credits ? "Credit" : "Plan"}</p>
             {billing.isPending ? (
               <Skeleton className="mt-1 ml-auto h-4 w-10 bg-fill-2" />
             ) : (
-              <p className="text-[14px] font-medium text-primary">{planName}</p>
+              <p className="text-[14px] font-medium text-primary tabular-nums">
+                {credits ? dollars(credits.balanceCents) : (account?.planName ?? "Free")}
+              </p>
             )}
           </Link>
         )}
@@ -84,7 +87,7 @@ export function AccountSection() {
       <SettingsPart id="usage" label="Usage">
         <UsageSection />
       </SettingsPart>
-      <SettingsPart id="billing" label="Plan and billing">
+      <SettingsPart id="billing" label="Billing">
         <BillingSection />
       </SettingsPart>
       <DeleteAccountSection />
