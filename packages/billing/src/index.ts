@@ -13,7 +13,7 @@ import {
   deleteAccount,
   getAccount,
   getAccounts,
-  listPaidAccounts,
+  listBillingAccounts,
   recordAlerts,
   resolvePeriod,
   setPlan,
@@ -525,7 +525,7 @@ export function createBilling(): Billing {
     simulatePricing: (scenario) => simulatePricing(scenario),
 
     async runPeriodicTasks() {
-      const accounts = await listPaidAccounts();
+      const accounts = await listBillingAccounts();
       const standings = [
         ...(await getStandings(accounts.map((account) => account.userId))).values(),
       ];

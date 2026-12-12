@@ -1,5 +1,6 @@
-import { db, eq, inArray, sql } from "@gitterm/db";
-import { billingCredit } from "@gitterm/db/schema/billing";
+import { and, db, eq, inArray, sql } from "@gitterm/db";
+import { billingAccount, billingCredit } from "@gitterm/db/schema/billing";
+import { billingPaymentEvent as payment } from "@gitterm/db/schema/billing-analytics";
 
 /** Every account gets this much free credit once, to try Gitterm. */
 export const SIGNUP_CREDIT_CENTS = 300;
@@ -32,6 +33,16 @@ export async function grantCredit(entry: {
 export async function ensureSignupCredits(userIds: string[]): Promise<void> {
   if (userIds.length === 0) return;
   await db
+    .insert(billingAccount)
+    .values(
+      userIds.map((userId) => ({
+        userId,
+        plan: "free",
+        commercialCategory: "free",
+      })),
+    )
+    .onConflictDoNothing();
+  await db
     .insert(billingCredit)
     .values(
       userIds.map((userId) => ({
@@ -42,6 +53,30 @@ export async function ensureSignupCredits(userIds: string[]): Promise<void> {
       })),
     )
     .onConflictDoNothing({ target: billingCredit.reference });
+}
+
+/** Successful refunds can reach the webhook before order.paid. */
+export async function reconcileRefunds(orderId: string, userId: string) {
+  const refunds = await db
+    .select({ id: payment.providerObjectId, amount: payment.refundedCents })
+    .from(payment)
+    .where(
+      and(
+        eq(payment.provider, "polar"),
+        eq(payment.orderId, orderId),
+        eq(payment.kind, "refund"),
+        eq(payment.status, "succeeded"),
+      ),
+    );
+  for (const refund of refunds) {
+    if (refund.amount)
+      await grantCredit({
+        userId,
+        amountCents: -refund.amount,
+        kind: "refund",
+        reference: `refund:${refund.id}`,
+      });
+  }
 }
 
 export async function getCreditTotals(userIds: string[]): Promise<Map<string, CreditTotals>> {

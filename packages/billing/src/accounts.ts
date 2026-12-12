@@ -1,4 +1,4 @@
-import { db, eq, inArray, ne, sql } from "@gitterm/db";
+import { db, eq, inArray, sql } from "@gitterm/db";
 import { billingAccount } from "@gitterm/db/schema/billing";
 import { billingAccountEvent } from "@gitterm/db/schema/billing-analytics";
 import { ensureSubject } from "./analytics/subjects";
@@ -73,9 +73,9 @@ export async function getAccount(userId: string): Promise<Account> {
   return (await getAccounts([userId])).get(userId) ?? freeAccount(userId);
 }
 
-/** Accounts on any plan but free, for periodic usage reporting. */
-export async function listPaidAccounts(): Promise<Account[]> {
-  const rows = await db.select().from(billingAccount).where(ne(billingAccount.plan, "free"));
+/** Signup balances need the same low-credit alerts as purchased balances. */
+export async function listBillingAccounts(): Promise<Account[]> {
+  const rows = await db.select().from(billingAccount);
   return rows.map(toAccount);
 }
 

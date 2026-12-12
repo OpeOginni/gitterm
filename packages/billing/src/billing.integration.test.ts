@@ -200,9 +200,9 @@ describe("managed billing", () => {
     "a paid pack adds its pre-tax amount once and unlocks Credits; a refund takes it back",
     async () => {
       const userId = await createUser();
-      await billing.getAccount(userId);
       const order = {
         id: `order-${randomUUID()}`,
+        currency: "usd",
         paid: true,
         product_id: packProduct!,
         net_amount: 2500,

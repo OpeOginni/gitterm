@@ -3,7 +3,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import type { models } from "@polar-sh/sdk/2026-10";
 import env from "@gitterm/env/auth";
 import { getAccount, recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
-import { getPurchaser, grantCredit } from "./credits";
+import { ensureSignupCredits, getPurchaser, grantCredit, reconcileRefunds } from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
 import { getPlanForProduct, isCreditPack, polarCheckoutProducts, polarClient } from "./polar";
 
@@ -107,14 +107,16 @@ const saveOrder = (order: PolarOrder) =>
 export async function creditOrder(order: PolarOrder): Promise<void> {
   const userId = order.customer.external_id;
   if (!order.paid || !isCreditPack(order.product_id) || !userId) return;
+  if (order.currency.toLowerCase() !== "usd" || order.net_amount <= 0) return;
+  await ensureSignupCredits([userId]);
   const granted = await grantCredit({
     userId,
     amountCents: order.net_amount,
     kind: "purchase",
     reference: `order:${order.id}`,
   });
-  if (!granted) return;
-  console.log(`[polar] Credited ${order.net_amount}c to user=${userId} (order ${order.id})`);
+  if (!granted && (await getPurchaser(order.id)) !== userId) return;
+  await reconcileRefunds(order.id, userId);
   if ((await getAccount(userId)).plan !== "free") return;
   await setPlan(userId, "credits", null, {
     source: "polar_webhook",
