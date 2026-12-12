@@ -13,6 +13,7 @@ import { AgentRoll, SetupCommand } from "./hero";
 import { SoundToggle } from "./sound-toggle";
 import { WorkspacesCard } from "./workspaces-card";
 import { Logo } from "./logo";
+import { CloudRates, FreeTrial } from "./cloud-rates";
 
 const h3 = "m-0 mb-2 text-[17px] font-medium text-fg";
 const cellText = "text-[15px] leading-[1.6] text-fg-3 [&_code]:text-fg";
@@ -52,6 +53,7 @@ export function Hero() {
     <section className="flex min-h-[calc(100svh-64px-220px)] flex-col text-center">
       <Wrap className="relative flex-1 content-center py-12">
         <AgentRoll />
+        <FreeTrial />
         <SetupCommand location="hero" className="mx-auto mt-10 max-w-[480px]" />
         {/* For people who'd rather hand setup to their agent: copy a prompt, no steps to follow. */}
         <p className="m-0 mt-5 text-[14px] text-fg-4">
@@ -355,8 +357,8 @@ export function Keys() {
                 <>
                   No provider accounts and one bill. Gitterm stops anything that outlives its
                   deadline and pauses idle sandboxes. Free to start, no card.{" "}
-                  <Link href="/pricing" className={linkText}>
-                    See plans
+                  <Link href="/#credits" className={linkText}>
+                    See cloud rates
                   </Link>
                 </>
               ),
@@ -899,8 +901,8 @@ export function RunIt() {
               >
                 Try for free
               </Link>
-              <Link href="/pricing" className={linkText}>
-                See plans
+              <Link href="/#credits" className={linkText}>
+                See cloud rates
               </Link>
             </div>
           </div>
@@ -923,6 +925,7 @@ export function RunIt() {
             </div>
           </div>
         </div>
+        <CloudRates />
       </Wrap>
     </Band>
   );

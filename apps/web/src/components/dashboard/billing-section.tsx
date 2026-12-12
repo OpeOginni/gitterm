@@ -3,15 +3,9 @@
 import type React from "react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  CREDIT_PACKS,
-  initiateCheckout,
-  openCustomerPortal,
-  isBillingEnabled,
-  type CheckoutSlug,
-} from "@/lib/auth-client";
+import { openCustomerPortal, isBillingEnabled } from "@/lib/auth-client";
 import { ExternalLink, Loader2 } from "lucide-react";
-import { track } from "@/lib/analytics";
+import { BuyCredits } from "@/components/buy-credits";
 import { useBillingAccount } from "@/lib/billing";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -81,7 +75,6 @@ export function BillingSection() {
   const { data, isPending } = useBillingAccount();
   const account = data?.account ?? null;
   const [isPortalLoading, setIsPortalLoading] = useState(false);
-  const [checkoutPack, setCheckoutPack] = useState<CheckoutSlug | null>(null);
 
   if (!isBillingEnabled) {
     return (
@@ -102,19 +95,6 @@ export function BillingSection() {
       console.error("Failed to open customer portal:", error);
     } finally {
       setIsPortalLoading(false);
-    }
-  };
-
-  const handleBuy = async (slug: CheckoutSlug) => {
-    if (checkoutPack) return;
-    track("checkout_started", { plan: slug, source: "settings_billing" });
-    setCheckoutPack(slug);
-    try {
-      await initiateCheckout(slug);
-    } catch (error) {
-      console.error("Checkout failed:", error);
-    } finally {
-      setCheckoutPack(null);
     }
   };
 
@@ -148,29 +128,17 @@ export function BillingSection() {
   return (
     <Panel>
       <PlanRow
-        name={credits ? `${dollars(credits.balanceCents)} of credit` : "Credits"}
+        name={credits ? `${dollars(credits.balanceCents)} available` : "Credits"}
         detail={
           account?.plan === "free"
             ? "Your signup credit runs small machines. Buying credits unlocks every machine size, always-on workspaces and sandbox snapshots. Credits never expire."
             : "Spent by the second at each machine's hourly rate. Workspaces pause when it runs out. Credits never expire."
         }
-        action={account?.plan === "free" ? undefined : manage("Receipts")}
+        action={credits ? <BuyCredits balanceCents={credits.balanceCents} /> : undefined}
       />
-      <PanelRow className="flex-wrap gap-2 py-4">
-        <span className="flex-1 text-[14px] text-fg-2">Buy credits</span>
-        {(account?.creditPacks.length ? account.creditPacks : CREDIT_PACKS).map((pack) => (
-          <Button
-            key={pack.slug}
-            variant={pack.slug === "credits-25" ? "default" : "secondary"}
-            disabled={checkoutPack !== null}
-            onClick={() => handleBuy(pack.slug as CheckoutSlug)}
-            className="gap-1.5 tabular-nums"
-          >
-            {checkoutPack === pack.slug ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {dollars(pack.priceCents)}
-          </Button>
-        ))}
-      </PanelRow>
+      {account?.plan === "credits" && (
+        <PanelRow className="justify-end py-4">{manage("Receipts")}</PanelRow>
+      )}
     </Panel>
   );
 }

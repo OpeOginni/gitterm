@@ -28,7 +28,7 @@ import { deleteSubject } from "./analytics/subjects";
 import { runAnalyticsTasks } from "./analytics/jobs";
 import { getReport } from "./analytics/reports";
 import { simulatePricing } from "./analytics/simulate";
-import { CREDIT_PACKS, deletePolarCustomer } from "./polar";
+import { checkoutCredits, deletePolarCustomer } from "./polar";
 import { closeEndedPeriods, recordPeriodOverage, reportUnsettledOverage } from "./overage";
 import { getMachinePrices, setMachinePrice } from "./rates";
 import { getRetailUsage, type RetailUsage } from "./usage";
@@ -358,6 +358,7 @@ async function collectNotice(standing: Standing): Promise<BillingNotice | null> 
 export function createBilling(): Billing {
   return {
     enabled: true,
+    checkoutCredits,
     plans: PLAN_IDS,
 
     async getEntitlements(userId) {
@@ -427,7 +428,6 @@ export function createBilling(): Billing {
         },
         compute: standing.compute,
         credits: standing.credits,
-        creditPacks: CREDIT_PACKS,
       };
     },
 

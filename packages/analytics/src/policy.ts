@@ -37,11 +37,11 @@ export interface AnalyticsEvents {
   integration_added: { integration_type: "github" | "google" | "mcp" | "executor" };
   /** `plan` is the credit pack bought. */
   checkout_started: {
-    plan: "credits-10" | "credits-25" | "credits-50";
-    source: "pricing" | "pricing_after_login" | "settings_billing";
+    plan: "credits";
+    source: "settings_billing";
   };
   /** Browser return only. Payment/revenue must be verified by a billing webhook. */
-  checkout_returned: { plan: "credits-10" | "credits-25" | "credits-50" };
+  checkout_returned: { plan: "credits" };
   bot_created: { platform: "slack" | "discord" };
   /**
    * Intent only: a copied command is not an install. `setup` is `npx @gitterm/cli@latest setup`,
