@@ -199,6 +199,10 @@ export default defineRailway((ctx) => {
       INTERNAL_API_KEY: preserve(),
       LISTENER_URL: preserve(),
       POLAR_ACCESS_TOKEN: preserve(),
+      // Production one-time credit packs ($10, $25, $50).
+      POLAR_CREDITS_10_PRODUCT_ID: "cdfd582e-4f97-410e-b6c2-a55e9c4e239e",
+      POLAR_CREDITS_25_PRODUCT_ID: "1ea60641-4616-4347-8f03-40124f2a8304",
+      POLAR_CREDITS_50_PRODUCT_ID: "de139be4-f40f-45d0-9450-e1611fa88b23",
       POLAR_ENVIRONMENT: preserve(),
       POLAR_GROWTH_PRODUCT_ID: preserve(),
       POLAR_PRO_PRODUCT_ID: preserve(),
