@@ -445,6 +445,7 @@ export default function (pi) {
     ],
     parameters: Type.Object({
       name: Type.Optional(Type.String()),
+      machine: Type.Optional(Type.String({description:"Managed machine key from sandbox_list. Omit for the account default."})),
       purpose: Type.Optional(Type.String({ description: "Why it exists, e.g. 'run integration tests'" })),
       lifetimeMinutes: Type.Optional(Type.Integer({ minimum: 1, description: "Minutes the sandbox lives; what happens then depends on the provider" })),
       publicPreviews: Type.Optional(Type.Boolean({ description: "Anyone with a preview URL can open it (needs the user's approval)" })),
@@ -455,6 +456,7 @@ export default function (pi) {
         [
           "create", "--dir", ctx.cwd, "--session", ctx.sessionManager.getSessionId(),
           "--name", params.name || "Pi sandbox",
+          ...(params.machine ? ["--machine", params.machine] : []),
           ...(params.purpose ? ["--purpose", params.purpose] : []),
           ...(params.lifetimeMinutes ? ["--lifetime", String(params.lifetimeMinutes)] : []),
           ...(params.publicPreviews === true ? ["--public"] : params.publicPreviews === false ? ["--no-public"] : []),

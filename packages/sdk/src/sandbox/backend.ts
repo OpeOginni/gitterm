@@ -27,6 +27,7 @@ export type SandboxRef = SandboxIdentity & { id: string };
 export type SandboxState = "pending" | "running" | "paused" | "deleting" | "terminated";
 
 export type SandboxInfo = SandboxRef & {
+  macOS?: boolean;
   state: SandboxState;
   name: string | null;
   createdAt: string | null;
@@ -36,6 +37,7 @@ export type SandboxInfo = SandboxRef & {
 };
 
 export type SandboxCreateRequest = {
+  machine?: string;
   name: string;
   lifetimeMs: number;
   labels: Record<string, string>;
@@ -142,6 +144,7 @@ export function createDirectSandboxBackend(options: {
   const toInfo = (info: SandboxProviderInfo): SandboxInfo => ({
     ...identity,
     id: info.id,
+    macOS: transport.provider === "daytona" && info.id.startsWith("mac-"),
     state: info.state,
     name: info.labels[NAME_LABEL] ?? null,
     createdAt: info.startedAt,
@@ -182,6 +185,10 @@ export function createDirectSandboxBackend(options: {
     home: transport.home,
     capabilities: transport.capabilities,
     async create(input) {
+      if (input.machine)
+        throw new SandboxAccountError(
+          "Direct machine settings are pinned to the provider account.",
+        );
       if (transport.capabilities.expiry === "none" && !options.allowUnboundedLifetime)
         throw new Error(
           `${transport.provider} never deletes an abandoned sandbox, so a crashed caller would leave it running and billing. Set "allowUnboundedLifetime": true on account ${account} to accept that and clean up with destroy, or use a managed account (the Gitterm worker enforces lifetimes).`,
@@ -289,6 +296,7 @@ export function createManagedSandboxBackend(options: {
     return {
       ...identity,
       id: sandbox.id,
+      macOS: sandbox.macOS,
       state: sandbox.status === "terminated" && !sandbox.deleted ? "deleting" : sandbox.status,
       name: sandbox.name,
       createdAt: sandbox.createdAt,
@@ -302,11 +310,17 @@ export function createManagedSandboxBackend(options: {
     home: SANDBOX_PROVIDER_PROFILES[provider].home,
     capabilities: managedCapabilities(provider),
     async create(input) {
+      if (options.machine && input.machine && options.machine !== input.machine)
+        throw new SandboxAccountError(`This account is pinned to ${options.machine}.`);
+      if (input.snapshot && input.machine)
+        throw new SandboxAccountError(
+          "A snapshot sets its own machine. Select a machine or a snapshot.",
+        );
       return toInfo(
         await client.sandboxes.create({
           provider,
           name: input.name.slice(0, 120),
-          machine: options.machine,
+          machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,
           metadata: input.labels,

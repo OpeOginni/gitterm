@@ -61,6 +61,7 @@ import type {
   McpConnectionTestResult,
   UpdateMcpConnectionInput,
   ManagedSandbox,
+  MachineOffer,
   ManagedSandboxCreateInput,
   ManagedSandboxSnapshot,
   SandboxJobFinished,
@@ -200,6 +201,7 @@ export type GittermClient = {
   sandboxes: {
     /** Providers you can use on this server, and the one `create` uses when you don't name one. */
     providers(): Promise<{ providers: SandboxProviderKey[]; default: SandboxProviderKey | null }>;
+    machines(provider: SandboxProviderKey): Promise<MachineOffer[]>;
     create(input: ManagedSandboxCreateInput): Promise<ManagedSandbox>;
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
@@ -816,6 +818,7 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
     },
     sandboxes: {
       providers: () => run(() => trpc.sandbox.providers.query()),
+      machines: (provider) => run(() => trpc.sandbox.machines.query({ provider })),
       create: (input) => run(() => trpc.sandbox.create.mutate(input)),
       list: (input) => run(() => trpc.sandbox.list.query(input)),
       get: (sandboxId) => run(() => trpc.sandbox.get.query({ sandboxId })),

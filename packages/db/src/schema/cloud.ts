@@ -297,7 +297,7 @@ export interface VercelImageProviderMetadata extends PrebuiltSnapshot {
 }
 
 export interface BoatImageProviderMetadata extends PrebuiltSnapshot {
-  size?: "small" | "default" | "large";
+  size?: "small" | "default" | "large" | "xlarge";
   /** Commands to run before starting the agent in the Box. */
   setupCommands?: string[];
 }

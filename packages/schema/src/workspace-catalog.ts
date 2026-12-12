@@ -63,6 +63,31 @@ export const BUILT_IN_AGENT_KEYS = ["opencode-ttyd", "opencode", "t3code", "pi"]
 export type BuiltInAgentKey = (typeof BUILT_IN_AGENT_KEYS)[number];
 
 const positiveResourceSchema = z.number().positive();
+export const DAYTONA_MACS = {
+  "m4-10c-16g": "Apple M4",
+  "m4pro-12c-24g": "Apple M4 Pro (24 GiB host)",
+  "m4pro-12c-48g": "Apple M4 Pro (48 GiB host)",
+} as const;
+export const DAYTONA_GPUS = [
+  "H100",
+  "H200",
+  "B300",
+  "RTX-PRO-6000",
+  "RTX-4090",
+  "RTX-5090",
+  "MI355X",
+] as const;
+export const MODAL_GPUS = [
+  "T4",
+  "L4",
+  "A10G",
+  "L40S",
+  "A100-40GB",
+  "A100-80GB",
+  "H100",
+  "H200",
+  "B200",
+] as const;
 
 export const providerMachineOptionsSchemas = {
   railway: z.object({}).strict(),
@@ -88,6 +113,9 @@ export const providerMachineOptionsSchemas = {
     .strict(),
   daytona: z
     .object({
+      macModel: z.enum(Object.keys(DAYTONA_MACS) as (keyof typeof DAYTONA_MACS)[]).optional(),
+      windows: z.enum(["windows-small", "windows-medium", "windows-large"]).optional(),
+      gpu: z.enum(DAYTONA_GPUS).optional(),
       resources: z
         .object({
           cpu: positiveResourceSchema.optional(),
@@ -105,9 +133,25 @@ export const providerMachineOptionsSchemas = {
         .strict()
         .optional(),
     })
+    .strict()
+    .refine(
+      (o) =>
+        [o.macModel, o.windows, o.gpu, o.resources || o.editorResources].filter(Boolean).length <=
+        1,
+      "Choose one Daytona machine type. Specialty machines set their own resources.",
+    ),
+  vercel: z
+    .object({
+      vcpus: z
+        .number()
+        .int()
+        .min(1)
+        .max(32)
+        .refine((n) => n === 1 || n % 2 === 0, "Use one or an even number of vCPUs.")
+        .optional(),
+    })
     .strict(),
-  vercel: z.object({ vcpus: positiveResourceSchema.optional() }).strict(),
-  boat: z.object({ size: z.enum(["small", "default", "large"]).optional() }).strict(),
+  boat: z.object({ size: z.enum(["small", "default", "large", "xlarge"]).optional() }).strict(),
   exedev: z
     .object({
       cpu: positiveResourceSchema.optional(),
@@ -124,6 +168,7 @@ export const providerMachineOptionsSchemas = {
     .strict(),
   modal: z
     .object({
+      windows: z.boolean().optional(),
       cpu: positiveResourceSchema.optional(),
       memoryMiB: z.number().int().positive().optional(),
       gpu: z.string().trim().min(1).optional(),
@@ -149,7 +194,7 @@ export const providerMachineOptionsSchemas = {
       diskGb: z.number().int().min(20).max(500).optional(),
     })
     .strict(),
-  gitterm: z.object({ size: z.enum(["small", "medium"]).optional() }).strict(),
+  gitterm: z.object({ size: z.enum(["small", "medium", "large"]).optional() }).strict(),
 } satisfies Record<ProviderKey, z.ZodType<Record<string, unknown>>>;
 
 export type ProviderMachineOptions = {

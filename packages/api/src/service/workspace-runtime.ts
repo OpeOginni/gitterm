@@ -35,6 +35,7 @@ export type WorkspaceRuntimeSource = Pick<
   | "serverPassword"
 > & {
   providerKey?: string | null;
+  externalInstanceId?: string | null;
 };
 
 /** Statuses that do not require a provider-specific resume operation. */
@@ -80,9 +81,12 @@ export function mayReconcilePending(
 export function resolveProjectDirectory(
   repositoryUrl: string | null | undefined,
   providerKey?: string | null,
+  handle?: string | null,
 ): string {
   const profiles: Partial<Record<string, { workspaceRoot: string }>> = SANDBOX_PROVIDER_PROFILES;
-  const root = profiles[(providerKey ?? "").toLowerCase()]?.workspaceRoot;
+  const root = handle?.startsWith("sandbox:daytona:mac-")
+    ? "/Users/Shared/gitterm/workspace"
+    : profiles[(providerKey ?? "").toLowerCase()]?.workspaceRoot;
   const hint = buildProjectPathHint(repositoryUrl || (root ? "workspace" : null));
   return root ? hint.replace(/^\/workspace/, root) : hint;
 }
@@ -111,7 +115,11 @@ export function buildWorkspaceRuntimeAccess(options: {
     url,
     headers,
     password: password || undefined,
-    directory: resolveProjectDirectory(workspace.repositoryUrl, providerKey),
+    directory: resolveProjectDirectory(
+      workspace.repositoryUrl,
+      providerKey,
+      workspace.externalInstanceId,
+    ),
     repo: workspace.repositoryUrl,
     branch: workspace.repositoryBranch,
     baseCommit: workspace.repositoryBaseCommit,

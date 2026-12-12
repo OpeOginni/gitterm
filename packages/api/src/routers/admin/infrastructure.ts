@@ -189,7 +189,7 @@ function validateMachineOptions(providerKey: string, options: unknown): Record<s
   } catch (error) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Invalid ${parsedProviderKey.data} machine settings`,
+      message: `Invalid ${parsedProviderKey.data} machine settings${error instanceof z.ZodError ? `: ${error.issues[0]?.message}` : ""}`,
       cause: error,
     });
   }

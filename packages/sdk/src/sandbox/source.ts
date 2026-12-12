@@ -272,7 +272,7 @@ export async function uploadSource(
       // Staging files are removed whether the upload succeeds or fails.
       'trap \'rm -rf "$B.stage" "$B.tgz" "$B.sha256" "$B.files"\' EXIT',
       'mkdir "$B.stage"',
-      'tar -xzf "$B.tgz" -C "$B.stage" --no-same-owner',
+      'tar --no-same-owner -xzf "$B.tgz" -C "$B.stage"',
       'for f in "$B.stage"/gitterm-pax/*; do [ -e "$f" ] || break; echo "unexpected pax placeholder" >&2; exit 4; done',
       // sha256sum rejects an empty list, which an empty checkout produces.
       'verify() { [ ! -s "$B.sha256" ] || (cd "$1" && sha256sum -c --quiet --strict "$B.sha256"); }',

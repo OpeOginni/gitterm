@@ -18,6 +18,7 @@ import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
 import cliPackage from "../../cli/package.json" with { type: "json" };
 import { npmInstallCommand } from "@gitterm/schema/agent-install";
 import { PI_INSTALL_COMMAND } from "@gitterm/schema/pi";
+import { DAYTONA_MACS, DAYTONA_GPUS, MODAL_GPUS } from "@gitterm/schema/workspace-catalog";
 
 /**
  * Seed data definitions
@@ -480,16 +481,105 @@ const seedImages = [
  * actually provisions for `providerOptions`: users see them, and managed free
  * plans are limited to a provider's smallest enabled size.
  */
+const extraProfiles = [
+  ...[2, 4, 8].map((cpu) => ({
+    providerName: "Modal",
+    key: `windows-${cpu}`,
+    name: `Windows Server 2025 · ${cpu} vCPU`,
+    vcpus: cpu,
+    memoryGb: cpu * 2,
+    providerOptions: { windows: true, cpu, memoryMiB: cpu * 2048 },
+  })),
+  ...Object.entries(DAYTONA_MACS).map(([macModel, model]) => ({
+    providerName: "Daytona",
+    key: `mac-${macModel}`,
+    name: `macOS · ${model}`,
+    vcpus: null,
+    memoryGb: null,
+    description:
+      "Requires an active Daytona Mac reservation. Uses the model's default VM size. Xcode and iOS Simulator included.",
+    providerOptions: { macModel },
+  })),
+  ...(["small", "medium", "large"] as const).map((size, i) => ({
+    providerName: "Daytona",
+    key: `windows-${size}`,
+    name: `Windows ${size}`,
+    vcpus: 2 ** i,
+    memoryGb: 4 * 2 ** i,
+    description: "Requires Windows access on Daytona Tier 3 or higher.",
+    providerOptions: { windows: `windows-${size}` },
+  })),
+  ...DAYTONA_GPUS.map((gpu) => ({
+    providerName: "Daytona",
+    key: `gpu-${gpu.toLowerCase()}`,
+    name: `GPU · ${gpu}`,
+    vcpus: null,
+    memoryGb: null,
+    description: "Ephemeral GPU sandbox. Cannot pause or save snapshots.",
+    providerOptions: { gpu },
+  })),
+  ...MODAL_GPUS.map((gpu) => ({
+    providerName: "Modal",
+    key: `gpu-${gpu.toLowerCase()}`,
+    name: `GPU · ${gpu}`,
+    vcpus: 2,
+    memoryGb: 8,
+    providerOptions: { gpu, cpu: 2, memoryMiB: 8192 },
+  })),
+  ...[2, 4, 8].map((vcpus) => ({
+    providerName: "Namespace",
+    key: `arm64-${vcpus}`,
+    name: `Linux ARM64 · ${vcpus} vCPU`,
+    vcpus,
+    memoryGb: vcpus * 2,
+    providerOptions: { arch: "arm64", vcpus, memoryMb: vcpus * 2048 },
+  })),
+  {
+    providerName: "Boat",
+    key: "xlarge",
+    name: "Extra large",
+    vcpus: 16,
+    memoryGb: 32,
+    providerOptions: { size: "xlarge" },
+  },
+  {
+    providerName: "boxd",
+    key: "xlarge",
+    name: "Extra large",
+    vcpus: 8,
+    memoryGb: 32,
+    providerOptions: { vcpu: 8 },
+  },
+  ...[8, 16, 32].map((vcpus) => ({
+    providerName: "Vercel Sandbox",
+    key: `cpu-${vcpus}`,
+    name: `${vcpus} vCPU`,
+    vcpus,
+    memoryGb: vcpus * 2,
+    providerOptions: { vcpus },
+  })),
+  ...[8, 16].map((cpu) => ({
+    providerName: "Daytona",
+    key: `cpu-${cpu}`,
+    name: `Linux · ${cpu} vCPU`,
+    vcpus: cpu,
+    memoryGb: cpu * 2,
+    providerOptions: { resources: { cpu, memory: cpu * 2 } },
+  })),
+];
 const seedMachineProfiles: Array<{
   providerName: string;
   key: string;
   name: string;
-  vcpus: number;
-  memoryGb: number;
+  vcpus: number | null;
+  memoryGb: number | null;
+  description?: string;
+  insertOnly?: boolean;
   providerOptions: Record<string, unknown>;
   isDefault: boolean;
 }> = [
   ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
+  ...extraProfiles.map((profile) => ({ ...profile, isDefault: false, insertOnly: true })),
   // E2B fixes resources per template; build.ts builds each template at every size.
   {
     providerName: "E2B",
@@ -833,7 +923,7 @@ export async function seedDatabase(): Promise<void> {
     const profileValues = {
       key: profile.key,
       name: profile.name,
-      description: null,
+      description: profile.description ?? null,
       vcpus: profile.vcpus,
       memoryGb: profile.memoryGb,
       providerOptions: profile.providerOptions,
@@ -845,6 +935,7 @@ export async function seedDatabase(): Promise<void> {
       ),
     });
     if (existing) {
+      if (profile.insertOnly) continue;
       // Default and enablement are admin-owned; only refresh the size definition.
       await db
         .update(machineProfile)

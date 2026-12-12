@@ -44,6 +44,9 @@ const info = (sandbox: FakeSandbox) => ({
 });
 
 mock.module("e2b", () => ({
+  ApiClient: class {},
+  ConnectionConfig: class {},
+  SandboxError: class extends Error {},
   AuthenticationError,
   NotFoundError,
   CommandExitError,
