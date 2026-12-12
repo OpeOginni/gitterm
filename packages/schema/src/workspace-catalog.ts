@@ -194,7 +194,7 @@ export const providerMachineOptionsSchemas = {
       diskGb: z.number().int().min(20).max(500).optional(),
     })
     .strict(),
-  gitterm: z.object({ size: z.enum(["small", "medium", "large"]).optional() }).strict(),
+  gitterm: z.object({ size: z.enum(["small", "medium"]).optional() }).strict(),
 } satisfies Record<ProviderKey, z.ZodType<Record<string, unknown>>>;
 
 export type ProviderMachineOptions = {
