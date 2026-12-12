@@ -72,7 +72,12 @@ export interface SandboxBackend {
   run(
     id: string,
     command: string,
-    options?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },
+    options?: {
+      cwd?: string;
+      timeoutMs?: number;
+      env?: Record<string, string>;
+      jobTimeoutSeconds?: number;
+    },
   ): Promise<SandboxCommandResult>;
   writeFile(id: string, path: string, data: Uint8Array): Promise<void>;
   readFile(id: string, path: string): Promise<Uint8Array>;
@@ -212,7 +217,7 @@ export function createDirectSandboxBackend(options: {
       await transport.destroy(id);
     },
     // Direct Vercel sandboxes are not persistent, so stopping one discards it.
-    ...(transport.provider === "vercel"
+    ...(transport.provider === "vercel" || transport.capabilities.pause === "none"
       ? {}
       : {
           async pause(id) {

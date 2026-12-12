@@ -28,8 +28,6 @@ Nothing touches your checkout until you approve it: the agent first downloads th
 | Direct  | 64 MiB           |
 | Managed | 32 MiB           |
 
-On Boat the limit is 5 MiB, because Boat returns at most 5 MiB per file read.
-
 ## When apply refuses
 
 `sandbox_apply` compares the target with the snapshot the job ran on, not your latest sync. So applying an old build can never overwrite newer local work. It refuses when:

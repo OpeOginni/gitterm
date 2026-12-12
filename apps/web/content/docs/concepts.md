@@ -32,11 +32,11 @@ Every sandbox belongs to the account that created it. Gitterm never falls back t
 Cloud workspaces always run through a Gitterm account, on [Gitterm Cloud](/docs/cloud/overview) or a [self-hosted](/docs/self-hosting/overview) server. To compare all three ways, see [Gitterm Cloud](/docs/cloud/overview#three-ways-to-run-gitterm).
 
 > [!NOTE]
-> With a managed account on E2B, Daytona, Boat, or exe.dev, Gitterm serves sandbox previews itself. A private preview opens in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
+> With a managed account on E2B, Daytona, Boat, exe.dev, Blaxel, or boxd, Gitterm serves sandbox previews itself. A private preview opens in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
 
 ## Providers
 
-A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, and Railway with either kind of account, and AWS with managed accounts only. See [Providers](/docs/sandboxes/providers).
+A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, Modal, Namespace, boxd, and Railway with either kind of account, and AWS with managed accounts only. Modal and Namespace run sandboxes only, not workspaces, and gitterm.dev doesn't offer them on its plans. See [Providers](/docs/sandboxes/providers).
 
 ## Sandbox terms
 

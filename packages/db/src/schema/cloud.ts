@@ -311,6 +311,26 @@ export interface ExeDevImageProviderMetadata {
   setupCommands?: string[];
 }
 
+export interface BlaxelImageProviderMetadata {
+  /** A Blaxel hub image or template; plain registry images do not boot there. */
+  image?: string;
+  /** Memory in MB; Blaxel gives one vCPU per 2 GB. */
+  memory?: number;
+  /** Blocking agent installation commands. */
+  setupCommands?: string[];
+}
+
+export interface BoxdImageProviderMetadata extends PrebuiltSnapshot {
+  /** Boxd image name; defaults to boxd's Ubuntu 24.04 image when omitted. */
+  image?: string;
+  /** vCPU size class (1, 2, 4, or 8); boxd pairs 4 GiB RAM per vCPU. */
+  vcpu?: number;
+  /** Memory size class ("4G", "8G", "16G", or "32G"). */
+  memory?: string;
+  /** Blocking agent installation commands. */
+  setupCommands?: string[];
+}
+
 export interface ImageProviderMetadata {
   isDefault?: boolean;
   e2b?: PrebuiltSnapshot & {
@@ -327,6 +347,8 @@ export interface ImageProviderMetadata {
   vercel?: VercelImageProviderMetadata;
   boat?: BoatImageProviderMetadata;
   exedev?: ExeDevImageProviderMetadata;
+  blaxel?: BlaxelImageProviderMetadata;
+  boxd?: BoxdImageProviderMetadata;
   gcp?: { image?: string; setupCommands?: string[] };
   /** gitterm.dev's own sandboxes: the image name the sandbox service knows; set at startup. */
   gitterm?: { image?: string; size?: string };

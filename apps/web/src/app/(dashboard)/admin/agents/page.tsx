@@ -44,6 +44,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   vercel: "Vercel",
   boat: "Boat",
   exedev: "exe.dev",
+  blaxel: "Blaxel",
+  boxd: "boxd",
   railway: "Railway",
 };
 

@@ -1,7 +1,11 @@
+import { createBlaxelSandboxTransport } from "./blaxel";
 import { createBoatSandboxTransport } from "./boat";
+import { createBoxdSandboxTransport } from "./boxd";
 import { createDaytonaSandboxTransport } from "./daytona";
 import { createE2BSandboxTransport } from "./e2b";
 import { createExeDevSandboxTransport } from "./exedev";
+import { createModalSandboxTransport } from "./modal";
+import { createNamespaceSandboxTransport } from "./namespace";
 import { createRailwaySandboxTransport } from "./railway";
 import type { SandboxTransport } from "./types";
 import { createVercelSandboxTransport } from "./vercel";
@@ -44,6 +48,46 @@ export type SandboxTransportConfig =
       environmentId: string;
       apiUrl?: string;
       image?: string;
+    }
+  | {
+      provider: "modal";
+      tokenId: string;
+      /** The token secret. */
+      apiKey: string;
+      environment?: string;
+      image?: string;
+      snapshot?: string;
+      cpu?: number;
+      memoryMiB?: number;
+      gpu?: string;
+    }
+  | {
+      provider: "blaxel";
+      apiKey: string;
+      workspace: string;
+      image?: string;
+      memory?: number;
+      region?: string;
+    }
+  | {
+      provider: "namespace";
+      apiKey: string;
+      region?: "us" | "eu";
+      image?: string;
+      vcpus?: number;
+      memoryMb?: number;
+      arch?: "amd64" | "arm64";
+    }
+  | {
+      provider: "boxd";
+      apiKey: string;
+      region?: string;
+      org?: string;
+      baseURL?: string;
+      image?: string;
+      snapshot?: string;
+      vcpu?: number;
+      memory?: string;
     };
 
 export function createSandboxTransport(config: SandboxTransportConfig): SandboxTransport {
@@ -60,5 +104,13 @@ export function createSandboxTransport(config: SandboxTransportConfig): SandboxT
       return createExeDevSandboxTransport(config);
     case "railway":
       return createRailwaySandboxTransport(config);
+    case "modal":
+      return createModalSandboxTransport(config);
+    case "blaxel":
+      return createBlaxelSandboxTransport(config);
+    case "namespace":
+      return createNamespaceSandboxTransport(config);
+    case "boxd":
+      return createBoxdSandboxTransport(config);
   }
 }

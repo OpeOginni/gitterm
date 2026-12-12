@@ -10,6 +10,10 @@ const configs: DirectProviderConfig[] = [
   { type: "vercel", apiToken: "key", teamId: "team", projectId: "project" },
   { type: "boat", apiKey: "key" },
   { type: "exedev", apiToken: "key" },
+  { type: "modal", tokenId: "id", tokenSecret: "secret" },
+  { type: "blaxel", apiKey: "key", workspace: "workspace" },
+  { type: "namespace", apiToken: "key" },
+  { type: "boxd", apiKey: "key" },
   {
     type: "railway",
     apiToken: "key",
@@ -22,7 +26,18 @@ describe("built-in direct providers", () => {
   test("all provider configs resolve through the standard client", () => {
     expect(
       configs.map((config) => createDirectGittermClient({ provider: config }).provider.name),
-    ).toEqual(["e2b", "daytona", "vercel", "boat", "exedev", "railway"]);
+    ).toEqual([
+      "e2b",
+      "daytona",
+      "vercel",
+      "boat",
+      "exedev",
+      "modal",
+      "blaxel",
+      "namespace",
+      "boxd",
+      "railway",
+    ]);
   });
 
   test("all providers declare coherent lifecycle capabilities", () => {

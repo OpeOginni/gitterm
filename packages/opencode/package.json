@@ -43,12 +43,15 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && bun build src/index.ts --outdir dist --target bun --format esm --external @opencode/plugin --external @opencode/client --external '@opencode/client/*' && bun run build-tui.ts && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --target bun --format esm --external zod --external @opencode/plugin --external @opencode/client --external '@opencode/client/*' && bun run build-tui.ts && tsc -p tsconfig.build.json",
     "check-types": "tsc --noEmit",
     "prepack": "bun run check-types && bun run build"
   },
   "dependencies": {
-    "@opencode/client": "^2.3.0"
+    "@opencode/client": "^2.3.0",
+    "busboy": "^1.6.0",
+    "form-data": "^4.0.4",
+    "zod": "^4.3.5"
   },
   "devDependencies": {
     "@gitterm/move": "workspace:*",

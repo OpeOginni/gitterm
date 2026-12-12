@@ -797,7 +797,9 @@ async function startPausedWorkspace(
       try {
         if (
           providerKey &&
-          ["e2b", "daytona", "vercel", "boat", "exedev", "gitterm"].includes(providerKey)
+          ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gitterm"].includes(
+            providerKey,
+          )
         ) {
           const imageRecord = await db.query.image.findFirst({
             where: eq(image.id, record.imageId),

@@ -81,6 +81,58 @@ export type OwnKeyAccountConfig =
       disk?: string;
     } & OwnKey)
   | ({
+      provider: "modal";
+      /** The token id; `apiKey` is the token secret. */
+      tokenId: string;
+      /** Modal environment; your default one when omitted. */
+      environment?: string;
+      /** Registry image; defaults to `node:22-bookworm`. */
+      image?: string;
+      /** A snapshot (Modal image id) every sandbox starts from. */
+      snapshot?: string;
+      cpu?: number;
+      memoryMiB?: number;
+      /** A GPU type such as `L4` or `H100:2`. */
+      gpu?: string;
+    } & OwnKey)
+  | ({
+      provider: "blaxel";
+      /** The Blaxel workspace the key belongs to. */
+      workspace: string;
+      /** A Blaxel hub image or template; plain registry images do not boot. */
+      image?: string;
+      /** Memory in MB; Blaxel gives one vCPU per 2 GB and keeps files in memory. */
+      memory?: number;
+      /** e.g. `us-pdx-1` or `eu-fra-1`; Blaxel picks when omitted. */
+      region?: string;
+    } & OwnKey)
+  | ({
+      provider: "namespace";
+      region?: "us" | "eu";
+      /** Registry image; defaults to `node:22-bookworm`. */
+      image?: string;
+      vcpus?: number;
+      memoryMb?: number;
+      arch?: "amd64" | "arm64";
+    } & OwnKey)
+  | ({
+      provider: "boxd";
+      /** Region id, e.g. `fra` or `nyc`. Defaults to the cluster's home region. */
+      region?: string;
+      /** Organization slug/name or id; defaults to the key's organization. */
+      org?: string;
+      /** Cluster endpoint for self-hosted boxd. */
+      baseURL?: string;
+      /** Boxd image name; defaults to Ubuntu 24.04. */
+      image?: string;
+      /** A named snapshot every machine starts from. */
+      snapshot?: string;
+      /** vCPU size class (`1`, `2`, `4`, `8`); boxd pairs 4 GiB RAM per vCPU. */
+      vcpu?: number;
+      /** Memory size class (`"4G"`, `"8G"`, `"16G"`, `"32G"`). */
+      memory?: string;
+    } & OwnKey)
+  | ({
       /** @deprecated Railway sandboxes will be removed in a later release; use another provider. */
       provider: "railway";
       projectId: string;
@@ -164,13 +216,28 @@ export type SandboxAccountSummary = {
   limitations: string[];
 };
 
-const OWN_KEY_PROVIDERS = ["e2b", "daytona", "vercel", "boat", "exedev", "railway"] as const;
+const OWN_KEY_PROVIDERS = [
+  "e2b",
+  "daytona",
+  "vercel",
+  "boat",
+  "exedev",
+  "modal",
+  "blaxel",
+  "namespace",
+  "boxd",
+  "railway",
+] as const;
 const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
   e2b: "E2B",
   daytona: "Daytona",
   vercel: "Vercel",
   boat: "Boat",
   exedev: "exe.dev",
+  modal: "Modal",
+  blaxel: "Blaxel",
+  namespace: "Namespace",
+  boxd: "boxd",
   gcp: "Google Cloud",
   railway: "Railway",
   aws: "AWS",
@@ -379,7 +446,11 @@ export function describeLimitations(provider: SandboxProviderKey, mode: SandboxM
           : `${name} sandboxes cannot expose ports.`,
     ...(capabilities.pause === "state-losing"
       ? [`Pausing a ${name} sandbox discards its files and processes.`]
-      : []),
+      : capabilities.pause === "none"
+        ? [
+            `${name} sandboxes cannot be paused: one runs, and bills, until destroyed or its lifetime ends.`,
+          ]
+        : []),
   ];
 }
 
@@ -410,6 +481,24 @@ function describeMachine(account: SandboxAccount): string {
       return config.cpu || config.memory || config.disk
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memory && `${config.memory} memory`, config.disk && `${config.disk} disk`].filter(Boolean).join(", ")}.`
         : "exe.dev's default VM size.";
+    case "modal":
+      return config.cpu || config.memoryMiB || config.gpu
+        ? `${[config.cpu && `${config.cpu} vCPU`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
+        : `Modal's default sandbox size${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+    case "blaxel":
+      return `${config.memory ?? 4096} MB memory (one vCPU per 2 GB; files are kept in memory).`;
+    case "namespace": {
+      const vcpus = config.vcpus ?? 2;
+      return `${vcpus} vCPU, ${config.memoryMb ?? vcpus * 2048} MB memory, ${config.arch ?? "amd64"}.`;
+    }
+    case "boxd": {
+      const size = config.vcpu
+        ? `${config.vcpu} vCPU, ${config.vcpu * 4} GB memory`
+        : config.memory
+          ? `${config.memory} memory`
+          : "boxd's default size (2 vCPU, 8 GB memory)";
+      return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+    }
     case "railway":
       return "Railway's per-service limits for your Railway plan.";
   }

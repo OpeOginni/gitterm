@@ -37,7 +37,12 @@ jobs:
       # The CLI and the OpenCode plugin resolve @gitterm/move from its built dist, and the
       # server writes the browser terminal's built page to workspaces.
       - name: Build move flows and the browser terminal
-        run: bunx turbo -F @gitterm/move -F @gitterm/terminal build
+        run: bunx turbo -F @gitterm/cli -F @gitterm/opencode -F @gitterm/terminal build
+
+      - name: Smoke-test bundled entrypoints
+        run: |
+          node packages/cli/dist/index.js --version
+          bun -e 'await import("./packages/opencode/dist/index.js")'
 
       - name: Test
         timeout-minutes: 5

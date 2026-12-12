@@ -23,11 +23,11 @@ A transport has two parts:
 - Connecting to it: `run`, `writeFile`, `readFile` and `preview`. A command that exits
   non-zero is a result, not an error. There are three kinds of connection:
 
-| Connection                          | Providers                                    |
-| ----------------------------------- | -------------------------------------------- |
-| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Gitterm |
-| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes    |
-| SSH                                 | None yet; the Mac hosts and Lambda need it   |
+| Connection                          | Providers                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, Gitterm |
+| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                              |
+| SSH                                 | None yet; the Mac hosts and Lambda need it                             |
 
 With only a transport and its profile, a provider supports:
 
@@ -111,11 +111,11 @@ agent and machine size, and self-hosted admins can use theirs.
 
 ### Providers today
 
-| Provider                                     | Workspaces                   | Notes                                                                                                                                                            |
-| -------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E2B, Daytona, Vercel, Boat, exe.dev, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
-| AWS                                          | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
-| Railway                                      | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
+| Provider                                                   | Workspaces                   | Notes                                                                                                                                                            |
+| ---------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
+| AWS                                                        | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
+| Railway                                                    | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
 
 For AWS, Lambda MicroVMs (launched June 2026) is the closest AWS service to a transport:
 Firecracker VMs from an image, a per-VM IAM role, an authenticated URL per port, and a

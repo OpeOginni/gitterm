@@ -42,6 +42,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   vercel: "Vercel",
   boat: "Boat",
   exedev: "exe.dev",
+  blaxel: "Blaxel",
+  boxd: "boxd",
 };
 
 const PROVIDER_DEFINITIONS = [
@@ -87,6 +89,20 @@ const PROVIDER_DEFINITIONS = [
     label: "exe.dev",
     description: "Base image and machine sizing.",
     initial: { image: "exeuntu", cpu: 2, memory: "8GB", disk: "25GB" },
+  },
+  {
+    key: "blaxel",
+    label: "Blaxel",
+    description:
+      "Install commands on Blaxel's Node image, or image: a Blaxel hub image or template.",
+    initial: { setupCommands: [], memory: 4096 },
+  },
+  {
+    key: "boxd",
+    label: "boxd",
+    description:
+      "Install commands on boxd's Ubuntu 24.04 VM, or snapshot: a prebuilt boxd snapshot.",
+    initial: { setupCommands: [], vcpu: 2 },
   },
 ] as const;
 

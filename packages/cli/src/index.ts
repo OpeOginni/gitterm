@@ -240,7 +240,8 @@ if (workspaceEnvironment) {
             },
             provider: {
               type: "string",
-              description: "Provider (e2b, daytona, vercel, boat, exedev, gitterm)",
+              description:
+                "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, gitterm)",
             },
             connection: {
               type: "array",
@@ -307,7 +308,8 @@ if (workspaceEnvironment) {
               },
               provider: {
                 type: "string",
-                description: "Provider (e2b, daytona, vercel, boat, exedev, gitterm)",
+                description:
+                  "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, gitterm)",
               },
               connection: {
                 type: "array",

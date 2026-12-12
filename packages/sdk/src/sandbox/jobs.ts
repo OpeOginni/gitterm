@@ -188,6 +188,10 @@ export async function startJob(
       backend.writeFile(sandboxId, `${dir}/${name}`, Buffer.from(text)),
     ),
   );
+  // Blaxel must own the runner process to keep the VM awake for the job.
+  const blaxel = backend.identity.provider === "blaxel";
+  const runner = `sh runner.sh ${q(dir)} ${seconds} ${q(input.cwd)}`;
+  const ready = `i=0; until [ -s runner.pid ]; do i=$((i+1)); [ $i -le 100 ] || { echo "the job runner did not start" >&2; exit 1; }; sleep 0.1; done`;
   const launched = await backend.run(
     sandboxId,
     [
@@ -196,15 +200,19 @@ export async function startJob(
       `chmod 600 env.sh`,
       `[ ! -e started ] || { echo "job already started" >&2; exit 17; }`,
       `${NOW} > started`,
-      `nohup setsid sh runner.sh ${q(dir)} ${seconds} ${q(input.cwd)} > /dev/null 2>&1 < /dev/null &`,
-      // Until the runner writes its pid, a read would take the job for lost; wait for it.
-      `i=0; until [ -s runner.pid ]; do i=$((i+1)); [ $i -le 100 ] || { echo "the job runner did not start" >&2; exit 1; }; sleep 0.1; done`,
-      `echo started`,
+      blaxel
+        ? `exec ${runner}`
+        : `nohup setsid ${runner} > /dev/null 2>&1 < /dev/null &\n${ready}\necho started`,
     ].join("\n"),
-    { timeoutMs: 30_000 },
+    blaxel ? { jobTimeoutSeconds: seconds + 30 } : { timeoutMs: 30_000 },
   );
   if (launched.exitCode !== 0)
     throw new Error(`Could not start the job in the sandbox (exit ${launched.exitCode})`);
+  if (
+    blaxel &&
+    (await backend.run(sandboxId, ready, { cwd: dir, timeoutMs: 30_000 })).exitCode !== 0
+  )
+    throw new Error("The job runner did not start");
 }
 
 export async function readJobState(

@@ -663,6 +663,10 @@ const DIRECT = [
   { provider: "vercel", name: "Vercel", env: "VERCEL_TOKEN" },
   { provider: "boat", name: "Boat", env: "BOAT_API_KEY" },
   { provider: "exedev", name: "exe.dev", env: "EXEDEV_API_KEY" },
+  { provider: "modal", name: "Modal (token secret)", env: "MODAL_TOKEN_SECRET" },
+  { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
+  { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
+  { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
 ] as const;
 
 /** Account fields; everything else in the settings applies to every account. */
@@ -845,6 +849,14 @@ async function directAccount(): Promise<{
     account.projectId = await ask("Vercel project id (prj_…):");
     if (!account.teamId || !account.projectId)
       throw new Error("Vercel sandboxes need a team id and a project id.");
+  }
+  if (provider === "modal") {
+    account.tokenId = await ask("Modal token id (ak-…):");
+    if (!account.tokenId) throw new Error("Modal sandboxes need a token id.");
+  }
+  if (provider === "blaxel") {
+    account.workspace = await ask("Blaxel workspace:");
+    if (!account.workspace) throw new Error("Blaxel sandboxes need a workspace.");
   }
   if (provider === "exedev") {
     if (

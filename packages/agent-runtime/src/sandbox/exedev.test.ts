@@ -116,12 +116,18 @@ test("files upload exactly, large ones as parallel parts", async () => {
   const largeData = randomBytes(300 * 1024);
   mockExec();
   await transport.writeFile(id, small, smallData);
+  await writeFile(`${large}.tmp`, "unrelated");
   await transport.writeFile(id, large, largeData);
+  expect(await readFile(`${large}.tmp`, "utf8")).toBe("unrelated");
   expect(Buffer.compare(await readFile(small), smallData)).toBe(0);
   expect(Buffer.compare(await readFile(large), largeData)).toBe(0);
   // Every part was a separate request, and nothing but the two files is left.
   expect(requests.filter((r) => r.includes("base64 -d >")).length).toBeGreaterThan(6);
-  expect((await readdir(path.join(scratch, "dir"))).toSorted()).toEqual(["large.bin", "small.bin"]);
+  expect((await readdir(path.join(scratch, "dir"))).toSorted()).toEqual([
+    "large.bin",
+    "large.bin.tmp",
+    "small.bin",
+  ]);
 });
 
 test("previews mint one key per VM, and destroy removes that VM's keys", async () => {

@@ -311,6 +311,74 @@ export type ExeDevDirectProviderConfig = {
   runtimeSetupCommands?: string[];
 };
 
+export type ModalDirectProviderConfig = {
+  type: "modal";
+  tokenId: string;
+  tokenSecret: string;
+  /** Modal environment; your default one when omitted. */
+  environment?: string;
+  /** Optional. Defaults to the public Gitterm OpenCode server image. */
+  image?: string;
+  cpu?: number;
+  memoryMiB?: number;
+  /** A GPU type such as `L4` or `H100:2`. */
+  gpu?: string;
+  runtimeSetupCommands?: string[];
+  /** Sandbox lifetime, at most a day; Modal cannot pause it. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
+export type BlaxelDirectProviderConfig = {
+  type: "blaxel";
+  apiKey: string;
+  workspace: string;
+  /** A Blaxel hub image or template. Defaults to Blaxel's Node 22 image. */
+  image?: string;
+  /** Memory in MB; Blaxel gives one vCPU per 2 GB and keeps files in memory. */
+  memory?: number;
+  region?: string;
+  runtimeSetupCommands?: string[];
+  /** Lifetime of an ephemeral workspace. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
+export type NamespaceDirectProviderConfig = {
+  type: "namespace";
+  /** A revokable token with instance create, get, list and destroy. */
+  apiToken: string;
+  region?: "us" | "eu";
+  /** Optional. Defaults to the public Gitterm OpenCode server image. */
+  image?: string;
+  vcpus?: number;
+  memoryMb?: number;
+  arch?: "amd64" | "arm64";
+  runtimeSetupCommands?: string[];
+  /** Instance deadline; Namespace cannot pause it. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
+export type BoxdDirectProviderConfig = {
+  type: "boxd";
+  apiKey: string;
+  /** Region id, e.g. `fra` or `nyc`. Defaults to the cluster's home region. */
+  region?: string;
+  /** Organization slug/name or id; defaults to the key's organization. */
+  org?: string;
+  /** Cluster endpoint for self-hosted boxd. */
+  baseURL?: string;
+  /** Boxd image name; defaults to Ubuntu 24.04. */
+  image?: string;
+  /** Named snapshot every machine starts from. */
+  snapshot?: string;
+  /** vCPU size class (`1`, `2`, `4`, `8`); boxd pairs 4 GiB RAM per vCPU. */
+  vcpu?: number;
+  /** Memory size class (`"4G"`, `"8G"`, `"16G"`, `"32G"`). */
+  memory?: string;
+  runtimeSetupCommands?: string[];
+  /** Lifetime of an ephemeral workspace. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
 /** @deprecated Railway will be removed in a later release; use another provider. */
 export type RailwayDirectProviderConfig = {
   type: "railway";
@@ -330,6 +398,10 @@ export type DirectProviderConfig =
   | VercelDirectProviderConfig
   | BoatDirectProviderConfig
   | ExeDevDirectProviderConfig
+  | ModalDirectProviderConfig
+  | BlaxelDirectProviderConfig
+  | NamespaceDirectProviderConfig
+  | BoxdDirectProviderConfig
   | RailwayDirectProviderConfig;
 
 export type DirectRunCreateInput = {

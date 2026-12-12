@@ -5,7 +5,17 @@
  * site), never invent capabilities here.
  */
 
-export type SandboxProviderId = "e2b" | "daytona" | "vercel" | "boat" | "exe" | "aws";
+export type SandboxProviderId =
+  | "e2b"
+  | "daytona"
+  | "vercel"
+  | "boat"
+  | "exe"
+  | "modal"
+  | "blaxel"
+  | "namespace"
+  | "boxd"
+  | "aws";
 
 export type SandboxProvider = {
   id: SandboxProviderId;
@@ -13,6 +23,8 @@ export type SandboxProvider = {
   logo: string;
   /** Bring-your-own-key ("direct") accounts are supported. AWS is managed only. */
   byoKey: boolean;
+  /** Runs cloud workspaces. Modal and Namespace can't pause, so they run sandboxes only. */
+  workspaces: boolean;
   /** Previews are always public (Vercel). Otherwise they start private. */
   publicPreviews: boolean;
   /** One-line summary for captions. */
@@ -25,6 +37,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     name: "E2B",
     logo: "/E2B.svg",
     byoKey: true,
+    workspaces: true,
     publicPreviews: false,
     note: "Private or public previews. Deleted at the end of its lifetime.",
   },
@@ -33,6 +46,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     name: "Daytona",
     logo: "/daytona.svg",
     byoKey: true,
+    workspaces: true,
     publicPreviews: false,
     note: "Private or public previews. Deleted at the end of its lifetime.",
   },
@@ -41,6 +55,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     name: "Vercel",
     logo: "/vercel.svg",
     byoKey: true,
+    workspaces: true,
     publicPreviews: true,
     note: "Public preview URLs. Stopped at the timeout, files discarded.",
   },
@@ -49,6 +64,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     name: "Boat",
     logo: "/boat.svg",
     byoKey: true,
+    workspaces: true,
     publicPreviews: false,
     note: "Private previews, public on a Gitterm plan. Archived at the TTL, storage kept until you destroy it.",
   },
@@ -57,14 +73,52 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     name: "exe.dev",
     logo: "/exe.png",
     byoKey: true,
+    workspaces: true,
     publicPreviews: false,
     note: "Private previews on ports 3000 to 9999, public on a Gitterm plan. Never deleted by the provider.",
+  },
+  {
+    id: "modal",
+    name: "Modal",
+    logo: "/modal.svg",
+    byoKey: true,
+    workspaces: false,
+    publicPreviews: false,
+    note: "Sandboxes only. Private previews. Deleted at the end of its lifetime, or when idle on a Gitterm server.",
+  },
+  {
+    id: "blaxel",
+    name: "Blaxel",
+    logo: "/blaxel.svg",
+    byoKey: true,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Private previews. Sleeps on its own when idle, deleted at the end of its lifetime.",
+  },
+  {
+    id: "namespace",
+    name: "Namespace",
+    logo: "/namespace.svg",
+    byoKey: true,
+    workspaces: false,
+    publicPreviews: true,
+    note: "Sandboxes only. Public preview URLs. Deleted at the end of its lifetime, or when idle on a Gitterm server.",
+  },
+  {
+    id: "boxd",
+    name: "boxd",
+    logo: "/boxd.svg",
+    byoKey: true,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Private or public previews. Hibernates on pause, deleted at the end of its lifetime.",
   },
   {
     id: "aws",
     name: "AWS",
     logo: "/aws.svg",
     byoKey: false,
+    workspaces: true,
     publicPreviews: false,
     note: "Runs on your Gitterm plan only. Private previews, port 8080 reserved.",
   },

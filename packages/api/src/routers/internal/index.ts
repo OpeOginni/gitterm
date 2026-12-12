@@ -27,6 +27,7 @@ import { daytonaWebhookSchema, verifyDaytonaWebhookSignature } from "../daytona/
 import type { DaytonaConfig } from "../../providers/daytona/types";
 import { boatWebhookBoxId, boatWebhookSchema, verifyBoatWebhookSignature } from "../boat/webhook";
 import { externalIdMatches, sandboxHandle } from "../../service/sandbox-transport";
+import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
 import type { BoatConfig } from "../../providers/boat/types";
 import { getProviderConfigService } from "../../service/config/provider-config";
 import {
@@ -345,17 +346,24 @@ export const internalRouter = router({
       // Pause via provider
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
       await finalizeWorkspaceAgentRuns(input.workspaceId, ws.userId);
-      const live = await computeProvider
-        .pauseWorkspace(
-          ws.externalInstanceId,
-          workspaceRegion?.externalRegionIdentifier,
-          ws.externalRunningDeploymentId || undefined,
-        )
-        .then(
-          () => "paused" as const,
-          (error: unknown) =>
-            providerStateAfterFailure(computeProvider, ws.externalInstanceId, error),
-        );
+      // Modal and Namespace can't pause, and only run sandboxes, which are disposable: end them.
+      const cannotPause =
+        (SANDBOX_PROVIDER_PROFILES as Record<string, { capabilities: { pause: string } }>)[
+          provider.providerKey
+        ]?.capabilities.pause === "none";
+      const live = cannotPause
+        ? ("terminated" as const)
+        : await computeProvider
+            .pauseWorkspace(
+              ws.externalInstanceId,
+              workspaceRegion?.externalRegionIdentifier,
+              ws.externalRunningDeploymentId || undefined,
+            )
+            .then(
+              () => "paused" as const,
+              (error: unknown) =>
+                providerStateAfterFailure(computeProvider, ws.externalInstanceId, error),
+            );
 
       // Close usage session
       const { durationMinutes } = await closeUsageSession(

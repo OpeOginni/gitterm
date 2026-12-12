@@ -8,6 +8,7 @@ export function proxyRouteHeaders(headers: Record<string, string>): Record<strin
     "x-daytona-preview-token",
     "x-daytona-skip-preview-warning",
     "x-exedev-authorization",
+    "x-blaxel-preview-token",
     "x-gitterm-token",
     "x-gitterm-port",
   ]);
@@ -15,6 +16,8 @@ export function proxyRouteHeaders(headers: Record<string, string>): Record<strin
   for (const [name, value] of Object.entries(headers)) {
     const boat = name.toLowerCase() === "cookie" ? /^_port_auth=([^;]+)$/.exec(value)?.[1] : null;
     if (boat) routed["X-GitTerm-Boat-Token"] = boat;
+    else if (name.toLowerCase() === "authorization" && value.startsWith("Bearer bxdm_"))
+      routed["X-GitTerm-Boxd-Auth"] = value;
     else if (forwarded.has(name.toLowerCase())) routed[name] = value;
     else throw new Error(`The Gitterm proxy cannot forward the ${name} preview header`);
   }

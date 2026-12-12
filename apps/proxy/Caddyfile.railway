@@ -59,6 +59,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 	request_header -X-Container-*
 	request_header -X-GitTerm-*
 	request_header -X-Exedev-Authorization
+	request_header -X-Blaxel-Preview-Token
 	request_header -e2b-traffic-access-token
 	request_header -x-daytona-preview-token
 	request_header -X-Daytona-Skip-Preview-Warning
@@ -132,7 +133,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 		forward_auth {$SERVER_URL} {
 			uri /api/internal/proxy-resolve
 
-			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
+			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
 
 			header_up Host {host}
 			header_up X-Internal-Key {$INTERNAL_API_KEY}
@@ -153,6 +154,9 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 			@pi_terminal header X-GitTerm-Pi-Auth *
 			request_header @pi_terminal Authorization {header.X-GitTerm-Pi-Auth}
 			request_header -X-GitTerm-Pi-Auth
+			@boxd_private header X-GitTerm-Boxd-Auth *
+			request_header @boxd_private Authorization {header.X-GitTerm-Boxd-Auth}
+			request_header -X-GitTerm-Boxd-Auth
 			# boat private ports authenticate with the _port_auth cookie. A ?_token= query
 			# is only exchanged for that cookie via a redirect, which proxied API calls can't follow.
 			@boat_private header X-GitTerm-Boat-Token *
@@ -237,7 +241,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 		forward_auth {$SERVER_URL} {
 			uri /api/internal/proxy-resolve
 
-			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
+			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
 
 			header_up Host {host}
 			header_up X-Internal-Key {$INTERNAL_API_KEY}
@@ -262,6 +266,9 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 			@pi_terminal header X-GitTerm-Pi-Auth *
 			request_header @pi_terminal Authorization {header.X-GitTerm-Pi-Auth}
 			request_header -X-GitTerm-Pi-Auth
+			@boxd_private header X-GitTerm-Boxd-Auth *
+			request_header @boxd_private Authorization {header.X-GitTerm-Boxd-Auth}
+			request_header -X-GitTerm-Boxd-Auth
 			# boat private ports authenticate with the _port_auth cookie. A ?_token= query
 			# is only exchanged for that cookie via a redirect, which proxied API calls can't follow.
 			@boat_private header X-GitTerm-Boat-Token *

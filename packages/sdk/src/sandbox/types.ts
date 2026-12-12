@@ -11,6 +11,10 @@ export type SandboxProviderKey =
   | "vercel"
   | "boat"
   | "exedev"
+  | "modal"
+  | "blaxel"
+  | "namespace"
+  | "boxd"
   | "railway"
   | "aws"
   | "gcp"
@@ -28,7 +32,8 @@ export type SandboxCapabilities = {
    * private unless created with public previews.
    */
   previews: "private" | "public" | "either" | "none";
-  pause: "stateful" | "state-losing";
+  /** `none`: the provider cannot pause; a sandbox runs until destroyed or its lifetime ends. */
+  pause: "stateful" | "state-losing" | "none";
   maxLifetimeMs: number;
   /** Whether sandboxes can be snapshotted, and whether saving `pauses` or `stops` (Vercel) them. */
   snapshots: "pauses" | "stops" | "none";

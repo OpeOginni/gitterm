@@ -149,6 +149,9 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         labels: { gitterm_workspace: config.workspaceId },
         timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
         onTimeout: "pause",
+        // boxd private proxies require `Authorization: Bearer`, which collides with OpenCode/Pi's
+        // Basic auth and expires after 24h; agent workspaces rely on their own credential behind Caddy.
+        ...(this.name === "boxd" ? { publicPreviews: true } : {}),
         template: image ?? template ?? templateId,
         ...(machine ? { machine } : {}),
         env: Object.fromEntries(

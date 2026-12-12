@@ -452,12 +452,17 @@ export const sandboxRouter = router({
       try {
         const created = await transport.create({
           labels: { gitterm_workspace: id, gitterm_workload: "sandbox", gitterm_user: userId },
-          // Same as managed agent workspaces: idle time pauses, the lifetime terminates.
-          timeoutMs: Math.max(
-            60_000,
-            Math.min(lifetimeMs, await getWorkspaceIdleTimeoutMs(userId)),
-          ),
-          onTimeout: "pause",
+          // Same as managed agent workspaces: idle time pauses, the lifetime terminates. A
+          // provider without pause runs to its lifetime; the idle reaper terminates it sooner.
+          ...(SANDBOX_PROVIDER_PROFILES[providerKey].capabilities.pause === "none"
+            ? { timeoutMs: lifetimeMs, onTimeout: "kill" as const }
+            : {
+                timeoutMs: Math.max(
+                  60_000,
+                  Math.min(lifetimeMs, await getWorkspaceIdleTimeoutMs(userId)),
+                ),
+                onTimeout: "pause" as const,
+              }),
           // Where Gitterm proxies previews, it decides who sees them; the provider URL stays private.
           publicPreviews: GITTERM_PREVIEW_PROVIDERS.includes(providerKey)
             ? false
@@ -559,6 +564,7 @@ export const sandboxRouter = router({
         command: z.string().min(1).max(200_000),
         cwd: sandboxPathSchema.optional(),
         timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+        jobTimeoutSeconds: z.number().int().min(1).max(86_430).optional(),
         // Transits this server for the call only; never stored or logged.
         env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).optional(),
       }),
@@ -569,6 +575,7 @@ export const sandboxRouter = router({
         return await transport.run(id, input.command, {
           cwd: input.cwd,
           timeoutMs: input.timeoutMs,
+          jobTimeoutSeconds: input.jobTimeoutSeconds,
           env: input.env,
         });
       } catch (error) {

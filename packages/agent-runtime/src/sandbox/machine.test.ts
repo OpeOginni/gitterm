@@ -12,29 +12,15 @@ mock.module("e2b", () => ({
   ...e2b,
   Sandbox: { create: (template: string) => stop(template) },
 }));
-const daytona = await import("@daytonaio/sdk");
-mock.module("@daytonaio/sdk", () => ({
-  ...daytona,
-  Daytona: class {
-    create(params: unknown) {
-      return stop(params);
-    }
-  },
-}));
+const { Daytona } = await import("@daytonaio/sdk");
+const daytonaCreate = spyOn(Daytona.prototype, "create").mockImplementation(stop);
 const vercel = await import("@vercel/sandbox");
 mock.module("@vercel/sandbox", () => ({
   ...vercel,
   Sandbox: { create: (params: unknown) => stop(params) },
 }));
-const boat = await import("@boatdev/sdk");
-mock.module("@boatdev/sdk", () => ({
-  ...boat,
-  BoatApi: class {
-    create(params: unknown) {
-      return stop(params);
-    }
-  },
-}));
+const { BoatApi } = await import("@boatdev/sdk");
+const boatCreate = spyOn(BoatApi.prototype, "create").mockImplementation(stop);
 const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
   _url: string,
   init: RequestInit,
@@ -42,7 +28,11 @@ const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
   calls.push(init.body);
   return new Response("stop", { status: 500 });
 }) as never);
-afterAll(() => fetchSpy.mockRestore());
+afterAll(() => {
+  fetchSpy.mockRestore();
+  daytonaCreate.mockRestore();
+  boatCreate.mockRestore();
+});
 
 const { createSandboxTransport } = await import("./index");
 
@@ -88,10 +78,18 @@ test("E2B puts the size before a template tag", async () => {
 });
 
 test("Daytona requests the profile's resources", async () => {
-  const transport = createSandboxTransport({ provider: "daytona", apiKey: "k" });
-  expect(await created(transport, { resources: { cpu: 1, memory: 2 } })).toMatchObject({
-    resources: { cpu: 1, memory: 2 },
-  });
+  // The SDK otherwise opens an event socket in the constructor, before the create spy.
+  const polling = process.env.DAYTONA_USE_DEPRECATED_POLLING;
+  process.env.DAYTONA_USE_DEPRECATED_POLLING = "true";
+  try {
+    const transport = createSandboxTransport({ provider: "daytona", apiKey: "k" });
+    expect(await created(transport, { resources: { cpu: 1, memory: 2 } })).toMatchObject({
+      resources: { cpu: 1, memory: 2 },
+    });
+  } finally {
+    if (polling === undefined) delete process.env.DAYTONA_USE_DEPRECATED_POLLING;
+    else process.env.DAYTONA_USE_DEPRECATED_POLLING = polling;
+  }
 });
 
 test("Vercel requests the profile's vCPUs", async () => {

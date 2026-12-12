@@ -110,6 +110,21 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "memory", label: "Memory", placeholder: "8GB" },
     { path: "disk", label: "Disk", placeholder: "25GB" },
   ],
+  blaxel: [{ path: "memory", label: "Memory (MB)", type: "number", placeholder: "4096" }],
+  modal: [
+    { path: "cpu", label: "CPU cores", type: "number", placeholder: "2" },
+    { path: "memoryMiB", label: "Memory (MiB)", type: "number", placeholder: "4096" },
+    { path: "gpu", label: "GPU", placeholder: "L4" },
+  ],
+  namespace: [
+    { path: "vcpus", label: "vCPUs", type: "number", placeholder: "2" },
+    { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "4096" },
+    { path: "arch", label: "Architecture", type: "select", options: ["amd64", "arm64"] },
+  ],
+  boxd: [
+    { path: "vcpu", label: "vCPUs (1, 2, 4, or 8)", type: "number", placeholder: "2" },
+    { path: "memory", label: "Memory", placeholder: "8G" },
+  ],
 };
 
 function setNestedOption(options: Record<string, any>, path: string, value: string) {

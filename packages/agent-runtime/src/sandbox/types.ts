@@ -13,6 +13,10 @@ export const SANDBOX_PROVIDERS = [
   "vercel",
   "boat",
   "exedev",
+  "modal",
+  "blaxel",
+  "namespace",
+  "boxd",
   "railway",
   "aws",
   "gcp",
@@ -102,8 +106,11 @@ export type SandboxCapabilities = {
    * `none`: the provider cannot expose sandbox ports.
    */
   previews: "private" | "public" | "either" | "none";
-  /** Whether a paused sandbox keeps its files and processes. */
-  pause: "stateful" | "state-losing";
+  /**
+   * Whether a paused sandbox keeps its files and processes. `none`: the provider has no pause,
+   * so `pause` and `resume` refuse, and a sandbox runs until it is deleted or its lifetime ends.
+   */
+  pause: "stateful" | "state-losing" | "none";
   maxLifetimeMs: number;
   /**
    * Whether the sandbox can be saved as a snapshot new sandboxes start from, and what saving
@@ -167,7 +174,12 @@ export interface SandboxTransport {
   run(
     id: string,
     command: string,
-    options?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },
+    options?: {
+      cwd?: string;
+      timeoutMs?: number;
+      env?: Record<string, string>;
+      jobTimeoutSeconds?: number;
+    },
   ): Promise<SandboxCommandResult>;
   writeFile(id: string, path: string, data: Uint8Array): Promise<void>;
   readFile(id: string, path: string): Promise<Uint8Array>;
@@ -197,6 +209,8 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "daytona",
   "boat",
   "exedev",
+  "blaxel",
+  "boxd",
   "gcp",
   "gitterm",
 ];
@@ -267,6 +281,61 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
     workspaceRoot: "/home/exedev",
+  },
+  modal: {
+    home: "/root",
+    capabilities: {
+      expiry: "hard",
+      previews: "private",
+      pause: "none",
+      maxLifetimeMs: DAY,
+      snapshots: "pauses",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/workspace",
+  },
+  // Blaxel suspends a sandbox by itself about 15 s after its last connection, keeping memory
+  // and processes, and the next request wakes it. Its pause is that standby.
+  blaxel: {
+    home: "/root",
+    capabilities: {
+      expiry: "hard",
+      previews: "private",
+      pause: "stateful",
+      maxLifetimeMs: DAY,
+      snapshots: "none",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/workspace",
+  },
+  namespace: {
+    home: "/root",
+    capabilities: {
+      expiry: "hard",
+      previews: "public",
+      pause: "none",
+      // Namespace caps an instance at 3 to 24 hours by plan and shortens longer deadlines.
+      maxLifetimeMs: DAY,
+      snapshots: "none",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/workspace",
+  },
+  boxd: {
+    home: "/home/boxd",
+    capabilities: {
+      expiry: "hard",
+      previews: "either",
+      pause: "stateful",
+      maxLifetimeMs: DAY,
+      snapshots: "pauses",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/home/boxd",
   },
   railway: {
     home: "/root",
