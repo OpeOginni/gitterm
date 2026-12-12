@@ -263,6 +263,8 @@ export type E2BDirectProviderConfig = {
 };
 
 export type DaytonaDirectProviderConfig = {
+  macModel?: string;
+  windows?: "windows-small" | "windows-medium" | "windows-large";
   type: "daytona";
   apiKey: string;
   target: "us" | "eu";
@@ -289,7 +291,7 @@ export type VercelDirectProviderConfig = {
 export type BoatDirectProviderConfig = {
   type: "boat";
   apiKey: string;
-  size?: "small" | "default" | "large";
+  size?: "small" | "default" | "large" | "xlarge";
   runtimeSetupCommands?: string[];
   /** Box lifetime. `null` keeps it for Boat's maximum, one day. */
   timeoutMs?: number | null;

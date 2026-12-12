@@ -110,6 +110,7 @@ import { normalizeSshPublicKey } from "../../utils/ssh-public-key";
 import { imageSupportsProvider, pickImageForProvider } from "../../providers/image-compat";
 import {
   applyMachineProfile,
+  describeMachines,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
 } from "../../providers/machine-profile";
@@ -259,7 +260,11 @@ async function relaunchWorkspaceSetup(
     where: eq(workspaceSetup.workspaceId, record.id),
   });
   if (!setup || setup.status === "succeeded" || setup.status === "failed") return;
-  const directory = resolveProjectDirectory(record.repositoryUrl, providerKey);
+  const directory = resolveProjectDirectory(
+    record.repositoryUrl,
+    providerKey,
+    record.externalInstanceId,
+  );
   const options = coldBoot
     ? {
         env: {
@@ -622,22 +627,12 @@ function describeMachineProfiles(
   /** Hourly price per profile id in millionths of a dollar; null without billing. */
   prices: Map<string, number> | null,
 ) {
-  const mode = provider.machineSelectionPolicy.mode;
-  // With billing on, a size without a price can't start, so it isn't offered.
-  const profiles = provider.machineProfiles.filter((profile) => !prices || prices.has(profile.id));
-  const selectable = getSelectableMachineProfiles(profiles, mode, entitlements.machineAccess);
-  const defaultProfile = getDefaultMachineProfile(selectable);
-  return getSelectableMachineProfiles(profiles, mode, "any").map((profile) => ({
-    id: profile.id,
-    key: profile.key,
-    name: profile.name,
-    description: profile.description,
-    vcpus: profile.vcpus,
-    memoryGb: profile.memoryGb,
-    priceMicrosPerHour: prices?.get(profile.id) ?? null,
-    isDefault: profile === defaultProfile,
-    available: selectable.includes(profile),
-  }));
+  return describeMachines(
+    provider.machineProfiles.filter((p) => !p.providerOptions.gpu),
+    provider.machineSelectionPolicy.mode,
+    entitlements.machineAccess,
+    prices,
+  );
 }
 
 /**
@@ -658,10 +653,22 @@ async function resolveMachineSelection(
   });
   const selectable = getSelectableMachineProfiles(profiles, mode, access);
   if (!requested.machineProfileId) {
-    return getDefaultMachineProfile(selectable);
+    const selected = getDefaultMachineProfile(selectable);
+    if (profiles.length && !selected)
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "No default machine is available. Choose an eligible machine.",
+      });
+    return selected;
   }
 
   const profile = selectable.find((candidate) => candidate.id === requested.machineProfileId);
+  if (profile?.providerOptions.gpu)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This GPU is ephemeral. Choose a sandbox for GPU jobs or a persistent workspace machine.",
+    });
   if (profile) return profile;
   if (profiles.some((candidate) => candidate.id === requested.machineProfileId)) {
     throw new TRPCError({

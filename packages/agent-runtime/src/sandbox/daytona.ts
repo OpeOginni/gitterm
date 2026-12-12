@@ -1,4 +1,7 @@
-import { Daytona, Image, type Sandbox } from "@daytonaio/sdk";
+import { Daytona, GpuType, Image, type Sandbox } from "@daytonaio/sdk";
+import { daytonaMac, isMac } from "./daytona-mac";
+import { randomBytes } from "node:crypto";
+import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
 import { daytonaV0 } from "@computesdk/daytona";
 import { directInstances } from "./computesdk";
 import {
@@ -42,6 +45,9 @@ function infoFrom(sandbox: Sandbox): SandboxProviderInfo {
  * lifetime the provider enforces even while the sandbox is busy, stopped, or archived.
  */
 export function createDaytonaSandboxTransport(config: {
+  macModel?: string;
+  windows?: string;
+  gpu?: string;
   apiKey: string;
   target?: "us" | "eu";
   snapshot?: string;
@@ -55,6 +61,8 @@ export function createDaytonaSandboxTransport(config: {
     apiKey: config.apiKey,
     ...(config.target ? { target: config.target } : {}),
   });
+  let macClient: ReturnType<typeof daytonaMac> | undefined;
+  const mac = () => (macClient ??= daytonaMac(config.apiKey));
   // The two SDK generations read different endpoint variables. Never split one account
   // between a self-hosted control plane and Daytona Cloud.
   const cloud = "https://app.daytona.io/api";
@@ -81,28 +89,63 @@ export function createDaytonaSandboxTransport(config: {
   return {
     provider: "daytona",
     ...profile,
+    ...(config.macModel || config.gpu
+      ? {
+          capabilities: {
+            ...profile.capabilities,
+            pause: "none" as const,
+            snapshots: "none" as const,
+          },
+        }
+      : {}),
 
     async create(input) {
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const minutes = Math.ceil(input.timeoutMs / 60_000);
       const kill = (input.onTimeout ?? "kill") === "kill";
+      const macModel = String(input.machine?.macModel ?? config.macModel ?? "");
+      const windows = String(input.machine?.windows ?? config.windows ?? "");
+      const gpu = String(input.machine?.gpu ?? config.gpu ?? "");
+      if ([macModel, windows, gpu, input.snapshot ?? config.snapshot].filter(Boolean).length > 1)
+        throw new SandboxProviderError(
+          "provider",
+          "Choose one Daytona machine type. A snapshot already fixes its machine.",
+        );
+      if (macModel) return mac().create(input, macModel);
+      if (windows && !/^windows-(small|medium|large)$/.test(windows))
+        throw new SandboxProviderError(
+          "provider",
+          "Choose windows-small, windows-medium or windows-large.",
+        );
+      const gpuType = Object.values(GpuType).find((type) => type === gpu && type !== "11184809");
+      if (gpu && (!gpuType || !kill))
+        throw new SandboxProviderError(
+          "provider",
+          "Choose an available Daytona GPU for an ephemeral sandbox. GPU machines cannot pause.",
+        );
       const resources =
         (input.machine?.resources as typeof config.resources | undefined) ?? config.resources;
       let sandbox: Sandbox;
       try {
         sandbox = await client.create(
           {
-            ...((input.snapshot ?? config.snapshot)
-              ? { snapshot: input.snapshot ?? config.snapshot }
+            ...(windows || input.snapshot || config.snapshot
+              ? { snapshot: windows || input.snapshot || config.snapshot }
               : {
                   image: Image.base(input.template ?? DEFAULT_DAYTONA_SANDBOX_IMAGE).entrypoint([
                     "sleep",
                     "infinity",
                   ]),
-                  ...(resources ? { resources } : {}),
+                  ...(gpuType
+                    ? { resources: { gpu: 1, gpuType } }
+                    : resources
+                      ? { resources }
+                      : {}),
                 }),
             labels: {
               ...input.labels,
+              ...(windows ? { gitterm_windows: windows } : {}),
+              ...(gpu ? { gitterm_gpu: gpu } : {}),
               ...(kill
                 ? { gitterm_expires_at: new Date(Date.now() + minutes * 60_000).toISOString() }
                 : {}),
@@ -120,10 +163,31 @@ export function createDaytonaSandboxTransport(config: {
           { timeout: 210 },
         );
       } catch (error) {
+        if (windows || gpu) {
+          const reason = failure(error, "create a sandbox");
+          throw new SandboxProviderError(
+            reason.code,
+            `${reason.message} ${windows ? "Check Windows access on your Daytona Tier 3+ organization and the selected Windows snapshot." : `Check Daytona GPU access and free ${gpu} capacity.`}`,
+          );
+        }
         throw failure(error, "create a sandbox");
       }
       try {
-        const check = await sandbox.process.executeCommand("true", undefined, undefined, 30);
+        const check = await sandbox.process.executeCommand(
+          windows
+            ? powershell(WINDOWS_SETUP).join(" ")
+            : gpu
+              ? "test -e /dev/nvidia0 || test -e /dev/kfd"
+              : "true",
+          undefined,
+          undefined,
+          windows ? 600 : 30,
+        );
+        if (windows && check.exitCode !== 0)
+          throw new SandboxProviderError(
+            "provider",
+            "Daytona Windows could not install the job tools. Check access to cygwin.com and mirrors.kernel.org and the installer checksum.",
+          );
         if (check.exitCode !== 0) throw new Error("sandbox did not run a command");
         return infoFrom(sandbox);
       } catch (error) {
@@ -136,6 +200,7 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async info(id) {
+      if (isMac(id)) return mac().info(id);
       try {
         const sandbox = await client.get(id);
         return infoFrom(sandbox);
@@ -147,6 +212,7 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async list(labels) {
+      if (config.macModel) return mac().list(labels);
       try {
         const items: SandboxProviderInfo[] = [];
         for await (const sandbox of client.list({ labels })) {
@@ -160,6 +226,7 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async destroy(id) {
+      if (isMac(id)) return mac().destroy(id);
       try {
         // Wait for Daytona to finish; by default delete() returns once it is accepted.
         await (await client.get(id)).delete(180, true);
@@ -170,6 +237,11 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async pause(id) {
+      if (isMac(id)) return mac().pause(id);
+      const labels = (await get(id)).labels;
+      if (labels?.gitterm_gpu)
+        throw new SandboxProviderError("provider", "Daytona GPUs are ephemeral and cannot pause.");
+      if (labels?.gitterm_windows) return (await get(id)).pause();
       if (direct)
         return direct.pause(id, async (instance) => {
           const sandbox = instance.getInstance();
@@ -186,6 +258,7 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async resume(id) {
+      if (isMac(id)) return mac().resume(id);
       try {
         const instance = await direct?.get(id);
         const sandbox = instance?.getInstance() ?? (await get(id));
@@ -205,6 +278,7 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async keepAlive(id) {
+      if (isMac(id)) return mac().keepAlive(id);
       try {
         await (await get(id)).refreshActivity();
       } catch (error) {
@@ -213,12 +287,28 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async run(id, command, options = {}) {
+      if (isMac(id)) return mac().run(id, command, options);
       try {
-        if (direct) {
-          const instance = await direct.get(id);
-          const state = instance.getInstance().state;
-          if (state !== "started")
-            throw new SandboxProviderError("not_found", `The Daytona sandbox is ${state}.`);
+        const instance = await direct?.get(id);
+        const box = instance?.getInstance() ?? (await get(id));
+        if (box.state !== "started")
+          throw new SandboxProviderError("not_found", `The Daytona sandbox is ${box.state}.`);
+        if (box.labels?.gitterm_windows) {
+          // A file, not an argument: Windows caps a command line at 32K characters.
+          const script = `/tmp/gitterm-${randomBytes(6).toString("hex")}.sh`;
+          await box.fs.uploadFile(
+            Buffer.from(`trap 'rm -f -- "$0"' EXIT\n${windowsScript(command, options.cwd)}`),
+            windowsPath(script),
+          );
+          const result = await box.process.executeCommand(
+            `${WINDOWS_BASH} ${script}`,
+            undefined,
+            options.env,
+            Math.ceil((options.timeoutMs ?? 60_000) / 1000),
+          );
+          return { exitCode: result.exitCode, stdout: result.result, stderr: "" };
+        }
+        if (instance) {
           const { exitCode, stdout, stderr } = await instance.runCommand(command, {
             cwd: options.cwd,
             env: options.env,
@@ -226,8 +316,7 @@ export function createDaytonaSandboxTransport(config: {
           });
           return { exitCode, stdout, stderr };
         }
-        const sandbox = await running(id);
-        const result = await sandbox.process.executeCommand(
+        const result = await box.process.executeCommand(
           command,
           options.cwd,
           options.env,
@@ -241,24 +330,32 @@ export function createDaytonaSandboxTransport(config: {
     },
 
     async writeFile(id, path, data) {
+      if (isMac(id)) return mac().writeFile(id, path, data);
       const sandbox = await running(id);
       try {
-        await sandbox.fs.uploadFile(Buffer.from(data), path);
+        await sandbox.fs.uploadFile(
+          Buffer.from(data),
+          sandbox.labels?.gitterm_windows ? windowsPath(path) : path,
+        );
       } catch (error) {
         throw failure(error, "upload a file");
       }
     },
 
     async readFile(id, path) {
+      if (isMac(id)) return mac().readFile(id, path);
       const sandbox = await running(id);
       try {
-        return new Uint8Array(await sandbox.fs.downloadFile(path));
+        return new Uint8Array(
+          await sandbox.fs.downloadFile(sandbox.labels?.gitterm_windows ? windowsPath(path) : path),
+        );
       } catch (error) {
         throw failure(error, "download a file");
       }
     },
 
     async preview(id, port) {
+      if (isMac(id)) return mac().preview(id, port);
       validatePort(port);
       const sandbox = await running(id);
       try {
@@ -274,9 +371,20 @@ export function createDaytonaSandboxTransport(config: {
 
     snapshots: {
       async create(id, name) {
+        if (isMac(id))
+          throw new SandboxProviderError(
+            "provider",
+            "Daytona Mac snapshots cannot be restored as Linux sandboxes.",
+          );
         try {
           // Large disks take a while; Daytona's default wait is one minute.
-          await (await running(id)).createSnapshot(name, 1800);
+          const box = await running(id);
+          if (box.labels?.gitterm_windows || box.labels?.gitterm_gpu)
+            throw new SandboxProviderError(
+              "provider",
+              "This Daytona machine does not support setup snapshots.",
+            );
+          await box.createSnapshot(name, 1800);
           return name;
         } catch (error) {
           throw failure(error, "snapshot the sandbox");
