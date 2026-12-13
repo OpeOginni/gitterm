@@ -26,7 +26,13 @@ import {
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
 } from "../providers/machine-profile";
-import { reserveWorkspace, settleWorkspaceProvisioning } from "../service/workspace-provisioning";
+import {
+  assertUnderRunningLimit,
+  reserveWorkspace,
+  runningLimit,
+  SANDBOX_AGENT_KEY,
+  settleWorkspaceProvisioning,
+} from "../service/workspace-provisioning";
 import { createUsageSession } from "../utils/metering";
 import { recordWorkspaceActivity } from "../service/workspace-activity";
 import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
@@ -51,7 +57,7 @@ import { computeJobEvents, type SandboxJobFinished } from "../service/compute-ev
  * SDK on top of these primitives.
  */
 
-export const SANDBOX_AGENT_KEY = "sandbox";
+export { SANDBOX_AGENT_KEY };
 const MAX_FILE_CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_READ_BYTES = 32 * 1024 * 1024;
 
@@ -138,9 +144,6 @@ async function loadSnapshot(userId: string, snapshotId: string) {
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Snapshot not found" });
   return row as { snapshot: typeof sandboxSnapshot.$inferSelect; provider: SandboxProviderKey };
 }
-
-const limitMessage = (limit: number | null) =>
-  `You've reached your plan limit of ${limit} workspaces and sandboxes.`;
 
 function present({ workspace: row, provider }: SandboxRow) {
   return {
@@ -326,7 +329,7 @@ export const sandboxRouter = router({
         provider: z.enum(SANDBOX_PROVIDERS).optional(),
         name: z.string().trim().min(1).max(120).optional(),
         lifetimeMinutes: z.number().int().min(1).max(MAX_LIFETIME_MINUTES),
-        /** Machine profile key; defaults to the plan's default size. */
+        /** Machine profile key; defaults to the account's default size. */
         machine: z.string().trim().min(1).max(64).optional(),
         publicPreviews: z.boolean().optional(),
         metadata: workspaceMetadataSchema.optional(),
@@ -452,26 +455,8 @@ export const sandboxRouter = router({
         machineProfileId: profile?.id,
       });
       if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
-      if (entitlements.maxWorkspaces !== null) {
-        const active = await db
-          .select({ id: workspace.id })
-          .from(workspace)
-          .where(
-            and(
-              eq(workspace.userId, userId),
-              or(
-                eq(workspace.status, "running"),
-                eq(workspace.status, "pending"),
-                eq(workspace.status, "paused"),
-              ),
-            ),
-          );
-        if (active.length >= entitlements.maxWorkspaces)
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: limitMessage(entitlements.maxWorkspaces),
-          });
-      }
+      const limit = runningLimit(entitlements, "sandbox");
+      await assertUnderRunningLimit(userId, limit);
 
       const transport = await managedSandboxTransport(providerKey, provider.id);
       const id = randomUUID();
@@ -498,10 +483,7 @@ export const sandboxRouter = router({
         },
         null,
         // Authoritative: checked under a per-user lock with the insert.
-        {
-          maxActive: entitlements.maxWorkspaces,
-          message: limitMessage(entitlements.maxWorkspaces),
-        },
+        limit,
       );
 
       let externalId: string;

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=1200" />
     <title>Gitterm OG card</title>
     <!--
-      Render at 1200×630, 2x. For og-card-v6.png, use .card padding: 56px 72px 52px.
+      Render at 1200×630, 2x. og-card-v8-x.png (X) uses the padding below; for og-card-v8.png (Open Graph), use .card padding: 56px 72px 52px.
       Fonts match the site (see src/app/layout.tsx): the same width and size adjustments.
     -->
     <style>
@@ -109,7 +109,7 @@
       footer {
         display: flex;
         align-items: center;
-        gap: 44px;
+        gap: 36px;
         padding-top: 30px;
         border-top: 1px solid rgba(255, 255, 255, 0.11);
         color: #939395;
@@ -125,8 +125,14 @@
         height: 30px;
         object-fit: contain;
       }
-      /* Provider marks mix photos, colour and white; grey keeps the row even */
+      /* Provider marks mix photos, colour and white; grey keeps the row even. Ten of them, so a
+         little smaller and closer than the agents to fit the footer. */
+      .group.providers {
+        gap: 14px;
+      }
       .group.providers img {
+        width: 26px;
+        height: 26px;
         filter: grayscale(1);
         opacity: 0.85;
       }
@@ -179,6 +185,10 @@
           <img src="./vercel.svg" alt="Vercel" />
           <img src="./boat.svg" alt="Boat" />
           <img src="./exe.png" alt="exe.dev" />
+          <img src="./modal.svg" alt="Modal" />
+          <img src="./blaxel.svg" alt="Blaxel" />
+          <img src="./namespace.svg" alt="Namespace" />
+          <img src="./boxd.svg" alt="boxd" />
           <img src="./aws.svg" alt="AWS" />
         </div>
       </footer>

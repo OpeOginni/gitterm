@@ -267,7 +267,8 @@ export type DaytonaDirectProviderConfig = {
   windows?: "windows-small" | "windows-medium" | "windows-large";
   type: "daytona";
   apiKey: string;
-  target: "us" | "eu";
+  /** Optional. Daytona's default region when omitted. */
+  target?: "us" | "eu";
   /** Optional. Defaults to the public Gitterm OpenCode server image. Floating tags are pinned to a digest. */
   image?: string;
   cpu?: number;

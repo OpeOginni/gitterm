@@ -668,18 +668,19 @@ export async function runSandboxDestroy(args: Common & { sandboxId: string }) {
 
 // ---------- gitterm sandbox setup ----------
 
-/** Providers a sandbox account can use with your own key. Railway is deprecated. */
-const DIRECT = [
+/** Providers a sandbox account can use with your own key. Railway is deprecated. `key` names
+ * the credential in prompts when it isn't an API key. */
+const DIRECT: ReadonlyArray<{ provider: string; name: string; env: string; key?: string }> = [
   { provider: "e2b", name: "E2B", env: "E2B_API_KEY" },
   { provider: "daytona", name: "Daytona", env: "DAYTONA_API_KEY" },
   { provider: "vercel", name: "Vercel", env: "VERCEL_TOKEN" },
   { provider: "boat", name: "Boat", env: "BOAT_API_KEY" },
   { provider: "exedev", name: "exe.dev", env: "EXEDEV_API_KEY" },
-  { provider: "modal", name: "Modal (token secret)", env: "MODAL_TOKEN_SECRET" },
+  { provider: "modal", name: "Modal", env: "MODAL_TOKEN_SECRET", key: "Modal token secret" },
   { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
   { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
   { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
-] as const;
+];
 
 /** Account fields; everything else in the settings applies to every account. */
 const OPTION_KEYS = [
@@ -781,7 +782,7 @@ async function gittermAccount(): Promise<{ name: string; account: Record<string,
       ))
     )
       throw new Error(
-        "Sandboxes on a Gitterm plan need a Gitterm login. Run `gitterm login`, then try again.",
+        "Sandboxes on your Gitterm account need a Gitterm login. Run `gitterm login`, then try again.",
       );
     await signIn(
       process.env.GITTERM_SERVER_URL ??
@@ -827,7 +828,7 @@ async function gittermAccount(): Promise<{ name: string; account: Record<string,
           ),
         ])) - 1
       ]?.key
-    : await ask("Machine size, such as small or medium (Enter for your plan's default):");
+    : await ask("Machine size, such as small or medium (Enter for the default):");
   return {
     name: "gitterm",
     // What was asked; undefined clears it (the server's default provider, the plan's size).
@@ -846,13 +847,17 @@ async function directAccount(): Promise<{
   account: Record<string, unknown>;
   key?: string;
 }> {
-  const { provider, name, env } =
-    DIRECT[
-      await choose(
-        "Which provider?",
-        DIRECT.map((item) => item.name),
-      )
-    ]!;
+  const {
+    provider,
+    name,
+    env,
+    key: keyName = `${name} API key`,
+  } = DIRECT[
+    await choose(
+      "Which provider?",
+      DIRECT.map((item) => item.name),
+    )
+  ]!;
   // The credential is always asked about: none set means the provider CLI's login.
   const account: Record<string, unknown> = { provider, apiKey: undefined, apiKeyEnv: undefined };
   let key: string | undefined;
@@ -860,13 +865,13 @@ async function directAccount(): Promise<{
     ? await cliLogin(provider)
     : undefined;
   const how =
-    (await choose(`How should Gitterm get your ${name} key?`, [
+    (await choose(`How should Gitterm get your ${keyName}?`, [
       ...(login ? [`Use your ${login.source}`] : []),
       "Paste it now (saved in a file only you can read)",
       `From an environment variable, such as ${env}`,
     ])) - (login ? 1 : 0);
   if (how === 0) {
-    key = await ask(`${name} API key:`, { hidden: true });
+    key = await ask(`${keyName}:`, { hidden: true });
     if (!key) throw new Error("No key was given.");
   } else if (how === 1) {
     const variable = await ask("Environment variable:", { fallback: env });
@@ -916,7 +921,7 @@ export async function runSandboxSetup() {
         `Run \`gitterm sandbox setup\` in a terminal, or edit ${sandboxSettingsPath()}.`,
       );
     const where = await choose("Where should sandboxes run?", [
-      "On your Gitterm plan: no provider account needed",
+      "On your Gitterm account: no provider account needed",
       `On your own provider account (${DIRECT.map((item) => item.name).join(", ")}), billed by them`,
     ]);
     const { name, account, key } =

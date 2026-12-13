@@ -78,7 +78,7 @@ T3 Code signs you in with one-time pairing links, not a password.
 | **Pairing link**    | Details | Copies a one-time link for another device                |
 | **New link**        | Details | Makes a new pairing link after the current one was used  |
 
-Each link works once. For another device, click **New link**, or create a link under **Connections** in T3 Code's settings. On Railway and AWS, **New link** isn't available; restart the workspace to get a fresh link.
+Each link works once. For another device, click **New link**, or create a link under **Connections** in T3 Code's settings. On AWS, **New link** isn't available; restart the workspace to get a fresh link.
 
 T3 Code workspaces need subdomain routing. See [Agents](/docs/workspaces/agents#pick-an-agent).
 

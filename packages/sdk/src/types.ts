@@ -835,7 +835,7 @@ export type ManagedSandboxCreateInput = {
   provider?: SandboxProviderKey;
   name?: string;
   lifetimeMinutes: number;
-  /** Machine profile key, e.g. `small` or `large`. Defaults to the plan's default size. */
+  /** Machine profile key, e.g. `small` or `large`. Defaults to the account's default size. */
   machine?: string;
   /** Serve preview URLs without the access header. Cannot be changed later. */
   publicPreviews?: boolean;

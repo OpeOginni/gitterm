@@ -43,7 +43,7 @@ Gitterm never stores a direct key, and never writes any key to sandbox records, 
 > [!WARNING]
 > A key typed directly into `opencode.json`, instead of `{env:...}` or `{file:...}`, lives in that file. Avoid it.
 
-On Railway and AWS, the sandbox's command server accepts requests only with a token derived from the sandbox name and a key: your Railway token, or on AWS the deployment's encryption key. The token is derived when needed and never stored.
+On AWS, the sandbox's command server accepts requests only with a token derived from the sandbox name and the deployment's encryption key. The token is derived when needed and never stored.
 
 ## What is stored locally
 
@@ -70,7 +70,7 @@ Anyone who can change your build can write text into its output. The plugin wrap
 If you forget a sandbox:
 
 - **Managed:** Gitterm terminates it at its lifetime, even if your machine is offline.
-- **Direct:** the provider ends it where it can. exe.dev and Railway never do. See [Providers](/docs/sandboxes/providers#cleanup-after-a-crash).
+- **Direct:** the provider ends it where it can. exe.dev never does. See [Providers](/docs/sandboxes/providers#cleanup-after-a-crash).
 
 If creation fails after the provider made the sandbox, it is deleted before the error returns.
 
@@ -82,6 +82,6 @@ Direct sandboxes are listed only from the provider; there is no central Gitterm 
 > Closing OpenCode does not stop a sandbox. It keeps running, and can be charged, until destroyed or until its lifetime ends.
 
 - **Direct:** your provider bills your account while the sandbox exists. No Gitterm account or credits are used.
-- **Managed:** your Gitterm plan is charged for active time. A sandbox pauses after your plan's idle timeout, and paused time is not billed as active. Plan limits apply, including the workspace limit, which counts sandboxes. See [Plans and billing](/docs/cloud/plans-and-billing).
+- **Managed:** your Gitterm account is charged for active time (on gitterm.dev, from your credits). A sandbox pauses after your account's idle timeout, and paused time is not billed as active. Account limits apply, including the most sandboxes you can run at once. See [Plans and billing](/docs/cloud/plans-and-billing).
 
 `sandbox_list` shows who is charged for the account and for each sandbox.

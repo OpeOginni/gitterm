@@ -20,11 +20,11 @@ Gitterm gives your coding agents more computers, from the cloud providers you ch
 
 Gitterm is open source. You can use it three ways, and switch later:
 
-| Way                                                        | You need                                                  | Good for                                                               |
-| ---------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [Gitterm Cloud](/docs/cloud/overview)                      | A Gitterm account, free plan to start                     | The fastest start. No provider accounts, one bill, and cleanup handled |
-| [Your provider key](/docs/sandboxes/setup#direct-accounts) | A key from E2B, Daytona, Vercel, Boat, exe.dev or Railway | Sandboxes only, billed by your provider                                |
-| [Self-hosted](/docs/self-hosting/overview)                 | Your own server and provider accounts                     | Keeping everything on your infrastructure, with no plan limits         |
+| Way                                                        | You need                                                                         | Good for                                                               |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [Gitterm Cloud](/docs/cloud/overview)                      | A Gitterm account, free plan to start                                            | The fastest start. No provider accounts, one bill, and cleanup handled |
+| [Your provider key](/docs/sandboxes/setup#direct-accounts) | A key from E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace or boxd | Sandboxes only, billed by your provider                                |
+| [Self-hosted](/docs/self-hosting/overview)                 | Your own server and provider accounts                                            | Keeping everything on your infrastructure, with no plan limits         |
 
 Cloud workspaces and `/cloud` need a Gitterm server: Gitterm Cloud or your own. For who pays in each case, see [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
 

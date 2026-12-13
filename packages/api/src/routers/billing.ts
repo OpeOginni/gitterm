@@ -4,6 +4,7 @@ import { protectedProcedure, publicProcedure, router } from "../index";
 import { getBilling } from "../billing";
 import { and, asc, db, eq } from "@gitterm/db";
 import { cloudProvider, machineProfile } from "@gitterm/db/schema/cloud";
+import { COMPUTE_PROVIDER_KEY } from "../service/compute-provider";
 
 export const billingRouter = router({
   checkoutCredits: protectedProcedure
@@ -13,23 +14,31 @@ export const billingRouter = router({
       if (!billing.enabled) throw new TRPCError({ code: "NOT_FOUND" });
       return billing.checkoutCredits(ctx.session.user.id, input.cents);
     }),
-  /** Public rate card: each enabled machine size's hourly price. Empty without billing. */
+  /**
+   * Public rate card: Gitterm Compute's enabled sizes and their hourly prices. Compute decides
+   * which backend runs a size, so other providers' sizes never appear. Empty without billing.
+   */
   rates: publicProcedure.query(async () => {
     const billing = await getBilling();
     if (!billing.enabled) return [];
     const sizes = await db
       .select({
         id: machineProfile.id,
-        provider: cloudProvider.name,
-        location: cloudProvider.location,
+        key: machineProfile.key,
         name: machineProfile.name,
         vcpus: machineProfile.vcpus,
         memoryGb: machineProfile.memoryGb,
       })
       .from(machineProfile)
       .innerJoin(cloudProvider, eq(machineProfile.cloudProviderId, cloudProvider.id))
-      .where(and(eq(machineProfile.isEnabled, true), eq(cloudProvider.isEnabled, true)))
-      .orderBy(asc(cloudProvider.name), asc(machineProfile.vcpus), asc(machineProfile.memoryGb));
+      .where(
+        and(
+          eq(cloudProvider.providerKey, COMPUTE_PROVIDER_KEY),
+          eq(machineProfile.isEnabled, true),
+          eq(cloudProvider.isEnabled, true),
+        ),
+      )
+      .orderBy(asc(machineProfile.vcpus), asc(machineProfile.memoryGb));
     const prices = await billing.getMachinePrices(sizes.map((size) => size.id));
     return sizes.flatMap(({ id, ...size }) => {
       const priceMicrosPerHour = prices.get(id);

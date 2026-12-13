@@ -84,7 +84,7 @@ The deployment's admin enables providers, and you can pick only from those. Set 
 - Sandbox providers return a `running` workspace right away.
 - Whether files survive a pause depends on the provider. See [Lifecycle](/docs/workspaces/lifecycle#what-is-kept-while-paused).
 - The admin sets the machine sizes. `client.catalog.workspaceOptions()` lists the sizes you may use, with `vcpus` and `memoryGb`.
-- On managed Gitterm, your plan limits which providers and sizes you can use. See [Plans and billing](/docs/cloud/plans-and-billing#plans).
+- On managed Gitterm, your account limits which providers and sizes you can use. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
 
 ## Related
 

@@ -9,14 +9,14 @@ export function Wrap({
 }: {
   children: ReactNode;
   className?: string;
-  /** Extra room for docs and demos. */
-  wide?: boolean;
+  /** Extra room for demos; `"full"` for the docs, which use nearly the whole screen. */
+  wide?: boolean | "full";
 }) {
   return (
     <div
       className={cn(
         "mx-auto w-full px-gutter",
-        wide ? "max-w-[1544px]" : "max-w-[1424px]",
+        wide === "full" ? "max-w-[1840px]" : wide ? "max-w-[1544px]" : "max-w-[1424px]",
         className,
       )}
     >
@@ -57,6 +57,60 @@ export function PartHeading({ children, className }: { children: ReactNode; clas
       <Mark className="size-[13px] shrink-0" />
       {children}
     </p>
+  );
+}
+
+/**
+ * The top of a public page below the landing: its h1, a short lead and optional actions.
+ * `center` centres all three, with room for the lead to run to two lines.
+ */
+export function PageHead({
+  title,
+  children,
+  actions,
+  center = false,
+}: {
+  title: ReactNode;
+  children?: ReactNode;
+  actions?: ReactNode;
+  center?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "pt-[clamp(56px,8vw,104px)] pb-[clamp(40px,5vw,56px)]",
+        center && "flex flex-col items-center text-center",
+      )}
+    >
+      <h1
+        className={cn(
+          "m-0 text-[clamp(2.4rem,5.6vw,4.4rem)] leading-[1] font-display font-semibold tracking-[-0.035em] text-balance text-fg",
+          !center && "max-w-[18ch]",
+        )}
+      >
+        {title}
+      </h1>
+      {children && (
+        <p
+          className={cn(
+            "mt-6 text-[clamp(16px,1.5vw,18px)] leading-[1.65] text-fg-3",
+            center ? "max-w-[54rem] text-balance" : "max-w-[38rem] text-pretty",
+          )}
+        >
+          {children}
+        </p>
+      )}
+      {actions && (
+        <div
+          className={cn(
+            "mt-8 flex flex-wrap items-center gap-x-5 gap-y-3",
+            center && "justify-center",
+          )}
+        >
+          {actions}
+        </div>
+      )}
+    </div>
   );
 }
 

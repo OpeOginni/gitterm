@@ -3,7 +3,7 @@ title: Plans and billing
 description: How prepaid credits and compute usage work on managed Gitterm, what buying credits unlocks, and what self-hosted deployments get.
 ---
 
-See [current machine rates](/#credits) for the hourly cost of each machine.
+See [pricing](/pricing) for the hourly cost of each machine.
 
 On managed Gitterm you buy credits and spend them on the compute your workspaces and managed sandboxes use. There is no subscription. Model usage is billed by your model provider: workspaces run on your own keys, and Gitterm adds no markup.
 
@@ -27,19 +27,19 @@ To keep usage down, let idle workspaces pause and terminate the ones you're done
 
 ## What buying credits unlocks
 
-|                                                    | Free (signup credit only) | After buying credits   |
-| -------------------------------------------------- | ------------------------- | ---------------------- |
-| Providers                                          | E2B, Boat and Gitterm     | Every enabled provider |
-| Machine sizes                                      | Smallest                  | Any                    |
-| Workspaces kept (running, pending or paused)       | 2                         | 15                     |
-| Persistent storage where optional                  | No                        | Yes                    |
-| Custom subdomain                                   | No                        | Yes                    |
-| Keep running when idle                             | No                        | Yes                    |
-| Idle time before pausing                           | 10 minutes                | 30 minutes             |
-| Paused workspaces kept for                         | 2 days                    | 15 days                |
-| [Snapshots](/docs/sandboxes/setup#setup-snapshots) | No                        | 20                     |
+|                                                    | Free (signup credit only) | After buying credits |
+| -------------------------------------------------- | ------------------------- | -------------------- |
+| Machine sizes                                      | Smallest                  | Any                  |
+| Workspaces running at once                         | 5                         | 10                   |
+| Managed sandboxes running at once                  | 10                        | 20                   |
+| Persistent storage where optional                  | No                        | Yes                  |
+| Custom subdomain                                   | No                        | Yes                  |
+| Keep running when idle                             | No                        | Yes                  |
+| Idle time before pausing                           | 10 minutes                | 30 minutes           |
+| Paused workspaces kept for                         | 2 days                    | 15 days              |
+| [Snapshots](/docs/sandboxes/setup#setup-snapshots) | No                        | 20                   |
 
-Snapshots cover both sandbox setup snapshots and [project snapshots](/docs/workspaces/move-a-session#start-from-a-project-snapshot) of cloud workspaces. Managed sandboxes count toward the workspace limit. A paused workspace is deleted when its retention period ends.
+Snapshots cover both sandbox setup snapshots and [project snapshots](/docs/workspaces/move-a-session#start-from-a-project-snapshot) of cloud workspaces. Running limits count workspaces and sandboxes that are running or starting. Paused ones don't count, so resuming one needs a free slot. Local workspaces have no limit. A paused workspace is deleted when its retention period ends.
 
 ## When credit runs out
 

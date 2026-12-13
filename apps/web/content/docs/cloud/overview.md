@@ -28,7 +28,7 @@ The `limits` setting for sandboxes works the same way with every kind of account
 
 - **The server.** The API, database, proxy, webhook listener and the worker that pauses idle workspaces, kept up to date.
 - **Provider accounts.** Leave out `apiKey` and Gitterm creates the sandbox or workspace in its own account. You don't sign up with each provider, and switching provider is one setting.
-- **Cleanup.** Every sandbox stops at its lifetime, even on providers that never stop machines themselves, such as exe.dev and Railway. Idle sandboxes and workspaces pause, and paused time isn't billed as running compute. See [Cleanup](/docs/sandboxes/security#cleanup).
+- **Cleanup.** Every sandbox stops at its lifetime, even on providers that never stop machines themselves, such as exe.dev. Idle sandboxes and workspaces pause, and paused time isn't billed as running compute. See [Cleanup](/docs/sandboxes/security#cleanup).
 - **Previews.** On E2B, Daytona, Boat and exe.dev, private previews open in your browser while you're signed in, with no access header to pass around. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
 - **One place to see everything.** Workspaces, sandboxes and snapshots are listed in the dashboard.
 - **Billing.** One plan and one spend limit across every provider. Model usage stays with your model provider, with no markup. See [Plans and billing](/docs/cloud/plans-and-billing).

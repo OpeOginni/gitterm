@@ -29,8 +29,10 @@ export interface Entitlements {
   /** Provider keys the user may use; null means every enabled provider. */
   providerKeys: string[] | null;
   machineAccess: MachineAccess;
-  /** Most workspaces (running, pending, or paused) the user may keep; null means no limit. */
-  maxWorkspaces: number | null;
+  /** Most workspaces the user may run at once (running or starting); null means no limit. */
+  maxRunningWorkspaces: number | null;
+  /** Most managed sandboxes the user may run at once (running or starting); null means no limit. */
+  maxRunningSandboxes: number | null;
   /** Most managed sandbox snapshots the user may keep; null means no limit. */
   maxSnapshots: number | null;
   /** Whether the user may opt into persistent storage on providers that make it optional. */
@@ -203,7 +205,8 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
   plan: null,
   providerKeys: null,
   machineAccess: "any",
-  maxWorkspaces: null,
+  maxRunningWorkspaces: null,
+  maxRunningSandboxes: null,
   maxSnapshots: null,
   persistence: true,
   customSubdomain: true,

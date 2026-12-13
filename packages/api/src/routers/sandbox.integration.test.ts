@@ -179,7 +179,7 @@ beforeAll(async () => {
       enabled: true,
       getEntitlements: async () => ({
         ...UNLIMITED_ENTITLEMENTS,
-        maxWorkspaces: workspaceLimit,
+        maxRunningSandboxes: workspaceLimit,
         maxSnapshots: snapshotLimit,
         machineAccess,
       }),
@@ -341,7 +341,7 @@ integration(
 
     await caller(userId).create({ name: "second", lifetimeMinutes: 5 });
     await expect(caller(userId).create({ name: "third", lifetimeMinutes: 5 })).rejects.toThrow(
-      /plan limit of 2/,
+      /You have 2 sandboxes running/,
     );
 
     await caller(userId).terminate({ sandboxId: sandbox.id });
@@ -991,6 +991,28 @@ integration("#6 concurrent creates cannot exceed the plan's workspace limit", as
       ),
     );
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  } finally {
+    workspaceLimit = 2;
+    await terminateAll(userId);
+  }
+});
+
+integration("paused sandboxes don't count, but resuming one checks the running limit", async () => {
+  await terminateAll(userId);
+  workspaceLimit = 1;
+  try {
+    const first = await caller(userId).create({ name: "paused-first", lifetimeMinutes: 5 });
+    const [row] = await db.select().from(workspace).where(eq(workspace.id, first.id));
+    await e2bWebhook(row!.externalInstanceId.split(":").at(-1)!, "paused");
+    // The paused one doesn't count, so another can start.
+    await caller(userId).create({ name: "running-second", lifetimeMinutes: 5 });
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    await expect(workspaces.restartWorkspace({ workspaceId: first.id })).rejects.toThrow(
+      /You have 1 sandbox running/,
+    );
+    expect((await caller(userId).get({ sandboxId: first.id })).status).toBe("paused");
   } finally {
     workspaceLimit = 2;
     await terminateAll(userId);

@@ -12,7 +12,7 @@ Your agent and your files stay local. The agent runs one command in a remote san
 ### Before you start
 
 - OpenCode installed, open in a Git checkout.
-- An E2B API key. Any supported provider works; see [Providers](/docs/sandboxes/providers). To use your Gitterm plan instead of your own key, see [Managed accounts](/docs/sandboxes/setup#managed-accounts).
+- An E2B API key. Any supported provider works; see [Providers](/docs/sandboxes/providers). To use your Gitterm account instead of your own key, see [Managed accounts](/docs/sandboxes/setup#managed-accounts).
 
 ### Steps
 

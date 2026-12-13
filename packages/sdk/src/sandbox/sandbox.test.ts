@@ -310,7 +310,7 @@ describe("GitTerm accounts", () => {
     await withServer({ providers: ["daytona", "e2b"], default: "daytona" }, async (serverUrl) => {
       const account = await resolveSandboxAccount({ serverUrl, token: "gt_test", size: "large" });
       expect(account).toMatchObject({ name: "gitterm", provider: "daytona", ownKey: false });
-      expect(describeSandboxAccount(account).chargedTo).toContain("Gitterm plan");
+      expect(describeSandboxAccount(account).chargedTo).toContain("Gitterm account");
     });
   });
 

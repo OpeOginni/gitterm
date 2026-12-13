@@ -185,24 +185,24 @@ Every provider except AWS is listed under **Admin → Cloud providers** after th
 
 You should see the provider listed as **Configured**, without a **Disabled** label.
 
-For AWS, use **Add a region** in the AWS section of **Admin → Cloud providers**. Each region is its own provider.
+For AWS, use **Add region** in the AWS section of **Admin → Cloud providers**. Each region is its own provider.
 
-| Provider       | Webhook  | Setup guide                                                                                            |
-| -------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| E2B            | Required | [E2B](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/e2b/README.md)         |
-| Daytona        | Optional | [Daytona](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/daytona/README.md) |
-| Boat           | Optional | [Boat](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/boat/README.md)       |
-| Vercel Sandbox | No       | [Vercel](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/vercel/README.md)   |
-| exe.dev        | No       | [exe.dev](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/exedev/README.md)  |
-| Blaxel         | No       | Workspace name and an API key from the Blaxel console                                                  |
-| Modal          | No       | Token ID and secret from `modal token new`. Sandboxes only                                             |
-| Namespace      | No       | An API token from the Namespace dashboard. Sandboxes only                                              |
-| boxd           | No       | An API key from https://app.boxd.sh/keys (plus optional region, organization, or self-hosted base URL) |
-| AWS            | No       | [AWS](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/aws/README.md)         |
+| Provider                                              | Webhook  | Setup guide                                                                                            |
+| ----------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| [E2B](/docs/self-hosting/providers#e2b)               | Required | [E2B](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/e2b/README.md)         |
+| [Daytona](/docs/self-hosting/providers#daytona)       | Optional | [Daytona](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/daytona/README.md) |
+| [Boat](/docs/self-hosting/providers#boat)             | Optional | [Boat](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/boat/README.md)       |
+| [Vercel Sandbox](/docs/self-hosting/providers#vercel) | No       | [Vercel](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/vercel/README.md)   |
+| [exe.dev](/docs/self-hosting/providers#exedev)        | No       | [exe.dev](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/exedev/README.md)  |
+| [Blaxel](/docs/self-hosting/providers#blaxel)         | No       | Workspace name and an API key from the Blaxel console                                                  |
+| [Modal](/docs/self-hosting/providers#modal)           | No       | Token ID and secret from `modal token new`. Sandboxes only                                             |
+| [Namespace](/docs/self-hosting/providers#namespace)   | No       | An API token from the Namespace dashboard. Sandboxes only                                              |
+| [boxd](/docs/self-hosting/providers#boxd)             | No       | An API key from https://app.boxd.sh/keys (plus optional region, organization, or self-hosted base URL) |
+| [AWS](/docs/self-hosting/providers#aws)               | No       | [AWS](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/aws/README.md)         |
 
 Webhooks go to the listener through the proxy: `<PUBLIC_URL>/listener/trpc/<provider>.handleWebhook`.
 
-What each provider offers to workspaces is on [Workspaces](/docs/workspaces/overview#providers). Enabled providers also back managed sandboxes for local agents; see [Sandbox providers](/docs/sandboxes/providers). Railway no longer hosts workspaces; it still backs sandboxes, and is deprecated for those too. Modal and Namespace back sandboxes only: they can't pause, so an idle one is deleted.
+What each provider offers to workspaces is on [Workspaces](/docs/workspaces/overview#providers). Enabled providers also back managed sandboxes for local agents; see [Sandbox providers](/docs/sandboxes/providers). Modal and Namespace back sandboxes only: they can't pause, so an idle one is deleted.
 
 ## Optional admin settings
 

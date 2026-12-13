@@ -1,4 +1,4 @@
-![GitTerm](./apps/web/public/og-card/og-card-v6.png)
+![GitTerm](./apps/web/public/og-card/og-card-v8.png)
 
 # GitTerm
 
