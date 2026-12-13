@@ -7,7 +7,7 @@ export function usePrefetchCreateInstanceData() {
   useEffect(() => {
     void queryClient.prefetchQuery(trpc.workspace.getWorkspaceCatalog.queryOptions());
     void queryClient.prefetchQuery(
-      trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+      trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
     );
     void queryClient.prefetchQuery(trpc.workspace.listUserInstallations.queryOptions());
     void queryClient.prefetchQuery(trpc.user.getDefaultCloudProvider.queryOptions());

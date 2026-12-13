@@ -23,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 export function DefaultCloudProviderSection() {
   const { data: session } = authClient.useSession();
   const { data: providersData, isLoading: isLoadingProviders } = useQuery(
-    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
   );
 
   const { data: defaultData, isLoading: isLoadingDefault } = useQuery(

@@ -1,25 +1,26 @@
 ---
 title: Providers on a self-hosted server
 nav: Providers
-description: Set up E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd or AWS on a self-hosted Gitterm server, with the admin fields, webhooks and images each provider needs.
+description: Set up E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, ComputeSDK, boxd or AWS on a self-hosted Gitterm server, with the admin fields, webhooks and images each provider needs.
 ---
 
 On a self-hosted Gitterm server, an admin adds each provider once, in **Admin → Cloud providers**. Users then pick from the enabled providers for sandboxes and cloud workspaces, and the server's provider account pays. The general steps are in [Enable a provider](/docs/self-hosting/overview#enable-a-provider); this page has what each provider needs.
 
 To use a provider with your own key, without running a server, see its page under [Providers](/docs/sandboxes/providers).
 
-| Provider                | Sandboxes | Cloud workspaces   | Webhook  |
-| ----------------------- | --------- | ------------------ | -------- |
-| [E2B](#e2b)             | Yes       | Yes                | Required |
-| [Daytona](#daytona)     | Yes       | Yes                | Optional |
-| [Vercel](#vercel)       | Yes       | Yes                | No       |
-| [Boat](#boat)           | Yes       | Yes                | Optional |
-| [exe.dev](#exedev)      | Yes       | Yes                | No       |
-| [Modal](#modal)         | Yes       | No, it can't pause | No       |
-| [Blaxel](#blaxel)       | Yes       | Yes                | No       |
-| [Namespace](#namespace) | Yes       | No, it can't pause | No       |
-| [boxd](#boxd)           | Yes       | Yes                | No       |
-| [AWS](#aws)             | Yes       | Yes                | No       |
+| Provider                  | Sandboxes | Cloud workspaces   | Webhook  |
+| ------------------------- | --------- | ------------------ | -------- |
+| [E2B](#e2b)               | Yes       | Yes                | Required |
+| [Daytona](#daytona)       | Yes       | Yes                | Optional |
+| [Vercel](#vercel)         | Yes       | Yes                | No       |
+| [Boat](#boat)             | Yes       | Yes                | Optional |
+| [exe.dev](#exedev)        | Yes       | Yes                | No       |
+| [Modal](#modal)           | Yes       | No, it can't pause | No       |
+| [Blaxel](#blaxel)         | Yes       | Yes                | No       |
+| [Namespace](#namespace)   | Yes       | No, it can't pause | No       |
+| [ComputeSDK](#computesdk) | Yes       | No, it can't pause | No       |
+| [boxd](#boxd)             | Yes       | Yes                | No       |
+| [AWS](#aws)               | Yes       | Yes                | No       |
 
 Webhooks go to the listener through the proxy: `<PUBLIC_URL>/listener/trpc/<provider>.handleWebhook`. A provider's page in the admin panel shows the exact URL and events under **Status webhook**.
 
@@ -180,6 +181,26 @@ Namespace can't pause an instance, so a Gitterm server runs sandboxes on it but 
 You should see Namespace listed as **Configured**. Users can then pick it for sandboxes (`"provider": "namespace"` on a managed account). It isn't offered for cloud workspaces.
 
 The seed adds Linux ARM64 machines with 2, 4 and 8 vCPU (`arm64-2`, `arm64-4`, `arm64-8`) next to the usual sizes. Users pick one as `machine` when creating a sandbox. See [Machines](/docs/sandboxes/providers#machines).
+
+## ComputeSDK
+
+ComputeSDK's Sandbox Router places each sandbox on one of many providers through a single API. It can't pause a sandbox, so a Gitterm server runs sandboxes on it but not cloud workspaces. The admin panel marks it **Sandboxes only**.
+
+1. In the [ComputeSDK console](https://platform.computesdk.com), create an organization API key, and add credit or connect the provider keys the router should use.
+2. In **Admin → Cloud providers**, select **ComputeSDK**.
+3. Fill in **Credentials and config**:
+
+   | Field              | Required | What it is                                                                                                              |
+   | ------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+   | **API Key**        | Yes      | The ComputeSDK organization API key                                                                                     |
+   | **Provider order** | Yes      | Providers the router tries, in order, separated by commas, such as `e2b, daytona`. Every sandbox lands on one you chose |
+   | **Image**          | No       | A provider-specific image or template. Defaults to the chosen provider's own                                            |
+
+4. Choose **Save settings**, then turn on **Enabled**. ComputeSDK needs no webhook.
+
+You should see ComputeSDK listed as **Configured**. Users can then pick it for sandboxes (`"provider": "computesdk"` on a managed account). It isn't offered for cloud workspaces, and the default workspace provider can't be set to it.
+
+The provider order is required because each provider behind the router lays out its machine, tools and ports differently. Choose providers that open ports on demand if users need previews: Modal and Vercel open only the ports declared at creation, so previews don't work on them through the router. The seed adds Small, Standard and Large machines as raw resources (1, 2 and 4 vCPU), which every provider understands. An idle ComputeSDK sandbox is deleted, not paused.
 
 ## boxd
 

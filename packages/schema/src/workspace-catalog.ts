@@ -10,9 +10,9 @@ export const PROVIDER_KEYS = [
   "exedev",
   "blaxel",
   "boxd",
-  /** Sandboxes only: no pause, so no agent workspaces. */
   "modal",
   "namespace",
+  "computesdk",
   "gcp",
   /** gitterm.dev's own sandboxes; configured by env, never in the admin panel. */
   "gitterm",
@@ -20,6 +20,42 @@ export const PROVIDER_KEYS = [
 
 export const providerKeySchema = z.enum(PROVIDER_KEYS);
 export type ProviderKey = z.infer<typeof providerKeySchema>;
+
+/** What a provider can run: agent workspaces, plain sandboxes, or both. */
+export type ProviderWorkload = "workspace" | "sandbox";
+
+const BOTH = ["workspace", "sandbox"] as const;
+const SANDBOXES_ONLY = ["sandbox"] as const;
+
+/**
+ * The one place that says what each provider runs. A workspace sleeps between sessions, so a
+ * provider that can't pause a machine runs sandboxes only, which are disposable. The catalog,
+ * workspace creation, the default provider and the admin panel all read this.
+ */
+export const PROVIDER_WORKLOADS: Record<ProviderKey, readonly ProviderWorkload[]> = {
+  aws: BOTH,
+  e2b: BOTH,
+  daytona: BOTH,
+  vercel: BOTH,
+  boat: BOTH,
+  exedev: BOTH,
+  blaxel: BOTH,
+  boxd: BOTH,
+  gcp: BOTH,
+  gitterm: BOTH,
+  // No pause.
+  modal: SANDBOXES_ONLY,
+  namespace: SANDBOXES_ONLY,
+  computesdk: SANDBOXES_ONLY,
+  // Deprecated: no longer hosts workspaces.
+  railway: SANDBOXES_ONLY,
+};
+
+/** Whether `providerKey` can run `workload`. Unknown keys run nothing. */
+export function supportsWorkload(providerKey: string, workload: ProviderWorkload): boolean {
+  const parsed = providerKeySchema.safeParse(providerKey.toLowerCase());
+  return parsed.success && PROVIDER_WORKLOADS[parsed.data].includes(workload);
+}
 
 /** A Google Cloud provider row, seeded or added by an admin. */
 export const GCP_CLOUD_PROVIDER = {
@@ -181,6 +217,19 @@ export const providerMachineOptionsSchemas = {
       arch: z.enum(["amd64", "arm64"]).optional(),
     })
     .strict(),
+  // A router size, or raw resources: ComputeSDK takes one or the other.
+  computesdk: z
+    .object({
+      size: z.enum(["small", "medium", "large", "xlarge", "2xlarge", "3xlarge"]).optional(),
+      cpus: z.number().int().positive().optional(),
+      memoryMb: z.number().int().positive().optional(),
+      diskMb: z.number().int().positive().optional(),
+    })
+    .strict()
+    .refine(
+      (o) => !(o.size && (o.cpus || o.memoryMb || o.diskMb)),
+      "Use a size or cpus, memoryMb and diskMb, not both.",
+    ),
   gcp: z
     .object({
       /** Families that boot from a balanced Persistent Disk and can be suspended. */

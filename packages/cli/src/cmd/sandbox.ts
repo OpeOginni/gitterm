@@ -680,6 +680,7 @@ const DIRECT: ReadonlyArray<{ provider: string; name: string; env: string; key?:
   { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
   { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
   { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
+  { provider: "computesdk", name: "ComputeSDK", env: "COMPUTE_API_KEY" },
 ];
 
 /** Account fields; everything else in the settings applies to every account. */
@@ -894,6 +895,15 @@ async function directAccount(): Promise<{
   if (provider === "blaxel") {
     account.workspace = await ask("Blaxel workspace:");
     if (!account.workspace) throw new Error("Blaxel sandboxes need a workspace.");
+  }
+  if (provider === "computesdk") {
+    // Without an order the router picks a provider for each sandbox, and they differ.
+    const order = await ask("Providers to use, in order, such as e2b, daytona (Enter for any):");
+    const providerOrder = order
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    if (providerOrder.length) account.providerOrder = providerOrder;
   }
   if (provider === "exedev") {
     if (

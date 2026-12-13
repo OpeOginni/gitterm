@@ -137,6 +137,19 @@ export type OwnKeyAccountConfig =
       memory?: string;
     } & OwnKey)
   | ({
+      /**
+       * ComputeSDK's Sandbox Router, billed to your ComputeSDK credits or connected provider keys.
+       * Sandboxes only: there is no pause.
+       */
+      provider: "computesdk";
+      /** Providers to try, in order, such as `["e2b", "daytona"]`. The router's own order without it. */
+      providerOrder?: string[];
+      /** A provider-specific image or template. */
+      image?: string;
+      /** `small` to `3xlarge`; depends on the provider. */
+      size?: "small" | "medium" | "large" | "xlarge" | "2xlarge" | "3xlarge";
+    } & OwnKey)
+  | ({
       /** @deprecated Railway sandboxes will be removed in a later release; use another provider. */
       provider: "railway";
       projectId: string;
@@ -230,6 +243,7 @@ const OWN_KEY_PROVIDERS = [
   "blaxel",
   "namespace",
   "boxd",
+  "computesdk",
   "railway",
 ] as const;
 const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
@@ -242,6 +256,7 @@ const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
   blaxel: "Blaxel",
   namespace: "Namespace",
   boxd: "boxd",
+  computesdk: "ComputeSDK",
   gcp: "Google Cloud",
   railway: "Railway",
   aws: "AWS",
@@ -508,6 +523,8 @@ function describeMachine(account: SandboxAccount): string {
           : "boxd's default size (2 vCPU, 8 GB memory)";
       return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     }
+    case "computesdk":
+      return `${config.size ? `The ${config.size} size` : "The router's default size"}${config.providerOrder?.length ? ` on ${config.providerOrder.join(", then ")}` : ", on whichever provider the router picks"}.`;
     case "railway":
       return "Railway's per-service limits for your Railway plan.";
   }

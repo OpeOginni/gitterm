@@ -347,7 +347,8 @@ export const internalRouter = router({
       // Pause via provider
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
       await finalizeWorkspaceAgentRuns(input.workspaceId, ws.userId);
-      // Modal and Namespace can't pause, and only run sandboxes, which are disposable: end them.
+      // Providers without pause run sandboxes only (Modal, Namespace, ComputeSDK). Those are
+      // disposable: end them.
       const ephemeralGpu =
         provider.providerKey === "daytona" &&
         ws.machineProfileId &&

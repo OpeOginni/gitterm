@@ -559,6 +559,49 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  // Sandboxes only. The order is required so every sandbox lands on a provider the admin
+  // chose: each lays out its machine, tools and ports differently.
+  computesdk: {
+    name: "computesdk",
+    displayName: "ComputeSDK",
+    category: "sandbox",
+    configSchema: z.object({
+      apiKey: z.string().min(1, "API key is required"),
+      providerOrder: z
+        .string()
+        .regex(
+          /^\s*[a-z0-9-]+\s*(,\s*[a-z0-9-]+\s*)*$/,
+          "List provider ids separated by commas, such as e2b, daytona",
+        ),
+      image: z.string().optional(),
+    }),
+    fields: [
+      {
+        fieldName: "apiKey",
+        fieldLabel: "API Key",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "providerOrder",
+        fieldLabel: "Provider order (e.g. e2b, daytona)",
+        fieldType: "text",
+        isRequired: true,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "image",
+        fieldLabel: "Image (optional, provider-specific)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+    ],
+  },
   boxd: {
     name: "boxd",
     displayName: "boxd",

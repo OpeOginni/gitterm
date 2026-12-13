@@ -13,6 +13,7 @@ import {
   type SandboxProviderKey,
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { Entitlements } from "@gitterm/schema/billing";
+import { supportsWorkload } from "@gitterm/schema";
 import { accountProcedure, router } from "../index";
 import { COMPUTE_PROVIDER_KEY } from "../service/compute-provider";
 import { canUseProvider, getBilling } from "../billing";
@@ -264,7 +265,10 @@ async function sandboxProviders(entitlements: Entitlements) {
         orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
       })
     : [];
-  const usable = rows.filter((row) => canUseProvider(entitlements, row.providerKey));
+  const usable = rows.filter(
+    (row) =>
+      supportsWorkload(row.providerKey, "sandbox") && canUseProvider(entitlements, row.providerKey),
+  );
   const providers = [...new Set(usable.map((row) => row.providerKey as SandboxProviderKey))];
   const preferred = usable.find((row) => row.preferredDefault)?.providerKey as
     | SandboxProviderKey

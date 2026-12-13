@@ -108,6 +108,7 @@ export type ProviderKey =
   /** Sandboxes only: they can't pause, so no workspace runs there. */
   | "modal"
   | "namespace"
+  | "computesdk"
   | "gcp"
   /** gitterm.dev's own sandboxes: pick one of its machines (such as `small` or `medium`). */
   | "gitterm";

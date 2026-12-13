@@ -681,6 +681,43 @@ integration(
   },
 );
 
+integration(
+  "a sandboxes-only provider is offered for sandboxes but never for workspaces",
+  async () => {
+    const [row] = await db
+      .update(cloudProvider)
+      .set({ isEnabled: true })
+      .where(and(eq(cloudProvider.providerKey, "computesdk"), eq(cloudProvider.isEnabled, false)))
+      .returning({ id: cloudProvider.id });
+    try {
+      const providers = workspaceRouter.createCaller({
+        session: { user: { id: userId } },
+      } as unknown as Context);
+      const all = (await providers.listCloudProviders({ cloudOnly: true })).cloudProviders;
+      const computesdk = all.find((provider) => provider.providerKey === "computesdk");
+      expect(computesdk?.workloads).toEqual(["sandbox"]);
+      expect(all.find((provider) => provider.providerKey === "e2b")?.workloads).toEqual([
+        "workspace",
+        "sandbox",
+      ]);
+      const forWorkspaces = (
+        await providers.listCloudProviders({ cloudOnly: true, workload: "workspace" })
+      ).cloudProviders;
+      expect(forWorkspaces.some((provider) => provider.providerKey === "computesdk")).toBe(false);
+      expect(forWorkspaces.some((provider) => provider.providerKey === "e2b")).toBe(true);
+      const catalog = await providers.getWorkspaceCatalog();
+      expect(catalog.providers.some((provider) => provider.type === "computesdk")).toBe(false);
+      expect((await caller(userId).providers()).providers).toContain("computesdk");
+    } finally {
+      if (row)
+        await db
+          .update(cloudProvider)
+          .set({ isEnabled: false })
+          .where(eq(cloudProvider.id, row.id));
+    }
+  },
+);
+
 integration("the caller chooses a machine profile within the plan", async () => {
   await terminateAll(userId);
   const sandbox = await caller(userId).create({

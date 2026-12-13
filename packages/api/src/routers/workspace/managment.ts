@@ -85,6 +85,8 @@ import { opencodeConnectionProcedures } from "./opencode-connection";
 import {
   configKindsForAgentType,
   providerKeySchema,
+  supportsWorkload,
+  type ProviderWorkload,
   workspaceProviderSelectionSchema,
   workspaceSecretFilesSchema,
   workspaceSetupSchema,
@@ -1027,6 +1029,8 @@ export const workspaceRouter = router({
           cloudOnly: z.boolean().optional(),
           sandboxOnly: z.boolean().optional(),
           nonSandboxOnly: z.boolean().optional(),
+          /** Only providers that can run this, such as `workspace` for the workspace pickers. */
+          workload: z.enum(["workspace", "sandbox"]).optional(),
         })
         .optional(),
     )
@@ -1070,11 +1074,19 @@ export const workspaceRouter = router({
             providers.flatMap((provider) => provider.machineProfiles.map((profile) => profile.id)),
           ),
         ]);
+        // Local workspaces run on the user's own machine, never as sandboxes.
+        const workloadsOf = (providerKey: string): ProviderWorkload[] =>
+          providerKey === "local"
+            ? ["workspace"]
+            : (["workspace", "sandbox"] as const).filter((workload) =>
+                supportsWorkload(providerKey, workload),
+              );
         const planVisibleProviders = providers.filter((provider) => {
           const providerKey = (provider.providerKey ?? "local").toLowerCase();
           return (
             (providerKey === "local" || isProviderImplemented(providerKey)) &&
-            (providerKey === "local" || canUseProvider(entitlements, providerKey))
+            (providerKey === "local" || canUseProvider(entitlements, providerKey)) &&
+            (!input?.workload || workloadsOf(providerKey).includes(input.workload))
           );
         });
 
@@ -1129,6 +1141,7 @@ export const workspaceRouter = router({
                 billing.enabled && provider.providerKey !== "local" ? prices : null,
               ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
+              workloads: workloadsOf((provider.providerKey ?? "local").toLowerCase()),
             };
           }),
         );
@@ -1184,6 +1197,7 @@ export const workspaceRouter = router({
       return (
         parsedKey.success &&
         isProviderImplemented(parsedKey.data) &&
+        supportsWorkload(parsedKey.data, "workspace") &&
         canUseProvider(entitlements, parsedKey.data)
       );
     });
@@ -1221,6 +1235,7 @@ export const workspaceRouter = router({
       if (
         !parsedKey.success ||
         !isProviderImplemented(parsedKey.data) ||
+        !supportsWorkload(parsedKey.data, "workspace") ||
         !canUseProvider(entitlements, parsedKey.data)
       )
         return [];
@@ -2289,7 +2304,14 @@ export const workspaceRouter = router({
         if (input.alwaysOn && !isLocal && !entitlements.alwaysOn) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "Always-on workspaces require a paid plan.",
+            message: "Keeping a workspace running while idle needs credits you bought.",
+          });
+        }
+
+        if (!isLocal && !supportsWorkload(providerKey, "workspace")) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `${cloudProviderRecord.name} runs sandboxes only, not workspaces. Choose another provider.`,
           });
         }
 

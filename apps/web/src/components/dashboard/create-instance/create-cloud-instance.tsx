@@ -84,7 +84,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     staleTime: STALE_TIME,
   });
   const { data: cloudProvidersData, isLoading: isLoadingCloudProviders } = useQuery({
-    ...trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+    ...trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
     staleTime: STALE_TIME,
   });
   const { data: installationsData } = useQuery({

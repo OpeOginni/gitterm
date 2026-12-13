@@ -121,6 +121,18 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "4096" },
     { path: "arch", label: "Architecture", type: "select", options: ["amd64", "arm64"] },
   ],
+  // A router size, or raw resources instead.
+  computesdk: [
+    {
+      path: "size",
+      label: "Size",
+      type: "select",
+      options: ["small", "medium", "large", "xlarge", "2xlarge", "3xlarge"],
+    },
+    { path: "cpus", label: "CPUs", type: "number", placeholder: "Instead of a size" },
+    { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "Instead of a size" },
+    { path: "diskMb", label: "Disk (MB)", type: "number", placeholder: "Instead of a size" },
+  ],
   boxd: [
     { path: "vcpu", label: "vCPUs (1, 2, 4, or 8)", type: "number", placeholder: "2" },
     { path: "memory", label: "Memory", placeholder: "8G" },
