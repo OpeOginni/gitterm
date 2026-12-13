@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.22.1
+
+### Patch Changes
+
+- 5727cb4: Sandbox accounts that go through Gitterm are now described as your Gitterm account instead of a plan, since gitterm.dev bills prepaid credits. `gitterm sandbox setup` lists Modal as "Modal" and asks for the token secret by name. Vercel sandbox accounts accept the `node26` runtime, and Daytona's `target` is optional in the SDK's direct mode.
+
 ## 0.22.0
 
 ### Minor Changes
