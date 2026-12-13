@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.2.1
+
+### Patch Changes
+
+- Sandbox accounts on a Gitterm server are now described as your Gitterm account instead of a plan.
+
 ## 0.2.0
 
 ### Minor Changes
