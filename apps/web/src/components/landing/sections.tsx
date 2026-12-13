@@ -5,6 +5,7 @@ import { Band, PartHeading, SectionHead, Wrap } from "@/components/site/section"
 import { CodeBlock } from "@/components/site/code-block";
 import { CopyButton } from "@/components/site/copy-button";
 import { Mark } from "@/components/site/mark";
+import { TextCells } from "@/components/site/text-cells";
 import { GITHUB_URL, INSTALL_SETUP, SANDBOX_PROVIDERS, T3_LOGO } from "@/lib/site/providers";
 import { SITE_URL } from "@/lib/docs/content";
 import { cn } from "@/lib/utils";
@@ -24,14 +25,6 @@ const linkText =
   "font-medium text-fg-2 underline decoration-line-2 underline-offset-4 transition-colors hover:text-fg hover:decoration-fg-3";
 
 // ---------- Hero ----------
-
-/**
- * Hover (or keyboard focus inside) draws a gold line along a cell's top, then down its right
- * edge, as one stroke; leaving undraws it in reverse. The cell must be `relative`, and its own
- * `::before` and `::after` stay free for this.
- */
-const DRAW_EDGE =
-  "transition-colors before:absolute before:-inset-x-px before:-top-px before:h-0.5 before:origin-left before:scale-x-0 before:bg-primary before:transition-transform before:delay-[220ms] before:duration-[400ms] before:ease-[cubic-bezier(0.22,1,0.36,1)] after:pointer-events-none after:absolute after:-top-px after:-right-px after:-bottom-px after:w-0.5 after:origin-top after:scale-y-0 after:bg-primary after:transition-transform after:delay-0 after:duration-[360ms] after:ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:before:scale-x-100 focus-within:before:delay-0 focus-within:after:scale-y-100 focus-within:after:delay-[300ms] hover:bg-[#131317] hover:before:scale-x-100 hover:before:delay-0 hover:after:scale-y-100 hover:after:delay-[300ms]";
 
 /**
  * A prompt to paste into a coding agent. It sends the agent to llms.txt instead of spelling out
@@ -298,24 +291,22 @@ export function HowItWorks() {
 // ---------- Keys ----------
 
 /**
- * A card's logos, stacked so they overlap; hovering the card spreads them apart. A logo marked
+ * A card's logos in a tight row; hovering the card opens the gaps a little. A logo marked
  * `demo` follows the provider the demo is on (engine.ts swaps every `img[data-plogo]`).
  */
 function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   return (
-    <div className="mb-5 flex min-w-0">
+    <div className="mb-5 flex min-w-0 items-center">
       {logos.map((l) => (
         <span
           key={l.src}
-          className="min-w-0 basis-8 transition-[flex-basis] duration-500 ease-out last:flex-none group-hover:not-last:basis-14"
+          className="flex min-w-0 basis-[26px] transition-[flex-basis] duration-500 ease-out last:flex-none group-hover:not-last:basis-8"
         >
-          <span className="grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur">
-            <Logo
-              src={l.src}
-              className="size-6 object-contain"
-              {...(l.demo ? { "data-plogo": true } : {})}
-            />
-          </span>
+          <Logo
+            src={l.src}
+            className="size-5 shrink-0 object-contain"
+            {...(l.demo ? { "data-plogo": true } : {})}
+          />
         </span>
       ))}
     </div>
@@ -353,10 +344,7 @@ export function Keys() {
               body: (
                 <>
                   No provider accounts and one bill. Gitterm stops anything that outlives its
-                  deadline and pauses idle sandboxes. Free to start, no card.{" "}
-                  <Link href="/#credits" className={linkText}>
-                    See cloud rates
-                  </Link>
+                  deadline and pauses idle sandboxes. Free to start, no card.
                 </>
               ),
               logos: [{ src: "/gitterm.svg" }],
@@ -522,7 +510,8 @@ function WorksWith({
   );
 }
 
-export function Agents() {
+/** The cloud handoff demo. `more` links on to /cloud, for the landing page. */
+export function Agents({ more = false }: { more?: boolean }) {
   return (
     <Band id="agents" className="border-line-2">
       <Wrap>
@@ -609,6 +598,14 @@ export function Agents() {
           <ReplayButton id="ho-replay" />
         </div>
         <HandoffDetails />
+        {more && (
+          <p className="mt-8 text-[15px] text-fg-3">
+            Phones, Slack and Discord, the SDK, and the rest of what a workspace can do:{" "}
+            <Link href={"/cloud" as Route} className={linkText}>
+              more on cloud agents
+            </Link>
+          </p>
+        )}
       </Wrap>
     </Band>
   );
@@ -830,20 +827,7 @@ export function Features() {
           Start one from the dashboard, the CLI or the SDK, or let <code>/cloud</code> make one for
           you.
         </SectionHead>
-        <div className={cn(cells, "grid-cols-3 max-[900px]:grid-cols-2 max-[560px]:grid-cols-1")}>
-          {FEATURES.map(([t, d]) => (
-            <div
-              key={t}
-              className={cn(
-                "relative px-6 pt-6 pb-7 max-[640px]:px-[18px] max-[640px]:py-5",
-                DRAW_EDGE,
-              )}
-            >
-              <h3 className={cn(h3, "text-[16.5px]")}>{t}</h3>
-              <p className={cellText}>{d}</p>
-            </div>
-          ))}
-        </div>
+        <TextCells items={FEATURES.map(([title, body]) => ({ title, body }))} />
       </Wrap>
     </Band>
   );
@@ -897,9 +881,6 @@ export function RunIt() {
                 className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-[14.5px] font-medium text-primary-foreground transition-colors hover:bg-[#c09a45]"
               >
                 Try for free
-              </Link>
-              <Link href="/#credits" className={linkText}>
-                See cloud rates
               </Link>
             </div>
           </div>

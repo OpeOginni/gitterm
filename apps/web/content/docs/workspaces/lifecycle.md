@@ -30,10 +30,10 @@ Pausing stops compute and ends the current usage session. Resuming starts comput
 
 A running workspace pauses on its own after a period with no activity. Traffic through the workspace's URLs and agent runs in progress count as activity. Gitterm's own status checks do not: reading a run's state, waiting for the workspace to start, and the OpenCode plugin's status line only observe the workspace, so watching it doesn't stop it from pausing.
 
-| Deployment      | Idle timeout                                                                   |
-| --------------- | ------------------------------------------------------------------------------ |
-| Managed Gitterm | Set by your plan. See [Plans and billing](/docs/cloud/plans-and-billing#plans) |
-| Self-hosted     | Set by the admin under **Admin → System**. Default 30 minutes                  |
+| Deployment      | Idle timeout                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| Managed Gitterm | Set by your account. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks) |
+| Self-hosted     | Set by the admin under **Admin → System**. Default 30 minutes                                           |
 
 A run that is waiting for your answer counts as a run in progress, so it keeps the workspace awake until you answer, cancel the run, or its deadline passes.
 
@@ -41,20 +41,20 @@ A run that is waiting for your answer counts as a run in progress, so it keeps t
 
 To skip idle pausing, turn on **Keep running when idle** when you create the workspace, or **Keep on when idle** in the row's details later. The row then shows **Always on**. In the SDK, pass `alwaysOn: true` to `workspaces.create()`.
 
-On managed Gitterm this needs a paid plan, and spending limits still pause the workspace. Compute keeps running, and is billed, while the workspace is idle.
+On gitterm.dev this needs credits you bought, and running out of credit still pauses the workspace. Compute keeps running, and is billed, while the workspace is idle.
 
 ## What is kept while paused
 
-Running processes and terminals never survive a pause. Files depend on the provider:
+Running processes and terminals don't survive a pause, except on boxd, which hibernates the VM with its memory and processes. Files depend on the provider:
 
 | Provider                                          | Files kept across a pause    |
 | ------------------------------------------------- | ---------------------------- |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Yes                          |
 | AWS                                               | Only with persistent storage |
 
-The dashboard turns on persistent storage whenever the provider and your plan allow it. In the SDK, pass `persistent: true` to `workspaces.create()`.
+The dashboard turns on persistent storage whenever the provider and your account allow it. In the SDK, pass `persistent: true` to `workspaces.create()`.
 
-On managed Gitterm, a paused workspace is deleted after your plan's retention period. See [Plans and billing](/docs/cloud/plans-and-billing#plans). Self-hosted deployments keep paused workspaces until you terminate them.
+On managed Gitterm, a paused workspace is deleted after your account's retention period. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks). Self-hosted deployments keep paused workspaces until you terminate them.
 
 ## Terminate
 

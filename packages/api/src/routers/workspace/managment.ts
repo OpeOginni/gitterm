@@ -177,8 +177,12 @@ import {
   processWorkspaceTermination,
 } from "../../service/workspace-termination";
 import {
+  assertUnderRunningLimit,
   reserveWorkspace,
+  runningLimit,
+  SANDBOX_AGENT_KEY,
   settleWorkspaceProvisioning,
+  startWithinLimit,
 } from "../../service/workspace-provisioning";
 
 async function completeWorkspaceRestart(
@@ -736,9 +740,8 @@ async function startPausedWorkspace(
       message: "This workspace cannot restart from disk.",
     });
   }
-  const allowance = await (
-    await getBilling()
-  ).checkRunAllowance(record.userId, {
+  const billing = await getBilling();
+  const allowance = await billing.checkRunAllowance(record.userId, {
     action,
     workspaceId: record.id,
     machineProfileId: record.machineProfileId,
@@ -761,13 +764,29 @@ async function startPausedWorkspace(
   }
   const compute = await getProviderByCloudProviderId(provider.providerKey, provider.id);
   const claimLease = operationLease();
-  const [claimed] = await updateWorkspaceStatusAndInvalidate(
-    and(
-      eq(workspace.id, record.id),
-      eq(workspace.userId, record.userId),
-      eq(workspace.status, "paused"),
+  const imageRecord = await db.query.image.findFirst({
+    where: eq(image.id, record.imageId),
+    with: { agentType: true },
+  });
+  const isSandbox = imageRecord?.agentType.key === SANDBOX_AGENT_KEY;
+  // Paused ones don't count toward the running limit, so resuming one has to check it. Local
+  // workspaces use none of our compute.
+  const limit =
+    provider.providerKey === "local"
+      ? { kind: "workspace" as const, max: null }
+      : runningLimit(
+          await billing.getEntitlements(record.userId),
+          isSandbox ? "sandbox" : "workspace",
+        );
+  const [claimed] = await startWithinLimit(record.userId, limit, () =>
+    updateWorkspaceStatusAndInvalidate(
+      and(
+        eq(workspace.id, record.id),
+        eq(workspace.userId, record.userId),
+        eq(workspace.status, "paused"),
+      ),
+      { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
     ),
-    { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
   );
   if (!claimed) {
     const [current] = await db
@@ -808,11 +827,7 @@ async function startPausedWorkspace(
             providerKey,
           )
         ) {
-          const imageRecord = await db.query.image.findFirst({
-            where: eq(image.id, record.imageId),
-            with: { agentType: true },
-          });
-          if (mode || (imageRecord && imageRecord.agentType.key !== "sandbox")) {
+          if (mode || (imageRecord && !isSandbox)) {
             recovery = {
               mode,
               env: {
@@ -2321,32 +2336,9 @@ export const workspaceRouter = router({
           }
         }
 
-        const runningWorkspaces = await db
-          .select()
-          .from(workspace)
-          .where(
-            and(
-              eq(workspace.userId, userId),
-              or(
-                eq(workspace.status, "running"),
-                eq(workspace.status, "pending"),
-                eq(workspace.status, "paused"),
-              ),
-            ),
-          );
-
-        // Check workspace limit based on plan
-        const workspaceLimit = entitlements.maxWorkspaces;
-        if (workspaceLimit !== null && runningWorkspaces.length >= workspaceLimit) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              `You've reached your plan limit of ${workspaceLimit} workspaces.` +
-              (billing.enabled
-                ? " Delete some workspaces or upgrade for more."
-                : " Delete some workspaces to create new ones."),
-          });
-        }
+        // Local workspaces use none of our compute, so they have no running limit.
+        const workspaceLimit = isLocal ? undefined : runningLimit(entitlements, "workspace");
+        if (workspaceLimit) await assertUnderRunningLimit(userId, workspaceLimit);
 
         // Get region info
         let regionRecord: typeof region.$inferSelect | undefined;
@@ -3273,14 +3265,7 @@ export const workspaceRouter = router({
           },
           ctx.botIdentity,
           // Re-checked under a lock: the count above can race a concurrent create.
-          {
-            maxActive: workspaceLimit,
-            message:
-              `You've reached your plan limit of ${workspaceLimit} workspaces.` +
-              (billing.enabled
-                ? " Delete some workspaces or upgrade for more."
-                : " Delete some workspaces to create new ones."),
-          },
+          workspaceLimit,
         );
         workspaceReservedBeforeProvision = true;
         if (attached.mcp.length) {

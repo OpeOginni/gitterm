@@ -377,7 +377,7 @@ if (workspaceEnvironment) {
         .options(sandboxOptions)
         .command(
           "setup",
-          "Choose where sandboxes run: your Gitterm plan or your own provider account",
+          "Choose where sandboxes run: your Gitterm account or your own provider account",
           (b) => b,
           () => runSandboxSetup(),
         )

@@ -25,7 +25,7 @@ A sandbox account says whose provider account runs the sandbox and who pays. An 
 | Account | Set up with                                             | Who holds the provider account | Who pays              | Needs a Gitterm account |
 | ------- | ------------------------------------------------------- | ------------------------------ | --------------------- | ----------------------- |
 | Direct  | `provider` and `apiKey` (or a provider CLI login)       | You (bring your own key)       | Your provider account | No                      |
-| Managed | No `apiKey`; optionally `size`, `serverUrl`, `provider` | The Gitterm deployment         | Your Gitterm plan     | Yes                     |
+| Managed | No `apiKey`; optionally `size`, `serverUrl`, `provider` | The Gitterm deployment         | Your Gitterm account  | Yes                     |
 
 Every sandbox belongs to the account that created it. Gitterm never falls back to another account: using a sandbox from another account, or a missing or rejected key, is an error. See [Setup](/docs/sandboxes/setup).
 
@@ -36,7 +36,7 @@ Cloud workspaces always run through a Gitterm account, on [Gitterm Cloud](/docs/
 
 ## Providers
 
-A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, Modal, Namespace, boxd, and Railway with either kind of account, and AWS with managed accounts only. Modal and Namespace run sandboxes only, not workspaces, and gitterm.dev doesn't offer them on its plans. See [Providers](/docs/sandboxes/providers).
+A provider is the company whose machines run the sandbox or workspace. Sandboxes support E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, Modal, Namespace and boxd with either kind of account, and AWS with managed accounts only. Modal and Namespace run sandboxes only, not workspaces, and gitterm.dev doesn't offer them on its plans. See [Providers](/docs/sandboxes/providers).
 
 ## Sandbox terms
 
@@ -54,7 +54,7 @@ With `/cloud`, the selected conversation and Git history do move, by design. You
 
 ## Lifetimes and cleanup
 
-- **Sandboxes** end at their lifetime: Gitterm terminates managed ones, and the provider ends direct ones where it can. exe.dev and Railway never do, so destroy those yourself. See [Cleanup](/docs/sandboxes/security#cleanup).
+- **Sandboxes** end at their lifetime: Gitterm terminates managed ones, and the provider ends direct ones where it can. exe.dev never does, so destroy those yourself. See [Cleanup](/docs/sandboxes/security#cleanup).
 - **Cloud workspaces** run until you pause or terminate them, or until an idle timeout stops them. See [Lifecycle](/docs/workspaces/lifecycle).
 
 > [!WARNING]

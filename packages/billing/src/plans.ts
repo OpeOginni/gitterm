@@ -23,10 +23,14 @@ export interface Plan {
   entitlements: Omit<Entitlements, "plan">;
 }
 
+/** Managed compute runs only on Gitterm; Compute picks the backend behind each size. */
+const COMPUTE_ONLY = ["gitterm"];
+
 const paidEntitlements: Omit<Entitlements, "plan"> = {
-  providerKeys: null,
+  providerKeys: COMPUTE_ONLY,
   machineAccess: "any",
-  maxWorkspaces: 15,
+  maxRunningWorkspaces: 10,
+  maxRunningSandboxes: 20,
   maxSnapshots: 20,
   persistence: true,
   customSubdomain: true,
@@ -44,9 +48,10 @@ export const PLANS: Record<PlanId, Plan> = {
     includedComputeCents: null,
     overageDiscountPercent: 0,
     entitlements: {
-      providerKeys: ["e2b", "boat", "gitterm"],
+      providerKeys: COMPUTE_ONLY,
       machineAccess: "smallest",
-      maxWorkspaces: 2,
+      maxRunningWorkspaces: 5,
+      maxRunningSandboxes: 10,
       maxSnapshots: 0,
       persistence: false,
       customSubdomain: false,
@@ -82,7 +87,13 @@ export const PLANS: Record<PlanId, Plan> = {
     dailyMinutes: null,
     includedComputeCents: 25000,
     overageDiscountPercent: 10,
-    entitlements: { ...paidEntitlements, maxWorkspaces: 50, maxSnapshots: 100, retentionDays: 30 },
+    entitlements: {
+      ...paidEntitlements,
+      maxRunningWorkspaces: 50,
+      maxRunningSandboxes: 100,
+      maxSnapshots: 100,
+      retentionDays: 30,
+    },
   },
   /** Legacy plan; not offered at checkout. */
   starter: {
@@ -92,7 +103,13 @@ export const PLANS: Record<PlanId, Plan> = {
     dailyMinutes: null,
     includedComputeCents: 1000,
     overageDiscountPercent: 0,
-    entitlements: { ...paidEntitlements, maxWorkspaces: 5, maxSnapshots: 5, retentionDays: 7 },
+    entitlements: {
+      ...paidEntitlements,
+      maxRunningWorkspaces: 5,
+      maxRunningSandboxes: 10,
+      maxSnapshots: 5,
+      retentionDays: 7,
+    },
   },
 };
 

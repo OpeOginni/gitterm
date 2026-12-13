@@ -10,10 +10,24 @@
         "sandboxes/overview",
         "sandboxes/setup",
         "sandboxes/tools",
-        "sandboxes/providers",
         "sandboxes/jobs-and-previews",
         "sandboxes/artifacts",
         "sandboxes/security"
+      ]
+    },
+    {
+      "title": "Providers",
+      "pages": [
+        "sandboxes/providers",
+        "providers/e2b",
+        "providers/daytona",
+        "providers/vercel",
+        "providers/boat",
+        "providers/exedev",
+        "providers/modal",
+        "providers/blaxel",
+        "providers/namespace",
+        "providers/boxd"
       ]
     },
     {
@@ -44,6 +58,7 @@
       "title": "Self-hosting",
       "pages": [
         "self-hosting/overview",
+        "self-hosting/providers",
         "self-hosting/configuration",
         "self-hosting/google-cloud",
         "self-hosting/security"

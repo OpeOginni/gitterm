@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ArrowRight } from "lucide-react";
 import env from "@gitterm/env/web";
 import { Band, Wrap } from "@/components/site/section";
+import { TextCells } from "@/components/site/text-cells";
 import { GITHUB_URL } from "@/lib/site/providers";
 import { cn } from "@/lib/utils";
 
@@ -90,13 +91,8 @@ export function SelfHostContent() {
           every key and every line of code on infrastructure you own.
         </p>
 
-        <div className="mt-[clamp(48px,6vw,72px)] grid gap-px border border-line bg-line md:grid-cols-3">
-          {principles.map((item) => (
-            <div key={item.title} className="bg-background px-6 pt-6 pb-7">
-              <h2 className="m-0 text-[16.5px] font-medium text-fg">{item.title}</h2>
-              <p className="mt-2 text-[15px] leading-[1.6] text-fg-3">{item.body}</p>
-            </div>
-          ))}
+        <div className="mt-[clamp(48px,6vw,72px)]">
+          <TextCells items={principles} heading="h2" className="max-[900px]:grid-cols-1" />
         </div>
       </Wrap>
 

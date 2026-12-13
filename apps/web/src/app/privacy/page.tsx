@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site/metadata";
 import { SiteShell } from "@/components/site/site-shell";
 import { cn } from "@/lib/utils";
 
-export const metadata: Metadata = {
-  title: "GitTerm · Privacy Policy",
+export const metadata: Metadata = pageMetadata({
+  title: "Privacy policy · Gitterm",
   description:
     "How GitTerm collects, uses, and protects your data, including cookies, analytics, and authentication.",
-  alternates: { canonical: "/privacy" },
-};
+  path: "/privacy",
+});
 
 const linkClass =
   "text-[#e2c47c] underline decoration-[#e2c47c]/40 underline-offset-4 transition-colors hover:decoration-[#e2c47c]";

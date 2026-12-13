@@ -1063,165 +1063,8 @@ export function startLanding(root: HTMLElement): () => void {
   );
   for (const c of chaps) chapIO.observe(c);
 
-  // ---------- Part 2: sessions move to the cloud, T3 Code starts new ones there, and the
-  // OpenCode sessions come back with /cloud-return ----------
-  const ho = $("handoff");
-  const hoLocal = $("ho-local");
-  const hoCards = $("ho-cards");
-  const hoLink = $("ho-link");
-  let hoRun = 0;
-  let hoVisible = false;
-  const hoSfx = createSfx(() => hoVisible);
-  let hoTimer = 0;
-  let hoDone = false;
-  const hoWait = (ms: number, id: number) =>
-    reduce
-      ? Promise.resolve(id === hoRun)
-      : new Promise<boolean>((r) => later(() => r(id === hoRun), ms));
-  const hoClock = (t: string, day?: string) => {
-    $("ho-time").textContent = t;
-    if (day) $("ho-day").textContent = day;
-  };
-  function hoCpu(v: number) {
-    $("ho-cpu").textContent = `CPU ${v}%`;
-    $("ho-cpu").classList.toggle("hot", v >= 70);
-    $("ho-cpubar").style.width = `${v}%`;
-    $("ho-cpubar").classList.toggle("cool", v < 40);
-  }
-  function packet(dir: "go" | "back") {
-    hoLink.classList.remove("go", "back");
-    void hoLink.offsetWidth;
-    hoLink.classList.add(dir);
-  }
-  const agIcon = (s: Sess) =>
-    `<span class="ag"><img src="${s.logo}" alt="${esc(s.agent)}">${s.t3 ? `<img class="ag-t3" src="${T3_LOGO}" alt="">` : ""}</span>`;
-  const rowHtml = (s: Sess, cls: string, note: string, tag: string) =>
-    `<li class="srow ${cls}" data-s="${s.id}">${agIcon(s)}<div><b>${esc(s.title)}</b><small>${esc(note)}</small></div><span class="tag">${tag}</span></li>`;
-  function setRow(id: string, cls: string, note: string, tag: string) {
-    const el = need(`[data-s="${id}"]`, hoLocal);
-    el.className = `srow ${cls}`;
-    need("small", el).textContent = note;
-    need(".tag", el).innerHTML = tag;
-  }
-  function card(s: Sess, fresh = false) {
-    const [pn, pl] = s.prov ?? ["", ""];
-    hoSfx.pop(hoCards.children.length);
-    hoCards.insertAdjacentHTML(
-      "beforeend",
-      `<div class="card${fresh ? " fresh" : ""}" data-c="${s.id}"><div class="c-top">${agIcon(s)}<b>${esc(s.title)}</b><span class="c-tag">${fresh ? "New" : "/cloud"}</span><span class="c-prov"><img src="${pl}" alt="">${pn}</span></div><div class="c-st"><i class="spin2"></i><span>${esc(s.agent)}: ${esc(s.work ?? "")}</span></div></div>`,
-    );
-  }
-  /** A card on its way home with /cloud-return, then home. */
-  function cardReturn(id: string, home: boolean) {
-    const el = need(`[data-c="${id}"]`, hoCards);
-    el.classList.remove("done");
-    el.classList.add(home ? "returned" : "returning");
-    need(".c-tag", el).textContent = home ? "Returned" : "/cloud-return";
-    need(".c-st", el).innerHTML = home
-      ? "<span>Back on your laptop</span>"
-      : '<i class="spin2"></i><span>Bringing it back to your laptop</span>';
-  }
-  function cardDone(id: string, text = "") {
-    const el = need(`[data-c="${id}"]`, hoCards);
-    el.classList.add("done");
-    need(".c-st span", el).textContent = text;
-    hoSfx.done();
-  }
-
-  async function playHandoff() {
-    hoSfx.stop();
-    const id = ++hoRun;
-    cancel(hoTimer);
-    hoDone = false;
-    hoCards.innerHTML = "";
-    hoLocal.innerHTML = SESS.map((s) =>
-      rowHtml(s, "run", `${s.agent}, running locally`, "<i></i>Running"),
-    ).join("");
-    hoCpu(92);
-    hoClock("18:40", "Tuesday evening");
-    if (!(await hoWait(1200, id))) return;
-    // Each session moves with /cloud; the laptop gets lighter every time
-    const cpu = [48, 10];
-    for (const [i, s] of SESS.entries()) {
-      setRow(s.id, "moving", "/cloud", '<i class="spin2"></i>Moving');
-      packet("go");
-      if (!(await hoWait(900, id))) return;
-      setRow(s.id, "moved", `In the cloud on ${s.prov?.[0]}`, "In the cloud");
-      card(s);
-      hoCpu(cpu[i] ?? 10);
-      hoClock(`18:4${1 + i}`);
-      if (!(await hoWait(1000, id))) return;
-    }
-    // T3 Code starts Codex and Claude Code straight in the cloud: nothing leaves the laptop
-    for (const s of FRESH) {
-      card(s, true);
-      if (!(await hoWait(800, id))) return;
-    }
-    hoClock("18:44");
-    // The laptop is free for something else
-    hoLocal.insertAdjacentHTML(
-      "beforeend",
-      rowHtml(
-        { id: "rn", logo: "/opencode.svg", agent: "OpenCode", title: "Write the release notes" },
-        "light",
-        "OpenCode, on your laptop",
-        "<i></i>Running",
-      ),
-    );
-    hoCpu(14);
-    hoClock("18:45");
-    if (!(await hoWait(1400, id))) return;
-    // Two ways a cloud session ends. This one is finished in the cloud and stays there.
-    hoClock("18:58");
-    cardDone("cc", FRESH[1]?.done);
-    if (!(await hoWait(1000, id))) return;
-    hoClock("19:03");
-    cardDone("oc", SESS[0]?.done);
-    if (!(await hoWait(1400, id))) return;
-    // This one comes home mid-task with /cloud-return, with its commits, changes and
-    // conversation, and carries on on the laptop.
-    const back = SESS[1]!;
-    hoClock("19:06");
-    cardReturn(back.id, false);
-    setRow(back.id, "moving", "/cloud-return", '<i class="spin2"></i>Returning');
-    packet("back");
-    if (!(await hoWait(1000, id))) return;
-    cardReturn(back.id, true);
-    setRow(back.id, "back", back.back ?? "Back on your laptop", "<i></i>Running");
-    hoCpu(38);
-    hoSfx.done();
-    if (!(await hoWait(1200, id))) return;
-    hoClock("19:10");
-    cardDone("cx", FRESH[0]?.done);
-    hoDone = true;
-    hoSchedule();
-  }
-  function hoSchedule() {
-    cancel(hoTimer);
-    if (reduce || !hoDone || !hoVisible || ho.matches(":hover")) return;
-    hoTimer = later(() => void playHandoff(), 9000);
-  }
-  ho.addEventListener("pointerleave", hoSchedule, on);
-  ho.addEventListener("pointerenter", () => cancel(hoTimer), on);
-  $("ho-replay").addEventListener("click", () => void playHandoff(), on);
-  let hoStarted = false;
-  observe(
-    new IntersectionObserver(
-      (es) => {
-        hoVisible = es.some((e) => e.isIntersecting);
-        if (!hoVisible) {
-          hoSfx.stop();
-          cancel(hoTimer);
-          return;
-        }
-        if (!hoStarted) {
-          hoStarted = true;
-          void playHandoff();
-        } else hoSchedule();
-      },
-      { threshold: 0.35 },
-    ),
-  ).observe(ho);
+  // Part 2, the cloud handoff, runs on its own so /cloud can show it too.
+  const stopHandoff = root.querySelector("#handoff") ? startHandoff(root) : () => {};
 
   // ---------- Floating windows around the terminal ----------
   // Hover a status-bar item: its window peeks out below it. Click: it detaches to the side and can be
@@ -1797,10 +1640,9 @@ export function startLanding(root: HTMLElement): () => void {
 
   return () => {
     run = -1;
-    hoRun = -1;
+    stopHandoff();
     stopRattle();
     sfx.dispose();
-    hoSfx.dispose();
     ac.abort();
     for (const t of timeouts) clearTimeout(t);
     timeouts.clear();
@@ -1808,5 +1650,207 @@ export function startLanding(root: HTMLElement): () => void {
     for (const o of observers) o.disconnect();
     cancelAnimationFrame(raf);
     cancelAnimationFrame(eyesRaf);
+  };
+}
+
+/**
+ * Part 2: sessions move to the cloud, T3 Code starts new ones there, and the OpenCode sessions
+ * come back with /cloud-return. Runs inside `root` (the landing page or /cloud) and returns a
+ * cleanup.
+ */
+export function startHandoff(root: HTMLElement): () => void {
+  const ac = new AbortController();
+  const on = { signal: ac.signal } as const;
+  const timeouts = new Set<number>();
+  const observers: { disconnect(): void }[] = [];
+  const later = (fn: () => void, ms: number) => {
+    const t = window.setTimeout(() => {
+      timeouts.delete(t);
+      fn();
+    }, ms);
+    timeouts.add(t);
+    return t;
+  };
+  const cancel = (t: number) => {
+    clearTimeout(t);
+    timeouts.delete(t);
+  };
+  const observe = <T extends { disconnect(): void }>(o: T) => {
+    observers.push(o);
+    return o;
+  };
+  const need = <T extends Element = HTMLElement>(sel: string, from: ParentNode = root): T => {
+    const el = from.querySelector<T>(sel);
+    if (!el) throw new Error(`landing: missing ${sel}`);
+    return el;
+  };
+  const $ = (id: string) => need<HTMLElement>(`#${id}`);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const ho = $("handoff");
+  const hoLocal = $("ho-local");
+  const hoCards = $("ho-cards");
+  const hoLink = $("ho-link");
+  let hoRun = 0;
+  let hoVisible = false;
+  const hoSfx = createSfx(() => hoVisible);
+  let hoTimer = 0;
+  let hoDone = false;
+  const hoWait = (ms: number, id: number) =>
+    reduce
+      ? Promise.resolve(id === hoRun)
+      : new Promise<boolean>((r) => later(() => r(id === hoRun), ms));
+  const hoClock = (t: string, day?: string) => {
+    $("ho-time").textContent = t;
+    if (day) $("ho-day").textContent = day;
+  };
+  function hoCpu(v: number) {
+    $("ho-cpu").textContent = `CPU ${v}%`;
+    $("ho-cpu").classList.toggle("hot", v >= 70);
+    $("ho-cpubar").style.width = `${v}%`;
+    $("ho-cpubar").classList.toggle("cool", v < 40);
+  }
+  function packet(dir: "go" | "back") {
+    hoLink.classList.remove("go", "back");
+    void hoLink.offsetWidth;
+    hoLink.classList.add(dir);
+  }
+  const agIcon = (s: Sess) =>
+    `<span class="ag"><img src="${s.logo}" alt="${esc(s.agent)}">${s.t3 ? `<img class="ag-t3" src="${T3_LOGO}" alt="">` : ""}</span>`;
+  const rowHtml = (s: Sess, cls: string, note: string, tag: string) =>
+    `<li class="srow ${cls}" data-s="${s.id}">${agIcon(s)}<div><b>${esc(s.title)}</b><small>${esc(note)}</small></div><span class="tag">${tag}</span></li>`;
+  function setRow(id: string, cls: string, note: string, tag: string) {
+    const el = need(`[data-s="${id}"]`, hoLocal);
+    el.className = `srow ${cls}`;
+    need("small", el).textContent = note;
+    need(".tag", el).innerHTML = tag;
+  }
+  function card(s: Sess, fresh = false) {
+    const [pn, pl] = s.prov ?? ["", ""];
+    hoSfx.pop(hoCards.children.length);
+    hoCards.insertAdjacentHTML(
+      "beforeend",
+      `<div class="card${fresh ? " fresh" : ""}" data-c="${s.id}"><div class="c-top">${agIcon(s)}<b>${esc(s.title)}</b><span class="c-tag">${fresh ? "New" : "/cloud"}</span><span class="c-prov"><img src="${pl}" alt="">${pn}</span></div><div class="c-st"><i class="spin2"></i><span>${esc(s.agent)}: ${esc(s.work ?? "")}</span></div></div>`,
+    );
+  }
+  /** A card on its way home with /cloud-return, then home. */
+  function cardReturn(id: string, home: boolean) {
+    const el = need(`[data-c="${id}"]`, hoCards);
+    el.classList.remove("done");
+    el.classList.add(home ? "returned" : "returning");
+    need(".c-tag", el).textContent = home ? "Returned" : "/cloud-return";
+    need(".c-st", el).innerHTML = home
+      ? "<span>Back on your laptop</span>"
+      : '<i class="spin2"></i><span>Bringing it back to your laptop</span>';
+  }
+  function cardDone(id: string, text = "") {
+    const el = need(`[data-c="${id}"]`, hoCards);
+    el.classList.add("done");
+    need(".c-st span", el).textContent = text;
+    hoSfx.done();
+  }
+
+  async function playHandoff() {
+    hoSfx.stop();
+    const id = ++hoRun;
+    cancel(hoTimer);
+    hoDone = false;
+    hoCards.innerHTML = "";
+    hoLocal.innerHTML = SESS.map((s) =>
+      rowHtml(s, "run", `${s.agent}, running locally`, "<i></i>Running"),
+    ).join("");
+    hoCpu(92);
+    hoClock("18:40", "Tuesday evening");
+    if (!(await hoWait(1200, id))) return;
+    // Each session moves with /cloud; the laptop gets lighter every time
+    const cpu = [48, 10];
+    for (const [i, s] of SESS.entries()) {
+      setRow(s.id, "moving", "/cloud", '<i class="spin2"></i>Moving');
+      packet("go");
+      if (!(await hoWait(900, id))) return;
+      setRow(s.id, "moved", `In the cloud on ${s.prov?.[0]}`, "In the cloud");
+      card(s);
+      hoCpu(cpu[i] ?? 10);
+      hoClock(`18:4${1 + i}`);
+      if (!(await hoWait(1000, id))) return;
+    }
+    // T3 Code starts Codex and Claude Code straight in the cloud: nothing leaves the laptop
+    for (const s of FRESH) {
+      card(s, true);
+      if (!(await hoWait(800, id))) return;
+    }
+    hoClock("18:44");
+    // The laptop is free for something else
+    hoLocal.insertAdjacentHTML(
+      "beforeend",
+      rowHtml(
+        { id: "rn", logo: "/opencode.svg", agent: "OpenCode", title: "Write the release notes" },
+        "light",
+        "OpenCode, on your laptop",
+        "<i></i>Running",
+      ),
+    );
+    hoCpu(14);
+    hoClock("18:45");
+    if (!(await hoWait(1400, id))) return;
+    // Two ways a cloud session ends. This one is finished in the cloud and stays there.
+    hoClock("18:58");
+    cardDone("cc", FRESH[1]?.done);
+    if (!(await hoWait(1000, id))) return;
+    hoClock("19:03");
+    cardDone("oc", SESS[0]?.done);
+    if (!(await hoWait(1400, id))) return;
+    // This one comes home mid-task with /cloud-return, with its commits, changes and
+    // conversation, and carries on on the laptop.
+    const back = SESS[1]!;
+    hoClock("19:06");
+    cardReturn(back.id, false);
+    setRow(back.id, "moving", "/cloud-return", '<i class="spin2"></i>Returning');
+    packet("back");
+    if (!(await hoWait(1000, id))) return;
+    cardReturn(back.id, true);
+    setRow(back.id, "back", back.back ?? "Back on your laptop", "<i></i>Running");
+    hoCpu(38);
+    hoSfx.done();
+    if (!(await hoWait(1200, id))) return;
+    hoClock("19:10");
+    cardDone("cx", FRESH[0]?.done);
+    hoDone = true;
+    hoSchedule();
+  }
+  function hoSchedule() {
+    cancel(hoTimer);
+    if (reduce || !hoDone || !hoVisible || ho.matches(":hover")) return;
+    hoTimer = later(() => void playHandoff(), 9000);
+  }
+  ho.addEventListener("pointerleave", hoSchedule, on);
+  ho.addEventListener("pointerenter", () => cancel(hoTimer), on);
+  $("ho-replay").addEventListener("click", () => void playHandoff(), on);
+  let hoStarted = false;
+  observe(
+    new IntersectionObserver(
+      (es) => {
+        hoVisible = es.some((e) => e.isIntersecting);
+        if (!hoVisible) {
+          hoSfx.stop();
+          cancel(hoTimer);
+          return;
+        }
+        if (!hoStarted) {
+          hoStarted = true;
+          void playHandoff();
+        } else hoSchedule();
+      },
+      { threshold: 0.35 },
+    ),
+  ).observe(ho);
+
+  return () => {
+    hoRun = -1;
+    hoSfx.dispose();
+    ac.abort();
+    for (const t of timeouts) clearTimeout(t);
+    timeouts.clear();
+    for (const o of observers) o.disconnect();
   };
 }

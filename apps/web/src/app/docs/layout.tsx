@@ -11,7 +11,7 @@ export default function DocsLayout({ children }: { children: ReactNode }) {
   }));
   return (
     <SiteShell wide>
-      <Wrap wide className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
+      <Wrap wide="full" className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
         <DocsNav nav={nav} />
         <div className="min-w-0">{children}</div>
       </Wrap>

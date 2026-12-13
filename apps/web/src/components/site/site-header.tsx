@@ -34,9 +34,9 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
   const [open, setOpen] = useState(false);
   const nav: NavItem[] = [
     { label: "Sandboxes", href: "/#providers" as Route },
-    { label: "Cloud agents", href: "/#agents" as Route },
+    { label: "Cloud agents", href: "/cloud" as Route },
+    { label: "Pricing", href: "/pricing" as Route, show: isBillingEnabled() },
     { label: "Docs", href: "/docs" as Route },
-    { label: "Rates", href: "/#credits" as Route, show: isBillingEnabled() },
     { label: "Self-host", href: "/self-host" as Route },
   ];
   const items = nav.filter((n) => n.show !== false);

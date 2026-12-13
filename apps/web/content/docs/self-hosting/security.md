@@ -37,7 +37,7 @@ An agent can read any credential its own process can use. File permissions and h
 | Secret files from the SDK                                  | Written under `/run/gitterm/secrets/<workspace>`. The path inside the repository is a link that git ignores                                                                                                                             |
 | Direct sandbox keys                                        | Stay in the process that runs the plugin or CLI. Gitterm never stores them                                                                                                                                                              |
 
-How runtime values reach the machine depends on the workspace provider. On Railway they stay encrypted in Gitterm and the workspace fetches them at boot with a revocable token. On AWS they live in a Secrets Manager secret per workspace. Sandbox providers receive them through their authenticated API.
+How runtime values reach the machine depends on the workspace provider. On AWS they live in a Secrets Manager secret per workspace. Sandbox providers receive them through their authenticated API.
 
 Gitterm records when credentials are issued, without token values, headers or secret contents.
 

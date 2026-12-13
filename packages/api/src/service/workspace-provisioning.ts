@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, db, eq, inArray, sql } from "@gitterm/db";
+import { and, db, eq, inArray, ne, sql } from "@gitterm/db";
 import { bot } from "@gitterm/db/schema/bot";
+import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
+import type { Entitlements } from "@gitterm/schema/billing";
 import { volume, workspace, workspaceTermination } from "@gitterm/db/schema/workspace";
 import { TRPCError } from "@trpc/server";
 
@@ -16,15 +18,86 @@ async function lockBot(tx: Transaction, userId: string, identity: NonNullable<Bo
   return record;
 }
 
+/** The agent type key of managed sandboxes; every other workspace is an agent workspace. */
+export const SANDBOX_AGENT_KEY = "sandbox";
+
+/** What a running limit counts: agent workspaces and managed sandboxes have separate limits. */
+export type ComputeKind = "workspace" | "sandbox";
+
+export type RunningLimit = { kind: ComputeKind; max: number | null };
+
+export const runningLimit = (entitlements: Entitlements, kind: ComputeKind): RunningLimit => ({
+  kind,
+  max: kind === "sandbox" ? entitlements.maxRunningSandboxes : entitlements.maxRunningWorkspaces,
+});
+
+const NOUNS = { workspace: ["workspace", "workspaces"], sandbox: ["sandbox", "sandboxes"] };
+
+const runningLimitMessage = ({ kind, max }: RunningLimit) =>
+  `You have ${max} ${NOUNS[kind][max === 1 ? 0 : 1]} running, the most your plan allows at once. Pause or terminate one to start another.`;
+
+/**
+ * How many of `kind` the user has running or starting. Paused ones don't count, and neither do
+ * local workspaces, which use none of our compute.
+ */
+async function countRunning(executor: typeof db | Transaction, userId: string, kind: ComputeKind) {
+  const isSandbox = eq(agentType.key, SANDBOX_AGENT_KEY);
+  const [row] = await executor
+    .select({ n: sql<number>`count(*)::int` })
+    .from(workspace)
+    .innerJoin(image, eq(image.id, workspace.imageId))
+    .innerJoin(agentType, eq(agentType.id, image.agentTypeId))
+    .innerJoin(cloudProvider, eq(cloudProvider.id, workspace.cloudProviderId))
+    .where(
+      and(
+        eq(workspace.userId, userId),
+        inArray(workspace.status, ["pending", "running"]),
+        ne(cloudProvider.providerKey, "local"),
+        kind === "sandbox" ? isSandbox : ne(agentType.key, SANDBOX_AGENT_KEY),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+/** Take the user's quota lock and refuse when `limit` is reached. Holds until `tx` ends. */
+async function checkRunningLimit(tx: Transaction, userId: string, limit: RunningLimit) {
+  if (limit.max === null) return;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`workspace-quota:${userId}`}))`);
+  if ((await countRunning(tx, userId, limit.kind)) >= limit.max)
+    throw new TRPCError({ code: "FORBIDDEN", message: runningLimitMessage(limit) });
+}
+
+/** A quick refusal before any provider work; `reserveWorkspace` and `startWithinLimit` decide. */
+export async function assertUnderRunningLimit(userId: string, limit: RunningLimit) {
+  if (limit.max !== null && (await countRunning(db, userId, limit.kind)) >= limit.max)
+    throw new TRPCError({ code: "FORBIDDEN", message: runningLimitMessage(limit) });
+}
+
+/**
+ * Run `start` (which must commit the move from paused to pending before it returns) under the
+ * user's quota lock, so concurrent resumes cannot both pass the running limit.
+ */
+export async function startWithinLimit<T>(
+  userId: string,
+  limit: RunningLimit,
+  start: () => Promise<T>,
+): Promise<T> {
+  if (limit.max === null) return start();
+  return db.transaction(async (tx) => {
+    await checkRunningLimit(tx, userId, limit);
+    return start();
+  });
+}
+
 /**
  * Serialize reservation with deletion, without holding a DB lock during provider calls.
- * With `limit`, the plan's active-workspace count is checked under a per-user lock in the
- * same transaction as the insert, so concurrent creates cannot both pass it.
+ * With `limit`, the plan's running limit is checked under a per-user lock in the same
+ * transaction as the insert, so concurrent creates cannot both pass it.
  */
 export async function reserveWorkspace(
   values: typeof workspace.$inferInsert,
   identity: BotIdentity,
-  limit?: { maxActive: number | null; message: string },
+  limit?: RunningLimit,
 ) {
   await db.transaction(async (tx) => {
     if (identity) {
@@ -32,20 +105,7 @@ export async function reserveWorkspace(
       if (!record || record.apiTokenId !== identity.apiTokenId)
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Bot identity has been revoked" });
     }
-    if (limit && limit.maxActive !== null) {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`workspace-quota:${values.userId}`}))`,
-      );
-      const active = await tx.$count(
-        workspace,
-        and(
-          eq(workspace.userId, values.userId),
-          inArray(workspace.status, ["pending", "running", "paused"]),
-        ),
-      );
-      if (active >= limit.maxActive)
-        throw new TRPCError({ code: "FORBIDDEN", message: limit.message });
-    }
+    if (limit) await checkRunningLimit(tx, values.userId, limit);
     await tx.insert(workspace).values({ ...values, botId: identity?.id ?? null });
   });
 }

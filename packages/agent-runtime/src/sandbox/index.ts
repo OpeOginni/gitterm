@@ -31,7 +31,7 @@ export type SandboxTransportConfig =
       apiKey: string;
       teamId: string;
       projectId: string;
-      runtime?: "node24" | "node22" | "python3.13";
+      runtime?: "node26" | "node24" | "node22" | "python3.13";
       vcpus?: number;
       snapshot?: string;
     }

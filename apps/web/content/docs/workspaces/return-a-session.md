@@ -45,7 +45,7 @@ Where your provider and plan support it, you are first asked whether to keep a s
 
 The next `/cloud` for the repository starts from that snapshot. See [Start from a project snapshot](/docs/workspaces/move-a-session#start-from-a-project-snapshot).
 
-There is one project snapshot per repository. Keeping another replaces the older one, and once you have kept one, the question is to update it, with yes preselected. Before it is saved, the workspace's credentials and its conversations are removed from it. Project snapshots count toward your plan's snapshots and are listed under **Snapshots** in the dashboard, where you can delete them.
+There is one project snapshot per repository. Keeping another replaces the older one, and once you have kept one, the question is to update it, with yes preselected. Before it is saved, the workspace's credentials and its conversations are removed from it. Project snapshots count toward your account's snapshots and are listed under **Snapshots** in the dashboard, where you can delete them.
 
 ## Limits
 

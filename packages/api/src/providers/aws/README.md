@@ -322,6 +322,7 @@ Current fields:
 - `taskRoleArn`
 - `accessProfiles` optional; structured non-secret entries managed by the access-profile interface
 - `assignPublicIp` optional
+- `publicSshEnabled` optional; lets editors reach tasks over SSH
 - `efsFileSystemId` optional
 - `logGroupName` optional
 
@@ -737,7 +738,7 @@ Bedrock model access, or live provisioning. Before presenting:
 
 1. Provision/Apply in a dedicated demo account. Confirm the role ARN and attach only the permissions
    needed for the demo. For custom names, update both control-plane IAM statements described above.
-2. Use the AWS CLI image (see "AWS CLI in workspaces") and a persistent workspace if demonstrating
+2. Use the AWS CLI image (see "AWS tooling in workspaces") and a persistent workspace if demonstrating
    pause/resume. `aws --version` should work as soon as the workspace opens.
 3. Inside the workspace, run `aws sts get-caller-identity` and confirm the expected assumed role;
    verify `$AWS_REGION` and the role in `~/.config/opencode/AGENTS.md`. Do not display credential endpoints or keys.

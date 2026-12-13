@@ -63,7 +63,7 @@ export type OwnKeyAccountConfig =
       provider: "vercel";
       teamId: string;
       projectId: string;
-      runtime?: "node24" | "node22" | "python3.13";
+      runtime?: "node26" | "node24" | "node22" | "python3.13";
       /** 1 to 8; Vercel gives 2 GB of memory per vCPU. Defaults to 2. */
       vcpus?: number;
       /** A snapshot id every sandbox starts from instead of `runtime`. */
@@ -149,7 +149,7 @@ export type OwnKeyAccountConfig =
 export type GittermAccountConfig = {
   /** Defaults to the server's default: Gitterm's own sandboxes on gitterm.dev. */
   provider?: SandboxProviderKey;
-  /** Machine size, e.g. `small` or `medium` on gitterm.dev. Defaults to your plan's default. */
+  /** Machine size, e.g. `small` or `medium` on gitterm.dev. Defaults to your account's default size. */
   size?: string;
   /** Defaults to the CLI login's server. */
   serverUrl?: string;
@@ -173,8 +173,8 @@ type SandboxOptions = {
   publicPreviews?: boolean;
   /**
    * Let the agent save a setup snapshot of a sandbox once a checkout's dependencies are
-   * installed, and start that checkout's next sandboxes from it. E2B, Daytona, Vercel, and
-   * Boat only. Snapshots are stored in the provider account until deleted.
+   * installed, and start that checkout's next sandboxes from it. E2B, Daytona, Vercel, Boat,
+   * Modal, boxd and Gitterm's own machines. Snapshots are stored in the provider account until deleted.
    * Off by default. An account's own `snapshot` setting always wins.
    */
   snapshots?: boolean;
@@ -259,7 +259,7 @@ const usesCliLogin = (config: SandboxAccountConfig) =>
   (CLI_LOGIN_PROVIDERS as readonly unknown[]).includes(config.provider) &&
   !["serverUrl", "token", "size"].some((key) => key in config);
 
-/** Whether an account uses the user's own provider credential rather than a Gitterm plan. */
+/** Whether an account uses the user's own provider credential rather than their Gitterm account. */
 export const isOwnKey = (config: SandboxAccountConfig): config is OwnKeyAccountConfig =>
   "apiKey" in config || "apiKeyEnv" in config || usesCliLogin(config);
 
@@ -462,7 +462,7 @@ function describeMachine(account: SandboxAccount): string {
   if (!account.ownKey)
     return account.config.size
       ? `Gitterm machine profile "${account.config.size}".`
-      : "Your Gitterm plan's default machine profile.";
+      : "Your Gitterm account's default machine.";
   const { config } = account;
   switch (config.provider) {
     case "e2b":
@@ -552,7 +552,7 @@ export function describeSandboxAccount(account: SandboxAccount): SandboxAccountS
       ? "plugin option"
       : "Gitterm CLI login or GITTERM_API_TOKEN",
     credentialPresent: true,
-    chargedTo: "your Gitterm plan (usage, quotas, and limits apply)",
+    chargedTo: "your Gitterm account (usage, quotas, and limits apply)",
   };
 }
 
