@@ -5,7 +5,7 @@ import env from "@gitterm/env/auth";
 import { getAccount, recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
 import { ensureSignupCredits, getPurchaser, grantCredit, reconcileRefunds } from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
-import { getPlanForProduct, isCreditPack, polarClient } from "./polar";
+import { getPlanForProduct, isCreditsProduct, polarClient } from "./polar";
 
 /** Polar subscription (API version 2026-10): snake_case fields, ISO date strings. */
 type PolarSubscription = models.Subscription;
@@ -103,10 +103,10 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
 const saveOrder = (order: PolarOrder) =>
   recordOrder(order, "webhook", order.customer.external_id ?? null);
 
-/** A paid credit pack adds what was paid before tax, once, and unlocks the Credits plan. */
+/** A paid credit purchase adds what was paid before tax, once, and unlocks the Credits plan. */
 export async function creditOrder(order: PolarOrder): Promise<void> {
   const userId = order.customer.external_id;
-  if (!order.paid || !isCreditPack(order.product_id) || !userId) return;
+  if (!order.paid || !isCreditsProduct(order.product_id) || !userId) return;
   if (order.currency.toLowerCase() !== "usd" || order.net_amount <= 0) return;
   await ensureSignupCredits([userId]);
   const granted = await grantCredit({

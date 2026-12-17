@@ -28,17 +28,14 @@ const products: Array<{ productId: string | undefined; slug: Exclude<PlanId, "fr
   { productId: env.POLAR_STARTER_PRODUCT_ID, slug: "starter" },
 ];
 
-// Also recognize orders from the former fixed-price checkout.
-export const isCreditPack = (productId: string | null | undefined) =>
+const getCreditsProductId = () => env.POLAR_CREDITS_PRODUCT_ID || env.POLAR_CREDITS_25_PRODUCT_ID;
+
+export const isCreditsProduct = (productId: string | null | undefined) =>
   !!productId &&
-  [
-    env.POLAR_CREDITS_10_PRODUCT_ID,
-    env.POLAR_CREDITS_25_PRODUCT_ID,
-    env.POLAR_CREDITS_50_PRODUCT_ID,
-  ].includes(productId);
+  [env.POLAR_CREDITS_PRODUCT_ID, env.POLAR_CREDITS_25_PRODUCT_ID].includes(productId);
 
 export async function checkoutCredits(userId: string, cents: number) {
-  const id = env.POLAR_CREDITS_25_PRODUCT_ID;
+  const id = getCreditsProductId();
   if (!polarClient || !id) throw new Error("Credit checkout is unavailable");
   const origin = env.CORS_ORIGIN || `https://${env.BASE_DOMAIN}`;
   const checkout = await createCheckouts(polarClient)({

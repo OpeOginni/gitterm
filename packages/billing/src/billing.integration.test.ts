@@ -102,7 +102,8 @@ async function backdateCredits(userId: string, agoMinutes: number) {
     .where(eq(billingCredit.userId, userId));
 }
 
-const packProduct = process.env.POLAR_CREDITS_25_PRODUCT_ID;
+const creditsProduct =
+  process.env.POLAR_CREDITS_PRODUCT_ID || process.env.POLAR_CREDITS_25_PRODUCT_ID;
 
 describe("managed billing", () => {
   const billing = createBilling();
@@ -197,15 +198,15 @@ describe("managed billing", () => {
     expect((await billing.getAccount(userId))?.credits?.balanceCents).toBe(0);
   });
 
-  (packProduct ? integration : test.skip)(
-    "a paid pack adds its pre-tax amount once and unlocks Credits; a refund takes it back",
+  (creditsProduct ? integration : test.skip)(
+    "a paid credit purchase adds its pre-tax amount once and unlocks Credits; a refund takes it back",
     async () => {
       const userId = await createUser();
       const order = {
         id: `order-${randomUUID()}`,
         currency: "usd",
         paid: true,
-        product_id: packProduct!,
+        product_id: creditsProduct!,
         net_amount: 2500,
         created_at: new Date().toISOString(),
         customer: { external_id: userId },
