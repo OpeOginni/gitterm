@@ -26,19 +26,23 @@ interface MachineProfileLike {
   providerOptions?: Record<string, unknown>;
 }
 
-export function machineSpecs(profile: MachineProfileLike) {
+export function machineSpecs(profile: Pick<MachineProfileLike, "providerOptions">) {
   const o = profile.providerOptions ?? {};
   const os =
     o.macModel || o.macOS || o.os === "macos"
       ? "macos"
-      : o.windows || o.os === "windows"
+      : o.windows || o.os === "windows" || o.template === "windows"
         ? "windows"
         : "linux";
   const gpu = typeof o.gpu === "string" ? o.gpu : null;
   const arch =
     o.macModel || o.macOS || o.arch === "arm64" || o.architecture === "ARM64"
       ? "arm64"
-      : o.windows || o.arch === "amd64" || o.arch === "x86_64" || o.architecture === "X86_64"
+      : o.windows ||
+          o.template === "windows" ||
+          o.arch === "amd64" ||
+          o.arch === "x86_64" ||
+          o.architecture === "X86_64"
         ? "amd64"
         : null;
   return { os, arch, gpu };

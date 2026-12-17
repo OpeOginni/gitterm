@@ -117,6 +117,7 @@ import {
   describeMachines,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
+  machineSpecs,
 } from "../../providers/machine-profile";
 import type {
   CloudProviderType,
@@ -145,7 +146,6 @@ import {
   INSTABOX_MAC_LEASE_MESSAGE,
   instaboxMacsAllowed,
   isInstaboxMacProfile,
-  isInstaboxWindowsProfile,
   parseSandboxHandle,
 } from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
@@ -694,19 +694,20 @@ async function resolveWorkspaceCreateIntent(
   };
 }
 
-const INSTABOX_WINDOWS_WORKSPACE_MESSAGE =
-  "InstaBox Windows is supported for sandboxes only right now. Choose another machine.";
+const WINDOWS_WORKSPACE_MESSAGE =
+  "Windows machines run sandboxes only right now. Choose another machine.";
 
 /**
- * Why a profile can't run a workspace, or null. InstaBox Windows runs sandboxes only, and an
- * InstaBox Mac needs the admin to have accepted the 24-hour minimum lease.
+ * Why a profile can't run a workspace, or null. Windows machines run sandboxes only, since
+ * agents need Linux, and an InstaBox Mac needs the admin to have accepted the 24-hour minimum
+ * lease.
  */
-function workspaceProfileBlock(
+export function workspaceProfileBlock(
   providerKey: string | null,
   profile: Pick<MachineProfileType, "providerOptions">,
   instaboxMacs: boolean,
 ): string | null {
-  if (isInstaboxWindowsProfile(providerKey, profile)) return INSTABOX_WINDOWS_WORKSPACE_MESSAGE;
+  if (machineSpecs(profile).os === "windows") return WINDOWS_WORKSPACE_MESSAGE;
   if (isInstaboxMacProfile(providerKey, profile) && !instaboxMacs)
     return INSTABOX_MAC_LEASE_MESSAGE;
   return null;
@@ -716,7 +717,7 @@ function workspaceProfileBlock(
  * The sizes the admin's policy offers on a provider, flagged with whether the
  * viewer's plan may use them, so locked sizes can be shown as upgrades.
  */
-function describeMachineProfiles(
+export function describeMachineProfiles(
   provider: Pick<CloudProviderType, "machineSelectionPolicy" | "providerKey"> & {
     machineProfiles: MachineProfileType[];
   },

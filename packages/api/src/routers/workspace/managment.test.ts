@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import type { MachineProfileType } from "@gitterm/db/schema/cloud";
 import type { Entitlements } from "@gitterm/schema/billing";
 import {
   canRunOnProvider,
+  describeMachineProfiles,
   pickDefaultProvider,
   providerStopRecord,
   resolveRepositoryProvisioningAuth,
   workspaceCreateSchema,
+  workspaceProfileBlock,
 } from "./managment";
 
 describe("managed repository credentials", () => {
@@ -95,5 +98,50 @@ describe("provider stop record", () => {
       stopReason: null,
       stopReasonDetail: null,
     });
+  });
+});
+
+describe("workspace machines", () => {
+  const profile = (key: string, providerOptions: Record<string, unknown>) =>
+    ({
+      id: `${key}-id`,
+      cloudProviderId: "gitterm-row",
+      key,
+      name: key,
+      description: null,
+      vcpus: 2,
+      memoryGb: 4,
+      providerOptions,
+      isDefault: key === "linux",
+      isEnabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }) satisfies MachineProfileType;
+  const linux = profile("linux", {});
+  const windows = profile("windows", { os: "windows" });
+
+  test("a Windows machine from any provider runs sandboxes only", () => {
+    expect(workspaceProfileBlock("gitterm", windows, false)).toMatch(/sandboxes only/);
+    expect(workspaceProfileBlock("instabox", profile("ib", { windows: true }), true)).toMatch(
+      /sandboxes only/,
+    );
+    expect(workspaceProfileBlock("instabox", profile("ib", { template: "windows" }), true)).toMatch(
+      /sandboxes only/,
+    );
+    expect(workspaceProfileBlock("gitterm", linux, false)).toBeNull();
+  });
+
+  test("workspace machine lists leave Windows machines out", () => {
+    const machines = describeMachineProfiles(
+      {
+        providerKey: "gitterm",
+        machineSelectionPolicy: { mode: "profiles" },
+        machineProfiles: [linux, windows],
+      },
+      { machineAccess: "any" } as Entitlements,
+      null,
+      false,
+    );
+    expect(machines.map((machine) => machine.key)).toEqual(["linux"]);
   });
 });

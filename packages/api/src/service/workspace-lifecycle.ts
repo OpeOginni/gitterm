@@ -46,13 +46,16 @@ export async function settleProviderLifecycleEvent({
   }
 
   const terminate = kind === "terminated";
+  // A pause is stamped with its own time, so a newer resume delivered right after it still
+  // applies; a future-dated event is clamped so clock skew can't block later updates.
+  const stampedAt = eventDate > now ? now : eventDate;
   const updated = await updateWorkspaceStatusAndInvalidate(
     terminate
       ? and(where, inArray(workspace.status, ["pending", "running", "paused"]))
       : and(where, eq(workspace.status, "running"), eventIsCurrent),
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
-      : { status: "paused", pausedAt: eventDate, updatedAt: now },
+      : { status: "paused", pausedAt: eventDate, updatedAt: stampedAt },
     {
       stopSource:
         stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",

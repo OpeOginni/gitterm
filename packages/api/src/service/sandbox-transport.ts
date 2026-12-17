@@ -66,10 +66,6 @@ export const isInstaboxMacProfile = (providerKey: string | null, profile: Profil
   providerKey === "instabox" &&
   (profile.providerOptions.macOS === true || profile.providerOptions.template === "macos");
 
-export const isInstaboxWindowsProfile = (providerKey: string | null, profile: ProfileLike) =>
-  providerKey === "instabox" &&
-  (profile.providerOptions.windows === true || profile.providerOptions.template === "windows");
-
 export const INSTABOX_MAC_LEASE_MESSAGE =
   "InstaBox macOS is off: an admin must accept the 24-hour minimum Mac lease in the InstaBox provider settings.";
 
