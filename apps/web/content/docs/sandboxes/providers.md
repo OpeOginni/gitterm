@@ -23,7 +23,7 @@ This page compares the providers that can run a sandbox for your local agent. Us
 | [AWS](/docs/self-hosting/providers#aws)  | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
 
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
-- **ComputeSDK** places each sandbox on one of many providers. Pin `providerOrder` so the image, tools and previews stay the same; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
+- **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours on every provider except Vercel, where it is 5 hours.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
 - **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, and boxd previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).

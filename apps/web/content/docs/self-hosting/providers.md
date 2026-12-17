@@ -190,17 +190,17 @@ ComputeSDK's Sandbox Router places each sandbox on one of many providers through
 2. In **Admin → Cloud providers**, select **ComputeSDK**.
 3. Fill in **Credentials and config**:
 
-   | Field              | Required | What it is                                                                                                              |
-   | ------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-   | **API Key**        | Yes      | The ComputeSDK organization API key                                                                                     |
-   | **Provider order** | Yes      | Providers the router tries, in order, separated by commas, such as `e2b, daytona`. Every sandbox lands on one you chose |
-   | **Image**          | No       | A provider-specific image or template. Defaults to the chosen provider's own                                            |
+   | Field              | Required | What it is                                                                                                                                                                                                              |
+   | ------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **API Key**        | Yes      | The ComputeSDK organization API key                                                                                                                                                                                     |
+   | **Provider order** | No       | Leave blank to use the organization's saved routing, ComputeSDK credits included. Providers listed, in order, separated by commas, such as `e2b, daytona`, bypass it and use the organization's connected provider keys |
+   | **Image**          | No       | A provider-specific image or template. Defaults to the chosen provider's own                                                                                                                                            |
 
 4. Choose **Save settings**, then turn on **Enabled**. ComputeSDK needs no webhook.
 
 You should see ComputeSDK listed as **Configured**. Users can then pick it for sandboxes (`"provider": "computesdk"` on a managed account). It isn't offered for cloud workspaces, and the default workspace provider can't be set to it.
 
-The provider order is required because each provider behind the router lays out its machine, tools and ports differently. Choose providers that open ports on demand if users need previews: Modal and Vercel open only the ports declared at creation, so previews don't work on them through the router. The seed adds Small, Standard and Large machines as raw resources (1, 2 and 4 vCPU), which every provider understands. An idle ComputeSDK sandbox is deleted, not paused.
+Each provider behind the router lays out its machine, tools and ports differently, so route sandboxes, in ComputeSDK Settings or with the provider order, to providers you've tried. Choose providers that open ports on demand if users need previews: Modal and Vercel open only the ports declared at creation, so previews don't work on them through the router. The seed adds Small, Standard and Large machines as raw resources (1, 2 and 4 vCPU), which every provider understands. An idle ComputeSDK sandbox is deleted, not paused.
 
 ## boxd
 

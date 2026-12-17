@@ -559,8 +559,9 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
-  // Sandboxes only. The order is required so every sandbox lands on a provider the admin
-  // chose: each lays out its machine, tools and ports differently.
+  // Sandboxes only. Without a provider order, ComputeSDK follows the organization's saved
+  // routing (ComputeSDK credits included). An order bypasses that and uses the organization's
+  // connected provider keys (BYOK).
   computesdk: {
     name: "computesdk",
     displayName: "ComputeSDK",
@@ -570,9 +571,10 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       providerOrder: z
         .string()
         .regex(
-          /^\s*[a-z0-9-]+\s*(,\s*[a-z0-9-]+\s*)*$/,
+          /^\s*(?:[a-z0-9-]+\s*(?:,\s*[a-z0-9-]+\s*)*)?$/,
           "List provider ids separated by commas, such as e2b, daytona",
-        ),
+        )
+        .optional(),
       image: z.string().optional(),
     }),
     fields: [
@@ -586,9 +588,9 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
       {
         fieldName: "providerOrder",
-        fieldLabel: "Provider order (e.g. e2b, daytona)",
+        fieldLabel: "Provider order (optional, BYOK only; e.g. e2b, daytona)",
         fieldType: "text",
-        isRequired: true,
+        isRequired: false,
         isEncrypted: false,
         sortOrder: 2,
       },

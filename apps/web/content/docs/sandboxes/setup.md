@@ -94,18 +94,18 @@ An account with `serverUrl`, `token`, or `size` is a managed account and never u
 
 Some providers need more than `apiKey`:
 
-| Provider                                 | `provider`   | Also required                            |
-| ---------------------------------------- | ------------ | ---------------------------------------- |
-| [E2B](/docs/providers/e2b)               | `e2b`        | Nothing                                  |
-| [Daytona](/docs/providers/daytona)       | `daytona`    | Nothing                                  |
-| [Vercel](/docs/providers/vercel)         | `vercel`     | `teamId`, `projectId`                    |
-| [Boat](/docs/providers/boat)             | `boat`       | Nothing                                  |
-| [exe.dev](/docs/providers/exedev)        | `exedev`     | `"allowUnboundedLifetime": true`         |
-| [Modal](/docs/providers/modal)           | `modal`      | `tokenId` (`apiKey` is the token secret) |
-| [Blaxel](/docs/providers/blaxel)         | `blaxel`     | `workspace`                              |
-| [Namespace](/docs/providers/namespace)   | `namespace`  | Nothing                                  |
-| [boxd](/docs/providers/boxd)             | `boxd`       | Nothing                                  |
-| [ComputeSDK](/docs/providers/computesdk) | `computesdk` | Nothing. `providerOrder` is recommended  |
+| Provider                                 | `provider`   | Also required                                   |
+| ---------------------------------------- | ------------ | ----------------------------------------------- |
+| [E2B](/docs/providers/e2b)               | `e2b`        | Nothing                                         |
+| [Daytona](/docs/providers/daytona)       | `daytona`    | Nothing                                         |
+| [Vercel](/docs/providers/vercel)         | `vercel`     | `teamId`, `projectId`                           |
+| [Boat](/docs/providers/boat)             | `boat`       | Nothing                                         |
+| [exe.dev](/docs/providers/exedev)        | `exedev`     | `"allowUnboundedLifetime": true`                |
+| [Modal](/docs/providers/modal)           | `modal`      | `tokenId` (`apiKey` is the token secret)        |
+| [Blaxel](/docs/providers/blaxel)         | `blaxel`     | `workspace`                                     |
+| [Namespace](/docs/providers/namespace)   | `namespace`  | Nothing                                         |
+| [boxd](/docs/providers/boxd)             | `boxd`       | Nothing                                         |
+| [ComputeSDK](/docs/providers/computesdk) | `computesdk` | Nothing. `providerOrder` only for your own keys |
 
 exe.dev never deletes a sandbox on its own. `allowUnboundedLifetime` is how you accept that a sandbox left behind by a crash keeps running and billing until you destroy it. Without it, creation is refused. Optional fields, such as an E2B template or a Vercel runtime, are on each provider's page (select it in the table) and in [Account fields](/docs/reference/opencode-plugin#account-fields).
 

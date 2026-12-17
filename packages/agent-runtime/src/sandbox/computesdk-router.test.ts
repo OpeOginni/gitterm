@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createComputeSdkSandboxTransport } from "./computesdk-router";
+import { commandWithSandboxEnv, createComputeSdkSandboxTransport } from "./computesdk-router";
 import { accountHash } from "./types";
 
 const transport = createComputeSdkSandboxTransport({
@@ -43,7 +43,7 @@ function mockApi(handle: (call: Call) => Response | undefined = () => undefined)
     }
     if (call.method === "GET" && call.path === "/sandboxes/sbx1") return Response.json({ sandbox });
     if (call.path === "/sandboxes/sbx1/commands") {
-      const result = Bun.spawnSync(["bash", "-c", local(call.body.command)], {
+      const result = Bun.spawnSync(["sh", "-c", local(call.body.command)], {
         cwd: call.body.cwd ? local(call.body.cwd) : scratch,
         env: { ...process.env, ...call.body.env },
       });
@@ -96,6 +96,46 @@ test("create places a sandbox on the pinned providers and keeps the owner in its
   // Sandbox-wide variables reach later commands; per-command ones win.
   const run = await transport.run("sbx1", 'echo "$FOO|$BAR"', { env: { BAR: "qux" } });
   expect(run).toMatchObject({ exitCode: 0, stdout: "bar baz|qux\n" });
+  const override = await transport.run("sbx1", 'echo "$FOO"', { env: { FOO: "mine" } });
+  expect(override).toMatchObject({ exitCode: 0, stdout: "mine\n" });
+  expect(calls.at(-1)!.body.env).toEqual({ FOO: "mine" });
+  expect(calls.at(-1)!.body.command).not.toContain("mine");
+});
+
+test("without a provider order, the organization's saved routing places the sandbox", async () => {
+  mockApi();
+  await createComputeSdkSandboxTransport({ apiKey: "csk_test" }).create({
+    labels: {},
+    timeoutMs: 60_000,
+  });
+  const create = calls.find((call) => call.method === "POST" && call.path === "/sandboxes")!;
+  expect(create.body).not.toHaveProperty("providerOrder");
+});
+
+test("container defaults < sandbox env < command env, in a real shell", async () => {
+  await mkdir(scratch, { recursive: true });
+  await writeFile(
+    path.join(scratch, ".gitterm-env"),
+    "export SANDBOX=sandbox\nexport BOTH=sandbox\nexport EMPTY=sandbox\nexport ALL=sandbox\n",
+  );
+  const env = { BOTH: "command-secret", EMPTY: "", ONLY: "command" };
+  const command = commandWithSandboxEnv(
+    'printf "%s|%s|%s|%s|%s|%s|%s" "$CONTAINER" "$SANDBOX" "$BOTH" "[$EMPTY]" "$ONLY" "$ALL" "$__gitterm0"',
+    env,
+  );
+  expect(command).not.toContain("command-secret");
+  const result = Bun.spawnSync(["sh", "-c", local(command)], {
+    env: { PATH: process.env.PATH, CONTAINER: "container", ALL: "container", ...env },
+  });
+  expect(result.stdout.toString()).toBe("container|sandbox|command-secret|[]|command|sandbox|");
+  expect(result.exitCode).toBe(0);
+});
+
+test("without per-command env the command is unchanged, and odd names are left alone", () => {
+  const plain = commandWithSandboxEnv("true");
+  expect(plain).toBe(commandWithSandboxEnv("true", {}));
+  expect(plain).toBe("[ -f /tmp/gitterm/.gitterm-env ] && . /tmp/gitterm/.gitterm-env; true");
+  expect(commandWithSandboxEnv("true", { "BAD-NAME": "x" })).toBe(plain);
 });
 
 test("a create that never runs a command is deleted, and the error says why", async () => {
@@ -172,7 +212,7 @@ test("previews are public URLs, with a clear error where the provider has none",
   mockApi((call) =>
     call.path === "/sandboxes/sbx1/urls" ? new Response("", { status: 501 }) : undefined,
   );
-  await expect(transport.preview("sbx1", 3000)).rejects.toThrow("Pin providerOrder");
+  await expect(transport.preview("sbx1", 3000)).rejects.toThrow("ComputeSDK Settings");
 });
 
 test("a rejected key is reported as an auth failure without the response body", async () => {

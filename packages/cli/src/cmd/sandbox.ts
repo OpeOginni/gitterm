@@ -897,13 +897,17 @@ async function directAccount(): Promise<{
     if (!account.workspace) throw new Error("Blaxel sandboxes need a workspace.");
   }
   if (provider === "computesdk") {
-    // Without an order the router picks a provider for each sandbox, and they differ.
-    const order = await ask("Providers to use, in order, such as e2b, daytona (Enter for any):");
+    // Without an order ComputeSDK uses the organization's saved routing, credits included.
+    // An order bypasses that and uses the provider keys connected to the organization.
+    const order = await ask(
+      "Providers to use, in order, with your connected provider keys, such as e2b, daytona (Enter for your saved routing in ComputeSDK Settings):",
+    );
     const providerOrder = order
       .split(",")
       .map((entry) => entry.trim())
       .filter(Boolean);
-    if (providerOrder.length) account.providerOrder = providerOrder;
+    // Undefined, not left out, so Enter clears an order saved before.
+    account.providerOrder = providerOrder.length ? providerOrder : undefined;
   }
   if (provider === "exedev") {
     if (

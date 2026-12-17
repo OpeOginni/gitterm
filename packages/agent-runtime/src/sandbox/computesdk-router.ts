@@ -27,6 +27,21 @@ const UPLOAD_CONCURRENCY = 4;
 const READ_CHUNK_BYTES = 1024 * 1024;
 /** Sandbox-wide variables, sourced by every command: the router keeps none between calls. */
 const ENV_FILE = `${profile.home}/.gitterm-env`;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The command the router runs. It sets per-command `env` before the command starts, so sourcing
+ * the sandbox-wide file would overwrite it: those variables are kept aside and put back after.
+ * Values stay in the request's `env`, never in the command text.
+ */
+export function commandWithSandboxEnv(command: string, env?: Record<string, string>): string {
+  const names = Object.keys(env ?? {}).filter((name) => ENV_NAME.test(name));
+  const keep = names.map((name, index) => `__gitterm${index}="$${name}"; `).join("");
+  const restore = names
+    .map((name, index) => `export ${name}="$__gitterm${index}"; unset __gitterm${index}; `)
+    .join("");
+  return `${keep}[ -f ${ENV_FILE} ] && . ${ENV_FILE}; ${restore}${command}`;
+}
 
 /**
  * ComputeSDK has one free-text label per sandbox, not key/value labels. The owning account is
@@ -87,13 +102,17 @@ function infoFrom(sandbox: RouterSandbox): SandboxProviderInfo {
  * calls go to its REST API: no SDK, no global router. The router has no pause and no
  * snapshots, so these run sandboxes only, never workspaces. Every provider behind it lays out
  * its machine differently, so Gitterm keeps its files under `/tmp/gitterm`, writable
- * everywhere. Port URLs are public. Pin `providerOrder` so every sandbox lands on a provider
- * you've tried: some open ports only at creation, and those can't serve previews here.
+ * everywhere. Port URLs are public. Without `providerOrder`, sandboxes follow the
+ * organization's saved routing in ComputeSDK Settings, ComputeSDK credits included. A
+ * `providerOrder` bypasses that routing and uses the organization's connected provider keys.
  */
 export function createComputeSdkSandboxTransport(config: {
   /** An organization API key from the ComputeSDK console. */
   apiKey: string;
-  /** Providers to try, in order, such as `["e2b", "daytona"]`. The router's own order without it. */
+  /**
+   * Providers to try, in order, such as `["e2b", "daytona"]`, on the organization's connected
+   * provider keys. Without it, the organization's saved routing applies.
+   */
   providerOrder?: string[];
   /** A provider-specific image or template. */
   image?: string;
@@ -133,7 +152,7 @@ export function createComputeSdkSandboxTransport(config: {
     if (response.status === 501)
       throw new SandboxProviderError(
         "provider",
-        `The provider this ComputeSDK sandbox runs on can't ${action}. Pin providerOrder to one that can.`,
+        `The provider this ComputeSDK sandbox runs on can't ${action}. Route sandboxes to one that can, in ComputeSDK Settings or with providerOrder (connected provider keys only).`,
       );
     // Never echo the body, which may repeat the request.
     throw classifyFailure(
@@ -178,8 +197,7 @@ export function createComputeSdkSandboxTransport(config: {
       `${sandboxPath(id)}/commands`,
       "run a command",
       {
-        // Sandbox-wide variables first, so per-command ones win.
-        command: `[ -f ${ENV_FILE} ] && . ${ENV_FILE}; ${command}`,
+        command: commandWithSandboxEnv(command, env),
         timeoutMs: limit,
         ...(cwd ? { cwd } : {}),
         ...(env && Object.keys(env).length ? { env } : {}),
@@ -255,7 +273,7 @@ export function createComputeSdkSandboxTransport(config: {
         if (env.length) {
           const lines = env
             .map(([name, value]) => {
-              if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+              if (!ENV_NAME.test(name))
                 throw new Error(`${name} is not an environment variable name.`);
               return `export ${name}=${shellQuote(value)}`;
             })

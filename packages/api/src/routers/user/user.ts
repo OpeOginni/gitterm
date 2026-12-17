@@ -13,18 +13,24 @@ import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { sendAdminMessage } from "../../utils/discord";
 import { closeUsageSession } from "../../utils/metering";
 import { getProviderByCloudProviderId } from "../../providers";
-import { agentConfigKindSchema, validateAgentConfig } from "@gitterm/schema";
+import { agentConfigKindSchema, supportsWorkload, validateAgentConfig } from "@gitterm/schema";
 import { getBilling } from "../../billing";
 import { deleteAllWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import { updateWorkspaceByIdAndInvalidate } from "../../service/workspace-mutations";
 import { isValidSshPublicKey, normalizeSshPublicKey } from "../../utils/ssh-public-key";
 
 async function resolveDefaultCloudProviderId(storedId?: string | null): Promise<string | null> {
-  const availableProviders = await db.query.cloudProvider.findMany({
-    where: eq(cloudProvider.isEnabled, true),
-    columns: { id: true, providerKey: true, preferredDefault: true },
-    orderBy: [desc(cloudProvider.preferredDefault)],
-  });
+  const availableProviders = (
+    await db.query.cloudProvider.findMany({
+      where: eq(cloudProvider.isEnabled, true),
+      columns: { id: true, providerKey: true, preferredDefault: true },
+      orderBy: [desc(cloudProvider.preferredDefault)],
+    })
+  ).filter(
+    (provider) =>
+      provider.providerKey.toLowerCase() === "local" ||
+      supportsWorkload(provider.providerKey, "workspace"),
+  );
 
   const storedProvider = availableProviders.find((provider) => provider.id === storedId);
   if (storedProvider) return storedProvider.id;
@@ -159,13 +165,22 @@ export const userRouter = router({
             eq(cloudProvider.id, input.cloudProviderId),
             eq(cloudProvider.isEnabled, true),
           ),
-          columns: { id: true },
+          columns: { id: true, name: true, providerKey: true },
         });
 
         if (!provider) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "That cloud provider is not available.",
+          });
+        }
+        if (
+          provider.providerKey.toLowerCase() !== "local" &&
+          !supportsWorkload(provider.providerKey, "workspace")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `${provider.name} runs sandboxes only, not workspaces.`,
           });
         }
       }
