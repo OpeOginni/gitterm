@@ -119,12 +119,12 @@ function describeJob(
   const oom = Boolean(state.oomKilled);
   const upgradeHint =
     record.mode === "managed"
-      ? "or use a larger machine size (on Gitterm Cloud, add credits in Settings → Account to unlock Medium 8 GB and Large 16 GB)."
-      : "or use a larger machine size.";
+      ? "Need more memory? Add credits in Settings → Account to unlock larger machines."
+      : "Need more memory? Use a larger machine size.";
   return [
     `Job ${job.id} in sandbox ${record.id} (${record.account}): ${state.status}${state.exitCode === null ? "" : `, exit ${state.exitCode}`}${oom ? " (likely out of memory)" : ""}`,
     oom
-      ? `The process was killed (likely out of memory on this machine). Lower memory usage or parallelism (e.g. NODE_OPTIONS=--max-old-space-size, -j1), ${upgradeHint}`
+      ? `The process was killed (likely out of memory on this machine). Run fewer tasks in parallel (e.g. -j1, fewer test or build workers) or bound the Node heap (e.g. NODE_OPTIONS=--max-old-space-size=2560). ${upgradeHint}`
       : state.status === "failed"
         ? "The command ran and exited non-zero (a command failure, not a provider failure)."
         : "",

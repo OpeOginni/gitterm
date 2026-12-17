@@ -633,7 +633,13 @@ test("OOM-killed jobs report oomKilled and larger-machine guidance in sandbox_jo
     const inspected = await registered.call("sandbox_job", { sandboxId: "sbx", jobId: "job1" });
     expect(inspected.output).toMatchObject({ status: "failed", exitCode: 137, oomKilled: true });
     expect(inspected.content).toContain("out of memory");
+    expect(inspected.content).toContain("Run fewer tasks in parallel");
+    // Node rejects --max-old-space-size without a value.
+    expect(inspected.content).toContain("NODE_OPTIONS=--max-old-space-size=2560");
+    expect(inspected.content).not.toMatch(/--max-old-space-size(?!=\d)/);
     expect(inspected.content).toContain("larger machine");
+    // Direct accounts are not told to buy Gitterm credits.
+    expect(inspected.content).not.toContain("Settings → Account");
   } finally {
     jobStatus = "running";
     jobExitCode = undefined;

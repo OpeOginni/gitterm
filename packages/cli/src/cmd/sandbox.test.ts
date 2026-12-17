@@ -155,6 +155,9 @@ test("exec prints an OOM warning with larger-machine guidance when oomKilled is 
     expect(process.exitCode).toBe(137);
     const out = stdout.join("\n");
     expect(out).toContain("out of memory");
+    expect(out).toContain("Run fewer tasks in parallel");
+    expect(out).toContain("NODE_OPTIONS=--max-old-space-size=2560");
+    expect(out).not.toMatch(/--max-old-space-size(?!=\d)/);
     expect(out).toContain("larger machine");
   } finally {
     spy.mockRestore();

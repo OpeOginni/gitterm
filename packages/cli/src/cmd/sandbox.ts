@@ -163,7 +163,7 @@ function printJob(view: JobView) {
   );
   if (oom) {
     warn(
-      "Killed (likely out of memory). Lower memory usage/parallelism or use a larger machine size.",
+      "Killed (likely out of memory). Run fewer tasks in parallel (e.g. -j1, fewer test or build workers) or bound the Node heap (e.g. NODE_OPTIONS=--max-old-space-size=2560). Need more memory? Use a larger machine size.",
     );
   }
   console.log(

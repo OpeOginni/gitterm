@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { OOM_COUNT_SHELL, oomDetectedShell } from "@gitterm/agent-runtime/sandbox/oom";
 import type { SandboxBackend } from "./backend.js";
 
 /**
@@ -82,20 +83,7 @@ pid_alive() {
  */
 const RUNNER = `J="$1"; T="$2"; C="$3"
 ${LIVENESS}
-oom_count() {
-  CG=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
-  if [ -n "$CG" ] && [ -r "/sys/fs/cgroup\${CG%/}/memory.events" ]; then
-    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' "/sys/fs/cgroup\${CG%/}/memory.events" 2>/dev/null || echo 0
-  elif [ -r /sys/fs/cgroup/memory.events ]; then
-    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0
-  elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
-    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0
-  elif [ "$CG" = "/" ] && [ -r /proc/vmstat ]; then
-    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /proc/vmstat 2>/dev/null || echo 0
-  else
-    echo 0
-  fi
-}
+${OOM_COUNT_SHELL}
 echo $$ > "$J/runner.pid"
 exec > "$J/output.log" 2>&1 < /dev/null
 # On gitterm.dev, Gitterm's own sandboxes have ~/.gitterm/callback.env, so a finished job is
@@ -130,7 +118,7 @@ setsid sh -c 'sleep "$1"; [ -e "$0/exit" ] && exit 0; : > "$0/timed_out"; P=$(ca
 dog=$!
 wait "$child"; code=$?
 OOM1=$(oom_count)
-if [ "$code" != 0 ] && [ ! -e "$J/timed_out" ] && [ ! -e "$J/cancelled" ] && { [ "$OOM1" -gt "$OOM0" ] 2>/dev/null || [ "$code" = 137 ] || tail -c 4096 "$J/output.log" 2>/dev/null | grep -qiE 'JavaScript heap out of memory|FATAL ERROR:.*Allocation failed'; }; then
+if [ ! -e "$J/timed_out" ] && [ ! -e "$J/cancelled" ] && ${oomDetectedShell("code", "OOM0", "OOM1", '"$J/output.log"')}; then
   : > "$J/oom"
 fi
 P=$(cat "$J/pgid" 2>/dev/null || true)
