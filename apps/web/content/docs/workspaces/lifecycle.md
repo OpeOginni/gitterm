@@ -45,12 +45,12 @@ On gitterm.dev this needs credits you bought, and running out of credit still pa
 
 ## What is kept while paused
 
-Running processes and terminals don't survive a pause, except on boxd, which hibernates the VM with its memory and processes. Files depend on the provider:
+Running processes and terminals don't survive a pause, except on boxd, which hibernates the VM with its memory and processes, and on InstaBox Linux machines, which suspend the same way. An InstaBox Mac stops instead and keeps only its files. Files depend on the provider:
 
-| Provider                                          | Files kept across a pause    |
-| ------------------------------------------------- | ---------------------------- |
-| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Yes                          |
-| AWS                                               | Only with persistent storage |
+| Provider                                                    | Files kept across a pause    |
+| ----------------------------------------------------------- | ---------------------------- |
+| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox | Yes                          |
+| AWS                                                         | Only with persistent storage |
 
 The dashboard turns on persistent storage whenever the provider and your account allow it. In the SDK, pass `persistent: true` to `workspaces.create()`.
 
