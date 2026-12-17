@@ -57,8 +57,14 @@ function freeCreditLine(smallest?: { name: string; priceMicrosPerHour: number })
   return `Start with $3 free${hours > 1 ? `, about ${hours} hours on ${smallest!.name}` : ""}.`;
 }
 
-/** "Claim $3 free" for signed-out visitors (and on initial SSR); optional fallback once signed in. */
-export function ClaimFreeCredit({ signedInLabel }: { signedInLabel?: string } = {}) {
+/** Primary signup-credit CTA for signed-out visitors (and on initial SSR); optional fallback once signed in. */
+export function ClaimFreeCredit({
+  label = "Claim $3 free",
+  signedInLabel,
+}: {
+  label?: string;
+  signedInLabel?: string;
+} = {}) {
   const { data: session, isPending } = authClient.useSession();
   if (!isBillingEnabled()) return null;
   if (!isPending && session?.user) {
@@ -71,7 +77,7 @@ export function ClaimFreeCredit({ signedInLabel }: { signedInLabel?: string } = 
   }
   return (
     <Link href="/dashboard" className={primaryButton}>
-      Claim $3 free
+      {label}
     </Link>
   );
 }
@@ -90,7 +96,7 @@ export function FreeCreditCallout() {
           Start with <span className="text-[#e2c47c] tabular-nums">$3</span> in free credits
         </h2>
         <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3">
-          <ClaimFreeCredit signedInLabel="Open dashboard" />
+          <ClaimFreeCredit label="Claim Now" signedInLabel="Open dashboard" />
           <Link href={"/docs/cloud/plans-and-billing" as Route} className={linkText}>
             How credits work
           </Link>
