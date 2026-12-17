@@ -1,13 +1,10 @@
 import { EventEmitter } from "node:events";
-import { and, db, eq, inArray, sql } from "@gitterm/db";
+import { db, eq } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import env, { isComputeEnabled } from "@gitterm/env/server";
 import { WORKSPACE_EVENTS } from "../events/workspace";
-import { closeUsageSession } from "../utils/metering";
-import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { sandboxHandle } from "./sandbox-transport";
-import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
-import { deleteRouteAccessOnPause } from "./workspace-route-access";
+import { settleProviderLifecycleEvent } from "./workspace-lifecycle";
 
 /** A job in one of the user's sandboxes finished. `sandboxId` is the Gitterm sandbox id. */
 export type SandboxJobFinished = {
@@ -20,30 +17,40 @@ export type SandboxJobFinished = {
 /** Keyed by user id. */
 const jobs = new EventEmitter();
 jobs.setMaxListeners(0);
-let started = false;
+let controller: AbortController | null = null;
 
 /**
  * gitterm.dev only. Each server process keeps one connection to the sandbox service's event
- * stream and hands job events to its own subscribers, so any number of server replicas work
- * without a shared bus. It starts with the first subscriber and follows new events only;
- * anything missed while no process listened is covered by the plugin's slower polling.
+ * stream, so any number of server replicas work without a shared bus. The server starts it at
+ * boot to settle `sandbox.paused` and `sandbox.terminated`; job events are only looked up and
+ * handed on while this process has subscribers. It follows new events only: job events missed
+ * while no process listened are covered by the plugin's slower polling.
  */
-export function computeJobEvents(): EventEmitter | undefined {
-  if (!isComputeEnabled()) return undefined;
-  if (!started) {
-    started = true;
-    follow();
+export function startComputeEvents(): boolean {
+  if (!isComputeEnabled()) return false;
+  if (!controller) {
+    controller = new AbortController();
+    void followComputeEvents({
+      url: env.COMPUTE_URL!,
+      serviceToken: env.COMPUTE_SERVICE_TOKEN!,
+      onJobFinished: deliver,
+      onSandboxLifecycle: handleLifecycle,
+      signal: controller.signal,
+    });
   }
-  return jobs;
+  return true;
 }
 
-function follow() {
-  void followComputeEvents({
-    url: env.COMPUTE_URL!,
-    serviceToken: env.COMPUTE_SERVICE_TOKEN!,
-    onJobFinished: deliver,
-    onSandboxLifecycle: handleLifecycle,
-  });
+/** Stops the active Compute event stream, if running. */
+export function stopComputeEvents(): void {
+  controller?.abort();
+  controller = null;
+}
+
+/** Finished-job events keyed by user id, or undefined where Compute is off. */
+export function computeJobEvents(): EventEmitter | undefined {
+  if (!startComputeEvents()) return undefined;
+  return jobs;
 }
 
 /**
@@ -137,40 +144,12 @@ async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", ev
   const eventAt = event.data?.at ?? event.at;
   const parsed = eventAt ? Date.parse(eventAt) : Number.NaN;
   const eventDate = Number.isNaN(parsed) ? new Date() : new Date(parsed);
-  const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
-  const handle = sandboxHandle("gitterm", event.sandboxId);
-  const isTerminated = type === "sandbox.terminated";
-  const matchStatuses = isTerminated ? (["running", "paused"] as const) : (["running"] as const);
-  const now = new Date();
-
-  const updated = await updateWorkspaceStatusAndInvalidate(
-    and(
-      eq(workspace.externalInstanceId, handle),
-      inArray(workspace.status, [...matchStatuses]),
-      eventIsCurrent,
-    ),
-    isTerminated
-      ? {
-          status: "terminated",
-          terminatedAt: eventDate,
-          externalInstanceId: "",
-          updatedAt: now,
-        }
-      : { status: "paused", pausedAt: eventDate, updatedAt: now },
-  );
-
-  await Promise.all(
-    updated.map((updatedWorkspace) =>
-      Promise.all([
-        closeUsageSession(
-          updatedWorkspace.id,
-          event.data?.reason === "error" ? "error" : "provider_auto",
-        ),
-        deleteRouteAccessOnPause(updatedWorkspace.id),
-        finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-      ]),
-    ),
-  );
+  const updated = await settleProviderLifecycleEvent({
+    where: eq(workspace.externalInstanceId, sandboxHandle("gitterm", event.sandboxId)),
+    action: type === "sandbox.terminated" ? "terminate" : "pause",
+    eventDate,
+    closeReason: event.data?.reason === "error" ? "error" : "provider_auto",
+  });
 
   for (const record of updated) {
     WORKSPACE_EVENTS.emitStatus({
@@ -184,7 +163,7 @@ async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", ev
 }
 
 async function deliver(event: ComputeEvent) {
-  if (!event.sandboxId || !event.data?.jobId || !jobs.listenerCount) return;
+  if (!event.sandboxId || !event.data?.jobId || jobs.eventNames().length === 0) return;
   const row = await db.query.workspace.findFirst({
     where: eq(workspace.externalInstanceId, sandboxHandle("gitterm", event.sandboxId)),
     columns: { id: true, userId: true },

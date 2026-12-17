@@ -1,5 +1,12 @@
-import { expect, test } from "bun:test";
-import { followComputeEvents } from "./compute-events";
+import { expect, spyOn, test } from "bun:test";
+import { db } from "@gitterm/db";
+import env from "@gitterm/env/server";
+import {
+  computeJobEvents,
+  followComputeEvents,
+  startComputeEvents,
+  stopComputeEvents,
+} from "./compute-events";
 
 test("the sandbox event stream is parsed across chunks and resumed after a drop", async () => {
   const requests: string[] = [];
@@ -105,4 +112,113 @@ test("a first event whose delivery fails is delivered again, and the old stream 
   expect(seen).toEqual(["job_1"]);
   expect(requests.slice(0, 2)).toEqual(["latest", "6"]);
   expect(firstClosed).toBe(true);
+}, 15_000);
+
+test("sandbox lifecycle events reach onSandboxLifecycle and advance the resume position", async () => {
+  const requests: string[] = [];
+  const encoder = new TextEncoder();
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch(request) {
+      requests.push(new URL(request.url).searchParams.get("after")!);
+      const first = requests.length === 1;
+      const stream = new ReadableStream({
+        start(controller) {
+          if (first) {
+            controller.enqueue(
+              encoder.encode(
+                'id: 3\nevent: sandbox.paused\ndata: {"sandboxId":"sbx_a","data":{"reason":"idle"}}\n\n' +
+                  'id: 4\nevent: sandbox.terminated\ndata: {"sandboxId":"sbx_b","data":{"reason":"error"}}\n\n',
+              ),
+            );
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const seen: Array<[string, string | undefined]> = [];
+  const controller = new AbortController();
+  const following = followComputeEvents({
+    url: `http://127.0.0.1:${server.port}`,
+    serviceToken: "secret",
+    onJobFinished: () => {},
+    onSandboxLifecycle: (type, event) => void seen.push([type, event.sandboxId]),
+    signal: controller.signal,
+  });
+  for (let i = 0; i < 100 && requests.length < 2; i++) await Bun.sleep(30);
+  controller.abort();
+  await following;
+  server.stop(true);
+  expect(seen).toEqual([
+    ["sandbox.paused", "sbx_a"],
+    ["sandbox.terminated", "sbx_b"],
+  ]);
+  expect(requests.slice(0, 2)).toEqual(["latest", "4"]);
+}, 15_000);
+
+test("startComputeEvents connects once without subscribers and skips job lookups until one listens", async () => {
+  const encoder = new TextEncoder();
+  let connections = 0;
+  let push: (message: string) => void = () => {};
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch() {
+      connections++;
+      const stream = new ReadableStream({
+        start(controller) {
+          push = (message) => controller.enqueue(encoder.encode(message));
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const saved = {
+    DEPLOYMENT_MODE: env.DEPLOYMENT_MODE,
+    COMPUTE_URL: env.COMPUTE_URL,
+    COMPUTE_SERVICE_TOKEN: env.COMPUTE_SERVICE_TOKEN,
+  };
+  Object.assign(env, {
+    DEPLOYMENT_MODE: "managed",
+    COMPUTE_URL: `http://127.0.0.1:${server.port}`,
+    COMPUTE_SERVICE_TOKEN: "secret",
+  });
+  const findFirst = spyOn(db.query.workspace, "findFirst").mockResolvedValue({
+    id: "ws_1",
+    userId: "user_1",
+  } as never);
+  try {
+    expect(startComputeEvents()).toBe(true);
+    expect(startComputeEvents()).toBe(true);
+    for (let i = 0; i < 100 && connections < 1; i++) await Bun.sleep(30);
+
+    // Nobody subscribed: the job event is dropped without a database query.
+    push(
+      'id: 1\nevent: job.finished\ndata: {"sandboxId":"sbx_a","data":{"jobId":"job_1","status":"succeeded","exitCode":0}}\n\n',
+    );
+    await Bun.sleep(100);
+    expect(findFirst).not.toHaveBeenCalled();
+
+    const received: unknown[] = [];
+    computeJobEvents()!.on("user_1", (event) => received.push(event));
+    push(
+      'id: 2\nevent: job.finished\ndata: {"sandboxId":"sbx_a","data":{"jobId":"job_2","status":"failed","exitCode":1}}\n\n',
+    );
+    for (let i = 0; i < 100 && received.length < 1; i++) await Bun.sleep(30);
+    expect(findFirst).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([
+      { sandboxId: "ws_1", jobId: "job_2", status: "failed", exitCode: 1 },
+    ]);
+    // Neither start nor the subscriber opened a second connection.
+    expect(connections).toBe(1);
+  } finally {
+    computeJobEvents()?.removeAllListeners();
+    stopComputeEvents();
+    findFirst.mockRestore();
+    Object.assign(env, saved);
+    server.stop(true);
+  }
 }, 15_000);

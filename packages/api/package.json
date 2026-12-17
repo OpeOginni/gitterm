@@ -76,6 +76,9 @@
     "./service/compute-provider": {
       "default": "./src/service/compute-provider.ts"
     },
+    "./service/compute-events": {
+      "default": "./src/service/compute-events.ts"
+    },
     "./service/*": {
       "default": "./src/service/*/index.ts"
     },
