@@ -135,7 +135,7 @@ async function runOnce() {
       console.error("[idle-reaper] Failed to renew always-on workspace leases:", error);
     }
     try {
-      const { paused, agentExited } =
+      const { paused, agentExited = [] } =
         await internalClient.internal.settleProviderPausedWorkspaces.mutate();
       if (paused > 0)
         console.log(`[idle-reaper] Marked ${paused} provider-stopped workspace(s) stopped`);

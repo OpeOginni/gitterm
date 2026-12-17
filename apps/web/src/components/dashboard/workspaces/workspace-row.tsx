@@ -78,6 +78,7 @@ import {
   type CloudProvider,
   type Workspace,
 } from "./workspace-meta";
+import { StopReasonBadge } from "./stop-reason-badge";
 
 const invalidateWorkspaces = () =>
   queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
@@ -371,15 +372,7 @@ export function WorkspaceRow({
                   <span className="max-sm:sr-only">Always on</span>
                 </span>
               )}
-              {stopReason === "oom" && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11.5px] font-medium text-destructive"
-                  title="Stopped after running out of memory"
-                >
-                  <MemoryStick className="size-3" />
-                  Out of memory
-                </span>
-              )}
+              <StopReasonBadge reason={stopReason} detail={workspace.stopReasonDetail} />
             </span>
             <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]">
               {repo && (
@@ -623,11 +616,18 @@ function WorkspaceDetails({
           (p.memoryGb ?? 0) > (profile?.memoryGb ?? 0),
       )
       .toSorted((a, b) => (a.memoryGb ?? 0) - (b.memoryGb ?? 0))[0];
+    // Only promise kept files where a pause keeps them; a terminated workspace lost its machine.
+    const message =
+      workspace.status === "paused" && workspace.keepsFilesWhenPaused
+        ? isBillingEnabled()
+          ? "Your workspace ran out of memory. We've paused it to stop using your credits. Your files are preserved. Restart it to continue."
+          : "Your workspace ran out of memory, so we paused it. Your files are preserved. Restart it to continue."
+        : "Your workspace stopped after running out of memory.";
     stopNotice = (
       <div className="grid gap-1 rounded-md border border-destructive/25 bg-destructive/[0.06] px-3 py-2.5 text-[12.5px] leading-relaxed">
-        <p className="inline-flex items-center gap-1.5 font-medium text-destructive">
-          <MemoryStick className="size-3.5" />
-          Stopped after running out of memory
+        <p className="flex items-start gap-1.5 text-fg">
+          <MemoryStick className="mt-[3px] size-3.5 shrink-0 text-destructive" />
+          {message}
         </p>
         {stopDetail}
         {hasLockedLargerLinux ? (
@@ -641,8 +641,8 @@ function WorkspaceDetails({
         ) : (
           <p className="text-fg-2">
             {larger
-              ? `Create a new workspace on ${larger.name} (${formatMachineSize(larger) ?? "more memory"}) or larger.`
-              : "Create a new workspace with a larger machine size."}
+              ? `For more memory, create a new workspace on ${larger.name} (${formatMachineSize(larger) ?? "more memory"}) or larger.`
+              : "For more memory, create a new workspace with a larger machine size."}
           </p>
         )}
       </div>

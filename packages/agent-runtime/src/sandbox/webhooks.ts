@@ -9,6 +9,8 @@ export type SandboxLifecycleEvent = {
   kind: "paused" | "resumed" | "terminated";
   at: Date;
   stopped?: SandboxStopped;
+  /** A pause that may be a termination: ask the provider before dropping the sandbox. */
+  verifyTermination?: boolean;
 };
 
 export type SandboxWebhookAdapter = {
@@ -130,13 +132,17 @@ const daytona: SandboxWebhookAdapter = {
     if (state === "stopped" || state === "archived") return { sandboxId, kind: "paused", at };
     if (state === "destroying" || state === "destroyed")
       return { sandboxId, kind: "terminated", at };
-    if (state === "error" || state === "build_failed")
+    if (state === "build_failed" || (state === "error" && body.recoverable === false))
+      return { sandboxId, kind: "terminated", at, stopped: errorStop(text(body.errorReason)) };
+    // A recoverable error keeps the sandbox, which `recover` restarts. Without the flag the
+    // sandbox may still be there, so it's paused unless the provider says it's gone.
+    if (state === "error")
       return {
         sandboxId,
-        // A recoverable error keeps the sandbox, which `recover` restarts, as `info` reports.
-        kind: state === "error" && body.recoverable === true ? "paused" : "terminated",
+        kind: "paused",
         at,
         stopped: errorStop(text(body.errorReason)),
+        ...(body.recoverable === true ? {} : { verifyTermination: true }),
       };
     return null;
   },

@@ -1,5 +1,5 @@
 import type { SQL } from "drizzle-orm";
-import { and, inArray, isNull, lt, lte, or, sql } from "@gitterm/db";
+import { and, eq, inArray, isNull, lt, lte, or, sql } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
@@ -8,8 +8,8 @@ import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
 
 /**
  * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
- * retry deliveries, so a pause or termination that predates newer activity is ignored, and a
- * pause only applies to running workspaces.
+ * retry deliveries, so a pause that predates newer activity is ignored, and a pause only
+ * applies to running workspaces. A termination can't be undone, so it always applies.
  */
 export async function settleProviderLifecycleEvent({
   where,
@@ -47,11 +47,9 @@ export async function settleProviderLifecycleEvent({
 
   const terminate = kind === "terminated";
   const updated = await updateWorkspaceStatusAndInvalidate(
-    and(
-      where,
-      inArray(workspace.status, terminate ? ["running", "paused"] : ["running"]),
-      eventIsCurrent,
-    ),
+    terminate
+      ? and(where, inArray(workspace.status, ["pending", "running", "paused"]))
+      : and(where, eq(workspace.status, "running"), eventIsCurrent),
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
       : { status: "paused", pausedAt: eventDate, updatedAt: now },

@@ -82,16 +82,20 @@ provider expires the machine, or someone deletes it outside GitTerm. Detection h
 **Tier 0, inside the sandbox (every transport, no provider code).** It uses only `run`, so a
 new transport gets it for free.
 
-- Jobs: `RUNNER` in `packages/sdk/src/sandbox/jobs.ts` marks a failed job as out of memory
-  when the `oom_kill` count rose during the job, the exit code is `137`, or the last 4 KiB of
-  output holds a JavaScript heap OOM. The count comes from the job's cgroup v2
+- One shell helper, `packages/agent-runtime/src/sandbox/oom.ts`, decides whether a failed
+  process ran out of memory: the exit code is `137`, the last 4 KiB of output holds an
+  explicit allocation failure (such as a JavaScript heap OOM), or the `oom_kill` count rose
+  and the log tail also shows a kill. The count comes from the process's cgroup v2
   `memory.events`, then the root `memory.events`, then cgroup v1, then `/proc/vmstat` on a
-  Linux VM whose processes sit in the root cgroup (microVMs).
+  Linux VM whose processes sit in the root cgroup (microVMs). These counters are shared, so a
+  rising count is only supporting evidence: one parallel job's OOM never marks the others.
+- Jobs: `RUNNER` in `packages/sdk/src/sandbox/jobs.ts` uses that helper to mark a failed job
+  as out of memory.
 - Workspace agents: `startAgentCommand` in `packages/agent-runtime/src/sandbox/workspace.ts`
   runs the agent's serve command under a supervisor that writes `~/.gitterm/agent.exit` and,
-  on the same signals, `~/.gitterm/agent.oom`. `readAgentExit` reads them back, so a start,
-  a resume or a status check reports "out of memory" or "exited (code N)" instead of a
-  timeout.
+  through the same helper, `~/.gitterm/agent.oom`. `readAgentExit` reads them back, so a
+  start, a resume or a status check reports "out of memory" or "exited (code N)" instead of
+  a timeout.
 
 On macOS and Windows there are no cgroups or `/proc/vmstat`, so Tier 0 only sees exit `137`
 and the heap OOM text. Treat it as best effort there.
@@ -110,9 +114,17 @@ can't see from inside.
   not in `SANDBOX_WEBHOOKS` are polled by the worker's reconcile sweep through `info()`.
 - Every event, pushed or polled, goes through `settleProviderLifecycleEvent`
   (`packages/api/src/service/workspace-lifecycle.ts`). It stores the reason in
-  `workspace.stop_reason` and the provider's message in `workspace.stop_reason_detail`, and a
-  resume or restart clears both. The dashboard shows these columns, so a user sees "out of
-  memory, use a larger machine size" rather than a workspace that silently stopped.
+  `workspace.stop_reason` and the provider's message in `workspace.stop_reason_detail`. The
+  dashboard shows these columns, so a user sees "out of memory, use a larger machine size"
+  rather than a workspace that silently stopped. Settling follows these rules:
+  - A confirmed termination settles whatever the workspace's recent activity, `pending`
+    workspaces included. A `paused` event can be reversed, so it keeps the staleness guard
+    and is dropped when it predates newer activity.
+  - A crash with unknown recoverability (a Daytona `error` without `recoverable: false`)
+    checks the sandbox's live state before clearing the provider handle.
+  - `stop_reason` and `stop_reason_detail` clear once the workspace reaches `running`, not
+    when it goes back to `pending`.
+  - A provider's `stop_reason_detail` is length-bounded and sanitized before it is stored.
 
 | Provider                                                                  | Lifecycle signal             | Tier 0 OOM on Linux                   |
 | ------------------------------------------------------------------------- | ---------------------------- | ------------------------------------- |
@@ -122,6 +134,10 @@ can't see from inside.
 
 macOS and Windows machines on any of these (InstaBox and Daytona Macs, Windows guests) get
 the same lifecycle signal but only the best-effort Tier 0 checks.
+
+AWS ECS crash reporting is deferred. ECS restarts a crashed task and the service shows as
+`pending` meanwhile, where a `stopped` reason is ignored, so the AWS provider doesn't report
+one yet.
 
 ### Adding a provider
 

@@ -1292,6 +1292,48 @@ integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", a
   }
 });
 
+integration(
+  "#5 a delayed InstaBox deletion terminates despite newer activity, and while pending",
+  async () => {
+    await terminateAll(userId);
+    const [active, starting] = await Promise.all(
+      ["instabox-active", "instabox-pending"].map((name) =>
+        caller(userId).create({ provider: "instabox", name, lifetimeMinutes: 5 }),
+      ),
+    );
+    // The user worked in the sandbox after InstaBox deleted it; the delivery arrives late.
+    const deletedAt = new Date(Date.now() - 60_000);
+    await db
+      .update(workspace)
+      .set({ externalInstanceId: "sandbox:instabox:ib-active", lastActiveAt: new Date() })
+      .where(eq(workspace.id, active!.id));
+    await db
+      .update(workspace)
+      .set({
+        externalInstanceId: "sandbox:instabox:ib-pending",
+        status: "pending",
+        lastActiveAt: new Date(),
+      })
+      .where(eq(workspace.id, starting!.id));
+
+    for (const [sandbox, sandboxId] of [
+      [active!, "ib-active"],
+      [starting!, "ib-pending"],
+    ] as const) {
+      const deleted = await instaboxWebhook("sandbox.deleted", sandboxId, deletedAt);
+      expect(deleted.updated.map((row) => [row.id, row.status])).toEqual([
+        [sandbox.id, "terminated"],
+      ]);
+      expect(await handleOf(sandbox.id)).toBe("");
+      const sessions = await db
+        .select()
+        .from(usageSession)
+        .where(eq(usageSession.workspaceId, sandbox.id));
+      expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
+    }
+  },
+);
+
 integration("#6 concurrent creates cannot exceed the plan's workspace limit", async () => {
   await terminateAll(userId);
   workspaceLimit = 1;

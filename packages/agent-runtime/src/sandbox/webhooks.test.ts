@@ -293,23 +293,29 @@ describe("daytona", () => {
     );
   });
 
-  test("maps errors with their reason, recoverable ones as paused", () => {
-    expect(adapter.parse(state("error", { errorReason: "disk failure" }))).toEqual({
+  test("maps errors by recoverability, asking the provider when Daytona doesn't say", () => {
+    expect(
+      adapter.parse(state("error", { errorReason: "disk failure", recoverable: false })),
+    ).toEqual({
       sandboxId: "dt1",
       kind: "terminated",
       at: new Date(AT),
       stopped: { reason: "error", detail: "disk failure" },
     });
     expect(
-      adapter.parse(
-        state("error", {
-          errorReason: "Container OOMKilled",
-          recoverable: true,
-        }),
-      ),
-    ).toMatchObject({
+      adapter.parse(state("error", { errorReason: "Container OOMKilled", recoverable: true })),
+    ).toEqual({
+      sandboxId: "dt1",
       kind: "paused",
+      at: new Date(AT),
       stopped: { reason: "oom", detail: "Container OOMKilled" },
+    });
+    expect(adapter.parse(state("error", { errorReason: "disk failure" }))).toEqual({
+      sandboxId: "dt1",
+      kind: "paused",
+      at: new Date(AT),
+      stopped: { reason: "error", detail: "disk failure" },
+      verifyTermination: true,
     });
     expect(adapter.parse(state("build_failed"))).toMatchObject({
       kind: "terminated",

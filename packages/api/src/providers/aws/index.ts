@@ -80,7 +80,6 @@ import { createRuntimeSecret, deleteRuntimeSecret } from "./runtime-secrets";
 import { ListSecretsCommand } from "@aws-sdk/client-secrets-manager";
 import { runtimeSecretClient } from "./runtime-secrets";
 import { awsRequestSignal, withAwsRequestDeadline } from "./request-deadline";
-import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 
 export type { AwsConfig } from "./types";
 export type { AwsCleanupFailure, AwsOrphanSweepResult } from "./types";
@@ -104,37 +103,6 @@ const AWS_TASK_FAMILY_PREFIX = "gitterm-workspace-";
 const AWS_TARGET_GROUP_NAME_PREFIX = "gtm-";
 
 type WorkspaceTag = { key: string; value: string };
-
-type EcsStoppedTask = {
-  stopCode?: string;
-  stoppedReason?: string;
-  containers?: Array<{ exitCode?: number; reason?: string }>;
-};
-
-/**
- * Why an ECS task stopped, or undefined when Gitterm stopped it (a scale-down to pause, a
- * StopTask on delete). ECS says "OutOfMemoryError: Container killed due to memory usage";
- * a SIGKILL (137) outside a scale-down is also the kernel OOM killer.
- */
-export function ecsTaskStopped(task: EcsStoppedTask): SandboxStopped | undefined {
-  const container =
-    task.containers?.find((c) => (c.exitCode ?? 0) !== 0 || c.reason) ?? task.containers?.[0];
-  const reasons = [task.stoppedReason, ...(task.containers ?? []).map((c) => c.reason)];
-  const exitCode = container?.exitCode;
-  const detail = container?.reason ?? task.stoppedReason;
-  const stopped = (reason: SandboxStopped["reason"]): SandboxStopped => ({
-    reason,
-    ...(detail ? { detail } : {}),
-    ...(exitCode !== undefined ? { exitCode } : {}),
-  });
-  if (reasons.some((reason) => reason && /OutOfMemory|\bOOM/i.test(reason))) return stopped("oom");
-  if (task.stopCode === "UserInitiated" || /^Scaling activity/i.test(task.stoppedReason ?? ""))
-    return undefined;
-  if (exitCode === 137) return stopped("oom");
-  if (task.stopCode === "TaskFailedToStart" || (exitCode !== undefined && exitCode !== 0))
-    return stopped("error");
-  return undefined;
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -630,7 +598,6 @@ export class AwsProvider implements ComputeProvider {
       lastStatus: task.lastStatus,
       stopCode: task.stopCode,
       stoppedReason: task.stoppedReason,
-      stoppedAt: task.stoppedAt,
       logStream: buildLogStreamReference(config.logGroupName, task.taskArn),
       containers: task.containers?.map(({ name, exitCode, reason }) => ({
         name,
@@ -1675,18 +1642,9 @@ export class AwsProvider implements ComputeProvider {
       };
     }
 
-    // No task is up while one is wanted: the service is starting one, or replacing one that
-    // crashed. ECS restarts it on its own, so the reason comes with "pending".
-    const lastStopped = (
-      await this.describeServiceTasks(handle.serviceArn, handle.region).catch(() => [])
-    )
-      .filter((task) => task.stoppedAt)
-      .sort((a, b) => b.stoppedAt!.getTime() - a.stoppedAt!.getTime())[0];
-    const stopped = lastStopped && ecsTaskStopped(lastStopped);
     return {
       status: "pending",
       lastActiveAt: service.createdAt,
-      ...(stopped ? { stopped } : {}),
     };
   }
 

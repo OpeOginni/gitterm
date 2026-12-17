@@ -159,9 +159,32 @@ async function settleSandboxWebhook(
     if (ids.length > 0) match = or(match, inArray(workspace.id, ids))!;
   }
 
+  const where = and(eq(workspace.cloudProviderId, providerRow.id), match)!;
+  if (event.verifyTermination) {
+    // The event can't say whether the sandbox survived: only a provider that reports it gone
+    // drops it, otherwise it pauses with its handle and files kept for a restart.
+    const compute = await getProviderByCloudProviderId(provider, providerRow.id);
+    const active = await db
+      .select({ id: workspace.id, externalInstanceId: workspace.externalInstanceId })
+      .from(workspace)
+      .where(and(where, inArray(workspace.status, ["pending", "running", "paused"])));
+    const settled = await Promise.all(
+      active.map(async (ws) => {
+        const live = await compute.getStatus(ws.externalInstanceId).catch(() => null);
+        return settleProviderLifecycleEvent({
+          where: eq(workspace.id, ws.id),
+          kind: live?.status === "terminated" ? "terminated" : "paused",
+          eventDate: event.at,
+          stopped: event.stopped,
+        });
+      }),
+    );
+    return { updated: settled.flat() };
+  }
+
   // Providers retry deliveries; the settle guards on the event's own time.
   const updated = await settleProviderLifecycleEvent({
-    where: and(eq(workspace.cloudProviderId, providerRow.id), match)!,
+    where,
     kind: event.kind,
     eventDate: event.at,
     stopped: event.stopped,
@@ -305,11 +328,12 @@ export const internalRouter = router({
         workspaces.slice(i, i + SWEEP_CONCURRENCY).map(async (ws) => {
           try {
             const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
-            // Always-on leases are renewed, and their stops found, by keepAlwaysOnWorkspacesAlive.
-            if (ws.alwaysOn && provider.keepAliveWorkspace) return;
+            // Always-on leases are renewed, and their stops found, by keepAlwaysOnWorkspacesAlive;
+            // their agent can still die, so that is checked below.
+            const leaseRenewed = ws.alwaysOn && provider.keepAliveWorkspace;
             // Gitterm Compute and webhook providers report their own stops, but not their timeouts.
             const reportsStops = ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS;
-            if (!reportsStops || provider.keepAliveWorkspace) {
+            if (!leaseRenewed && (!reportsStops || provider.keepAliveWorkspace)) {
               const live = await provider.getStatus(ws.externalInstanceId);
               // Only a confirmed or explained stop is settled: some providers report a failed
               // lookup as gone.

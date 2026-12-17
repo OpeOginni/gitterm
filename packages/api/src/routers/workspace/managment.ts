@@ -135,7 +135,11 @@ import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
-import { SandboxProviderError, type SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
+import {
+  SANDBOX_PROVIDER_PROFILES,
+  SandboxProviderError,
+  type SandboxStopped,
+} from "@gitterm/agent-runtime/sandbox/types";
 import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
 import {
   INSTABOX_MAC_LEASE_MESSAGE,
@@ -214,6 +218,7 @@ async function completeWorkspaceRestart(
       pausedAt: null,
       lastActiveAt: now,
       updatedAt: now,
+      ...(status === "running" ? { stopReason: null, stopReasonDetail: null } : {}),
       ...(result?.upstreamUrl ? { upstreamUrl: result.upstreamUrl } : {}),
       ...(result?.accessCredential
         ? { serverPassword: encryptWorkspacePassword(result.accessCredential, record) }
@@ -542,6 +547,21 @@ export function providerStopRecord(stopped: SandboxStopped | undefined): {
     stopReason: stopped?.reason ?? null,
     stopReasonDetail: stopped?.detail ?? null,
   };
+}
+
+/** Whether a pause keeps the workspace's files: a persistent volume or a stateful provider pause. */
+function keepsFilesWhenPaused(record: {
+  persistent: boolean;
+  cloudProvider: { providerKey: string } | null;
+}): boolean {
+  const key = record.cloudProvider?.providerKey;
+  return (
+    record.persistent ||
+    (key !== undefined &&
+      Object.hasOwn(SANDBOX_PROVIDER_PROFILES, key) &&
+      SANDBOX_PROVIDER_PROFILES[key as keyof typeof SANDBOX_PROVIDER_PROFILES].capabilities
+        .pause === "stateful")
+  );
 }
 
 /**
@@ -1470,6 +1490,7 @@ export const workspaceRouter = router({
             ...record,
             serverPassword: null,
             hasAccessCredential: Boolean(record.serverPassword),
+            keepsFilesWhenPaused: keepsFilesWhenPaused(record),
           })),
           pagination: {
             total,
@@ -4231,6 +4252,8 @@ export const workspaceRouter = router({
             status: "paused",
             pausedAt: now,
             sshConnection: null,
+            stopReason: null,
+            stopReasonDetail: null,
             updatedAt: now,
           },
           existingWorkspace.subdomain,
