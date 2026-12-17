@@ -1,5 +1,13 @@
 # @gitterm/agent-runtime
 
+## 0.8.0
+
+### Minor Changes
+
+- 9def99c: Add ComputeSDK as a sandbox provider. Sandbox accounts take `provider: "computesdk"` with your ComputeSDK API key and an optional `providerOrder`, and `gitterm sandbox setup` offers it. ComputeSDK's Sandbox Router can't pause, so it runs sandboxes only, not cloud workspaces.
+- 4cb23d0: Add InstaBox as a provider for sandboxes and cloud workspaces. Sandbox accounts take `provider: "instabox"` with your InstaBox API key, and `gitterm sandbox setup` offers it; direct workspaces use `{ type: "instabox" }`. Linux sandboxes are Firecracker microVMs that keep memory and processes when paused, with optional `vcpus`, `memMiB`, `gpu`, `template` and `snapshot`. `macOS: true` starts a dedicated Apple Silicon Mac and needs `acceptMinimumLease: true`, because InstaBox bills each Mac for at least 24 hours.
+- 51cb45f: Add the standardized sandbox lifecycle & crash contract: optional `SandboxProviderInfo.stopped`, shared `SANDBOX_WEBHOOKS` adapter registry (`e2b`, `daytona`, `boat`, `instabox`), and `readAgentExit()`.
+
 ## 0.7.1
 
 ### Patch Changes
