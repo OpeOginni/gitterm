@@ -237,7 +237,7 @@ The seed adds machine sizes from 1 to 8 vCPU, with 4 GB of memory per vCPU, incl
    The key needs the `machines:read`, `machines:write`, `machines:delete` and `machines:exec` scopes, plus `images:read` and `images:write` for setup snapshots.
 
 3. Choose **Save settings**, then turn on **Enabled**.
-4. *(Optional)* To sync InstaBox auto-suspends, stops, errors, and external deletes immediately on a public deployment, add a webhook endpoint in the InstaBox dashboard:
+4. _(Optional)_ To sync InstaBox auto-suspends, stops, errors, and external deletes immediately on a public deployment, add a webhook endpoint in the InstaBox dashboard:
    - URL: `<PUBLIC_URL>/listener/trpc/instabox.handleWebhook`
    - Events: `sandbox.suspended`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error`
    - Copy the `whsec_...` signing secret shown once into **Webhook Signing Secret (optional)** and save.
