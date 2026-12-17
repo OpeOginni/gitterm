@@ -77,30 +77,18 @@ export function ClaimFreeCredit({ signedInLabel }: { signedInLabel?: string } = 
 }
 
 /** Featured signup-credit callout at the top of the pricing page encouraging visitors to try Gitterm. */
-export function FreeCreditCallout({ initial }: { initial?: Rate[] }) {
-  const rates = useRates(initial);
+export function FreeCreditCallout() {
   if (!isBillingEnabled()) return null;
-  const smallest = rates[0];
-  const hours = smallest?.priceMicrosPerHour
-    ? Math.floor(FREE_CREDIT_MICROS / smallest.priceMicrosPerHour)
-    : 0;
   return (
-    <div className="mb-5 border border-line border-t-2 border-t-primary bg-card px-6 py-6 max-[640px]:px-[18px] max-[640px]:py-5">
-      <p className="mb-2.5 flex items-center gap-2 text-[13.5px] font-medium text-[#e2c47c]">
+    <div className="mb-5 border border-line border-t-2 border-t-primary bg-card px-6 py-5 max-[640px]:px-[18px]">
+      <p className="mb-2 flex items-center gap-2 text-[13.5px] font-medium text-[#e2c47c]">
         <Mark className="size-[11px] shrink-0" />
         Free to try
       </p>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-5">
-        <div className="min-w-0 flex-1">
-          <h2 className="m-0 font-display text-[clamp(1.45rem,2.4vw,1.85rem)] leading-[1.12] font-medium tracking-[-0.025em] text-fg">
-            Start with <span className="text-[#e2c47c] tabular-nums">$3</span> in free credits
-          </h2>
-          <p className="mt-2 max-w-[34rem] text-[14.5px] leading-[1.6] text-fg-3">
-            {hours > 1
-              ? `About ${hours} hours on ${smallest!.name} — enough to try real cloud workspaces and sandboxes before spending anything. No card required.`
-              : "Try real cloud workspaces and sandboxes before spending anything. No card required."}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+        <h2 className="m-0 font-display text-[clamp(1.45rem,2.4vw,1.85rem)] leading-[1.12] font-medium tracking-[-0.025em] text-fg">
+          Start with <span className="text-[#e2c47c] tabular-nums">$3</span> in free credits
+        </h2>
         <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3">
           <ClaimFreeCredit signedInLabel="Open dashboard" />
           <Link href={"/docs/cloud/plans-and-billing" as Route} className={linkText}>

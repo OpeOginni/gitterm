@@ -70,7 +70,7 @@ export default async function PricingPage() {
             <PricingLead />
           </PageHead>
           <div className="mx-auto max-w-[46rem]">
-            <FreeCreditCallout initial={rates} />
+            <FreeCreditCallout />
             <RatesGrid initial={rates} />
           </div>
         </Wrap>
