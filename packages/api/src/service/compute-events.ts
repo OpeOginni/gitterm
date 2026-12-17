@@ -1,8 +1,13 @@
 import { EventEmitter } from "node:events";
-import { db, eq } from "@gitterm/db";
+import { and, db, eq, inArray, sql } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import env, { isComputeEnabled } from "@gitterm/env/server";
+import { WORKSPACE_EVENTS } from "../events/workspace";
+import { closeUsageSession } from "../utils/metering";
+import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { sandboxHandle } from "./sandbox-transport";
+import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
+import { deleteRouteAccessOnPause } from "./workspace-route-access";
 
 /** A job in one of the user's sandboxes finished. `sandboxId` is the Gitterm sandbox id. */
 export type SandboxJobFinished = {
@@ -37,6 +42,7 @@ function follow() {
     url: env.COMPUTE_URL!,
     serviceToken: env.COMPUTE_SERVICE_TOKEN!,
     onJobFinished: deliver,
+    onSandboxLifecycle: handleLifecycle,
   });
 }
 
@@ -48,6 +54,10 @@ export async function followComputeEvents(options: {
   url: string;
   serviceToken: string;
   onJobFinished: (event: ComputeEvent) => Promise<void> | void;
+  onSandboxLifecycle?: (
+    type: "sandbox.paused" | "sandbox.terminated",
+    event: ComputeEvent,
+  ) => Promise<void> | void;
   signal?: AbortSignal;
 }) {
   let after = "latest";
@@ -86,6 +96,14 @@ export async function followComputeEvents(options: {
           if (fields.id && after === "latest") after = String(Number(fields.id) - 1);
           if (fields.event === "job.finished")
             await options.onJobFinished(JSON.parse(fields.data ?? "{}") as ComputeEvent);
+          else if (
+            (fields.event === "sandbox.paused" || fields.event === "sandbox.terminated") &&
+            options.onSandboxLifecycle
+          )
+            await options.onSandboxLifecycle(
+              fields.event,
+              JSON.parse(fields.data ?? "{}") as ComputeEvent,
+            );
           // Only once handled: a failed delivery ends the stream and is read again on reconnect.
           if (fields.id) after = fields.id;
         }
@@ -104,8 +122,66 @@ export async function followComputeEvents(options: {
 
 type ComputeEvent = {
   sandboxId?: string;
-  data?: { jobId?: string; status?: string; exitCode?: number | null };
+  at?: string;
+  data?: {
+    jobId?: string;
+    status?: string;
+    exitCode?: number | null;
+    reason?: string;
+    at?: string;
+  };
 };
+
+async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", event: ComputeEvent) {
+  if (!event.sandboxId) return;
+  const eventAt = event.data?.at ?? event.at;
+  const parsed = eventAt ? Date.parse(eventAt) : Number.NaN;
+  const eventDate = Number.isNaN(parsed) ? new Date() : new Date(parsed);
+  const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
+  const handle = sandboxHandle("gitterm", event.sandboxId);
+  const isTerminated = type === "sandbox.terminated";
+  const matchStatuses = isTerminated ? (["running", "paused"] as const) : (["running"] as const);
+  const now = new Date();
+
+  const updated = await updateWorkspaceStatusAndInvalidate(
+    and(
+      eq(workspace.externalInstanceId, handle),
+      inArray(workspace.status, [...matchStatuses]),
+      eventIsCurrent,
+    ),
+    isTerminated
+      ? {
+          status: "terminated",
+          terminatedAt: eventDate,
+          externalInstanceId: "",
+          updatedAt: now,
+        }
+      : { status: "paused", pausedAt: eventDate, updatedAt: now },
+  );
+
+  await Promise.all(
+    updated.map((updatedWorkspace) =>
+      Promise.all([
+        closeUsageSession(
+          updatedWorkspace.id,
+          event.data?.reason === "error" ? "error" : "provider_auto",
+        ),
+        deleteRouteAccessOnPause(updatedWorkspace.id),
+        finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
+      ]),
+    ),
+  );
+
+  for (const record of updated) {
+    WORKSPACE_EVENTS.emitStatus({
+      workspaceId: record.id,
+      status: record.status,
+      updatedAt: new Date(record.updatedAt),
+      userId: record.userId,
+      workspaceDomain: record.workspaceDomain,
+    });
+  }
+}
 
 async function deliver(event: ComputeEvent) {
   if (!event.sandboxId || !event.data?.jobId || !jobs.listenerCount) return;
