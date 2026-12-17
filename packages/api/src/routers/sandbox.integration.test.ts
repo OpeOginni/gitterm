@@ -772,6 +772,17 @@ integration(
     const { ensureOpenUsageSession } = await import("../utils/metering");
     expect(await ensureOpenUsageSession(sandbox.id, userId, resumeAt)).toBeNull();
     expect(await openSessions()).toHaveLength(0);
+
+    // A restart leaves the workspace pending with the pause still recorded: a resume from before
+    // that pause is stale, while a newer one takes it over.
+    await db.update(workspace).set({ status: "pending" }).where(eq(workspace.id, sandbox.id));
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("pending");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", minutesAgo(1))).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
   },
 );
 

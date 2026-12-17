@@ -53,6 +53,8 @@ export async function settleProviderLifecycleEvent({
           ),
           and(
             eq(workspace.status, "pending"),
+            // A restart keeps the recorded pause, so a resume from before it can't backdate billing.
+            or(isNull(workspace.pausedAt), lte(workspace.pausedAt, eventDate)),
             or(
               isNull(workspace.upstreamUrl),
               and(
