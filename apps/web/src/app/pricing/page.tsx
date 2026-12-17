@@ -1,12 +1,11 @@
-import type { Metadata, Route } from "next";
+import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/site/metadata";
-import Link from "next/link";
 import { connection } from "next/server";
 import { getRates } from "@/lib/site/rates";
 import { SiteShell } from "@/components/site/site-shell";
 import { PricingJsonLd } from "@/components/site/json-ld";
 import { Band, PageHead, SectionHead, Wrap } from "@/components/site/section";
-import { ClaimFreeCredit, PricingLead, RatesGrid } from "@/components/landing/cloud-rates";
+import { FreeCreditCallout, PricingLead, RatesGrid } from "@/components/landing/cloud-rates";
 import { Keys, RunIt } from "@/components/landing/sections";
 import { TextCells } from "@/components/site/text-cells";
 
@@ -16,9 +15,6 @@ export const metadata: Metadata = pageMetadata({
     "Prepaid credits for Gitterm Cloud: $3 free to start, billed by the second while a workspace or sandbox runs. No subscription.",
   path: "/pricing",
 });
-
-const linkText =
-  "text-[14.5px] font-medium text-fg-2 underline decoration-line-2 underline-offset-4 transition-colors hover:text-fg";
 
 /** The rules from /docs/cloud/plans-and-billing, short. */
 const HOW = [
@@ -70,21 +66,11 @@ export default async function PricingPage() {
       <PricingJsonLd rates={rates} />
       <SiteShell>
         <Wrap className="pb-[clamp(64px,9vw,112px)]">
-          <PageHead
-            center
-            title="Pay only while it runs"
-            actions={
-              <>
-                <ClaimFreeCredit />
-                <Link href={"/docs/cloud/plans-and-billing" as Route} className={linkText}>
-                  How credits work
-                </Link>
-              </>
-            }
-          >
-            <PricingLead initial={rates} />
+          <PageHead center title="Pay only while it runs">
+            <PricingLead />
           </PageHead>
           <div className="mx-auto max-w-[46rem]">
+            <FreeCreditCallout initial={rates} />
             <RatesGrid initial={rates} />
           </div>
         </Wrap>

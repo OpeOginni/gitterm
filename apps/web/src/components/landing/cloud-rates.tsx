@@ -8,6 +8,7 @@ import { isBillingEnabled } from "@gitterm/env/web";
 import { authClient } from "@/lib/auth-client";
 import { trpc } from "@/utils/trpc";
 import { Band, SectionHead, Wrap } from "@/components/site/section";
+import { Mark } from "@/components/site/mark";
 import { cn } from "@/lib/utils";
 import type { Rate } from "@/lib/site/rates";
 
@@ -56,14 +57,58 @@ function freeCreditLine(smallest?: { name: string; priceMicrosPerHour: number })
   return `Start with $3 free${hours > 1 ? `, about ${hours} hours on ${smallest!.name}` : ""}.`;
 }
 
-/** "Claim $3 free" for signed-out visitors; nothing once signed in. */
-export function ClaimFreeCredit() {
+/** "Claim $3 free" for signed-out visitors (and on initial SSR); optional fallback once signed in. */
+export function ClaimFreeCredit({ signedInLabel }: { signedInLabel?: string } = {}) {
   const { data: session, isPending } = authClient.useSession();
-  if (!isBillingEnabled() || isPending || session?.user) return null;
+  if (!isBillingEnabled()) return null;
+  if (!isPending && session?.user) {
+    if (!signedInLabel) return null;
+    return (
+      <Link href="/dashboard" className={primaryButton}>
+        {signedInLabel}
+      </Link>
+    );
+  }
   return (
     <Link href="/dashboard" className={primaryButton}>
       Claim $3 free
     </Link>
+  );
+}
+
+/** Featured signup-credit callout at the top of the pricing page encouraging visitors to try Gitterm. */
+export function FreeCreditCallout({ initial }: { initial?: Rate[] }) {
+  const rates = useRates(initial);
+  if (!isBillingEnabled()) return null;
+  const smallest = rates[0];
+  const hours = smallest?.priceMicrosPerHour
+    ? Math.floor(FREE_CREDIT_MICROS / smallest.priceMicrosPerHour)
+    : 0;
+  return (
+    <div className="mb-5 border border-line border-t-2 border-t-primary bg-card px-6 py-6 max-[640px]:px-[18px] max-[640px]:py-5">
+      <p className="mb-2.5 flex items-center gap-2 text-[13.5px] font-medium text-[#e2c47c]">
+        <Mark className="size-[11px] shrink-0" />
+        Free to try
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-5">
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 font-display text-[clamp(1.45rem,2.4vw,1.85rem)] leading-[1.12] font-medium tracking-[-0.025em] text-fg">
+            Start with <span className="text-[#e2c47c] tabular-nums">$3</span> in free credits
+          </h2>
+          <p className="mt-2 max-w-[34rem] text-[14.5px] leading-[1.6] text-fg-3">
+            {hours > 1
+              ? `About ${hours} hours on ${smallest!.name} — enough to try real cloud workspaces and sandboxes before spending anything. No card required.`
+              : "Try real cloud workspaces and sandboxes before spending anything. No card required."}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3">
+          <ClaimFreeCredit signedInLabel="Open dashboard" />
+          <Link href={"/docs/cloud/plans-and-billing" as Route} className={linkText}>
+            How credits work
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -140,13 +185,12 @@ export function RatesGrid({ initial }: { initial?: Rate[] }) {
   );
 }
 
-/** The lead under the pricing page's title, with the free credit worked out from live rates. */
-export function PricingLead({ initial }: { initial?: Rate[] }) {
-  const rates = useRates(initial);
+/** The lead under the pricing page's title. */
+export function PricingLead() {
   return (
     <>
-      Buy credits and spend them only while a workspace or sandbox runs. {freeCreditLine(rates[0])}{" "}
-      Billed by the second, no subscription.
+      Buy credits and spend them only while a workspace or sandbox runs. Billed by the second, no
+      subscription.
     </>
   );
 }
