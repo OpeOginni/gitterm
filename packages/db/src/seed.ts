@@ -354,14 +354,14 @@ const SANDBOX_E2B_TEMPLATE = `${E2B_TEMPLATE_OWNER}/gitterm-sandbox:${RUNTIME_IM
 const SEEDED_E2B_TEMPLATE = /^brightoginni123\/gitterm-/;
 
 /**
- * The seed owns an image's provider settings, except the prebuilt an admin chose: a
- * `snapshot`, or an E2B `templateId` other than GitTerm's.
+ * Preserve images registered by compute:setup and admin-selected snapshots or E2B templates.
  */
-function keepPrebuilt(
+export function keepPrebuilt(
   existing: ImageProviderMetadata | null | undefined,
   seeded: ImageProviderMetadata,
 ): ImageProviderMetadata {
   const merged: Record<string, Record<string, unknown>> = { ...seeded } as never;
+  if (existing?.gitterm) merged.gitterm = existing.gitterm;
   for (const [provider, options] of Object.entries(existing ?? {})) {
     if (!options || typeof options !== "object") continue;
     const { snapshot, templateId } = options as { snapshot?: unknown; templateId?: unknown };
