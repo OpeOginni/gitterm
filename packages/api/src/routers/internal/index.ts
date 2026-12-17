@@ -1064,6 +1064,7 @@ export const internalRouter = router({
       const handles = [
         sandboxHandle("instabox", sandboxId),
         sandboxHandle("instabox", `mac-${sandboxId}`),
+        sandboxHandle("instabox", `win-${sandboxId}`),
       ];
       const matchStatuses = isDeleteEvent
         ? (["running", "paused"] as const)
