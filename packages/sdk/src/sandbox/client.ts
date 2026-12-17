@@ -237,7 +237,7 @@ export function createSandboxClient(options: {
     if (record.state === "terminated")
       throw new SandboxProviderError(
         "not_found",
-        `Sandbox ${ref.id} no longer exists (deleted or expired).`,
+        `Sandbox ${ref.id} no longer exists (deleted, expired, or crashed — e.g. out of memory).`,
       );
     if (record.state !== "running") throw new Error(`Sandbox ${ref.id} is ${record.state}.`);
     return record;

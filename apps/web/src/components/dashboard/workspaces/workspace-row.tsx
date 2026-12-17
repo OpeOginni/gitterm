@@ -2,6 +2,9 @@
 
 import { useState, type ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import type { Route } from "next";
+import { isBillingEnabled } from "@gitterm/env/web";
 import { useMutation } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -22,6 +25,7 @@ import {
   RefreshCw,
   Server,
   Smartphone,
+  Sparkles,
   SquareTerminal,
   Trash2,
   X,
@@ -510,6 +514,15 @@ function WorkspaceDetails({
   const region = provider?.regions?.find((r) => r.id === workspace.regionId);
   const profile = machineProfileOf(workspace, provider);
   const size = profile ? formatMachineSize(profile) : null;
+  const hasLockedLargerLinux =
+    isBillingEnabled() &&
+    workspace.hostingType === "cloud" &&
+    profile != null &&
+    profile.os === "linux" &&
+    !profile.gpu &&
+    (profile.vcpus ?? 0) <= 2 &&
+    (profile.memoryGb ?? 0) <= 4 &&
+    Boolean(provider?.machineProfiles.some((p) => !p.available && p.os === "linux" && !p.gpu));
   const repoUrl = repoHref(workspace);
   const ports = Object.entries(workspace.exposedPorts ?? {});
 
@@ -681,7 +694,9 @@ function WorkspaceDetails({
               <p className="text-[13px] text-fg-3">
                 {workspace.status === "pending"
                   ? "Connection details appear once it is running."
-                  : "Restart it to connect."}
+                  : workspace.status === "terminated"
+                    ? "This workspace has stopped."
+                    : "Restart it to connect."}
               </p>
             </DetailGroup>
           )}
@@ -786,6 +801,20 @@ function WorkspaceDetails({
                   }
                 />
               </label>
+            )}
+            {hasLockedLargerLinux && (
+              <div className="mt-1 rounded-md border border-[#e2c47c]/25 bg-[#e2c47c]/[0.06] px-3 py-2 text-[12.5px] leading-relaxed text-fg-2">
+                <p>
+                  Need more memory than {profile.name}?{" "}
+                  <Link
+                    href={"/dashboard/settings/account#billing" as Route}
+                    className="inline-flex items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"
+                  >
+                    <Sparkles className="size-3" />
+                    Add credits for larger machines
+                  </Link>
+                </p>
+              </div>
             )}
           </DetailGroup>
         </div>

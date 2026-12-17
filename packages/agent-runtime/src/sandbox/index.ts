@@ -12,6 +12,7 @@ import { createRailwaySandboxTransport } from "./railway";
 import type { SandboxTransport } from "./types";
 import { createVercelSandboxTransport } from "./vercel";
 
+export * from "./oom";
 export * from "./types";
 
 /** Settings for providers usable with a caller-owned credential. AWS is managed-only. */

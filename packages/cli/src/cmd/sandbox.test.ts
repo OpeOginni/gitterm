@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setProjectFeatures } from "@gitterm/sdk";
 
-let state = { status: "failed", exitCode: 7 as number | null };
+let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
+  status: "failed",
+  exitCode: 7,
+};
 /** Client calls that start or resume compute, and pauses. */
 const woke: string[] = [];
 const view = () => ({
@@ -137,6 +140,28 @@ test("exec fails when the job timed out without an exit code", async () => {
 test("exec exits 0 when the command succeeds", async () => {
   state = { status: "succeeded", exitCode: 0 };
   expect(await exec()).toBe(0);
+});
+
+test("exec prints an OOM warning with larger-machine guidance when oomKilled is true", async () => {
+  state = { status: "failed", exitCode: 137, oomKilled: true };
+  const stdout: string[] = [];
+  const spy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    stdout.push(args.map(String).join(" "));
+  });
+  try {
+    await withSettings({}, async () => {
+      await runSandboxExec({ sandboxId: "sbx", command: "bun run build" });
+    });
+    expect(process.exitCode).toBe(137);
+    const out = stdout.join("\n");
+    expect(out).toContain("out of memory");
+    expect(out).toContain("Run fewer tasks in parallel");
+    expect(out).toContain("NODE_OPTIONS=--max-old-space-size=2560");
+    expect(out).not.toMatch(/--max-old-space-size(?!=\d)/);
+    expect(out).toContain("larger machine");
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test("sync takes the source limit from the settings file", async () => {

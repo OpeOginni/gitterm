@@ -12,6 +12,7 @@ export type SandboxJobFinished = {
   jobId: string;
   status: string;
   exitCode: number | null;
+  oomKilled?: boolean;
 };
 
 /** Keyed by user id. */
@@ -134,6 +135,7 @@ type ComputeEvent = {
     jobId?: string;
     status?: string;
     exitCode?: number | null;
+    oomKilled?: boolean;
     reason?: string;
     at?: string;
   };
@@ -174,5 +176,6 @@ async function deliver(event: ComputeEvent) {
     jobId: event.data.jobId,
     status: event.data.status ?? "unknown",
     exitCode: event.data.exitCode ?? null,
+    ...(event.data.oomKilled === true ? { oomKilled: true } : {}),
   } satisfies SandboxJobFinished);
 }

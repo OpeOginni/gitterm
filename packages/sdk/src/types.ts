@@ -831,6 +831,7 @@ export type SandboxJobFinished = {
   jobId: string;
   status: string;
   exitCode: number | null;
+  oomKilled?: boolean;
 };
 
 export type ManagedSandboxCreateInput = {
