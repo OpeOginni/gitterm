@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -16,9 +17,15 @@ const DEFAULT_BASE_URL = "https://api.instabox.sh";
 const NAME_PREFIX = "gitterm-sbx-";
 const PUBLIC_PREVIEWS_LABEL = "gitterm_public_previews";
 export const INSTABOX_MAC_PREFIX = "mac-";
+export const INSTABOX_WINDOWS_PREFIX = "win-";
 export const isInstaboxMacId = (id: string) => id.startsWith(INSTABOX_MAC_PREFIX);
+export const isInstaboxWindowsId = (id: string) => id.startsWith(INSTABOX_WINDOWS_PREFIX);
 const rawMachineId = (id: string) =>
-  isInstaboxMacId(id) ? id.slice(INSTABOX_MAC_PREFIX.length) : id;
+  isInstaboxMacId(id)
+    ? id.slice(INSTABOX_MAC_PREFIX.length)
+    : isInstaboxWindowsId(id)
+      ? id.slice(INSTABOX_WINDOWS_PREFIX.length)
+      : id;
 
 const OPERATION_POLL_LIMIT_MS = 180_000;
 /** A delete right after create can meet the create's setup: InstaBox answers a retryable 409. */
@@ -140,6 +147,8 @@ export type InstaboxSandboxConfig = {
   memMiB?: number;
   /** GPU selector, e.g. `l4` or `l4:2`. */
   gpu?: string;
+  /** Provision an InstaBox Windows VM (`templateId: "windows"`). */
+  windows?: boolean;
   /** Provision a dedicated Apple Silicon macOS box (`templateId: "macos"`). Requires `acceptMinimumLease: true`. */
   macOS?: boolean;
   /**
@@ -232,7 +241,14 @@ function fileFailure(error: unknown, verb: "read" | "write", path: string): Sand
   return failure(error, `${verb} ${path}`);
 }
 
+function isWindowsMachine(machine: InstaboxMachine, forceWin = false): boolean {
+  return (
+    forceWin || machine.template?.id === "windows" || machine.metadata?.gitterm_os === "windows"
+  );
+}
+
 function isMacMachine(machine: InstaboxMachine, forceMac = false): boolean {
+  if (isWindowsMachine(machine)) return false;
   return (
     forceMac ||
     Boolean(machine.lease) ||
@@ -242,9 +258,17 @@ function isMacMachine(machine: InstaboxMachine, forceMac = false): boolean {
   );
 }
 
-function infoFrom(machine: InstaboxMachine, forceMac = false): SandboxProviderInfo {
-  const mac = isMacMachine(machine, forceMac);
-  const id = mac ? `${INSTABOX_MAC_PREFIX}${machine.id}` : machine.id;
+function infoFrom(
+  machine: InstaboxMachine,
+  force: { mac?: boolean; win?: boolean } = {},
+): SandboxProviderInfo {
+  const win = isWindowsMachine(machine, force.win);
+  const mac = !win && isMacMachine(machine, force.mac);
+  const id = mac
+    ? `${INSTABOX_MAC_PREFIX}${machine.id}`
+    : win
+      ? `${INSTABOX_WINDOWS_PREFIX}${machine.id}`
+      : machine.id;
   const state: SandboxProviderInfo["state"] =
     machine.state === "running"
       ? "running"
@@ -322,11 +346,20 @@ export function createInstaboxSandboxTransport(
     (config.vcpus ||
       config.memMiB ||
       config.gpu ||
+      config.windows ||
       (config.template && config.template !== "macos"))
   )
     throw new SandboxProviderError(
       "provider",
-      "InstaBox macOS boxes have a fixed size and template: set macOS, or template/vcpus/memMiB/gpu, not both.",
+      "InstaBox macOS boxes have a fixed size and template: set macOS, or template/vcpus/memMiB/gpu/windows, not both.",
+    );
+  if (
+    config.windows &&
+    (config.gpu || config.macOS || (config.template && config.template !== "windows"))
+  )
+    throw new SandboxProviderError(
+      "provider",
+      "InstaBox Windows boxes cannot combine with gpu, macOS or another template.",
     );
 
   // Private port tokens are returned only when created or rotated; cache them per port.
@@ -488,24 +521,32 @@ export function createInstaboxSandboxTransport(
   const run: SandboxTransport["run"] = async (id, command, options = {}) => {
     try {
       const mac = isInstaboxMacId(id);
+      const win = isInstaboxWindowsId(id);
       const timeoutSeconds = Math.min(
         600,
         Math.max(1, Math.ceil((options.timeoutMs ?? 60_000) / 1000)),
       );
-      const cmd = mac ? `export PATH="$HOME/.local/bin:$PATH"\n${command}` : command;
+      const execBody: Record<string, unknown> = win
+        ? {
+            argv: [WINDOWS_BASH, "-c", windowsScript(command, options.cwd ?? profile.home)],
+            ...(options.env && Object.keys(options.env).length > 0 ? { envs: options.env } : {}),
+            timeoutSeconds,
+            noHistory: true,
+          }
+        : {
+            cmd: mac ? `export PATH="$HOME/.local/bin:$PATH"\n${command}` : command,
+            ...(options.cwd ? { cwd: options.cwd } : {}),
+            ...(options.env && Object.keys(options.env).length > 0 ? { envs: options.env } : {}),
+            timeoutSeconds,
+            noHistory: true,
+          };
       const result = await requestJson<{
         exitCode?: number;
         stdout?: string;
         stderr?: string;
         timedOut?: boolean;
       }>("POST", `/v1/machines/${encodeURIComponent(rawMachineId(id))}/exec`, {
-        body: {
-          cmd,
-          ...(options.cwd ? { cwd: options.cwd } : {}),
-          ...(options.env && Object.keys(options.env).length > 0 ? { envs: options.env } : {}),
-          timeoutSeconds,
-          noHistory: true,
-        },
+        body: execBody,
       });
       if (result.timedOut) throw new SandboxProviderError("timeout", "InstaBox command timed out.");
       return {
@@ -528,6 +569,14 @@ export function createInstaboxSandboxTransport(
       const requestedTemplate =
         input.template ?? (input.machine?.template as string | undefined) ?? config.template;
       const mac = Boolean(input.machine?.macOS ?? config.macOS) || requestedTemplate === "macos";
+      const win =
+        Boolean(input.machine?.windows ?? config.windows) || requestedTemplate === "windows";
+      if (mac && win) {
+        throw new SandboxProviderError(
+          "provider",
+          "Choose either macOS or windows for an InstaBox sandbox, not both.",
+        );
+      }
       const acceptMinimumLease = Boolean(
         input.machine?.acceptMinimumLease ?? config.acceptMinimumLease,
       );
@@ -546,7 +595,7 @@ export function createInstaboxSandboxTransport(
       const metadata = sanitizeMetadata({
         ...input.labels,
         ...(input.publicPreviews ? { [PUBLIC_PREVIEWS_LABEL]: "true" } : {}),
-        ...(mac ? { gitterm_os: "macos" } : {}),
+        ...(mac ? { gitterm_os: "macos" } : win ? { gitterm_os: "windows" } : {}),
       });
       const env = sanitizeEnv(input.env);
       const vcpus = Number(input.machine?.vcpus ?? config.vcpus ?? 0) || undefined;
@@ -567,6 +616,10 @@ export function createInstaboxSandboxTransport(
         if (mac) {
           body.templateId = "macos";
           body.acceptMinimumLease = true;
+        } else if (win) {
+          body.templateId = "windows";
+          if (vcpus) body.vcpus = vcpus;
+          if (memMiB) body.memMiB = memMiB;
         } else {
           if (requestedTemplate) body.templateId = requestedTemplate;
           if (vcpus) body.vcpus = vcpus;
@@ -587,7 +640,11 @@ export function createInstaboxSandboxTransport(
 
       // From here the machine may exist: a failure deletes it, or reports it as `leftoverId`.
       const handle = (machineId: string) =>
-        mac ? `${INSTABOX_MAC_PREFIX}${machineId}` : machineId;
+        mac
+          ? `${INSTABOX_MAC_PREFIX}${machineId}`
+          : win
+            ? `${INSTABOX_WINDOWS_PREFIX}${machineId}`
+            : machineId;
       let created: SandboxProviderInfo;
       try {
         const done = await waitOperation(op, "create the sandbox");
@@ -597,7 +654,7 @@ export function createInstaboxSandboxTransport(
         const machine = done.machine ?? (await getMachine(handle(machineId!)));
         rememberMachine(machine);
         machinePublicPreviews.set(machine.id, Boolean(input.publicPreviews));
-        created = infoFrom(machine, mac);
+        created = infoFrom(machine, { mac, win });
       } catch (error) {
         const failed = failure(error, "create the sandbox");
         if (!op.machineId) throw failed;
@@ -614,6 +671,27 @@ export function createInstaboxSandboxTransport(
         } catch (error) {
           return discardFailedCreate(destroy, created.id, error);
         }
+      } else if (win && !snapshot) {
+        try {
+          const setup = await requestJson<{
+            exitCode?: number;
+            stderr?: string;
+            timedOut?: boolean;
+          }>("POST", `/v1/machines/${encodeURIComponent(rawMachineId(created.id))}/exec`, {
+            body: {
+              argv: powershell(WINDOWS_SETUP),
+              timeoutSeconds: 600,
+              noHistory: true,
+            },
+          });
+          if (setup.timedOut || (setup.exitCode ?? 1) !== 0)
+            throw new SandboxProviderError(
+              "provider",
+              `InstaBox Windows setup failed: ${setup.stderr || "PowerShell exited non-zero"}`,
+            );
+        } catch (error) {
+          return discardFailedCreate(destroy, created.id, error);
+        }
       }
 
       return created;
@@ -623,7 +701,7 @@ export function createInstaboxSandboxTransport(
       try {
         const machine = await getMachine(id);
         rememberMachine(machine);
-        return infoFrom(machine, isInstaboxMacId(id));
+        return infoFrom(machine, { mac: isInstaboxMacId(id), win: isInstaboxWindowsId(id) });
       } catch (error) {
         const classified = failure(error, "read the sandbox");
         if (classified.code === "not_found") return terminated(id);
@@ -684,7 +762,7 @@ export function createInstaboxSandboxTransport(
           // Fall back to reading state: already paused is a no-op; non-suspendable machines use stop.
           const machine = await getMachine(id);
           rememberMachine(machine);
-          if (infoFrom(machine, mac).state === "paused") return;
+          if (infoFrom(machine, { mac, win: isInstaboxWindowsId(id) }).state === "paused") return;
           if (!mac && machine.suspendable === false) {
             const op = await requestJson<InstaboxOperation>(
               "POST",
@@ -746,8 +824,9 @@ export function createInstaboxSandboxTransport(
 
     async writeFile(id, path, data) {
       const raw = rawMachineId(id);
+      const guestPath = isInstaboxWindowsId(id) ? windowsPath(path) : path;
       try {
-        const params = new URLSearchParams({ path, parents: "true" });
+        const params = new URLSearchParams({ path: guestPath, parents: "true" });
         await requestRaw("PUT", `/v1/machines/${encodeURIComponent(raw)}/files?${params}`, {
           rawBody: data,
           contentType: "application/octet-stream",
@@ -759,8 +838,9 @@ export function createInstaboxSandboxTransport(
 
     async readFile(id, path) {
       const raw = rawMachineId(id);
+      const guestPath = isInstaboxWindowsId(id) ? windowsPath(path) : path;
       try {
-        const params = new URLSearchParams({ path });
+        const params = new URLSearchParams({ path: guestPath });
         const res = await requestRaw(
           "GET",
           `/v1/machines/${encodeURIComponent(raw)}/files/content?${params}`,

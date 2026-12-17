@@ -110,6 +110,7 @@ export type SandboxTransportConfig =
       vcpus?: number;
       memMiB?: number;
       gpu?: string;
+      windows?: boolean;
       macOS?: boolean;
       acceptMinimumLease?: boolean;
     }

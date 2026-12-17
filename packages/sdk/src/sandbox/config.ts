@@ -152,6 +152,8 @@ export type OwnKeyAccountConfig =
       memMiB?: number;
       /** GPU selector, e.g. `l4` or `l4:2`. */
       gpu?: string;
+      /** Provision an InstaBox Windows VM (`templateId: "windows"`). */
+      windows?: boolean;
       /** Dedicated Apple Silicon macOS box. Requires `acceptMinimumLease: true`. */
       macOS?: boolean;
       /** Explicitly accept InstaBox's 24-hour minimum whole-Mac lease. */
@@ -549,6 +551,13 @@ function describeMachine(account: SandboxAccount): string {
     case "instabox": {
       if (config.macOS || config.template === "macos") {
         return `macOS on a dedicated InstaBox Apple Silicon Mac (16 GiB RAM, 128 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+      }
+      if (config.windows || config.template === "windows") {
+        const size =
+          config.vcpus || config.memMiB
+            ? `${config.vcpus ?? 4} vCPU, ${config.memMiB ? `${Math.round(config.memMiB / 1024)} GiB` : "default"} memory`
+            : "default size (4 vCPU, 8 GiB memory)";
+        return `Windows on InstaBox (${size})${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
       }
       const size = config.gpu
         ? `GPU (${config.gpu})`

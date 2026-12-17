@@ -11,7 +11,7 @@ $node = Join-Path $env:TEMP 'node.zip'
 Invoke-WebRequest -UseBasicParsing https://nodejs.org/dist/v24.11.1/node-v24.11.1-win-x64.zip -OutFile $node
 if ((Get-FileHash $node -Algorithm SHA256).Hash -ne '5355ae6d7c49eddcfde7d34ac3486820600a831bf81dc3bdca5c8db6a9bb0e76') { throw 'Unexpected Node.js checksum' }
 Expand-Archive $node -DestinationPath C:\cygwin64\opt -Force
-& C:\cygwin64\bin\bash.exe -lc 'mkdir -p /home/daytona /root /workspace && command -v setsid && command -v sha256sum'
+& C:\cygwin64\bin\bash.exe -lc 'mkdir -p /home/daytona /root /workspace /data/home && command -v setsid && command -v sha256sum'
 exit $LASTEXITCODE`;
 
 export const WINDOWS_BASH = "C:\\cygwin64\\bin\\bash.exe";

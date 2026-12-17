@@ -613,6 +613,15 @@ const extraProfiles = [
   },
   {
     providerName: "InstaBox",
+    key: "windows",
+    name: "Windows",
+    vcpus: 4,
+    memoryGb: 8,
+    description: "InstaBox Windows VM with Cygwin and Node.js. Requires an eligible InstaBox plan.",
+    providerOptions: { windows: true },
+  },
+  {
+    providerName: "InstaBox",
     key: "macos",
     name: "macOS · Apple Silicon",
     vcpus: null,

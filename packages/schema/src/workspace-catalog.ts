@@ -210,15 +210,23 @@ export const providerMachineOptionsSchemas = {
       vcpus: z.number().int().positive().optional(),
       memMiB: z.number().int().positive().optional(),
       gpu: z.string().trim().min(1).optional(),
+      windows: z.boolean().optional(),
       macOS: z.boolean().optional(),
     })
     .strict()
     .refine(
       (o) =>
         o.macOS
-          ? !(o.vcpus || o.memMiB || o.gpu || (o.template && o.template !== "macos"))
+          ? !(o.vcpus || o.memMiB || o.gpu || o.windows || (o.template && o.template !== "macos"))
           : o.template !== "macos",
-      "InstaBox macOS machines set macOS: true and use a fixed size: no vcpus, memMiB, gpu or other template.",
+      "InstaBox macOS machines set macOS: true and use a fixed size: no vcpus, memMiB, gpu, windows or other template.",
+    )
+    .refine(
+      (o) =>
+        o.windows
+          ? !(o.gpu || o.macOS || (o.template && o.template !== "windows"))
+          : o.template !== "windows",
+      "InstaBox Windows machines set windows: true and cannot combine with gpu, macOS or another template.",
     ),
   modal: z
     .object({

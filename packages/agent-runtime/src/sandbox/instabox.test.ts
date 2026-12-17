@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createInstaboxSandboxTransport, INSTABOX_MAC_PREFIX } from "./instabox";
+import {
+  createInstaboxSandboxTransport,
+  INSTABOX_MAC_PREFIX,
+  INSTABOX_WINDOWS_PREFIX,
+} from "./instabox";
 import { SandboxProviderError } from "./types";
 
 type RecordedRequest = {
@@ -804,12 +808,13 @@ describe("InstaBox edge cases", () => {
     expect(requests[0]!.headers["x-confirm-delete"]).toBe("sn_gone");
   });
 
-  test("list recognises Macs by template and lease", async () => {
+  test("list recognises Macs by template and lease and Windows by template", async () => {
     const { fetch: fetchMock } = mockFetch(() =>
       json({
         machines: [
           { id: "m_mac", state: "stopped", template: { id: "macos" } },
           { id: "m_lease", state: "running", lease: { id: 1 } },
+          { id: "m_win", state: "running", template: { id: "windows" } },
           { id: "m_linux", state: "running" },
         ],
         nextCursor: null,
@@ -819,7 +824,67 @@ describe("InstaBox edge cases", () => {
     expect((await transport.list({})).map((i) => i.id)).toEqual([
       `${INSTABOX_MAC_PREFIX}m_mac`,
       `${INSTABOX_MAC_PREFIX}m_lease`,
+      `${INSTABOX_WINDOWS_PREFIX}m_win`,
       "m_linux",
     ]);
+  });
+
+  test("creates Windows sandbox with win- prefix, runs Cygwin setup, translates paths, and runs commands via Cygwin bash", async () => {
+    const rawId = "m_eeeeeeeeeeeeeeeeeeeeeeeeee";
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = new URL(req.url).pathname + new URL(req.url).search;
+      if (req.method === "POST" && path === "/v1/machines") {
+        return json({
+          id: "op_win",
+          machineId: rawId,
+          state: "succeeded",
+          machine: {
+            id: rawId,
+            state: "running",
+            suspendable: false,
+            template: { id: "windows" },
+            metadata: { gitterm_os: "windows" },
+          },
+        });
+      }
+      if (req.method === "POST" && path === `/v1/machines/${rawId}/exec`) {
+        return json({ exitCode: 0, stdout: "ok\n", stderr: "" });
+      }
+      if (req.method === "PUT" && path.startsWith(`/v1/machines/${rawId}/files?`)) {
+        return json({ created: true });
+      }
+      if (req.method === "GET" && path.startsWith(`/v1/machines/${rawId}/files/content?`)) {
+        return new Response(new Uint8Array([65, 66]), { status: 200 });
+      }
+      return json({ error: { code: "not_found", message: path } }, 404);
+    });
+
+    const transport = createInstaboxSandboxTransport(
+      { apiKey: "ibk_test", windows: true, vcpus: 4, memMiB: 8192 },
+      fetchMock,
+    );
+    const created = await transport.create({ labels: {}, timeoutMs: 600_000 });
+    expect(created.id).toBe(`${INSTABOX_WINDOWS_PREFIX}${rawId}`);
+    expect(requests[0]?.body).toMatchObject({
+      templateId: "windows",
+      vcpus: 4,
+      memMiB: 8192,
+      metadata: { gitterm_os: "windows" },
+    });
+    const setupReq = requests[1];
+    expect((setupReq?.body as { argv?: string[] } | undefined)?.argv?.[0]).toBe("powershell.exe");
+
+    await transport.run(created.id, "echo hi", { cwd: "/data/home" });
+    const runReq = requests[2];
+    expect((runReq?.body as { argv?: string[] } | undefined)?.argv?.[0]).toBe(
+      "C:\\cygwin64\\bin\\bash.exe",
+    );
+
+    await transport.writeFile(created.id, "/data/home/f.txt", new Uint8Array([65, 66]));
+    expect(new URL(requests[3]!.url).searchParams.get("path")).toBe("C:/cygwin64/data/home/f.txt");
+
+    const bytes = await transport.readFile(created.id, "/data/home/f.txt");
+    expect(new URL(requests[4]!.url).searchParams.get("path")).toBe("C:/cygwin64/data/home/f.txt");
+    expect(Array.from(bytes)).toEqual([65, 66]);
   });
 });
