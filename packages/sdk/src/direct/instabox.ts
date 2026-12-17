@@ -12,9 +12,10 @@ export function createInstaboxDirectProvider(
   config: InstaboxDirectProviderConfig,
 ): DirectProviderAdapter {
   if (!config.apiKey.trim()) throw new Error("InstaBox apiKey is required");
-  if (config.windows === true)
+  const template = config.template?.trim() || undefined;
+  if (config.windows === true || template === "windows")
     throw new Error("InstaBox Windows is supported for sandboxes only right now, not workspaces.");
-  const macOS = config.macOS === true;
+  const macOS = config.macOS === true || template === "macos";
   const acceptMinimumLease = config.acceptMinimumLease === true;
   return createTransportDirectProvider({
     name: "instabox",
@@ -30,7 +31,7 @@ export function createInstaboxDirectProvider(
       apiKey: config.apiKey,
       ...(config.orgId ? { orgId: config.orgId } : {}),
       ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-      ...(config.template ? { template: config.template } : {}),
+      ...(template ? { template } : {}),
       ...(config.snapshot ? { snapshot: config.snapshot } : {}),
       ...(macOS ? { macOS: true } : {}),
       ...(acceptMinimumLease ? { acceptMinimumLease: true } : {}),

@@ -126,6 +126,21 @@ describe("built-in direct providers", () => {
         provider: { type: "instabox", apiKey: "key", windows: true },
       }),
     ).toThrow(/sandboxes only/);
+    expect(() =>
+      createDirectGittermClient({
+        provider: { type: "instabox", apiKey: "key", template: "windows" },
+      }),
+    ).toThrow(/sandboxes only/);
+
+    const macByTemplate = createDirectGittermClient({
+      provider: {
+        type: "instabox",
+        apiKey: "key",
+        template: "macos",
+        acceptMinimumLease: true,
+      },
+    });
+    expect(macByTemplate.provider.capabilities.ephemeralPause).toBe("state-losing");
 
     const bodies: unknown[] = [];
     const originalFetch = globalThis.fetch;

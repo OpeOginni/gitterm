@@ -669,7 +669,10 @@ function WorkspaceDetails({
               {isOpencode && (
                 <CopyField
                   label="Project path"
-                  value={getWorkspaceProjectPath(providerKey, workspace.repositoryUrl)}
+                  value={getWorkspaceProjectPath(providerKey, workspace.repositoryUrl, {
+                    externalInstanceId: workspace.externalInstanceId,
+                    os: machineProfileOf(workspace, provider)?.os,
+                  })}
                 />
               )}
             </DetailGroup>
