@@ -33,15 +33,33 @@ export async function settleProviderLifecycleEvent({
     // when the sandbox resumed: before the restart recorded its activity, so `eventIsCurrent`
     // would drop it. A started workspace is only taken over once no operation holds it.
     const stampedIso = stampedAt.toISOString();
+    const eventIso = eventDate.toISOString();
     const resumed = await updateWorkspaceStatusAndInvalidate(
       and(
         where,
-        inArray(workspace.status, ["paused", "pending"]),
         or(
-          isNull(workspace.upstreamUrl),
+          // A paused workspace (including plain sandboxes without an upstreamUrl) only resumes
+          // from an event at least as new as the recorded pause; otherwise a retried resume
+          // could restart billing after a newer pause.
           and(
+            eq(workspace.status, "paused"),
+            sql`coalesce(${workspace.pausedAt}, ${workspace.updatedAt}) <= ${eventIso}::timestamp`,
             lte(workspace.updatedAt, eventDate),
-            or(isNull(workspace.operationLeaseUntil), lt(workspace.operationLeaseUntil, now)),
+            or(
+              isNull(workspace.upstreamUrl),
+              isNull(workspace.operationLeaseUntil),
+              lt(workspace.operationLeaseUntil, now),
+            ),
+          ),
+          and(
+            eq(workspace.status, "pending"),
+            or(
+              isNull(workspace.upstreamUrl),
+              and(
+                lte(workspace.updatedAt, eventDate),
+                or(isNull(workspace.operationLeaseUntil), lt(workspace.operationLeaseUntil, now)),
+              ),
+            ),
           ),
         ),
       ),

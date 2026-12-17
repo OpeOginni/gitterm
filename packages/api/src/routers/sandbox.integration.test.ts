@@ -756,6 +756,22 @@ integration(
     expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(0);
     expect((await current()).status).toBe("running");
     expect(await openSessions()).toHaveLength(1);
+
+    // Even for a plain sandbox (no upstreamUrl), a newer pause blocks a retry of an older resume,
+    // and ensureOpenUsageSession never opens billing on a paused workspace.
+    await db.update(workspace).set({ upstreamUrl: null }).where(eq(workspace.id, sandbox.id));
+    const secondPauseAt = minutesAgo(2);
+    expect((await e2bWebhook(providerId, "paused", secondPauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    const { ensureOpenUsageSession } = await import("../utils/metering");
+    expect(await ensureOpenUsageSession(sandbox.id, userId, resumeAt)).toBeNull();
+    expect(await openSessions()).toHaveLength(0);
   },
 );
 

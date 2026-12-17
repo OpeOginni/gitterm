@@ -58,11 +58,12 @@ export async function ensureOpenUsageSession(
   const now = new Date();
   const effectiveStart = startedAt && startedAt.getTime() < now.getTime() ? startedAt : now;
   const run = async (tx: Pick<typeof db, "select" | "insert">) => {
-    await tx
-      .select({ id: workspace.id })
+    const [ws] = await tx
+      .select({ id: workspace.id, status: workspace.status })
       .from(workspace)
       .where(eq(workspace.id, workspaceId))
       .for("update");
+    if (!ws || ws.status === "paused" || ws.status === "terminated") return null;
     const [existing] = await tx
       .select({ id: usageSession.id })
       .from(usageSession)
