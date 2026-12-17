@@ -13,10 +13,10 @@ import type { Rate } from "@/lib/site/rates";
 
 const FREE_CREDIT_MICROS = 3_000_000;
 
-const SOON = [
-  { name: "Windows", detail: "Windows Server" },
-  { name: "macOS", detail: "Apple silicon" },
-  { name: "GPU", detail: "NVIDIA GPUs" },
+const SOON: Array<{ name: string; detail: string; kind: "windows" | "macos" | "gpu" }> = [
+  { name: "Windows", detail: "Windows Server", kind: "windows" },
+  { name: "macOS", detail: "Apple silicon", kind: "macos" },
+  { name: "GPU", detail: "NVIDIA GPUs", kind: "gpu" },
 ];
 
 const primaryButton =
@@ -104,20 +104,37 @@ function Row({
 export function RatesGrid({ initial }: { initial?: Rate[] }) {
   const rates = useRates(initial);
   if (!isBillingEnabled()) return null;
+  const hasWindows = rates.some((r) => r.os === "windows");
+  const hasMac = rates.some((r) => r.os === "macos");
+  const hasGpu = rates.some((r) => Boolean(r.gpu));
+  const comingSoon = SOON.filter(
+    (m) =>
+      !(
+        (m.kind === "windows" && hasWindows) ||
+        (m.kind === "macos" && hasMac) ||
+        (m.kind === "gpu" && hasGpu)
+      ),
+  );
   return (
     <ul className="m-0 grid list-none gap-px border border-line bg-line p-0 [&>*]:bg-background">
       {rates.map((rate) => (
         <Row
           key={rate.key}
           name={rate.name}
-          detail={[rate.vcpus && `${rate.vcpus} vCPU`, rate.memoryGb && `${rate.memoryGb} GB`]
+          detail={[
+            rate.vcpus && `${rate.vcpus} vCPU`,
+            rate.memoryGb && `${rate.memoryGb} GB`,
+            rate.gpu,
+            rate.os === "windows" && "Windows",
+            rate.os === "macos" && "macOS",
+          ]
             .filter(Boolean)
             .join(", ")}
           price={dollars(rate.priceMicrosPerHour)}
         />
       ))}
-      {SOON.map((machine) => (
-        <Row key={machine.name} {...machine} />
+      {comingSoon.map((machine) => (
+        <Row key={machine.name} name={machine.name} detail={machine.detail} />
       ))}
     </ul>
   );
