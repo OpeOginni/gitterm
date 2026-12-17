@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.10.1
+
+### Patch Changes
+
+- 7b3509e: Built and tested against OpenCode 2.6.1, including its cookie-free browser pairing. Pi workspaces on your own providers now install Pi 1.10.0.
+
 ## 0.10.0
 
 ### Minor Changes
