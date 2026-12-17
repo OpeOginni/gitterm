@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Context } from "../context";
-import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { SandboxProviderError, type SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot";
 
 /**
@@ -71,6 +71,8 @@ const requested = new Map<
 let failDestroys = 0;
 /** Provider-side state; destroy marks a sandbox gone unless `acceptOnlyDestroys` is set. */
 const providerStates = new Map<string, "running" | "paused" | "terminated">();
+/** Why the provider says a sandbox stopped, as its status read reports it. */
+const providerStopped = new Map<string, SandboxStopped>();
 let acceptOnlyDestroys = false;
 const WEBHOOK_SECRET = "test-webhook-secret";
 const mocks: { mockRestore(): void }[] = [];
@@ -157,6 +159,7 @@ beforeAll(async () => {
       return {
         id,
         state: providerStates.get(id) ?? "running",
+        stopped: providerStopped.get(id),
         labels: {},
         startedAt: null,
         expiresAt: null,
@@ -660,12 +663,16 @@ integration(
 );
 
 /** Delivers a signed E2B lifecycle webhook, as the listener does. */
-async function e2bWebhook(providerId: string, type: "paused" | "resumed") {
+async function e2bWebhook(
+  providerId: string,
+  type: "paused" | "resumed",
+  at = new Date(Date.now() + 1_000),
+) {
   const event = {
     id: randomUUID(),
     version: "v2",
     type: `sandbox.lifecycle.${type}`,
-    timestamp: new Date(Date.now() + 1_000).toISOString(),
+    timestamp: at.toISOString(),
     eventData: {},
     event_category: "lifecycle",
     event_label: type === "paused" ? "pause" : "resume",
@@ -706,6 +713,78 @@ integration("#5 a signed E2B pause webhook settles a sandbox's status and usage"
     "e2b-traffic-access-token": "t",
   });
 });
+
+integration(
+  "a delayed pause doesn't hide a newer resume, reopens metering, and ignores retried pauses",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "late-pause", lifetimeMinutes: 5 });
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    // Last active before both events, and started, so a resume is checked against its time.
+    const [row] = await db
+      .update(workspace)
+      .set({
+        startedAt: minutesAgo(10),
+        lastActiveAt: minutesAgo(10),
+        upstreamUrl: "https://3000-fake.e2b.app",
+      })
+      .where(eq(workspace.id, sandbox.id))
+      .returning();
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    const current = async () =>
+      (await db.select().from(workspace).where(eq(workspace.id, sandbox.id)))[0]!;
+    const openSessions = async () =>
+      (await db.select().from(usageSession).where(eq(usageSession.workspaceId, sandbox.id))).filter(
+        (session) => !session.stoppedAt,
+      );
+
+    const pauseAt = minutesAgo(5);
+    const resumeAt = minutesAgo(4);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    // Provider-initiated resume brings it back to running, clears pausedAt, and reopens 1 session.
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
+
+    // Retrying the earlier pause event must not undo the newer resume or close its session.
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+
+    // Even for a plain sandbox (no upstreamUrl), a newer pause blocks a retry of an older resume,
+    // and ensureOpenUsageSession never opens billing on a paused workspace.
+    await db.update(workspace).set({ upstreamUrl: null }).where(eq(workspace.id, sandbox.id));
+    const secondPauseAt = minutesAgo(2);
+    expect((await e2bWebhook(providerId, "paused", secondPauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    const { ensureOpenUsageSession } = await import("../utils/metering");
+    expect(await ensureOpenUsageSession(sandbox.id, userId, resumeAt)).toBeNull();
+    expect(await openSessions()).toHaveLength(0);
+
+    // A restart leaves the workspace pending with the pause still recorded: a resume from before
+    // that pause is stale, while a newer one takes it over.
+    await db.update(workspace).set({ status: "pending" }).where(eq(workspace.id, sandbox.id));
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("pending");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", minutesAgo(1))).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
+  },
+);
 
 integration("a sandbox is provisioned at the machine profile it is billed at", async () => {
   await terminateAll(userId);
@@ -1119,6 +1198,20 @@ integration("runtime access never publishes a restart another call has claimed",
   expect(after!.status).toBe("pending");
 });
 
+integration("the status sweep finds an always-on sandbox the provider paused", async () => {
+  await terminateAll(userId);
+  const sandbox = await caller(userId).create({ name: "always-on-sweep", lifetimeMinutes: 5 });
+  const [row] = await db
+    .update(workspace)
+    .set({ alwaysOn: true, updatedAt: new Date(Date.now() - 60 * 60_000) })
+    .where(eq(workspace.id, sandbox.id))
+    .returning();
+  providerStates.set(row!.externalInstanceId.split(":").at(-1)!, "paused");
+  expect((await internal().settleProviderPausedWorkspaces()).paused).toBe(1);
+  const [after] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+  expect(after!.status).toBe("paused");
+});
+
 integration("an idle pause of a sandbox the provider lost terminates it", async () => {
   await terminateAll(userId);
   const sandbox = await caller(userId).create({ name: "lost", lifetimeMinutes: 5 });
@@ -1171,6 +1264,75 @@ integration("#5 a signed Boat archive webhook pauses a Boat sandbox", async () =
   expect((result as { updated: unknown[] }).updated).toHaveLength(1);
   expect((await caller(userId).get({ sandboxId: sandbox.id })).status).toBe("paused");
 });
+
+/** Delivers a Daytona error webhook signed per Standard Webhooks, as the listener does. */
+async function daytonaErrorWebhook(sandboxId: string) {
+  const rawBody = JSON.stringify({
+    event: "sandbox.state.updated",
+    id: sandboxId,
+    newState: "error",
+    errorReason: "Sandbox failed",
+    updatedAt: new Date(Date.now() + 1_000).toISOString(),
+  });
+  const webhookId = `msg_${randomUUID()}`;
+  const webhookTimestamp = String(Math.floor(Date.now() / 1000));
+  const key = Buffer.from(WEBHOOK_SECRET, "base64");
+  const webhookSignature = `v1,${createHmac("sha256", key).update(`${webhookId}.${webhookTimestamp}.${rawBody}`).digest("base64")}`;
+  return (await internal().processDaytonaWebhook({
+    rawBody,
+    webhookId,
+    webhookTimestamp,
+    webhookSignature,
+  } as never)) as { updated: { id: string; status: string }[] };
+}
+
+integration(
+  "a Daytona error webhook asks the provider: a running sandbox stays, a stop keeps its reason",
+  async () => {
+    await terminateAll(userId);
+    const [daytona] = await db
+      .select({ id: cloudProvider.id })
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "daytona"));
+    const [recovered, crashed] = await Promise.all(
+      ["daytona-recovered", "daytona-crashed"].map(async (name) => {
+        const sandbox = await caller(userId).create({ name, lifetimeMinutes: 5 });
+        const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+        const providerId = row!.externalInstanceId.split(":").at(-1)!;
+        await db
+          .update(workspace)
+          .set({
+            cloudProviderId: daytona!.id,
+            externalInstanceId: `sandbox:daytona:${providerId}`,
+          })
+          .where(eq(workspace.id, sandbox.id));
+        return { id: sandbox.id, providerId };
+      }),
+    );
+    const stopReasonOf = async (id: string) =>
+      (
+        await db
+          .select({ status: workspace.status, stopReason: workspace.stopReason })
+          .from(workspace)
+          .where(eq(workspace.id, id))
+      )[0];
+
+    // The provider says it runs again, so the error is stale.
+    expect((await daytonaErrorWebhook(recovered!.providerId)).updated).toHaveLength(0);
+    expect(await stopReasonOf(recovered!.id)).toEqual({ status: "running", stopReason: null });
+
+    // The provider's own reason beats the event's generic error.
+    providerStates.set(crashed!.providerId, "paused");
+    providerStopped.set(crashed!.providerId, { reason: "oom", detail: "OOMKilled" });
+    try {
+      const result = await daytonaErrorWebhook(crashed!.providerId);
+      expect(result.updated.map((row) => [row.id, row.status])).toEqual([[crashed!.id, "paused"]]);
+    } finally {
+      providerStopped.delete(crashed!.providerId);
+    }
+    expect(await stopReasonOf(crashed!.id)).toEqual({ status: "paused", stopReason: "oom" });
+  },
+);
 
 /** Delivers an InstaBox lifecycle webhook signed per Standard Webhooks, as the listener does. */
 async function instaboxWebhook(
@@ -1261,7 +1423,14 @@ integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", a
     .set({ startedAt: startedTenMinAgo })
     .where(eq(usageSession.workspaceId, erroredBox.id));
   const errored = await instaboxWebhook("sandbox.error", "ib-err", erroredFiveMinAgo);
-  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([[erroredBox.id, "paused"]]);
+  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([
+    [erroredBox.id, "terminated"],
+  ]);
+  const [errWorkspace] = await db
+    .select({ stopReason: workspace.stopReason })
+    .from(workspace)
+    .where(eq(workspace.id, erroredBox.id));
+  expect(errWorkspace?.stopReason).toBe("error");
   const [errSession] = await db
     .select()
     .from(usageSession)
@@ -1284,6 +1453,48 @@ integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", a
     expect(await handleOf(sandbox.id)).toBe("");
   }
 });
+
+integration(
+  "#5 a delayed InstaBox deletion terminates despite newer activity, and while pending",
+  async () => {
+    await terminateAll(userId);
+    const [active, starting] = await Promise.all(
+      ["instabox-active", "instabox-pending"].map((name) =>
+        caller(userId).create({ provider: "instabox", name, lifetimeMinutes: 5 }),
+      ),
+    );
+    // The user worked in the sandbox after InstaBox deleted it; the delivery arrives late.
+    const deletedAt = new Date(Date.now() - 60_000);
+    await db
+      .update(workspace)
+      .set({ externalInstanceId: "sandbox:instabox:ib-active", lastActiveAt: new Date() })
+      .where(eq(workspace.id, active!.id));
+    await db
+      .update(workspace)
+      .set({
+        externalInstanceId: "sandbox:instabox:ib-pending",
+        status: "pending",
+        lastActiveAt: new Date(),
+      })
+      .where(eq(workspace.id, starting!.id));
+
+    for (const [sandbox, sandboxId] of [
+      [active!, "ib-active"],
+      [starting!, "ib-pending"],
+    ] as const) {
+      const deleted = await instaboxWebhook("sandbox.deleted", sandboxId, deletedAt);
+      expect(deleted.updated.map((row) => [row.id, row.status])).toEqual([
+        [sandbox.id, "terminated"],
+      ]);
+      expect(await handleOf(sandbox.id)).toBe("");
+      const sessions = await db
+        .select()
+        .from(usageSession)
+        .where(eq(usageSession.workspaceId, sandbox.id));
+      expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
+    }
+  },
+);
 
 integration("#6 concurrent creates cannot exceed the plan's workspace limit", async () => {
   await terminateAll(userId);

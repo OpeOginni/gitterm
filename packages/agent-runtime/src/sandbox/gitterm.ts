@@ -15,12 +15,14 @@ const info = (sandbox: {
   labels: Record<string, string>;
   startedAt: string | null;
   expiresAt: string | null;
+  stopped?: SandboxProviderInfo["stopped"];
 }): SandboxProviderInfo => ({
   id: sandbox.id,
   state: sandbox.state,
   labels: sandbox.labels,
   startedAt: sandbox.startedAt,
   expiresAt: sandbox.expiresAt,
+  ...(sandbox.stopped ? { stopped: sandbox.stopped } : {}),
 });
 
 /**

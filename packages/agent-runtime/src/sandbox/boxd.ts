@@ -82,6 +82,7 @@ function infoFrom(machine: BoxdMachine): SandboxProviderInfo {
     labels: machine.labels ?? {},
     startedAt: machine.createdAt ? machine.createdAt.toISOString() : null,
     expiresAt: machine.deleteAt ? machine.deleteAt.toISOString() : null,
+    ...(machine.status === "failed" ? { stopped: { reason: "error" as const } } : {}),
   };
 }
 

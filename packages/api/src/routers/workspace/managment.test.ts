@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import type { MachineProfileType } from "@gitterm/db/schema/cloud";
 import type { Entitlements } from "@gitterm/schema/billing";
 import {
   canRunOnProvider,
+  describeMachineProfiles,
   pickDefaultProvider,
+  providerStopRecord,
   resolveRepositoryProvisioningAuth,
   workspaceCreateSchema,
+  workspaceProfileBlock,
 } from "./managment";
 
 describe("managed repository credentials", () => {
@@ -74,5 +78,83 @@ describe("workspace provider eligibility", () => {
       )?.id,
     ).toBe("boat-row");
     expect(pickDefaultProvider([], "boat-row")).toBeUndefined();
+  });
+});
+
+describe("provider stop record", () => {
+  test("a crash or OOM closes usage as an error and keeps the provider's words", () => {
+    expect(providerStopRecord({ reason: "oom", detail: "OOMKilled", exitCode: 137 })).toEqual({
+      stopSource: "error",
+      stopReason: "oom",
+      stopReasonDetail: "OOMKilled",
+    });
+    expect(providerStopRecord({ reason: "error" }).stopSource).toBe("error");
+  });
+
+  test("an expiry or an unexplained stop is the provider's doing and clears old reasons", () => {
+    expect(providerStopRecord({ reason: "expired" }).stopSource).toBe("provider_auto");
+    expect(providerStopRecord(undefined)).toEqual({
+      stopSource: "provider_auto",
+      stopReason: null,
+      stopReasonDetail: null,
+    });
+  });
+});
+
+describe("workspace machines", () => {
+  const profile = (key: string, providerOptions: Record<string, unknown>) =>
+    ({
+      id: `${key}-id`,
+      cloudProviderId: "gitterm-row",
+      key,
+      name: key,
+      description: null,
+      vcpus: 2,
+      memoryGb: 4,
+      providerOptions,
+      isDefault: key === "linux",
+      isEnabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }) satisfies MachineProfileType;
+  const linux = profile("linux", {});
+  const windows = profile("windows", { os: "windows" });
+
+  test("InstaBox and managed Compute Windows machines run sandboxes only; Daytona Windows stays allowed", () => {
+    expect(workspaceProfileBlock("gitterm", windows, false)).toMatch(/sandboxes only/);
+    expect(workspaceProfileBlock("instabox", profile("ib", { windows: true }), true)).toMatch(
+      /sandboxes only/,
+    );
+    expect(workspaceProfileBlock("instabox", profile("ib", { template: "windows" }), true)).toMatch(
+      /sandboxes only/,
+    );
+    expect(workspaceProfileBlock("daytona", windows, false)).toBeNull();
+    expect(workspaceProfileBlock("gitterm", linux, false)).toBeNull();
+  });
+
+  test("workspace machine lists leave managed Compute Windows machines out but keep Daytona Windows", () => {
+    const managed = describeMachineProfiles(
+      {
+        providerKey: "gitterm",
+        machineSelectionPolicy: { mode: "profiles" },
+        machineProfiles: [linux, windows],
+      },
+      { machineAccess: "any" } as Entitlements,
+      null,
+      false,
+    );
+    expect(managed.map((machine) => machine.key)).toEqual(["linux"]);
+
+    const daytona = describeMachineProfiles(
+      {
+        providerKey: "daytona",
+        machineSelectionPolicy: { mode: "profiles" },
+        machineProfiles: [linux, windows],
+      },
+      { machineAccess: "any" } as Entitlements,
+      null,
+      false,
+    );
+    expect(daytona.map((machine) => machine.key)).toEqual(["linux", "windows"]);
   });
 });

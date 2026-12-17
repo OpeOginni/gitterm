@@ -579,6 +579,9 @@ describe("InstaBox edge cases", () => {
       state = raw;
       expect((await transport.info(id)).state).toBe(mapped as never);
     }
+    expect((await transport.info(id)).stopped).toEqual({ reason: "error" });
+    state = "deleted";
+    expect((await transport.info(id)).stopped).toBeUndefined();
     expect((await transport.info(id)).expiresAt).toBe("2026-12-18T00:00:00Z");
     missing = true;
     expect(await transport.info(id)).toMatchObject({ id, state: "terminated" });

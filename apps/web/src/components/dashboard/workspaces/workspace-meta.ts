@@ -31,6 +31,10 @@ export const isSandbox = (workspace: Workspace) => workspace.image.agentType.key
 export const isLive = (workspace: Workspace) =>
   workspace.status === "running" || workspace.status === "pending";
 
+/** Why a stopped workspace stopped; null while it runs or after a manual pause or terminate. */
+export const stopReasonOf = (workspace: Workspace) =>
+  workspace.status === "paused" || workspace.status === "terminated" ? workspace.stopReason : null;
+
 export const STATUS: Record<string, { label: string; tone: Tone }> = {
   running: { label: "Running", tone: "ok" },
   pending: { label: "Starting", tone: "busy" },

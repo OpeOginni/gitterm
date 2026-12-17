@@ -1,4 +1,4 @@
-import { db, and, inArray, isNull, sql } from "@gitterm/db";
+import { db, and, eq, inArray, isNull, sql } from "@gitterm/db";
 import { usageSession, workspace, type SessionStopSource } from "@gitterm/db/schema/workspace";
 import { shouldMeterUsage } from "../config/features";
 import { getIdleTimeoutMinutes } from "../service/config/system-config";
@@ -40,6 +40,43 @@ export async function createUsageSession(
     .returning();
 
   return session!.id;
+}
+
+/**
+ * Ensure a running workspace has an open usage session without duplicating one an in-flight
+ * restart already opened. Skipped if usage metering is disabled.
+ */
+export async function ensureOpenUsageSession(
+  workspaceId: string,
+  userId: string,
+  startedAt?: Date,
+  executor?: Pick<typeof db, "select" | "insert">,
+): Promise<string | null> {
+  if (!shouldMeterUsage()) {
+    return null;
+  }
+  const now = new Date();
+  const effectiveStart = startedAt && startedAt.getTime() < now.getTime() ? startedAt : now;
+  const run = async (tx: Pick<typeof db, "select" | "insert">) => {
+    const [ws] = await tx
+      .select({ id: workspace.id, status: workspace.status })
+      .from(workspace)
+      .where(eq(workspace.id, workspaceId))
+      .for("update");
+    if (!ws || ws.status === "paused" || ws.status === "terminated") return null;
+    const [existing] = await tx
+      .select({ id: usageSession.id })
+      .from(usageSession)
+      .where(and(eq(usageSession.workspaceId, workspaceId), isNull(usageSession.stoppedAt)))
+      .limit(1);
+    if (existing) return existing.id;
+    const [session] = await tx
+      .insert(usageSession)
+      .values({ workspaceId, userId, startedAt: effectiveStart })
+      .returning({ id: usageSession.id });
+    return session!.id;
+  };
+  return executor ? run(executor) : db.transaction(run);
 }
 
 /**

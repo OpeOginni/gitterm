@@ -18,6 +18,7 @@ import {
   Infinity as InfinityIcon,
   Loader2,
   Lock,
+  MemoryStick,
   Monitor,
   Pause,
   Play,
@@ -73,9 +74,11 @@ import {
   machineProfileOf,
   repoHref,
   repoName,
+  stopReasonOf,
   type CloudProvider,
   type Workspace,
 } from "./workspace-meta";
+import { StopReasonBadge } from "./stop-reason-badge";
 
 const invalidateWorkspaces = () =>
   queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
@@ -118,6 +121,7 @@ export function WorkspaceRow({
   const status = STATUS[workspace.status] ?? { label: workspace.status, tone: "muted" as const };
   const workspaceUrl = workspace.subdomain ? getWorkspaceUrl(workspace.subdomain) : null;
   const repo = repoName(workspace.repositoryUrl);
+  const stopReason = stopReasonOf(workspace);
 
   const isT3 = isT3Agent(agent.name, agent.provisionerKey);
   const isOpencode = isOpencodeAgent(agent.name, agent.provisionerKey);
@@ -368,6 +372,7 @@ export function WorkspaceRow({
                   <span className="max-sm:sr-only">Always on</span>
                 </span>
               )}
+              <StopReasonBadge reason={stopReason} detail={workspace.stopReasonDetail} />
             </span>
             <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]">
               {repo && (
@@ -524,6 +529,12 @@ function WorkspaceDetails({
     (profile.memoryGb ?? 0) <= 4 &&
     Boolean(provider?.machineProfiles.some((p) => !p.available && p.os === "linux" && !p.gpu));
   const repoUrl = repoHref(workspace);
+  const stopReason = stopReasonOf(workspace);
+  const stopDetail = workspace.stopReasonDetail ? (
+    <p className="line-clamp-2 text-[12px] text-fg-4" title={workspace.stopReasonDetail}>
+      {workspace.stopReasonDetail}
+    </p>
+  ) : null;
   const ports = Object.entries(workspace.exposedPorts ?? {});
 
   const pause = useMutation(
@@ -594,6 +605,60 @@ function WorkspaceDetails({
 
   const showAccess = isRunning && workspaceUrl;
 
+  let stopNotice: ReactNode = null;
+  if (stopReason === "oom") {
+    const larger = provider?.machineProfiles
+      .filter(
+        (p) =>
+          p.available &&
+          p.os === profile?.os &&
+          !p.gpu &&
+          (p.memoryGb ?? 0) > (profile?.memoryGb ?? 0),
+      )
+      .toSorted((a, b) => (a.memoryGb ?? 0) - (b.memoryGb ?? 0))[0];
+    // Only promise kept files where a pause keeps them; a terminated workspace lost its machine.
+    const message =
+      workspace.status === "paused" && workspace.keepsFilesWhenPaused
+        ? isBillingEnabled()
+          ? "Your workspace ran out of memory. We've paused it to stop using your credits. Your files are preserved. Restart it to continue."
+          : "Your workspace ran out of memory, so we paused it. Your files are preserved. Restart it to continue."
+        : "Your workspace stopped after running out of memory.";
+    stopNotice = (
+      <div className="grid gap-1 rounded-md border border-destructive/25 bg-destructive/[0.06] px-3 py-2.5 text-[12.5px] leading-relaxed">
+        <p className="flex items-start gap-1.5 text-fg">
+          <MemoryStick className="mt-[3px] size-3.5 shrink-0 text-destructive" />
+          {message}
+        </p>
+        {stopDetail}
+        {hasLockedLargerLinux ? (
+          <Link
+            href={"/dashboard/settings/account#billing" as Route}
+            className="inline-flex w-fit items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"
+          >
+            <Sparkles className="size-3" />
+            Add credits for larger machines
+          </Link>
+        ) : (
+          <p className="text-fg-2">
+            {larger
+              ? `For more memory, create a new workspace on ${larger.name} (${formatMachineSize(larger) ?? "more memory"}) or larger.`
+              : "For more memory, create a new workspace with a larger machine size."}
+          </p>
+        )}
+      </div>
+    );
+  } else if (stopReason === "error") {
+    stopNotice = (
+      <div className="grid gap-1 rounded-md border border-line bg-fill px-3 py-2.5 text-[12.5px] leading-relaxed">
+        <p className="font-medium text-fg">Crashed</p>
+        {stopDetail}
+        {workspace.status === "paused" && <p className="text-fg-3">Restart it to connect.</p>}
+      </div>
+    );
+  } else if (stopReason === "expired" && workspace.status === "terminated") {
+    stopNotice = <p className="text-[13px] text-fg-3">This workspace expired.</p>;
+  }
+
   return (
     <div className="@container border-t border-line bg-card px-4 pt-4 pb-5 sm:px-5 sm:pl-[70px]">
       <div className="flex flex-wrap items-center gap-2">
@@ -652,7 +717,9 @@ function WorkspaceDetails({
                 Runs commands for your local agent or your code through the SDK. No agent runs
                 inside.
               </p>
-              <p className="text-[13px] text-fg-2">{endsIn(workspace) ?? "No time limit"}</p>
+              {stopNotice ?? (
+                <p className="text-[13px] text-fg-2">{endsIn(workspace) ?? "No time limit"}</p>
+              )}
             </DetailGroup>
           ) : showAccess ? (
             <DetailGroup title={canPairOpencode ? "Manual connection" : "Connect"}>
@@ -691,13 +758,15 @@ function WorkspaceDetails({
             </DetailGroup>
           ) : (
             <DetailGroup title="Connect">
-              <p className="text-[13px] text-fg-3">
-                {workspace.status === "pending"
-                  ? "Connection details appear once it is running."
-                  : workspace.status === "terminated"
-                    ? "This workspace has stopped."
-                    : "Restart it to connect."}
-              </p>
+              {stopNotice ?? (
+                <p className="text-[13px] text-fg-3">
+                  {workspace.status === "pending"
+                    ? "Connection details appear once it is running."
+                    : workspace.status === "terminated"
+                      ? "This workspace has stopped."
+                      : "Restart it to connect."}
+                </p>
+              )}
             </DetailGroup>
           )}
 
@@ -802,7 +871,7 @@ function WorkspaceDetails({
                 />
               </label>
             )}
-            {hasLockedLargerLinux && (
+            {hasLockedLargerLinux && stopReason !== "oom" && (
               <div className="mt-1 rounded-md border border-[#e2c47c]/25 bg-[#e2c47c]/[0.06] px-3 py-2 text-[12.5px] leading-relaxed text-fg-2">
                 <p>
                   Need more memory than {profile.name}?{" "}

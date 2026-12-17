@@ -105,7 +105,13 @@ export function createModalSandboxTransport(config: {
   async function info(id: string): Promise<SandboxProviderInfo> {
     try {
       const sandbox = await handle(id);
-      if ((await sandbox.poll()) !== null) return terminated(id);
+      const exitCode = await sandbox.poll();
+      if (exitCode !== null)
+        return {
+          ...terminated(id),
+          // 137 is SIGKILL, which is how the kernel's OOM killer ends the sandbox's process.
+          stopped: { reason: exitCode === 137 ? "oom" : "error", exitCode },
+        };
       const labels = await sandbox.getTags();
       return {
         id,

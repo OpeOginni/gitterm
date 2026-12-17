@@ -1,9 +1,15 @@
 import z from "zod";
 import { internalProcedure, router } from "../../index";
-import { db, eq, and, sql, lt, lte, or, isNull, inArray } from "@gitterm/db";
-import { workspace, type SessionStopSource, volume } from "@gitterm/db/schema/workspace";
+import { db, eq, and, sql, lt, or, inArray } from "@gitterm/db";
+import {
+  workspace,
+  type SessionStopSource,
+  volume,
+  WORKSPACE_STOP_REASONS,
+  type WorkspaceStopReason,
+} from "@gitterm/db/schema/workspace";
 import { githubAppInstallation } from "@gitterm/db/schema/integrations";
-import { cloudProvider, region } from "@gitterm/db/schema/cloud";
+import { agentType, cloudProvider, image, region } from "@gitterm/db/schema/cloud";
 import { user } from "@gitterm/db/schema/auth";
 import { TRPCError } from "@trpc/server";
 import { getProviderByCloudProviderId } from "../../providers";
@@ -22,29 +28,16 @@ import env from "@gitterm/env/server";
 import { isPausedWorkspacePastRetention } from "../../utils/workspace-retention";
 import { getGitHubAppService } from "../../service/github";
 import { logger } from "../../utils/logger";
-import { e2bWebhookSchema, verifyE2BWebhookSignature } from "../e2b/webhook";
-import { daytonaWebhookSchema, verifyDaytonaWebhookSignature } from "../daytona/webhook";
-import type { DaytonaConfig } from "../../providers/daytona/types";
-import { boatWebhookBoxId, boatWebhookSchema, verifyBoatWebhookSignature } from "../boat/webhook";
-import {
-  instaboxWebhookSandboxId,
-  instaboxWebhookSchema,
-  verifyInstaboxWebhookSignature,
-} from "../instabox/webhook";
-import { externalIdMatches, sandboxHandle } from "../../service/sandbox-transport";
+import { SANDBOX_WEBHOOKS } from "@gitterm/agent-runtime/sandbox/webhooks";
+import { sandboxHandle } from "../../service/sandbox-transport";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
-import type { BoatConfig } from "../../providers/boat/types";
 import { getProviderConfigService } from "../../service/config/provider-config";
-import {
-  deleteAllWorkspaceRouteAccess,
-  deleteRouteAccessOnPause,
-} from "../../service/workspace-route-access";
+import { deleteAllWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import {
   updateWorkspaceByIdAndInvalidate,
   updateWorkspaceStatusAndInvalidate,
 } from "../../service/workspace-mutations";
 import { filterIdleWorkspacesByRedisActivityWith } from "../../service/workspace-activity";
-import type { E2BConfig } from "../../providers/e2b/types";
 import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { settleProviderLifecycleEvent } from "../../service/workspace-lifecycle";
@@ -53,6 +46,13 @@ import {
   retryWorkspaceTerminations,
 } from "../../service/workspace-termination";
 import type { ComputeProvider } from "../../providers/compute";
+import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
+import { SANDBOX_AGENT_KEY } from "../../service/workspace-provisioning";
+
+/** Running workspaces the status sweep checks per pass, picked at random so all are reached. */
+const PROVIDER_SWEEP_BATCH = 50;
+/** A workspace that started or changed this recently is still settling and reports for itself. */
+const PROVIDER_SWEEP_MIN_AGE_MS = 2 * 60_000;
 
 /**
  * A provider call on a running workspace failed. The provider may have paused or lost it on
@@ -86,6 +86,112 @@ async function markPausedByProvider(ws: { id: string; userId: string; domain: st
       workspaceDomain: ws.domain,
     });
   return Boolean(paused);
+}
+
+const WEBHOOK_PROVIDER_NAMES = {
+  e2b: "E2B",
+  daytona: "Daytona",
+  boat: "boat",
+  instabox: "InstaBox",
+} as const;
+
+/**
+ * Verify a provider's lifecycle webhook, then settle the workspaces on the sandbox it names.
+ * Returns the workspaces that changed so the caller can tell open dashboards.
+ */
+async function settleSandboxWebhook(
+  provider: keyof typeof WEBHOOK_PROVIDER_NAMES,
+  rawBody: string,
+  headers: Record<string, string | undefined>,
+) {
+  const name = WEBHOOK_PROVIDER_NAMES[provider];
+  const webhooks = SANDBOX_WEBHOOKS[provider]!;
+  const config = (await getProviderConfigService().getProviderConfigForUse(provider)) as
+    | { webhookSecret?: string }
+    | undefined;
+  if (!config?.webhookSecret) {
+    console.error(`${name} webhookSecret is not configured.`);
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: `${name} webhook secret is not configured.`,
+    });
+  }
+  if (!webhooks.verify(config.webhookSecret, rawBody, headers)) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: `${name} webhook signature verification failed`,
+    });
+  }
+
+  const event = webhooks.parse(rawBody);
+  if (!event) return { updated: [] };
+  const [providerRow] = await db
+    .select({ id: cloudProvider.id })
+    .from(cloudProvider)
+    .where(eq(cloudProvider.providerKey, provider));
+  if (!providerRow) return { updated: [] };
+
+  const handles = (event.matchIds ?? [event.sandboxId]).flatMap((id) => [
+    id,
+    sandboxHandle(provider, id),
+  ]);
+  let match = inArray(workspace.externalInstanceId, handles);
+  if (provider === "boat") {
+    // Agent workspaces keep their box in a JSON handle; narrow by text, confirm by parsing.
+    const candidates = await db
+      .select({ id: workspace.id, externalInstanceId: workspace.externalInstanceId })
+      .from(workspace)
+      .where(
+        and(
+          eq(workspace.cloudProviderId, providerRow.id),
+          sql`${workspace.externalInstanceId} like ${`%${event.sandboxId}%`}`,
+        ),
+      );
+    const ids = candidates
+      .filter((candidate) => {
+        try {
+          return JSON.parse(candidate.externalInstanceId).boxId === event.sandboxId;
+        } catch {
+          return false;
+        }
+      })
+      .map((candidate) => candidate.id);
+    if (ids.length > 0) match = or(match, inArray(workspace.id, ids))!;
+  }
+
+  const where = and(eq(workspace.cloudProviderId, providerRow.id), match)!;
+  if (event.verifyTermination) {
+    // The event can't say whether the sandbox survived: only a provider that reports it gone
+    // drops it, otherwise it pauses with its handle and files kept for a restart. A sandbox
+    // the provider reports running has recovered, so the event is stale.
+    const compute = await getProviderByCloudProviderId(provider, providerRow.id);
+    const active = await db
+      .select({ id: workspace.id, externalInstanceId: workspace.externalInstanceId })
+      .from(workspace)
+      .where(and(where, inArray(workspace.status, ["pending", "running", "paused"])));
+    const settled = await Promise.all(
+      active.map(async (ws) => {
+        const live = await compute.getStatus(ws.externalInstanceId).catch(() => null);
+        if (live?.status === "running") return [];
+        return settleProviderLifecycleEvent({
+          where: eq(workspace.id, ws.id),
+          kind: live?.status === "terminated" ? "terminated" : "paused",
+          eventDate: event.at,
+          stopped: live?.stopped ?? event.stopped,
+        });
+      }),
+    );
+    return { updated: settled.flat() };
+  }
+
+  // Providers retry deliveries; the settle guards on the event's own time.
+  const updated = await settleProviderLifecycleEvent({
+    where,
+    kind: event.kind,
+    eventDate: event.at,
+    stopped: event.stopped,
+  });
+  return { updated };
 }
 
 const runningCloudWorkspaceColumns = {
@@ -184,36 +290,90 @@ export const internalRouter = router({
   }),
 
   /**
-   * Providers with their own sandbox timeout (the ones with keep-alive) can stop a workspace
-   * without telling us, for example at a plan's session limit. Without this it stays running
-   * here, its link fails, and the dashboard offers no restart (for worker).
+   * Running workspaces that stopped, or whose agent died, without anyone telling us (for
+   * worker). A provider with its own sandbox timeout (the ones with keep-alive) or without
+   * lifecycle events can stop a workspace on its own; this settles it with the provider's
+   * reason, or its link fails and the dashboard offers no restart. An agent can also die (often
+   * of OOM) while its machine runs on: those are returned for the worker to pause through
+   * `pauseWorkspaceInternal`, so billing stops, the files stay, and the dashboard shows why.
    */
   settleProviderPausedWorkspaces: internalProcedure.mutation(async () => {
     const workspaces = await db
-      .select(runningCloudWorkspaceColumns)
+      .select({
+        ...runningCloudWorkspaceColumns,
+        agentKey: agentType.key,
+      })
       .from(workspace)
       .innerJoin(cloudProvider, eq(workspace.cloudProviderId, cloudProvider.id))
+      .innerJoin(image, eq(workspace.imageId, image.id))
+      .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
       .where(
         and(
           eq(workspace.status, "running"),
           eq(workspace.hostingType, "cloud"),
-          eq(workspace.alwaysOn, false),
+          lt(workspace.updatedAt, new Date(Date.now() - PROVIDER_SWEEP_MIN_AGE_MS)),
         ),
-      );
+      )
+      .orderBy(sql`random()`)
+      .limit(PROVIDER_SWEEP_BATCH);
 
     let paused = 0;
-    for (const ws of workspaces) {
-      try {
-        const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
-        if (!provider.keepAliveWorkspace) continue;
-        // Only a confirmed pause is settled: some providers report a failed lookup as gone.
-        const live = await provider.getStatus(ws.externalInstanceId);
-        if (live.status === "paused" && (await markPausedByProvider(ws))) paused++;
-      } catch (error) {
-        console.error(`[provider-status] Failed to check workspace ${ws.id}`, error);
-      }
+    const agentExited: Array<{
+      id: string;
+      stopReason: WorkspaceStopReason;
+      stopReasonDetail: string | null;
+    }> = [];
+    const SWEEP_CONCURRENCY = 5;
+    for (let i = 0; i < workspaces.length; i += SWEEP_CONCURRENCY) {
+      await Promise.all(
+        workspaces.slice(i, i + SWEEP_CONCURRENCY).map(async (ws) => {
+          try {
+            const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
+            // Gitterm Compute and webhook providers report their own stops, but not their timeouts.
+            const reportsStops = ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS;
+            if (!reportsStops || provider.keepAliveWorkspace) {
+              const live = await provider.getStatus(ws.externalInstanceId);
+              // Only a confirmed or explained stop is settled: some providers report a failed
+              // lookup as gone.
+              if (live.status === "paused" || (live.status === "terminated" && live.stopped)) {
+                const [settled] = await settleProviderLifecycleEvent({
+                  where: eq(workspace.id, ws.id),
+                  kind: live.status,
+                  eventDate: new Date(),
+                  stopped: live.stopped,
+                });
+                if (settled) {
+                  paused++;
+                  WORKSPACE_EVENTS.emitStatus({
+                    workspaceId: settled.id,
+                    status: settled.status,
+                    updatedAt: settled.updatedAt,
+                    userId: settled.userId,
+                    workspaceDomain: settled.workspaceDomain,
+                  });
+                }
+                return;
+              }
+              if (live.status !== "running") return;
+            }
+            if (ws.agentKey === SANDBOX_AGENT_KEY) return;
+            const stopped = await inspectWorkspaceAgentExit(
+              ws.externalInstanceId,
+              ws.cloudProviderId,
+            );
+            if (stopped)
+              agentExited.push({
+                id: ws.id,
+                stopReason: stopped.reason,
+                stopReasonDetail: stopped.detail ?? null,
+              });
+          } catch (error) {
+            console.error(`[provider-status] Failed to check workspace ${ws.id}`, error);
+          }
+        }),
+      );
     }
-    return { paused };
+    return { paused, agentExited };
   }),
 
   /** Report usage to the payment provider and email usage alerts (for worker). */
@@ -297,6 +457,9 @@ export const internalRouter = router({
       z.object({
         workspaceId: z.string(),
         stopSource: z.enum(["manual", "idle", "quota_exhausted", "error"]),
+        /** Why it stopped, shown on the dashboard (an agent that ran out of memory). */
+        stopReason: z.enum(WORKSPACE_STOP_REASONS).optional(),
+        stopReasonDetail: z.string().max(1000).nullish(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -409,6 +572,8 @@ export const internalRouter = router({
         status: "paused",
         pausedAt: now,
         updatedAt: now,
+        stopReason: input.stopReason ?? null,
+        stopReasonDetail: input.stopReason ? (input.stopReasonDetail ?? null) : null,
       });
 
       // Emit status event
@@ -600,469 +765,63 @@ export const internalRouter = router({
   // ============================================================================
 
   processE2bWebhook: internalProcedure
-    .input(
-      e2bWebhookSchema.extend({
-        rawBody: z.string(),
+    .input(z.looseObject({ rawBody: z.string() }))
+    .mutation(({ input, ctx }) =>
+      settleSandboxWebhook("e2b", input.rawBody, {
+        "e2b-signature": ctx.e2bSignature ?? undefined,
       }),
-    )
-    .mutation(async ({ input, ctx }) => {
-      const signature = ctx.e2bSignature;
-      const webhookRawBody = input.rawBody;
-
-      if (!signature) {
-        console.error("No signature passed in for E2B Webhook");
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "E2B e2b-signature required",
-        });
-      }
-      const dbConfig = (await getProviderConfigService().getProviderConfigForUse(
-        "e2b",
-      )) as E2BConfig;
-
-      if (!dbConfig) {
-        console.error("E2B provider is not configured.");
-        throw new Error("E2B provider is not configured. Please configure it in the admin panel.");
-      }
-
-      const verified = verifyE2BWebhookSignature(dbConfig.webhookSecret, webhookRawBody, signature);
-
-      if (!verified) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "E2b e2b-signature verification failed",
-        });
-      }
-
-      console.log(input.type);
-
-      if (input.type === "sandbox.lifecycle.resumed" && input.sandbox_id) {
-        const serviceId = input.sandbox_id;
-        const eventDate = new Date(input.timestamp);
-
-        const [e2bProvider] = await db
-          .select()
-          .from(cloudProvider)
-          .where(eq(cloudProvider.providerKey, "e2b"));
-
-        if (!e2bProvider) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "E2B provider not found in database",
-          });
-        }
-
-        const updatedWorkspaces = await updateWorkspaceStatusAndInvalidate(
-          and(
-            eq(workspace.cloudProviderId, e2bProvider.id),
-            externalIdMatches("e2b", serviceId),
-            or(eq(workspace.status, "paused"), eq(workspace.status, "pending")),
-            or(
-              isNull(workspace.upstreamUrl),
-              and(
-                lte(workspace.updatedAt, eventDate),
-                or(
-                  isNull(workspace.operationLeaseUntil),
-                  lt(workspace.operationLeaseUntil, new Date()),
-                ),
-              ),
-            ),
-          ),
-          {
-            status: "running",
-            updatedAt: eventDate,
-          },
-        );
-
-        return { updated: updatedWorkspaces };
-      }
-
-      if (input.type === "sandbox.lifecycle.paused" && input.sandbox_id) {
-        const serviceId = input.sandbox_id;
-
-        const [e2bProvider] = await db
-          .select()
-          .from(cloudProvider)
-          .where(eq(cloudProvider.providerKey, "e2b"));
-
-        if (!e2bProvider) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "E2B provider not found in database",
-          });
-        }
-
-        const updatedWorkspaces = await updateWorkspaceStatusAndInvalidate(
-          and(
-            eq(workspace.cloudProviderId, e2bProvider.id),
-            externalIdMatches("e2b", serviceId),
-            eq(workspace.status, "running"),
-            or(
-              isNull(workspace.lastActiveAt),
-              lt(workspace.lastActiveAt, new Date(input.timestamp)),
-            ),
-          ),
-          {
-            status: "paused",
-            updatedAt: new Date(input.timestamp),
-          },
-        );
-
-        await Promise.all(
-          updatedWorkspaces.map((updatedWorkspace) =>
-            Promise.all([
-              closeUsageSession(updatedWorkspace.id, "provider_auto"),
-              deleteRouteAccessOnPause(updatedWorkspace.id),
-              finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-            ]),
-          ),
-        );
-        return { updated: updatedWorkspaces };
-      }
-
-      if (input.type === "sandbox.lifecycle.killed" && input.sandbox_id) {
-        const serviceId = input.sandbox_id;
-
-        const [e2bProvider] = await db
-          .select()
-          .from(cloudProvider)
-          .where(eq(cloudProvider.providerKey, "e2b"));
-
-        if (!e2bProvider) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "E2B provider not found in database",
-          });
-        }
-
-        const updatedWorkspaces = await updateWorkspaceStatusAndInvalidate(
-          and(eq(workspace.cloudProviderId, e2bProvider.id), externalIdMatches("e2b", serviceId)),
-          {
-            status: "terminated",
-            updatedAt: new Date(input.timestamp),
-          },
-        );
-
-        await Promise.all(
-          updatedWorkspaces.map((updatedWorkspace) =>
-            Promise.all([
-              closeUsageSession(updatedWorkspace.id, "provider_auto"),
-              deleteAllWorkspaceRouteAccess(updatedWorkspace.id),
-              finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-            ]),
-          ),
-        );
-
-        return { updated: updatedWorkspaces };
-      }
-
-      return { updated: [] };
-    }),
+    ),
 
   processDaytonaWebhook: internalProcedure
     .input(
-      daytonaWebhookSchema.extend({
+      z.looseObject({
         rawBody: z.string(),
         webhookId: z.string(),
         webhookTimestamp: z.string(),
         webhookSignature: z.string(),
       }),
     )
-    .mutation(async ({ input }) => {
-      const webhookId = input.webhookId;
-      const webhookTimestamp = input.webhookTimestamp;
-      const webhookSignature = input.webhookSignature;
-
-      if (!webhookId || !webhookTimestamp || !webhookSignature) {
-        console.error("No signature headers passed in for Daytona webhook");
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "Daytona webhook signature headers required",
-        });
-      }
-
-      const dbConfig = (await getProviderConfigService().getProviderConfigForUse("daytona")) as
-        | DaytonaConfig
-        | undefined;
-
-      if (!dbConfig) {
-        console.error("Daytona provider is not configured.");
-        throw new Error(
-          "Daytona provider is not configured. Please configure it in the admin panel.",
-        );
-      }
-
-      if (!dbConfig.webhookSecret) {
-        console.error("Daytona webhookSecret is not configured.");
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "Daytona webhook secret is not configured.",
-        });
-      }
-
-      try {
-        verifyDaytonaWebhookSignature(dbConfig.webhookSecret, input.rawBody, {
-          webhookId,
-          webhookTimestamp,
-          webhookSignature,
-        });
-      } catch (error) {
-        console.error("Daytona webhook signature verification failed", error);
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "Daytona webhook signature verification failed",
-        });
-      }
-
-      // We only act on sandbox state transitions. `sandbox.created` is a no-op
-      // because creation is settled synchronously by daytona.create().
-      if (input.event !== "sandbox.state.updated" || !input.newState) {
-        return { updated: [] };
-      }
-
-      const sandboxId = input.id;
-      const newState = input.newState.toLowerCase();
-      const eventDate = new Date(input.updatedAt ?? input.timestamp);
-
-      const [daytonaProvider] = await db
-        .select()
-        .from(cloudProvider)
-        .where(eq(cloudProvider.providerKey, "daytona"));
-
-      if (!daytonaProvider) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Daytona provider not found in database",
-        });
-      }
-
-      // started -> running
-      if (newState === "started") {
-        const updated = await updateWorkspaceStatusAndInvalidate(
-          and(
-            eq(workspace.cloudProviderId, daytonaProvider.id),
-            externalIdMatches("daytona", sandboxId),
-            or(eq(workspace.status, "paused"), eq(workspace.status, "pending")),
-            or(
-              isNull(workspace.upstreamUrl),
-              and(
-                lte(workspace.updatedAt, eventDate),
-                or(
-                  isNull(workspace.operationLeaseUntil),
-                  lt(workspace.operationLeaseUntil, new Date()),
-                ),
-              ),
-            ),
-          ),
-          { status: "running", updatedAt: eventDate },
-        );
-        return { updated };
-      }
-
-      // Daytona stopped/archived -> workspace paused
-      if (newState === "stopped" || newState === "archived") {
-        const updated = await updateWorkspaceStatusAndInvalidate(
-          and(
-            eq(workspace.cloudProviderId, daytonaProvider.id),
-            externalIdMatches("daytona", sandboxId),
-            eq(workspace.status, "running"),
-          ),
-          { status: "paused", updatedAt: eventDate },
-        );
-
-        await Promise.all(
-          updated.map((updatedWorkspace) =>
-            Promise.all([
-              closeUsageSession(updatedWorkspace.id, "provider_auto"),
-              deleteRouteAccessOnPause(updatedWorkspace.id),
-              finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-            ]),
-          ),
-        );
-        return { updated };
-      }
-
-      // destroying / destroyed -> terminated.
-      // We act on `destroying` (the started/paused -> destroying transition) so
-      // termination is reflected as soon as teardown begins, then `destroyed`
-      // confirms it idempotently. No status filter, so this also covers
-      // destruction from a paused sandbox.
-      if (newState === "destroying" || newState === "destroyed") {
-        const updated = await updateWorkspaceStatusAndInvalidate(
-          and(
-            eq(workspace.cloudProviderId, daytonaProvider.id),
-            externalIdMatches("daytona", sandboxId),
-            // Don't churn already-terminated rows on the second event.
-            or(
-              eq(workspace.status, "running"),
-              eq(workspace.status, "paused"),
-              eq(workspace.status, "pending"),
-            ),
-          ),
-          { status: "terminated", updatedAt: eventDate },
-        );
-
-        await Promise.all(
-          updated.map((updatedWorkspace) =>
-            Promise.all([
-              closeUsageSession(updatedWorkspace.id, "provider_auto"),
-              deleteAllWorkspaceRouteAccess(updatedWorkspace.id),
-              finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-            ]),
-          ),
-        );
-        return { updated };
-      }
-
-      return { updated: [] };
-    }),
+    .mutation(({ input }) =>
+      settleSandboxWebhook("daytona", input.rawBody, {
+        "webhook-id": input.webhookId,
+        "webhook-timestamp": input.webhookTimestamp,
+        "webhook-signature": input.webhookSignature,
+      }),
+    ),
 
   processBoatWebhook: internalProcedure
     .input(
-      boatWebhookSchema.extend({
+      z.looseObject({
         rawBody: z.string(),
         delivery: z.string(),
         timestamp: z.string(),
         signature: z.string(),
       }),
     )
-    .mutation(async ({ input }) => {
-      const config = (await getProviderConfigService().getProviderConfigForUse("boat")) as
-        | BoatConfig
-        | undefined;
-      if (!config?.webhookSecret) {
-        console.error("boat webhookSecret is not configured.");
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "boat webhook secret is not configured.",
-        });
-      }
-      const verified =
-        !!input.delivery &&
-        !!input.timestamp &&
-        !!input.signature &&
-        verifyBoatWebhookSignature(config.webhookSecret, input.rawBody, {
-          delivery: input.delivery,
-          timestamp: input.timestamp,
-          signature: input.signature,
-        });
-      if (!verified) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "boat webhook signature verification failed",
-        });
-      }
-
-      // Only boat stopping a box itself matters: GitTerm's own pauses are already
-      // reflected, and ready/hydrated/degraded don't change what the user can run.
-      const event = input.type.replace(/^(sandbox|box)\./, "");
-      const boxId = boatWebhookBoxId(input);
-      if ((event !== "archived" && event !== "error") || !boxId) return { updated: [] };
-
-      const [boatProvider] = await db
-        .select({ id: cloudProvider.id })
-        .from(cloudProvider)
-        .where(eq(cloudProvider.providerKey, "boat"));
-      if (!boatProvider) return { updated: [] };
-
-      // The workspace keeps its box in a JSON handle; narrow by text, confirm by parsing.
-      const candidates = await db
-        .select({ id: workspace.id, externalInstanceId: workspace.externalInstanceId })
-        .from(workspace)
-        .where(
-          and(
-            eq(workspace.cloudProviderId, boatProvider.id),
-            eq(workspace.status, "running"),
-            sql`${workspace.externalInstanceId} like ${`%${boxId}%`}`,
-          ),
-        );
-      const ids = candidates
-        .filter((candidate) => {
-          if (candidate.externalInstanceId === sandboxHandle("boat", boxId)) return true;
-          try {
-            return JSON.parse(candidate.externalInstanceId).boxId === boxId;
-          } catch {
-            return false;
-          }
-        })
-        .map((candidate) => candidate.id);
-      if (ids.length === 0) return { updated: [] };
-
-      // boat retries deliveries with a fresh signature timestamp; the settle guards on the
-      // event's creation time so one that predates a resume or newer activity is ignored.
-      const updated = await settleProviderLifecycleEvent({
-        where: inArray(workspace.id, ids),
-        action: "pause",
-        eventDate: new Date(input.createdAt),
-        closeReason: event === "error" ? "error" : "provider_auto",
-      });
-      return { updated };
-    }),
+    .mutation(({ input }) =>
+      settleSandboxWebhook("boat", input.rawBody, {
+        "x-ascii-delivery": input.delivery,
+        "x-ascii-timestamp": input.timestamp,
+        "x-ascii-signature": input.signature,
+      }),
+    ),
 
   processInstaboxWebhook: internalProcedure
     .input(
-      instaboxWebhookSchema.extend({
+      z.looseObject({
         rawBody: z.string(),
         webhookId: z.string(),
         timestamp: z.string(),
         signature: z.string(),
       }),
     )
-    .mutation(async ({ input }) => {
-      const config = (await getProviderConfigService().getProviderConfigForUse("instabox")) as
-        | { webhookSecret?: string }
-        | undefined;
-      if (!config?.webhookSecret) {
-        console.error("InstaBox webhookSecret is not configured.");
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "InstaBox webhook secret is not configured.",
-        });
-      }
-      const verified = verifyInstaboxWebhookSignature(config.webhookSecret, input.rawBody, {
-        id: input.webhookId,
-        timestamp: input.timestamp,
-        signature: input.signature,
-      });
-      if (!verified) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "InstaBox webhook signature verification failed",
-        });
-      }
-
-      const sandboxId = instaboxWebhookSandboxId(input);
-      const isPauseEvent =
-        input.type === "sandbox.suspended" ||
-        input.type === "sandbox.stopped" ||
-        input.type === "sandbox.error";
-      const isDeleteEvent = input.type === "sandbox.deleted";
-      if ((!isPauseEvent && !isDeleteEvent) || !sandboxId) {
-        return { updated: [] };
-      }
-
-      const [instaboxProvider] = await db
-        .select({ id: cloudProvider.id })
-        .from(cloudProvider)
-        .where(eq(cloudProvider.providerKey, "instabox"));
-      if (!instaboxProvider) return { updated: [] };
-
-      const handles = [
-        sandboxHandle("instabox", sandboxId),
-        sandboxHandle("instabox", `mac-${sandboxId}`),
-        sandboxHandle("instabox", `win-${sandboxId}`),
-      ];
-      const updated = await settleProviderLifecycleEvent({
-        where: and(
-          eq(workspace.cloudProviderId, instaboxProvider.id),
-          inArray(workspace.externalInstanceId, handles),
-        ),
-        action: isDeleteEvent ? "terminate" : "pause",
-        eventDate: new Date(input.createdAt),
-        closeReason: input.type === "sandbox.error" ? "error" : "provider_auto",
-      });
-      return { updated };
-    }),
+    .mutation(({ input }) =>
+      settleSandboxWebhook("instabox", input.rawBody, {
+        "webhook-id": input.webhookId,
+        "webhook-timestamp": input.timestamp,
+        "webhook-signature": input.signature,
+      }),
+    ),
 
   /**
    * Validate workspace access for SSE subscription

@@ -13,7 +13,7 @@ import * as timeouts from "../service/workspace-timeouts";
 import type { WorkspaceConfig } from "./compute";
 import { getProviderByCloudProviderId } from ".";
 import { imageSupportsProvider } from "./image-compat";
-import { withSandboxHandles } from "./sandbox-handles";
+import { inspectWorkspaceAgentExit, withSandboxHandles } from "./sandbox-handles";
 import { gittermProvider, TransportWorkspaceProvider } from "./transport-workspace";
 
 const created: SandboxCreateInput[] = [];
@@ -563,6 +563,56 @@ test("an admin's E2B template already has the agent", async () => {
     });
     expect(inputs[0]!.template).toBe("acme/opencode");
     expect(ran.some((command) => command.includes("install-agent"))).toBe(false);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("a sandbox status carries why the provider stopped it", async () => {
+  const stopped = { reason: "oom" as const, detail: "OOMKilled", exitCode: 137 };
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    info: async (id: string) => ({
+      id,
+      state: "terminated" as const,
+      labels: {},
+      startedAt: null,
+      expiresAt: null,
+      stopped,
+    }),
+  } as never);
+  try {
+    expect(await withSandboxHandles(gittermProvider).getStatus("sandbox:gitterm:sbx1")).toEqual({
+      status: "terminated",
+      stopped,
+    });
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("an agent that died inside a running sandbox is reported with its exit", async () => {
+  let stdout = "exit=137\noom=1\n";
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    run: async () => ({ exitCode: 0, stdout, stderr: "" }),
+  } as never);
+  try {
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toEqual({
+      reason: "oom",
+      detail: "The agent ran out of memory (exit 137). Use a larger machine size.",
+      exitCode: 137,
+    });
+    stdout = "exit=1\n";
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toMatchObject({
+      reason: "error",
+      exitCode: 1,
+    });
+    // Still running: no exit recorded.
+    stdout = "";
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toBeNull();
+    // Not a sandbox handle (an ECS service, say): nothing to read.
+    expect(await inspectWorkspaceAgentExit('{"serviceArn":"x"}')).toBeNull();
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }

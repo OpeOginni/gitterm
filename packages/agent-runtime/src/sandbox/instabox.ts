@@ -291,6 +291,7 @@ function infoFrom(
     labels: machine.metadata ?? {},
     startedAt: machine.createdAt ?? null,
     expiresAt: machine.deleteAt ?? null,
+    ...(machine.state === "error" ? { stopped: { reason: "error" as const } } : {}),
   };
 }
 

@@ -58,6 +58,10 @@ export const workspaceProfileEnum = pgEnum("workspace_profile", [
 
 export const WORKSPACE_EDITOR_TARGETS = ["vscode", "neovim"] as const;
 export type WorkspaceEditorTarget = (typeof WORKSPACE_EDITOR_TARGETS)[number];
+
+/** Why a provider stopped a workspace on its own. Text, not an enum, so new reasons need no ALTER TYPE. */
+export const WORKSPACE_STOP_REASONS = ["oom", "error", "expired", "deleted"] as const;
+export type WorkspaceStopReason = (typeof WORKSPACE_STOP_REASONS)[number];
 export const workspaceEditorTargetEnum = pgEnum(
   "workspace_editor_target",
   WORKSPACE_EDITOR_TARGETS,
@@ -164,6 +168,9 @@ export const workspace = pgTable(
     startedAt: timestamp("started_at").notNull(),
     pausedAt: timestamp("paused_at"),
     terminatedAt: timestamp("terminated_at"),
+    /** Set when the provider reports the sandbox stopped (OOM, crash, expiry); cleared on resume or restart. */
+    stopReason: text("stop_reason").$type<WorkspaceStopReason>(),
+    stopReasonDetail: text("stop_reason_detail"),
     lastActiveAt: timestamp("last_active_at"),
     updatedAt: timestamp("updated_at").notNull(),
   },

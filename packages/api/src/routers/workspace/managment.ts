@@ -10,6 +10,7 @@ import {
   workspace,
   workspaceTermination,
   usageSession,
+  type SessionStopSource,
 } from "@gitterm/db/schema/workspace";
 import { agentType, image, cloudProvider, machineProfile, region } from "@gitterm/db/schema/cloud";
 import { user } from "@gitterm/db/schema/auth";
@@ -19,6 +20,7 @@ import {
   closeOpenUsageSessions,
   closeUsageSession,
   createUsageSession,
+  ensureOpenUsageSession,
 } from "../../utils/metering";
 import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
@@ -116,6 +118,7 @@ import {
   describeMachines,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
+  machineSpecs,
 } from "../../providers/machine-profile";
 import type {
   CloudProviderType,
@@ -134,12 +137,16 @@ import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
-import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import {
+  SANDBOX_PROVIDER_PROFILES,
+  SandboxProviderError,
+  type SandboxStopped,
+} from "@gitterm/agent-runtime/sandbox/types";
+import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
 import {
   INSTABOX_MAC_LEASE_MESSAGE,
   instaboxMacsAllowed,
   isInstaboxMacProfile,
-  isInstaboxWindowsProfile,
   parseSandboxHandle,
 } from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
@@ -212,6 +219,7 @@ async function completeWorkspaceRestart(
       pausedAt: null,
       lastActiveAt: now,
       updatedAt: now,
+      ...(status === "running" ? { stopReason: null, stopReasonDetail: null } : {}),
       ...(result?.upstreamUrl ? { upstreamUrl: result.upstreamUrl } : {}),
       ...(result?.accessCredential
         ? { serverPassword: encryptWorkspacePassword(result.accessCredential, record) }
@@ -223,7 +231,7 @@ async function completeWorkspaceRestart(
       if (result?.upstreamAccess) {
         await upsertWorkspaceRouteAccess(record.id, null, result.upstreamAccess.headers, tx);
       }
-      await createUsageSession(record.id, record.userId, tx);
+      await ensureOpenUsageSession(record.id, record.userId, undefined, tx);
     },
     recovering,
   );
@@ -526,6 +534,38 @@ const enabledMachineProfiles = {
 };
 
 /**
+ * How to record a stop the provider made on its own. A crash or OOM closes usage as an error;
+ * anything else (an expiry, a timeout) as the provider's doing.
+ */
+export function providerStopRecord(stopped: SandboxStopped | undefined): {
+  stopSource: SessionStopSource;
+  stopReason: SandboxStopped["reason"] | null;
+  stopReasonDetail: string | null;
+} {
+  return {
+    stopSource:
+      stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",
+    stopReason: stopped?.reason ?? null,
+    stopReasonDetail: stopped?.detail ?? null,
+  };
+}
+
+/** Whether a pause keeps the workspace's files: a persistent volume or a stateful provider pause. */
+function keepsFilesWhenPaused(record: {
+  persistent: boolean;
+  cloudProvider: { providerKey: string } | null;
+}): boolean {
+  const key = record.cloudProvider?.providerKey;
+  return (
+    record.persistent ||
+    (key !== undefined &&
+      Object.hasOwn(SANDBOX_PROVIDER_PROFILES, key) &&
+      SANDBOX_PROVIDER_PROFILES[key as keyof typeof SANDBOX_PROVIDER_PROFILES].capabilities
+        .pause === "stateful")
+  );
+}
+
+/**
  * Whether the viewer may run `workload` on a provider: implemented here, able to run that
  * workload, and allowed by their plan. Local runs workspaces on the user's own machine, outside
  * billing, and never sandboxes.
@@ -655,19 +695,24 @@ async function resolveWorkspaceCreateIntent(
   };
 }
 
-const INSTABOX_WINDOWS_WORKSPACE_MESSAGE =
-  "InstaBox Windows is supported for sandboxes only right now. Choose another machine.";
+const WINDOWS_WORKSPACE_MESSAGE =
+  "Windows machines run sandboxes only right now. Choose another machine.";
 
 /**
- * Why a profile can't run a workspace, or null. InstaBox Windows runs sandboxes only, and an
+ * Why a profile can't run a workspace, or null. InstaBox and managed Gitterm Compute Windows
+ * machines run sandboxes only (Daytona has native Windows workspace provisioning), and an
  * InstaBox Mac needs the admin to have accepted the 24-hour minimum lease.
  */
-function workspaceProfileBlock(
+export function workspaceProfileBlock(
   providerKey: string | null,
   profile: Pick<MachineProfileType, "providerOptions">,
   instaboxMacs: boolean,
 ): string | null {
-  if (isInstaboxWindowsProfile(providerKey, profile)) return INSTABOX_WINDOWS_WORKSPACE_MESSAGE;
+  if (
+    (providerKey === "instabox" || providerKey === "gitterm") &&
+    machineSpecs(profile).os === "windows"
+  )
+    return WINDOWS_WORKSPACE_MESSAGE;
   if (isInstaboxMacProfile(providerKey, profile) && !instaboxMacs)
     return INSTABOX_MAC_LEASE_MESSAGE;
   return null;
@@ -677,7 +722,7 @@ function workspaceProfileBlock(
  * The sizes the admin's policy offers on a provider, flagged with whether the
  * viewer's plan may use them, so locked sizes can be shown as upgrades.
  */
-function describeMachineProfiles(
+export function describeMachineProfiles(
   provider: Pick<CloudProviderType, "machineSelectionPolicy" | "providerKey"> & {
     machineProfiles: MachineProfileType[];
   },
@@ -1451,6 +1496,7 @@ export const workspaceRouter = router({
             ...record,
             serverPassword: null,
             hasAccessCredential: Boolean(record.serverPassword),
+            keepsFilesWhenPaused: keepsFilesWhenPaused(record),
           })),
           pagination: {
             total,
@@ -3920,6 +3966,7 @@ export const workspaceRouter = router({
         if (!shouldUpdate) return;
 
         const now = new Date();
+        const stopped = live.status === "paused" || live.status === "terminated";
         const [reconciled] = await updateWorkspaceStatusAndInvalidate(
           and(eq(workspace.id, workspaceRecord.id), eq(workspace.status, workspaceRecord.status)),
           {
@@ -3931,6 +3978,7 @@ export const workspaceRouter = router({
             ...(live.status === "paused" ? { pausedAt: now } : {}),
             ...(live.status === "terminated" ? { terminatedAt: now } : {}),
           },
+          stopped ? providerStopRecord(live.stopped) : undefined,
         );
         if (!reconciled) return;
 
@@ -4032,6 +4080,20 @@ export const workspaceRouter = router({
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: `WORKSPACE_START_FAILED: provider reported ${status}`,
+            });
+          }
+          // The machine stays up after its agent dies (an OOM kill); waiting out the timeout
+          // would only hide why. The worker's status sweep pauses it and records the reason.
+          const agentStop = existingWorkspace?.externalInstanceId
+            ? await inspectWorkspaceAgentExit(
+                existingWorkspace.externalInstanceId,
+                existingWorkspace.cloudProviderId,
+              )
+            : null;
+          if (agentStop) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `WORKSPACE_START_FAILED: ${agentStop.detail}`,
             });
           }
         },
@@ -4196,6 +4258,8 @@ export const workspaceRouter = router({
             status: "paused",
             pausedAt: now,
             sshConnection: null,
+            stopReason: null,
+            stopReasonDetail: null,
             updatedAt: now,
           },
           existingWorkspace.subdomain,

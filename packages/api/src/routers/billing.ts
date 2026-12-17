@@ -45,14 +45,7 @@ export const billingRouter = router({
     return sizes.flatMap(({ id, providerOptions, ...size }) => {
       const priceMicrosPerHour = prices.get(id);
       if (priceMicrosPerHour === undefined) return [];
-      const { os, gpu } = machineSpecs({
-        id,
-        key: size.key,
-        isDefault: false,
-        vcpus: size.vcpus,
-        memoryGb: size.memoryGb,
-        providerOptions,
-      });
+      const { os, gpu } = machineSpecs({ providerOptions });
       return [{ ...size, os, gpu, priceMicrosPerHour }];
     });
   }),

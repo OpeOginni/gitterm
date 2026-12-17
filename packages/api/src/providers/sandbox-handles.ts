@@ -1,7 +1,11 @@
 import type { ComputeProvider, WorkspaceStatusResult } from "./compute";
-import { destroyAndConfirm, SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import {
+  destroyAndConfirm,
+  SandboxProviderError,
+  type SandboxStopped,
+} from "@gitterm/agent-runtime/sandbox/types";
 import { managedSandboxTransport, parseSandboxHandle } from "../service/sandbox-transport";
-import { afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
+import { afterResume, readAgentExit } from "@gitterm/agent-runtime/sandbox/workspace";
 import { pollHttpRuntimeHealth } from "../utils/runtime-health";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 
@@ -129,8 +133,8 @@ export function withSandboxHandles(
           return async (externalId: string): Promise<WorkspaceStatusResult> => {
             const sandbox = await transportFor(externalId);
             if (!sandbox) return original.call(target, externalId);
-            const { state } = await sandbox.transport.info(sandbox.id);
-            return { status: state };
+            const { state, stopped } = await sandbox.transport.info(sandbox.id);
+            return stopped ? { status: state, stopped } : { status: state };
           };
         case "keepAliveWorkspace":
           return async (externalId: string, timeoutMs: number) => {
@@ -153,4 +157,28 @@ export function withSandboxHandles(
       }
     },
   });
+}
+
+/**
+ * Why the agent server inside a running `sandbox:<provider>:<id>` workspace died, or null while
+ * it runs, for other handles, or when the sandbox cannot be reached. The machine stays up after
+ * its agent dies (for example of OOM), so the provider's status alone misses it.
+ */
+export async function inspectWorkspaceAgentExit(
+  externalId: string,
+  cloudProviderId?: string,
+): Promise<SandboxStopped | null> {
+  const parsed = parseSandboxHandle(externalId);
+  if (!parsed) return null;
+  const transport = await managedSandboxTransport(parsed.provider, cloudProviderId);
+  const exit = await readAgentExit(transport, parsed.id);
+  if (!exit) return null;
+  const { exitCode, oom } = exit;
+  return oom
+    ? {
+        reason: "oom",
+        detail: `The agent ran out of memory (exit ${exitCode}). Use a larger machine size.`,
+        exitCode,
+      }
+    : { reason: "error", detail: `The agent exited unexpectedly (exit ${exitCode}).`, exitCode };
 }

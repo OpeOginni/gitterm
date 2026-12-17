@@ -6,12 +6,13 @@ import Link from "next/link";
 import type { Route } from "next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { FolderGit2, GitBranch } from "lucide-react";
+import { isBillingEnabled } from "@gitterm/env/web";
+import { FolderGit2, GitBranch, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Seg } from "@/components/site/seg";
 import { trpc } from "@/utils/trpc";
-import { useBillingAccount } from "@/lib/billing";
+import { useBillingAccount, useCurrentPlan } from "@/lib/billing";
 import { cn } from "@/lib/utils";
 import { getIcon } from "@/components/dashboard/create-instance/types";
 import { dollars, type ComputeUsage } from "@/components/dashboard/billing-section";
@@ -25,6 +26,8 @@ import {
   StatusDot,
   type Tone,
 } from "@/components/dashboard/kit";
+import { StopReasonBadge } from "@/components/dashboard/workspaces/stop-reason-badge";
+import { stopReasonOf } from "@/components/dashboard/workspaces/workspace-meta";
 import { SettingsEmpty } from "./settings-page";
 
 const TERMINATED_PAGE_SIZE = 10;
@@ -504,6 +507,9 @@ export function WorkspaceHistory() {
   });
 
   const { data: usage } = useQuery(trpc.workspace.getUsageHistory.queryOptions({ days: 30 }));
+  // Free accounts unlock larger machines with credits, so an out-of-memory stop points there.
+  const plan = useCurrentPlan();
+  const lockedLargerMachines = isBillingEnabled() && plan === "free";
   const usageByWorkspace = new Map(usage?.workspaces.map((entry) => [entry.workspaceId, entry]));
 
   const activeWorkspaces = activeData?.workspaces ?? [];
@@ -554,6 +560,7 @@ export function WorkspaceHistory() {
           <WorkspaceList
             workspaces={activeWorkspaces as any[]}
             usage={usageByWorkspace}
+            lockedLargerMachines={lockedLargerMachines}
             emptyMessage="No active workspaces"
           />
         ) : (
@@ -561,6 +568,7 @@ export function WorkspaceHistory() {
             <WorkspaceList
               workspaces={terminatedWorkspaces as any[]}
               usage={usageByWorkspace}
+              lockedLargerMachines={lockedLargerMachines}
               emptyMessage="No terminated workspaces"
               muted={isFetchingTerminated}
             />
@@ -646,11 +654,13 @@ function WorkspaceListSkeleton() {
 function WorkspaceList({
   workspaces,
   usage,
+  lockedLargerMachines,
   emptyMessage,
   muted = false,
 }: {
   workspaces: any[];
   usage: Map<string, UsageHistory["workspaces"][number]>;
+  lockedLargerMachines: boolean;
   emptyMessage: string;
   muted?: boolean;
 }) {
@@ -675,7 +685,13 @@ function WorkspaceList({
       <WorkspaceListHeader />
       <ul className="max-h-[640px] divide-y divide-line overflow-y-auto">
         {workspaces.map((ws) => (
-          <WorkspaceRow key={ws.id} ws={ws} runtime={usage.get(ws.id)} maxMinutes={maxMinutes} />
+          <WorkspaceRow
+            key={ws.id}
+            ws={ws}
+            runtime={usage.get(ws.id)}
+            maxMinutes={maxMinutes}
+            lockedLargerMachines={lockedLargerMachines}
+          />
         ))}
       </ul>
     </div>
@@ -691,12 +707,17 @@ function WorkspaceRow({
   ws,
   runtime,
   maxMinutes,
+  lockedLargerMachines,
 }: {
   ws: any;
   runtime: UsageHistory["workspaces"][number] | undefined;
   maxMinutes: number;
+  lockedLargerMachines: boolean;
 }) {
   const repoLabel = repoLabelOf(ws.repositoryUrl);
+  const stopReason = stopReasonOf(ws);
+  const stopDetail = stopReason && stopReason !== "deleted" ? ws.stopReasonDetail : null;
+  const showUpgrade = stopReason === "oom" && lockedLargerMachines;
   const minutes = runtime?.minutes ?? 0;
   const live = ws.status === "running" || ws.status === "pending";
   const status = STATUS[ws.status] ?? { tone: "paused" as const, label: "Paused" };
@@ -736,6 +757,7 @@ function WorkspaceRow({
                 {status.label}
               </StatusDot>
             )}
+            <StopReasonBadge reason={stopReason} detail={ws.stopReasonDetail} />
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-fg-3">
             {repoLabel ? (
@@ -758,6 +780,24 @@ function WorkspaceRow({
               </span>
             )}
           </div>
+          {(stopDetail || showUpgrade) && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[12px]">
+              {stopDetail && (
+                <span className="truncate text-fg-4" title={stopDetail}>
+                  {stopDetail}
+                </span>
+              )}
+              {showUpgrade && (
+                <Link
+                  href={"/dashboard/settings/account#billing" as Route}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"
+                >
+                  <Sparkles className="size-3" />
+                  Add credits for larger machines
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

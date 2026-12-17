@@ -1,40 +1,101 @@
 import type { SQL } from "drizzle-orm";
-import { and, inArray, sql } from "@gitterm/db";
-import { workspace, type SessionStopSource } from "@gitterm/db/schema/workspace";
+import { and, eq, inArray, isNull, lt, lte, or, sql } from "@gitterm/db";
+import { workspace } from "@gitterm/db/schema/workspace";
+import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { deleteAllWorkspaceRouteAccess, deleteRouteAccessOnPause } from "./workspace-route-access";
 import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
+import { ensureOpenUsageSession } from "../utils/metering";
 
 /**
- * Apply a provider's own pause or termination of the matching workspaces. Providers retry
- * deliveries, so an event that predates a resume or newer activity is ignored, and a pause
- * only applies to running workspaces.
+ * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
+ * retry deliveries, so a pause that predates newer activity is ignored, and a pause only
+ * applies to running workspaces. A termination can't be undone, so it always applies.
  */
 export async function settleProviderLifecycleEvent({
   where,
-  action,
+  kind,
   eventDate,
-  closeReason,
+  stopped,
 }: {
-  where: SQL | undefined;
-  action: "pause" | "terminate";
+  where: SQL;
+  kind: "paused" | "resumed" | "terminated";
   eventDate: Date;
-  closeReason: SessionStopSource;
+  stopped?: SandboxStopped;
 }) {
   const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
   const now = new Date();
-  const terminate = action === "terminate";
+  // Lifecycle timestamps are clamped so future clock skew can't block later updates.
+  const stampedAt = eventDate > now ? now : eventDate;
 
+  if (kind === "resumed") {
+    // A Gitterm restart leaves some providers' workspaces pending until this event, stamped
+    // when the sandbox resumed: before the restart recorded its activity, so `eventIsCurrent`
+    // would drop it. A started workspace is only taken over once no operation holds it.
+    const stampedIso = stampedAt.toISOString();
+    const eventIso = eventDate.toISOString();
+    const resumed = await updateWorkspaceStatusAndInvalidate(
+      and(
+        where,
+        or(
+          // A paused workspace (including plain sandboxes without an upstreamUrl) only resumes
+          // from an event at least as new as the recorded pause; otherwise a retried resume
+          // could restart billing after a newer pause.
+          and(
+            eq(workspace.status, "paused"),
+            sql`coalesce(${workspace.pausedAt}, ${workspace.updatedAt}) <= ${eventIso}::timestamp`,
+            lte(workspace.updatedAt, eventDate),
+            or(
+              isNull(workspace.upstreamUrl),
+              isNull(workspace.operationLeaseUntil),
+              lt(workspace.operationLeaseUntil, now),
+            ),
+          ),
+          and(
+            eq(workspace.status, "pending"),
+            // A restart keeps the recorded pause, so a resume from before it can't backdate billing.
+            or(isNull(workspace.pausedAt), lte(workspace.pausedAt, eventDate)),
+            or(
+              isNull(workspace.upstreamUrl),
+              and(
+                lte(workspace.updatedAt, eventDate),
+                or(isNull(workspace.operationLeaseUntil), lt(workspace.operationLeaseUntil, now)),
+              ),
+            ),
+          ),
+        ),
+      ),
+      {
+        status: "running",
+        pausedAt: null,
+        // Advance activity so a retried delivery of an earlier pause cannot undo this resume.
+        lastActiveAt: sql`greatest(coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}, ${stampedIso}::timestamp), ${stampedIso}::timestamp)`,
+        updatedAt: stampedAt,
+      },
+    );
+    await Promise.all(
+      resumed.map((updatedWorkspace) =>
+        ensureOpenUsageSession(updatedWorkspace.id, updatedWorkspace.userId, stampedAt),
+      ),
+    );
+    return resumed;
+  }
+
+  const terminate = kind === "terminated";
   const updated = await updateWorkspaceStatusAndInvalidate(
-    and(
-      where,
-      inArray(workspace.status, terminate ? ["running", "paused"] : ["running"]),
-      eventIsCurrent,
-    ),
+    terminate
+      ? and(where, inArray(workspace.status, ["pending", "running", "paused"]))
+      : and(where, eq(workspace.status, "running"), eventIsCurrent),
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
-      : { status: "paused", pausedAt: eventDate, updatedAt: now },
-    { stopSource: closeReason, stoppedAt: eventDate },
+      : { status: "paused", pausedAt: eventDate, updatedAt: stampedAt },
+    {
+      stopSource:
+        stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",
+      stoppedAt: eventDate,
+      stopReason: stopped?.reason ?? null,
+      stopReasonDetail: stopped?.detail ?? null,
+    },
   );
 
   await Promise.all(

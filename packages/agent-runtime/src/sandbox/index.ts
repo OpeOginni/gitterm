@@ -14,6 +14,7 @@ import { createVercelSandboxTransport } from "./vercel";
 
 export * from "./oom";
 export * from "./types";
+export * from "./webhooks";
 
 /** Settings for providers usable with a caller-owned credential. AWS is managed-only. */
 export type SandboxTransportConfig =

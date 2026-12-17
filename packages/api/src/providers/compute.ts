@@ -9,6 +9,7 @@ import type {
   WorkspaceSSHAccessConfig,
 } from "./ssh-access";
 import type { ImageProviderMetadata } from "@gitterm/db/schema/cloud";
+import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 
 export type WorkspaceStatus = "pending" | "running" | "paused" | "terminated";
 
@@ -350,6 +351,8 @@ export interface WorkspaceStatusResult {
   lastActiveAt?: Date;
   /** Provider deployment currently backing the workspace, when applicable. */
   externalRunningDeploymentId?: string;
+  /** Why it stopped, when the provider says (an OOM kill, a crash, an expiry). */
+  stopped?: SandboxStopped;
 }
 
 export interface ComputeProvider {

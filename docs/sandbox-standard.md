@@ -74,6 +74,71 @@ nothing when the agent already answers on its port. Where a resume changes the p
 
 Workspaces on a transport don't offer SSH editor access.
 
+### Lifecycle, OOM, and crash detection
+
+A sandbox can stop on its own: the kernel kills a process for memory, the agent crashes, the
+provider expires the machine, or someone deletes it outside GitTerm. Detection has two tiers.
+
+**Tier 0, inside the sandbox (every transport, no provider code).** It uses only `run`, so a
+new transport gets it for free.
+
+- One shell helper, `packages/agent-runtime/src/sandbox/oom.ts`, decides whether a failed
+  process ran out of memory: the exit code is `137`, the last 4 KiB of output holds an
+  explicit allocation failure (such as a JavaScript heap OOM), or the `oom_kill` count rose
+  and the log tail also shows a kill. The count comes from the process's cgroup v2
+  `memory.events`, then the root `memory.events`, then cgroup v1, then `/proc/vmstat` on a
+  Linux VM whose processes sit in the root cgroup (microVMs). These counters are shared, so a
+  rising count is only supporting evidence: one parallel job's OOM never marks the others.
+- Jobs: `RUNNER` in `packages/sdk/src/sandbox/jobs.ts` uses that helper to mark a failed job
+  as out of memory.
+- Workspace agents: `startAgentCommand` in `packages/agent-runtime/src/sandbox/workspace.ts`
+  runs the agent's serve command under a supervisor that writes `~/.gitterm/agent.exit` and,
+  through the same helper, `~/.gitterm/agent.oom`. `readAgentExit` reads them back, so a
+  start, a resume or a status check reports "out of memory" or "exited (code N)" instead of
+  a timeout.
+
+On macOS and Windows there are no cgroups or `/proc/vmstat`, so Tier 0 only sees exit `137`
+and the heap OOM text. Treat it as best effort there.
+
+**Tier 1, the provider contract.** This covers the machine itself stopping, which Tier 0
+can't see from inside.
+
+- `info()` may return
+  `stopped?: { reason: "oom" | "error" | "expired" | "deleted"; detail?: string; exitCode?: number }`
+  on `SandboxProviderInfo` when the provider says why the sandbox stopped. Leave it out when
+  the provider doesn't say; GitTerm doesn't guess.
+- Providers that push events register in `SANDBOX_WEBHOOKS`
+  (`packages/agent-runtime/src/sandbox/webhooks.ts`). Each adapter has `verify` (signature
+  check on the raw body) and `parse` (body to a `SandboxLifecycleEvent`). The Gitterm API and
+  Gitterm Compute both use this registry, so a provider's webhook is written once. Providers
+  not in `SANDBOX_WEBHOOKS` are polled by the worker's reconcile sweep through `info()`.
+- Every event, pushed or polled, goes through `settleProviderLifecycleEvent`
+  (`packages/api/src/service/workspace-lifecycle.ts`). It stores the reason in
+  `workspace.stop_reason` and the provider's message in `workspace.stop_reason_detail`. The
+  dashboard shows these columns, so a user sees "out of memory, use a larger machine size"
+  rather than a workspace that silently stopped. Settling follows these rules:
+  - A confirmed termination settles whatever the workspace's recent activity, `pending`
+    workspaces included. A `paused` event can be reversed, so it keeps the staleness guard
+    and is dropped when it predates newer activity.
+  - A crash with unknown recoverability (a Daytona `error` without `recoverable: false`)
+    checks the sandbox's live state before clearing the provider handle.
+  - `stop_reason` and `stop_reason_detail` clear once the workspace reaches `running`, not
+    when it goes back to `pending`.
+  - A provider's `stop_reason_detail` is length-bounded and sanitized before it is stored.
+
+| Provider                                                                  | Lifecycle signal             | Tier 0 OOM on Linux                   |
+| ------------------------------------------------------------------------- | ---------------------------- | ------------------------------------- |
+| Boat, InstaBox                                                            | Webhook (`SANDBOX_WEBHOOKS`) | cgroup, or `/proc/vmstat` on microVMs |
+| Gitterm                                                                   | Compute events, same path    | cgroup, or `/proc/vmstat` on microVMs |
+| E2B, Daytona, Vercel, exe.dev, Blaxel, boxd, Modal, Namespace, ComputeSDK | Reconcile poll of `info()`   | cgroup, or `/proc/vmstat` on microVMs |
+
+macOS and Windows machines on any of these (InstaBox and Daytona Macs, Windows guests) get
+the same lifecycle signal but only the best-effort Tier 0 checks.
+
+AWS ECS crash reporting is deferred. ECS restarts a crashed task and the service shows as
+`pending` meanwhile, where a `stopped` reason is ignored, so the AWS provider doesn't report
+one yet.
+
 ### Adding a provider
 
 1. Write `packages/agent-runtime/src/sandbox/<provider>.ts` implementing `SandboxTransport`,
@@ -87,6 +152,11 @@ Workspaces on a transport don't offer SSH editor access.
 4. Seed the runtime image for it (`imageProviderMetadata.<provider>.image`) and its machine
    profiles, with `vcpus`, `memoryGb` and the options the transport reads.
 5. Run the transport tests and a live smoke test ([provider-testing.md](provider-testing.md)).
+6. Lifecycle & crash reporting: return `stopped` from `info()` when the provider says why a
+   sandbox stopped, and if it sends lifecycle webhooks, add a `verify` + `parse` adapter to
+   `SANDBOX_WEBHOOKS`. Without one, the reconcile sweep polls `info()`. Check that an OOM in a
+   smoke test shows as `stop_reason = 'oom'` (see
+   [Lifecycle, OOM, and crash detection](#lifecycle-oom-and-crash-detection)).
 
 A provider without a command API runs the GitTerm command server
 (`packages/agent-runtime/src/sandbox/exec-server.ts`) as its start command, as Railway and
