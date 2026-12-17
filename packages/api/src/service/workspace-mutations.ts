@@ -8,7 +8,9 @@ import {
 import { invalidateProxyCacheForWorkspace } from "./proxy-cache";
 import { closeOpenUsageSessions } from "../utils/metering";
 
-type WorkspaceUpdate = Partial<typeof workspace.$inferInsert>;
+type WorkspaceUpdate = Omit<Partial<typeof workspace.$inferInsert>, "lastActiveAt"> & {
+  lastActiveAt?: Date | SQL | null;
+};
 
 /** Termination is terminal, including for late provider webhooks and in-flight pauses/restarts. */
 function fenceTerminated(where: SQL | undefined, set: WorkspaceUpdate) {

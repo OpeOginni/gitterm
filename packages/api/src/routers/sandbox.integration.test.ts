@@ -714,29 +714,50 @@ integration("#5 a signed E2B pause webhook settles a sandbox's status and usage"
   });
 });
 
-integration("a delayed pause doesn't hide the newer resume delivered right after it", async () => {
-  await terminateAll(userId);
-  const sandbox = await caller(userId).create({ name: "late-pause", lifetimeMinutes: 5 });
-  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
-  // Last active before both events, and started, so a resume is checked against its time.
-  const [row] = await db
-    .update(workspace)
-    .set({
-      startedAt: minutesAgo(10),
-      lastActiveAt: minutesAgo(10),
-      upstreamUrl: "https://3000-fake.e2b.app",
-    })
-    .where(eq(workspace.id, sandbox.id))
-    .returning();
-  const providerId = row!.externalInstanceId.split(":").at(-1)!;
-  const statusOf = async () =>
-    (await db.select().from(workspace).where(eq(workspace.id, sandbox.id)))[0]!.status;
-  expect(await statusOf()).toBe("running");
-  expect((await e2bWebhook(providerId, "paused", minutesAgo(5))).updated).toHaveLength(1);
-  expect(await statusOf()).toBe("paused");
-  expect((await e2bWebhook(providerId, "resumed", minutesAgo(4))).updated).toHaveLength(1);
-  expect(await statusOf()).toBe("running");
-});
+integration(
+  "a delayed pause doesn't hide a newer resume, reopens metering, and ignores retried pauses",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "late-pause", lifetimeMinutes: 5 });
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    // Last active before both events, and started, so a resume is checked against its time.
+    const [row] = await db
+      .update(workspace)
+      .set({
+        startedAt: minutesAgo(10),
+        lastActiveAt: minutesAgo(10),
+        upstreamUrl: "https://3000-fake.e2b.app",
+      })
+      .where(eq(workspace.id, sandbox.id))
+      .returning();
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    const current = async () =>
+      (await db.select().from(workspace).where(eq(workspace.id, sandbox.id)))[0]!;
+    const openSessions = async () =>
+      (await db.select().from(usageSession).where(eq(usageSession.workspaceId, sandbox.id))).filter(
+        (session) => !session.stoppedAt,
+      );
+
+    const pauseAt = minutesAgo(5);
+    const resumeAt = minutesAgo(4);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    // Provider-initiated resume brings it back to running, clears pausedAt, and reopens 1 session.
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
+
+    // Retrying the earlier pause event must not undo the newer resume or close its session.
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+  },
+);
 
 integration("a sandbox is provisioned at the machine profile it is billed at", async () => {
   await terminateAll(userId);

@@ -5,6 +5,7 @@ import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { deleteAllWorkspaceRouteAccess, deleteRouteAccessOnPause } from "./workspace-route-access";
 import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
+import { ensureOpenUsageSession } from "../utils/metering";
 
 /**
  * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
@@ -24,12 +25,15 @@ export async function settleProviderLifecycleEvent({
 }) {
   const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
   const now = new Date();
+  // Lifecycle timestamps are clamped so future clock skew can't block later updates.
+  const stampedAt = eventDate > now ? now : eventDate;
 
   if (kind === "resumed") {
     // A Gitterm restart leaves some providers' workspaces pending until this event, stamped
     // when the sandbox resumed: before the restart recorded its activity, so `eventIsCurrent`
     // would drop it. A started workspace is only taken over once no operation holds it.
-    return updateWorkspaceStatusAndInvalidate(
+    const stampedIso = stampedAt.toISOString();
+    const resumed = await updateWorkspaceStatusAndInvalidate(
       and(
         where,
         inArray(workspace.status, ["paused", "pending"]),
@@ -41,14 +45,23 @@ export async function settleProviderLifecycleEvent({
           ),
         ),
       ),
-      { status: "running", updatedAt: eventDate },
+      {
+        status: "running",
+        pausedAt: null,
+        // Advance activity so a retried delivery of an earlier pause cannot undo this resume.
+        lastActiveAt: sql`greatest(coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}, ${stampedIso}::timestamp), ${stampedIso}::timestamp)`,
+        updatedAt: stampedAt,
+      },
     );
+    await Promise.all(
+      resumed.map((updatedWorkspace) =>
+        ensureOpenUsageSession(updatedWorkspace.id, updatedWorkspace.userId, stampedAt),
+      ),
+    );
+    return resumed;
   }
 
   const terminate = kind === "terminated";
-  // A pause is stamped with its own time, so a newer resume delivered right after it still
-  // applies; a future-dated event is clamped so clock skew can't block later updates.
-  const stampedAt = eventDate > now ? now : eventDate;
   const updated = await updateWorkspaceStatusAndInvalidate(
     terminate
       ? and(where, inArray(workspace.status, ["pending", "running", "paused"]))

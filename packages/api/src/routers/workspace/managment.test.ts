@@ -120,7 +120,7 @@ describe("workspace machines", () => {
   const linux = profile("linux", {});
   const windows = profile("windows", { os: "windows" });
 
-  test("a Windows machine from any provider runs sandboxes only", () => {
+  test("InstaBox and managed Compute Windows machines run sandboxes only; Daytona Windows stays allowed", () => {
     expect(workspaceProfileBlock("gitterm", windows, false)).toMatch(/sandboxes only/);
     expect(workspaceProfileBlock("instabox", profile("ib", { windows: true }), true)).toMatch(
       /sandboxes only/,
@@ -128,11 +128,12 @@ describe("workspace machines", () => {
     expect(workspaceProfileBlock("instabox", profile("ib", { template: "windows" }), true)).toMatch(
       /sandboxes only/,
     );
+    expect(workspaceProfileBlock("daytona", windows, false)).toBeNull();
     expect(workspaceProfileBlock("gitterm", linux, false)).toBeNull();
   });
 
-  test("workspace machine lists leave Windows machines out", () => {
-    const machines = describeMachineProfiles(
+  test("workspace machine lists leave managed Compute Windows machines out but keep Daytona Windows", () => {
+    const managed = describeMachineProfiles(
       {
         providerKey: "gitterm",
         machineSelectionPolicy: { mode: "profiles" },
@@ -142,6 +143,18 @@ describe("workspace machines", () => {
       null,
       false,
     );
-    expect(machines.map((machine) => machine.key)).toEqual(["linux"]);
+    expect(managed.map((machine) => machine.key)).toEqual(["linux"]);
+
+    const daytona = describeMachineProfiles(
+      {
+        providerKey: "daytona",
+        machineSelectionPolicy: { mode: "profiles" },
+        machineProfiles: [linux, windows],
+      },
+      { machineAccess: "any" } as Entitlements,
+      null,
+      false,
+    );
+    expect(daytona.map((machine) => machine.key)).toEqual(["linux", "windows"]);
   });
 });

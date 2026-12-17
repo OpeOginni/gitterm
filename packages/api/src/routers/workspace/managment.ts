@@ -20,6 +20,7 @@ import {
   closeOpenUsageSessions,
   closeUsageSession,
   createUsageSession,
+  ensureOpenUsageSession,
 } from "../../utils/metering";
 import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
@@ -230,7 +231,7 @@ async function completeWorkspaceRestart(
       if (result?.upstreamAccess) {
         await upsertWorkspaceRouteAccess(record.id, null, result.upstreamAccess.headers, tx);
       }
-      await createUsageSession(record.id, record.userId, tx);
+      await ensureOpenUsageSession(record.id, record.userId, undefined, tx);
     },
     recovering,
   );
@@ -698,16 +699,20 @@ const WINDOWS_WORKSPACE_MESSAGE =
   "Windows machines run sandboxes only right now. Choose another machine.";
 
 /**
- * Why a profile can't run a workspace, or null. Windows machines run sandboxes only, since
- * agents need Linux, and an InstaBox Mac needs the admin to have accepted the 24-hour minimum
- * lease.
+ * Why a profile can't run a workspace, or null. InstaBox and managed Gitterm Compute Windows
+ * machines run sandboxes only (Daytona has native Windows workspace provisioning), and an
+ * InstaBox Mac needs the admin to have accepted the 24-hour minimum lease.
  */
 export function workspaceProfileBlock(
   providerKey: string | null,
   profile: Pick<MachineProfileType, "providerOptions">,
   instaboxMacs: boolean,
 ): string | null {
-  if (machineSpecs(profile).os === "windows") return WINDOWS_WORKSPACE_MESSAGE;
+  if (
+    (providerKey === "instabox" || providerKey === "gitterm") &&
+    machineSpecs(profile).os === "windows"
+  )
+    return WINDOWS_WORKSPACE_MESSAGE;
   if (isInstaboxMacProfile(providerKey, profile) && !instaboxMacs)
     return INSTABOX_MAC_LEASE_MESSAGE;
   return null;
