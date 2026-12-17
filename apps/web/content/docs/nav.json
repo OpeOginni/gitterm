@@ -28,6 +28,7 @@
         "providers/blaxel",
         "providers/namespace",
         "providers/boxd",
+        "providers/instabox",
         "providers/computesdk"
       ]
     },

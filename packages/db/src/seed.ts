@@ -280,6 +280,25 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
+  {
+    name: "InstaBox",
+    providerKey: "instabox",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: true,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
 ];
 
 const seedAgentTypes = [
@@ -431,6 +450,7 @@ const seedImages = [
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
       boxd: { setupCommands: [INSTALL_OPENCODE] },
+      instabox: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
@@ -468,6 +488,7 @@ const seedImages = [
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
       boxd: { setupCommands: [INSTALL_T3CODE] },
+      instabox: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
@@ -487,6 +508,7 @@ const seedImages = [
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
       blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
       boxd: { setupCommands: [PI_INSTALL_COMMAND] },
+      instabox: { setupCommands: [PI_INSTALL_COMMAND] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
@@ -569,6 +591,35 @@ const extraProfiles = [
     vcpus: 8,
     memoryGb: 32,
     providerOptions: { vcpu: 8 },
+  },
+  {
+    providerName: "InstaBox",
+    key: "standard",
+    name: "Standard",
+    vcpus: 4,
+    memoryGb: 8,
+    description: "Default InstaBox Linux microVM (4 vCPU, 8 GiB RAM, 20 GiB persistent disk).",
+    providerOptions: {},
+    isDefault: true,
+  },
+  {
+    providerName: "InstaBox",
+    key: "large",
+    name: "Large",
+    vcpus: 8,
+    memoryGb: 16,
+    description: "Requires an InstaBox Pro plan or higher.",
+    providerOptions: { vcpus: 8, memMiB: 16384 },
+  },
+  {
+    providerName: "InstaBox",
+    key: "macos",
+    name: "macOS · Apple Silicon",
+    vcpus: null,
+    memoryGb: 16,
+    description:
+      "Dedicated Apple Silicon Mac (16 GiB RAM, 128 GiB disk, Xcode CLT). Requires Pro plan and 24-hour minimum lease enabled.",
+    providerOptions: { macOS: true },
   },
   ...[8, 16, 32].map((vcpus) => ({
     providerName: "Vercel Sandbox",

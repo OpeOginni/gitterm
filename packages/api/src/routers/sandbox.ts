@@ -153,7 +153,7 @@ function present({ workspace: row, provider }: SandboxRow) {
     /** Terminated in Gitterm and confirmed deleted at the provider (the handle is cleared only then). */
     deleted: row.status === "terminated" && row.externalInstanceId === "",
     macOS:
-      provider === "daytona" &&
+      (provider === "daytona" || provider === "instabox") &&
       parseSandboxHandle(row.externalInstanceId)?.id.startsWith("mac-") === true,
     name: row.name,
     status: row.status,

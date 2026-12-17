@@ -98,9 +98,18 @@ export function getWorkspaceProjectPath(
         .split("/")
         .pop()
         ?.replace(/\.git$/i, "")
-    : ["e2b", "gitterm", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "aws"].includes(
-          providerKey ?? "",
-        )
+    : [
+          "e2b",
+          "gitterm",
+          "daytona",
+          "vercel",
+          "boat",
+          "exedev",
+          "blaxel",
+          "boxd",
+          "instabox",
+          "aws",
+        ].includes(providerKey ?? "")
       ? "workspace"
       : undefined;
   const base =
@@ -114,7 +123,9 @@ export function getWorkspaceProjectPath(
             ? "/home/exedev"
             : providerKey === "boxd"
               ? "/home/boxd"
-              : "/workspace";
+              : providerKey === "instabox"
+                ? "/data/home/workspace"
+                : "/workspace";
   return repoName ? `${base}/${repoName}` : base;
 }
 

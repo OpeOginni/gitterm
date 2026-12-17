@@ -127,9 +127,10 @@ export async function provisionWorkspace(
 ): Promise<ProvisionedWorkspace> {
   const step = hooks.step ?? (<T>(_name: string, run: () => Promise<T>) => run());
   const profile = SANDBOX_PROVIDER_PROFILES[transport.provider];
-  const directory = plan.create.machine?.macModel
-    ? `/Users/Shared/gitterm/workspace/${plan.name}`
-    : workspaceDirectory(transport, plan.name);
+  const directory =
+    plan.create.machine?.macModel || plan.create.machine?.macOS || plan.create.template === "macos"
+      ? `/Users/Shared/gitterm/workspace/${plan.name}`
+      : workspaceDirectory(transport, plan.name);
   const resume = startAgentCommand(plan.serve, directory);
 
   let id = plan.existingId;

@@ -137,6 +137,27 @@ export type OwnKeyAccountConfig =
       memory?: string;
     } & OwnKey)
   | ({
+      provider: "instabox";
+      /** Organization ID; defaults to the API key's workspace / personal org. */
+      orgId?: string;
+      /** API base URL (defaults to `https://api.instabox.sh`). */
+      baseURL?: string;
+      /** Template id (e.g. `macos`, or a Linux/GPU template). */
+      template?: string;
+      /** Snapshot id every machine starts from. */
+      snapshot?: string;
+      /** vCPU count for paid plans. */
+      vcpus?: number;
+      /** Memory in MiB for paid plans. */
+      memMiB?: number;
+      /** GPU selector, e.g. `l4` or `l4:2`. */
+      gpu?: string;
+      /** Dedicated Apple Silicon macOS box. Requires `acceptMinimumLease: true`. */
+      macOS?: boolean;
+      /** Explicitly accept InstaBox's 24-hour minimum whole-Mac lease. */
+      acceptMinimumLease?: boolean;
+    } & OwnKey)
+  | ({
       /**
        * ComputeSDK's Sandbox Router, billed to your ComputeSDK credits or connected provider keys.
        * Sandboxes only: there is no pause.
@@ -243,6 +264,7 @@ const OWN_KEY_PROVIDERS = [
   "blaxel",
   "namespace",
   "boxd",
+  "instabox",
   "computesdk",
   "railway",
 ] as const;
@@ -256,6 +278,7 @@ const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
   blaxel: "Blaxel",
   namespace: "Namespace",
   boxd: "boxd",
+  instabox: "InstaBox",
   computesdk: "ComputeSDK",
   gcp: "Google Cloud",
   railway: "Railway",
@@ -522,6 +545,17 @@ function describeMachine(account: SandboxAccount): string {
           ? `${config.memory} memory`
           : "boxd's default size (2 vCPU, 8 GB memory)";
       return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+    }
+    case "instabox": {
+      if (config.macOS || config.template === "macos") {
+        return `macOS on a dedicated InstaBox Apple Silicon Mac (16 GiB RAM, 128 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+      }
+      const size = config.gpu
+        ? `GPU (${config.gpu})`
+        : config.vcpus || config.memMiB
+          ? `${config.vcpus ?? 4} vCPU, ${config.memMiB ? `${Math.round(config.memMiB / 1024)} GiB` : "default"} memory`
+          : "InstaBox's default size (4 vCPU, 8 GiB memory)";
+      return `${size}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     }
     case "computesdk":
       return `${config.size ? `The ${config.size} size` : "The router's default size"}${config.providerOrder?.length ? ` on ${config.providerOrder.join(", then ")}` : ", on whichever provider the router picks"}.`;

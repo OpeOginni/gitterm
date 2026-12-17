@@ -15,6 +15,7 @@ export type SandboxProviderId =
   | "blaxel"
   | "namespace"
   | "boxd"
+  | "instabox"
   | "aws";
 
 export type SandboxProvider = {
@@ -112,6 +113,15 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     workspaces: true,
     publicPreviews: false,
     note: "Private or public previews. Hibernates on pause, deleted at the end of its lifetime.",
+  },
+  {
+    id: "instabox",
+    name: "InstaBox",
+    logo: "/instabox.svg",
+    byoKey: true,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Linux Firecracker microVMs, GPUs and dedicated Apple Silicon macOS boxes (24-hour minimum lease). Private or public previews, stateful pause on Linux, snapshots.",
   },
   {
     id: "aws",

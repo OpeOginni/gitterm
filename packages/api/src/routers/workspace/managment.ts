@@ -851,9 +851,17 @@ async function startPausedWorkspace(
       try {
         if (
           providerKey &&
-          ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gitterm"].includes(
-            providerKey,
-          )
+          [
+            "e2b",
+            "daytona",
+            "vercel",
+            "boat",
+            "exedev",
+            "blaxel",
+            "boxd",
+            "instabox",
+            "gitterm",
+          ].includes(providerKey)
         ) {
           if (mode || (imageRecord && !isSandbox)) {
             recovery = {

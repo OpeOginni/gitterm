@@ -166,9 +166,9 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         labels: { gitterm_workspace: config.workspaceId },
         timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
         onTimeout: "pause",
-        // boxd private proxies require `Authorization: Bearer`, which collides with OpenCode/Pi's
-        // Basic auth and expires after 24h; agent workspaces rely on their own credential behind Caddy.
-        ...(this.name === "boxd" ? { publicPreviews: true } : {}),
+        // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
+        // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.
+        ...(this.name === "boxd" || this.name === "instabox" ? { publicPreviews: true } : {}),
         template: native ? undefined : (image ?? template ?? templateId),
         ...(machine ? { machine } : {}),
         env: Object.fromEntries(
@@ -194,7 +194,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       postStart: spec?.agent.serve?.postStartCommand,
     };
 
-    if (machine?.macModel && plan.create.env)
+    if ((machine?.macModel || machine?.macOS) && plan.create.env)
       plan.create.env.WORKSPACE_REPO_DIR = `/Users/Shared/gitterm/workspace/${plan.name}`;
     const workspace = await provisionWorkspace(transport, plan, {
       step: (name, run) => logger.step(name, run),

@@ -382,6 +382,32 @@ export type BoxdDirectProviderConfig = {
   timeoutMs?: number;
 };
 
+export type InstaboxDirectProviderConfig = {
+  type: "instabox";
+  apiKey: string;
+  /** Organization ID; defaults to the API key's workspace / personal org. */
+  orgId?: string;
+  /** API base URL (defaults to `https://api.instabox.sh`). */
+  baseURL?: string;
+  /** Template id (e.g. `macos`, or a Linux/GPU template). */
+  template?: string;
+  /** Snapshot id every machine starts from. */
+  snapshot?: string;
+  /** vCPU count for paid plans. */
+  vcpus?: number;
+  /** Memory in MiB for paid plans. */
+  memMiB?: number;
+  /** GPU selector, e.g. `l4` or `l4:2`. */
+  gpu?: string;
+  /** Provision a dedicated Apple Silicon macOS box. Requires `acceptMinimumLease: true`. */
+  macOS?: boolean;
+  /** Explicitly accept InstaBox's 24-hour minimum whole-Mac lease. */
+  acceptMinimumLease?: boolean;
+  runtimeSetupCommands?: string[];
+  /** Lifetime of an ephemeral workspace. Defaults to an hour. */
+  timeoutMs?: number;
+};
+
 /** @deprecated Railway will be removed in a later release; use another provider. */
 export type RailwayDirectProviderConfig = {
   type: "railway";
@@ -405,6 +431,7 @@ export type DirectProviderConfig =
   | BlaxelDirectProviderConfig
   | NamespaceDirectProviderConfig
   | BoxdDirectProviderConfig
+  | InstaboxDirectProviderConfig
   | RailwayDirectProviderConfig;
 
 export type DirectRunCreateInput = {

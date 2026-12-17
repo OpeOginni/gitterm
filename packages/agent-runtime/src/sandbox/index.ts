@@ -5,6 +5,7 @@ import { createComputeSdkSandboxTransport } from "./computesdk-router";
 import { createDaytonaSandboxTransport } from "./daytona";
 import { createE2BSandboxTransport } from "./e2b";
 import { createExeDevSandboxTransport } from "./exedev";
+import { createInstaboxSandboxTransport } from "./instabox";
 import { createModalSandboxTransport } from "./modal";
 import { createNamespaceSandboxTransport } from "./namespace";
 import { createRailwaySandboxTransport } from "./railway";
@@ -100,6 +101,19 @@ export type SandboxTransportConfig =
       memory?: string;
     }
   | {
+      provider: "instabox";
+      apiKey: string;
+      orgId?: string;
+      baseURL?: string;
+      template?: string;
+      snapshot?: string;
+      vcpus?: number;
+      memMiB?: number;
+      gpu?: string;
+      macOS?: boolean;
+      acceptMinimumLease?: boolean;
+    }
+  | {
       provider: "computesdk";
       apiKey: string;
       providerOrder?: string[];
@@ -129,6 +143,8 @@ export function createSandboxTransport(config: SandboxTransportConfig): SandboxT
       return createNamespaceSandboxTransport(config);
     case "boxd":
       return createBoxdSandboxTransport(config);
+    case "instabox":
+      return createInstaboxSandboxTransport(config);
     case "computesdk":
       return createComputeSdkSandboxTransport(config);
   }

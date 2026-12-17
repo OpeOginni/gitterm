@@ -649,6 +649,51 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  instabox: {
+    name: "instabox",
+    displayName: "InstaBox",
+    category: "sandbox",
+    configSchema: z.object({
+      apiKey: z.string().min(1, "API key is required"),
+      orgId: z.string().optional(),
+      baseURL: z.url("Must be a valid URL").optional(),
+      acceptMinimumLease: z.boolean().optional(),
+    }),
+    fields: [
+      {
+        fieldName: "apiKey",
+        fieldLabel: "API Key",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "orgId",
+        fieldLabel: "Organization ID (optional)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "baseURL",
+        fieldLabel: "Base URL (optional)",
+        fieldType: "url",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+      {
+        fieldName: "acceptMinimumLease",
+        fieldLabel: "Allow macOS boxes (accepts 24-hour minimum Mac lease)",
+        fieldType: "boolean",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 4,
+      },
+    ],
+  },
 };
 
 export function getProviderDefinition(providerName: string): ProviderDefinition | undefined {

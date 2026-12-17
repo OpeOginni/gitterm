@@ -137,6 +137,12 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "vcpu", label: "vCPUs (1, 2, 4, or 8)", type: "number", placeholder: "2" },
     { path: "memory", label: "Memory", placeholder: "8G" },
   ],
+  instabox: [
+    { path: "vcpus", label: "vCPUs", type: "number", placeholder: "4" },
+    { path: "memMiB", label: "Memory (MiB)", type: "number", placeholder: "8192" },
+    { path: "gpu", label: "GPU (e.g. l4)", placeholder: "l4" },
+    { path: "template", label: "Template (e.g. macos)", placeholder: "default" },
+  ],
 };
 
 function setNestedOption(options: Record<string, any>, path: string, value: string) {

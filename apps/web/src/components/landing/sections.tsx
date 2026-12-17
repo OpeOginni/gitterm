@@ -97,6 +97,7 @@ const DEMO_PROVIDERS = [
   "boat",
   "namespace",
   "boxd",
+  "instabox",
   "aws",
 ].flatMap((id) => SANDBOX_PROVIDERS.filter((p) => p.id === id));
 
@@ -323,6 +324,7 @@ const OWN_KEY_LOGOS = [
   "boat",
   "namespace",
   "boxd",
+  "instabox",
 ].flatMap((id) =>
   SANDBOX_PROVIDERS.filter((p) => p.id === id && p.byoKey).map((p) => ({ src: p.logo })),
 );

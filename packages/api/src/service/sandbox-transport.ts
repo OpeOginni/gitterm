@@ -175,6 +175,17 @@ export async function managedSandboxTransport(
         ...(config.org ? { org: config.org } : {}),
         ...(config.baseURL ? { baseURL: config.baseURL } : {}),
       });
+    case "instabox":
+      if (!config.apiKey) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiKey,
+        ...(config.orgId ? { orgId: config.orgId } : {}),
+        ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+        ...(config.acceptMinimumLease
+          ? { acceptMinimumLease: Boolean(config.acceptMinimumLease) }
+          : {}),
+      });
     // Sandboxes only: the router has no pause, so the idle reaper terminates these.
     case "computesdk":
       if (!config.apiKey) throw missing();
