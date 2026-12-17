@@ -280,6 +280,25 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
+  {
+    name: "InstaBox",
+    providerKey: "instabox",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: true,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
 ];
 
 const seedAgentTypes = [
@@ -431,6 +450,7 @@ const seedImages = [
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
       boxd: { setupCommands: [INSTALL_OPENCODE] },
+      instabox: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
@@ -468,6 +488,7 @@ const seedImages = [
       },
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
       boxd: { setupCommands: [INSTALL_T3CODE] },
+      instabox: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
@@ -487,6 +508,7 @@ const seedImages = [
       exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
       blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
       boxd: { setupCommands: [PI_INSTALL_COMMAND] },
+      instabox: { setupCommands: [PI_INSTALL_COMMAND] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
@@ -570,6 +592,73 @@ const extraProfiles = [
     memoryGb: 32,
     providerOptions: { vcpu: 8 },
   },
+  {
+    providerName: "InstaBox",
+    key: "standard",
+    name: "Standard",
+    vcpus: 4,
+    memoryGb: 8,
+    description: "Default InstaBox Linux microVM (4 vCPU, 8 GiB RAM, 20 GiB persistent disk).",
+    providerOptions: {},
+    isDefault: true,
+  },
+  {
+    providerName: "InstaBox",
+    key: "large",
+    name: "Large",
+    vcpus: 8,
+    memoryGb: 16,
+    description: "Requires an InstaBox Pro plan or higher.",
+    providerOptions: { vcpus: 8, memMiB: 16384 },
+  },
+  {
+    providerName: "InstaBox",
+    key: "windows",
+    name: "Windows",
+    vcpus: 4,
+    memoryGb: 8,
+    description: "InstaBox Windows VM with Cygwin and Node.js. Requires an eligible InstaBox plan.",
+    providerOptions: { windows: true },
+  },
+  {
+    providerName: "InstaBox",
+    key: "gpu-t4",
+    name: "GPU · T4",
+    vcpus: 7,
+    memoryGb: 24,
+    description: "Tesla T4 (16 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
+    providerOptions: { template: "gpu", gpu: "t4" },
+  },
+  {
+    providerName: "InstaBox",
+    key: "gpu-rtx4090",
+    name: "GPU · RTX 4090",
+    vcpus: 12,
+    memoryGb: 20,
+    description:
+      "NVIDIA GeForce RTX 4090 (24 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
+    providerOptions: { template: "gpu-metal", gpu: "rtx4090" },
+  },
+  {
+    providerName: "InstaBox",
+    key: "gpu-rtx5090",
+    name: "GPU · RTX 5090",
+    vcpus: 14,
+    memoryGb: 24,
+    description:
+      "NVIDIA GeForce RTX 5090 (32 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
+    providerOptions: { template: "gpu-metal", gpu: "rtx5090" },
+  },
+  {
+    providerName: "InstaBox",
+    key: "macos",
+    name: "macOS · Apple Silicon",
+    vcpus: null,
+    memoryGb: 16,
+    description:
+      "Dedicated Apple Silicon Mac (16 GiB RAM, 128 GiB disk, Xcode CLT). Requires Pro plan and 24-hour minimum lease enabled.",
+    providerOptions: { macOS: true },
+  },
   ...[8, 16, 32].map((vcpus) => ({
     providerName: "Vercel Sandbox",
     key: `cpu-${vcpus}`,
@@ -587,7 +676,7 @@ const extraProfiles = [
     providerOptions: { resources: { cpu, memory: cpu * 2 } },
   })),
 ];
-const seedMachineProfiles: Array<{
+export const seedMachineProfiles: Array<{
   providerName: string;
   key: string;
   name: string;
@@ -599,7 +688,7 @@ const seedMachineProfiles: Array<{
   isDefault: boolean;
 }> = [
   ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
-  ...extraProfiles.map((profile) => ({ ...profile, isDefault: false, insertOnly: true })),
+  ...extraProfiles.map((profile) => ({ isDefault: false, ...profile, insertOnly: true })),
   // E2B fixes resources per template; build.ts builds each template at every size.
   {
     providerName: "E2B",

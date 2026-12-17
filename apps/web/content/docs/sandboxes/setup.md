@@ -11,7 +11,7 @@ This page walks you through giving your local agent remote sandboxes: set up you
 - OpenCode, Pi, or Codex or Claude Code (in T3 Code or on their own), and a project that is a Git checkout. Syncing uses Git to decide which files to upload.
 - One of:
   - a Gitterm account, for a **managed** account (on gitterm.dev, billed to your credits), or
-  - a key for E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, or ComputeSDK, for a **direct** account.
+  - a key for E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, InstaBox, or ComputeSDK, for a **direct** account.
 
 Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
 
@@ -94,18 +94,19 @@ An account with `serverUrl`, `token`, or `size` is a managed account and never u
 
 Some providers need more than `apiKey`:
 
-| Provider                                 | `provider`   | Also required                                   |
-| ---------------------------------------- | ------------ | ----------------------------------------------- |
-| [E2B](/docs/providers/e2b)               | `e2b`        | Nothing                                         |
-| [Daytona](/docs/providers/daytona)       | `daytona`    | Nothing                                         |
-| [Vercel](/docs/providers/vercel)         | `vercel`     | `teamId`, `projectId`                           |
-| [Boat](/docs/providers/boat)             | `boat`       | Nothing                                         |
-| [exe.dev](/docs/providers/exedev)        | `exedev`     | `"allowUnboundedLifetime": true`                |
-| [Modal](/docs/providers/modal)           | `modal`      | `tokenId` (`apiKey` is the token secret)        |
-| [Blaxel](/docs/providers/blaxel)         | `blaxel`     | `workspace`                                     |
-| [Namespace](/docs/providers/namespace)   | `namespace`  | Nothing                                         |
-| [boxd](/docs/providers/boxd)             | `boxd`       | Nothing                                         |
-| [ComputeSDK](/docs/providers/computesdk) | `computesdk` | Nothing. `providerOrder` only for your own keys |
+| Provider                                 | `provider`   | Also required                                     |
+| ---------------------------------------- | ------------ | ------------------------------------------------- |
+| [E2B](/docs/providers/e2b)               | `e2b`        | Nothing                                           |
+| [Daytona](/docs/providers/daytona)       | `daytona`    | Nothing                                           |
+| [Vercel](/docs/providers/vercel)         | `vercel`     | `teamId`, `projectId`                             |
+| [Boat](/docs/providers/boat)             | `boat`       | Nothing                                           |
+| [exe.dev](/docs/providers/exedev)        | `exedev`     | `"allowUnboundedLifetime": true`                  |
+| [Modal](/docs/providers/modal)           | `modal`      | `tokenId` (`apiKey` is the token secret)          |
+| [Blaxel](/docs/providers/blaxel)         | `blaxel`     | `workspace`                                       |
+| [Namespace](/docs/providers/namespace)   | `namespace`  | Nothing                                           |
+| [boxd](/docs/providers/boxd)             | `boxd`       | Nothing                                           |
+| [InstaBox](/docs/providers/instabox)     | `instabox`   | Nothing. A Mac needs `"acceptMinimumLease": true` |
+| [ComputeSDK](/docs/providers/computesdk) | `computesdk` | Nothing. `providerOrder` only for your own keys   |
 
 exe.dev never deletes a sandbox on its own. `allowUnboundedLifetime` is how you accept that a sandbox left behind by a crash keeps running and billing until you destroy it. Without it, creation is refused. Optional fields, such as an E2B template or a Vercel runtime, are on each provider's page (select it in the table) and in [Account fields](/docs/reference/opencode-plugin#account-fields).
 
@@ -137,7 +138,7 @@ A managed account has no `apiKey` and uses your Gitterm account. The Gitterm dep
 The provider must be enabled on the deployment and allowed for your account. If it isn't, the tools say which providers the deployment offers, and that adding `apiKey` uses your own account instead. Creation also checks your credit and how many sandboxes you have running. See [Plans and billing](/docs/cloud/plans-and-billing).
 
 > [!NOTE]
-> On E2B, Daytona, Boat, exe.dev, Blaxel, boxd and Gitterm's own machines, managed previews are served through Gitterm. They can be public, or private and open in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
+> On E2B, Daytona, Boat, exe.dev, Blaxel, boxd, InstaBox and Gitterm's own machines, managed previews are served through Gitterm. They can be public, or private and open in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
 
 ## Pi settings
 
@@ -201,7 +202,7 @@ For a project with a slow setup, let the agent save a sandbox once dependencies 
 "sandbox": { "provider": "e2b", "apiKey": "{env:E2B_API_KEY}", "snapshots": true }
 ```
 
-- Works on E2B, Daytona, Vercel, Boat, Modal and boxd, with your own key or your Gitterm account, and on Gitterm's own machines. On gitterm.dev, snapshots need credits you bought, not just the signup credit; see [What buying credits unlocks](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
+- Works on E2B, Daytona, Vercel, Boat, Modal, boxd and InstaBox, with your own key or your Gitterm account, and on Gitterm's own machines. On gitterm.dev, snapshots need credits you bought, not just the signup credit; see [What buying credits unlocks](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
 - The agent gets a `sandbox_snapshot` tool (in the CLI, `gitterm sandbox snapshot`). OpenCode asks before each save or delete; allow `gitterm.sandbox.snapshot` under [Approvals](#approvals) to skip the prompt.
 - A project can have several snapshots, such as one with dependencies and one with dependencies and a database. New sandboxes start from the project's newest one unless the agent picks another.
 - When a lockfile changed since a snapshot, the agent is told. It can then save a replacement, which deletes the old one. Until it does, the old one is still used.

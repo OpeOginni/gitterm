@@ -41,6 +41,7 @@ const PROVIDER_KEYS = [
   "exedev",
   "blaxel",
   "boxd",
+  "instabox",
   "modal",
   "namespace",
   "computesdk",

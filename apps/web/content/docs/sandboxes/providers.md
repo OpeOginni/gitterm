@@ -20,22 +20,23 @@ This page compares the providers that can run a sandbox for your local agent. Us
 | [Namespace](/docs/providers/namespace)   | Managed, direct | `node:22-bookworm`                                    | Destroyed at the lifetime                                          | Always public                      |
 | [ComputeSDK](/docs/providers/computesdk) | Managed, direct | The chosen provider's default                         | Ended at the lifetime                                              | Always public                      |
 | [boxd](/docs/providers/boxd)             | Managed, direct | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
+| [InstaBox](/docs/providers/instabox)     | Managed, direct | InstaBox Debian Firecracker microVM                   | Deleted at the lifetime                                            | Private or public                  |
 | [AWS](/docs/self-hosting/providers#aws)  | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
 
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
 - **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours on every provider except Vercel, where it is 5 hours.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
-- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, and boxd previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
+- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, boxd, and InstaBox previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 
 ## What each provider runs
 
 A cloud workspace sleeps between sessions and wakes with its files, so it needs a provider that can pause a machine. A sandbox is disposable, so any provider can run one.
 
-| Runs                     | Providers                                              |
-| ------------------------ | ------------------------------------------------------ |
-| Workspaces and sandboxes | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, AWS |
-| Sandboxes only           | Modal, Namespace, ComputeSDK                           |
+| Runs                     | Providers                                                        |
+| ------------------------ | ---------------------------------------------------------------- |
+| Workspaces and sandboxes | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, AWS |
+| Sandboxes only           | Modal, Namespace, ComputeSDK                                     |
 
 On a self-hosted server, a sandboxes-only provider is marked **Sandboxes only** in the admin panel. It's offered for sandboxes but never in the workspace pickers, and it can't be the default workspace provider. gitterm.dev runs both on Gitterm's own machines.
 
@@ -56,6 +57,7 @@ A managed sandbox pauses after your account's idle timeout. Paused time is not b
 | Provider                                          | On pause                                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Files are kept.                                                                                  |
+| InstaBox                                          | Linux keeps memory and running processes. A Mac stops instead and keeps only its files.          |
 | AWS                                               | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
 | Modal, Namespace, ComputeSDK                      | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
 
@@ -65,13 +67,14 @@ Direct sandboxes are never paused or resumed.
 
 On a managed account, `sandbox_list` and `gitterm sandbox account` list the machines you can pick, with their operating system, CPU architecture, GPU and hourly price. The agent passes one as `machine` to `sandbox_create` (or `gitterm sandbox create --machine <key>`), and you approve it. Leave it out for your account's default, which is always an ordinary Linux machine. If you set `size` on the account, that machine is the only one.
 
-| Machine      | Providers      | Notes                                                                                                                                                     |
-| ------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| macOS (M4)   | Daytona        | Needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`.                           |
-| Windows      | Daytona, Modal | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots. |
-| GPU          | Daytona, Modal | Daytona GPU sandboxes can't pause or save snapshots, and are deleted at their lifetime.                                                                   |
-| Linux ARM64  | Namespace      |                                                                                                                                                           |
-| Larger Linux | Most providers | Up to 32 vCPU, depending on the provider.                                                                                                                 |
+| Machine               | Providers                | Notes                                                                                                                                                                                                                          |
+| --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| macOS (M4)            | Daytona                  | Needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`.                                                                                                |
+| macOS (Apple Silicon) | InstaBox                 | A dedicated Mac with 16 GiB memory, 128 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and `"acceptMinimumLease": true`: each Mac is billed for at least 24 hours. The project lives in `/Users/Shared/gitterm`. |
+| Windows               | Daytona, Modal           | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots.                                                                      |
+| GPU                   | Daytona, Modal, InstaBox | Daytona GPU sandboxes can't pause or save snapshots, and are deleted at their lifetime. On InstaBox, set `gpu`, such as `l4` or `l4:2`.                                                                                        |
+| Linux ARM64           | Namespace                |                                                                                                                                                                                                                                |
+| Larger Linux          | Most providers           | Up to 32 vCPU, depending on the provider.                                                                                                                                                                                      |
 
 When a specialty machine can't start, the error says why: no reservation or free slot, the feature isn't enabled on the provider account, or no capacity.
 
@@ -96,5 +99,7 @@ Each exe.dev request is limited to 30 seconds and 64 KB and takes about 2 second
 **Namespace.** Previews are always public URLs, so create the sandbox with public previews or `sandbox_preview` fails. Namespace has no file API, so files move inside commands, in 64 KiB parts. Set `arch` to `arm64` for an Arm machine.
 
 **boxd.** Each sandbox is an isolated KVM microVM running boxd's Ubuntu 24.04 image (or a custom `image` or named `snapshot`). Pausing hibernates the VM to disk, keeping memory and running processes while billing only for disk written. Previews use subdomain proxies (`p<port>.<machine>.boxd.sh`): private previews require a member API key (boxd issues a short-lived `bxdm_` machine token sent in `Authorization: Bearer`); public previews work with any key. Set `region` (such as `fra` or `nyc`), `org`, or `baseURL` for a self-hosted cluster.
+
+**InstaBox.** Linux sandboxes are Firecracker microVMs running InstaBox's Debian image (4 vCPU, 8 GiB memory, 20 GiB `/data`), with the home in `/data/home`. Pausing suspends the VM, keeping memory and running processes. Private previews need an InstaBox port token in `Authorization: Bearer`, which Gitterm's local proxy adds. Set `vcpus` and `memMiB` for a larger machine on a paid InstaBox plan, `gpu` (such as `l4`) for a GPU, or `template` or `snapshot` to start from another image. Set `macOS: true` with `acceptMinimumLease: true` for a dedicated Apple Silicon Mac on the Pro plan or higher. InstaBox leases each Mac for at least 24 hours and bills that whole lease, even if the sandbox is deleted sooner. A Mac can't suspend, so pausing stops it and keeps its files. Set `orgId` to bill another organization, or `baseURL` for another API endpoint.
 
 **AWS.** Managed only, because it runs on the Gitterm deployment's ECS cluster and load balancer. AWS has no command API, so the sandbox runs a small Gitterm command server. It is not an agent, port 8080 is reserved for it, and it accepts requests only with a token derived from the server's `ENCRYPTION_MASTER_KEY` (or `BETTER_AUTH_SECRET` when that isn't set).

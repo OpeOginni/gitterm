@@ -152,6 +152,11 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       ...profile
     } = metadata;
     const machine = Object.keys(profile).length ? profile : defaultMachine;
+    if (
+      this.name === "instabox" &&
+      (machine?.windows === true || machine?.template === "windows" || template === "windows")
+    )
+      throw new Error("InstaBox Windows is supported for sandboxes only right now.");
     const native = this.name === "daytona" && (machine?.macModel || machine?.windows);
     if (native && (config.snapshot || snapshot))
       throw new Error(
@@ -166,9 +171,10 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         labels: { gitterm_workspace: config.workspaceId },
         timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
         onTimeout: "pause",
-        // boxd private proxies require `Authorization: Bearer`, which collides with OpenCode/Pi's
-        // Basic auth and expires after 24h; agent workspaces rely on their own credential behind Caddy.
-        ...(this.name === "boxd" ? { publicPreviews: true } : {}),
+        // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
+        // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.
+        // Only the agent port is public: ports the user exposes stay private upstream.
+        ...(this.name === "boxd" || this.name === "instabox" ? { publicPreviews: true } : {}),
         template: native ? undefined : (image ?? template ?? templateId),
         ...(machine ? { machine } : {}),
         env: Object.fromEntries(
@@ -194,7 +200,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       postStart: spec?.agent.serve?.postStartCommand,
     };
 
-    if (machine?.macModel && plan.create.env)
+    if ((machine?.macModel || machine?.macOS) && plan.create.env)
       plan.create.env.WORKSPACE_REPO_DIR = `/Users/Shared/gitterm/workspace/${plan.name}`;
     const workspace = await provisionWorkspace(transport, plan, {
       step: (name, run) => logger.step(name, run),

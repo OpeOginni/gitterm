@@ -47,6 +47,32 @@ export function parseSandboxHandle(
   return { provider, id: rest.slice(separator + 1) };
 }
 
+/**
+ * Whether a provider config accepts InstaBox's 24-hour minimum Mac lease: the boolean `true`, or
+ * the string "true" a form may have saved. Anything else, including "false", does not.
+ */
+export function acceptsMinimumLease(config: Record<string, unknown> | null | undefined): boolean {
+  return String(config?.acceptMinimumLease) === "true";
+}
+
+/** Whether the deployment's InstaBox account has accepted the Mac lease, so Macs may be offered. */
+export async function instaboxMacsAllowed(): Promise<boolean> {
+  return acceptsMinimumLease(await getProviderConfigService().getProviderConfigForUse("instabox"));
+}
+
+type ProfileLike = { providerOptions: Record<string, unknown> };
+
+export const isInstaboxMacProfile = (providerKey: string | null, profile: ProfileLike) =>
+  providerKey === "instabox" &&
+  (profile.providerOptions.macOS === true || profile.providerOptions.template === "macos");
+
+export const isInstaboxWindowsProfile = (providerKey: string | null, profile: ProfileLike) =>
+  providerKey === "instabox" &&
+  (profile.providerOptions.windows === true || profile.providerOptions.template === "windows");
+
+export const INSTABOX_MAC_LEASE_MESSAGE =
+  "InstaBox macOS is off: an admin must accept the 24-hour minimum Mac lease in the InstaBox provider settings.";
+
 /** The deployment's provider account, configured by an admin. Credentials never leave the server. */
 export async function managedSandboxTransport(
   provider: SandboxProviderKey,
@@ -174,6 +200,15 @@ export async function managedSandboxTransport(
         ...(config.region ? { region: config.region } : {}),
         ...(config.org ? { org: config.org } : {}),
         ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      });
+    case "instabox":
+      if (!config.apiKey) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiKey,
+        ...(config.orgId ? { orgId: config.orgId } : {}),
+        ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+        ...(acceptsMinimumLease(config) ? { acceptMinimumLease: true } : {}),
       });
     // Sandboxes only: the router has no pause, so the idle reaper terminates these.
     case "computesdk":

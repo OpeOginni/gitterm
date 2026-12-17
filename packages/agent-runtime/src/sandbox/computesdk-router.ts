@@ -34,13 +34,17 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * the sandbox-wide file would overwrite it: those variables are kept aside and put back after.
  * Values stay in the request's `env`, never in the command text.
  */
-export function commandWithSandboxEnv(command: string, env?: Record<string, string>): string {
+export function commandWithSandboxEnv(
+  command: string,
+  env?: Record<string, string>,
+  envFile = ENV_FILE,
+): string {
   const names = Object.keys(env ?? {}).filter((name) => ENV_NAME.test(name));
   const keep = names.map((name, index) => `__gitterm${index}="$${name}"; `).join("");
   const restore = names
     .map((name, index) => `export ${name}="$__gitterm${index}"; unset __gitterm${index}; `)
     .join("");
-  return `${keep}[ -f ${ENV_FILE} ] && . ${ENV_FILE}; ${restore}${command}`;
+  return `${keep}[ -f ${envFile} ] && . ${envFile}; ${restore}${command}`;
 }
 
 /**

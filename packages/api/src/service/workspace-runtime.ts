@@ -84,7 +84,9 @@ export function resolveProjectDirectory(
   handle?: string | null,
 ): string {
   const profiles: Partial<Record<string, { workspaceRoot: string }>> = SANDBOX_PROVIDER_PROFILES;
-  const root = handle?.startsWith("sandbox:daytona:mac-")
+  const mac =
+    handle?.startsWith("sandbox:daytona:mac-") || handle?.startsWith("sandbox:instabox:mac-");
+  const root = mac
     ? "/Users/Shared/gitterm/workspace"
     : profiles[(providerKey ?? "").toLowerCase()]?.workspaceRoot;
   const hint = buildProjectPathHint(repositoryUrl || (root ? "workspace" : null));

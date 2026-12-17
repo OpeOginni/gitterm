@@ -44,6 +44,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   exedev: "exe.dev",
   blaxel: "Blaxel",
   boxd: "boxd",
+  instabox: "InstaBox",
 };
 
 const PROVIDER_DEFINITIONS = [
@@ -103,6 +104,13 @@ const PROVIDER_DEFINITIONS = [
     description:
       "Install commands on boxd's Ubuntu 24.04 VM, or snapshot: a prebuilt boxd snapshot.",
     initial: { setupCommands: [], vcpu: 2 },
+  },
+  {
+    key: "instabox",
+    label: "InstaBox",
+    description:
+      "Install commands on InstaBox's Debian Firecracker microVM, or snapshot: a prebuilt InstaBox snapshot.",
+    initial: { setupCommands: [] },
   },
 ] as const;
 

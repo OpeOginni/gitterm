@@ -144,7 +144,9 @@ export function createDirectSandboxBackend(options: {
   const toInfo = (info: SandboxProviderInfo): SandboxInfo => ({
     ...identity,
     id: info.id,
-    macOS: transport.provider === "daytona" && info.id.startsWith("mac-"),
+    macOS:
+      (transport.provider === "daytona" || transport.provider === "instabox") &&
+      info.id.startsWith("mac-"),
     state: info.state,
     name: info.labels[NAME_LABEL] ?? null,
     createdAt: info.startedAt,

@@ -331,6 +331,17 @@ export interface BoxdImageProviderMetadata extends PrebuiltSnapshot {
   setupCommands?: string[];
 }
 
+export interface InstaboxImageProviderMetadata extends PrebuiltSnapshot {
+  /** InstaBox template id; defaults to InstaBox's default Linux template when omitted. */
+  template?: string;
+  /** vCPU count for paid plans. */
+  vcpus?: number;
+  /** Memory in MiB for paid plans. */
+  memMiB?: number;
+  /** Blocking agent installation commands. */
+  setupCommands?: string[];
+}
+
 export interface ImageProviderMetadata {
   isDefault?: boolean;
   e2b?: PrebuiltSnapshot & {
@@ -349,6 +360,7 @@ export interface ImageProviderMetadata {
   exedev?: ExeDevImageProviderMetadata;
   blaxel?: BlaxelImageProviderMetadata;
   boxd?: BoxdImageProviderMetadata;
+  instabox?: InstaboxImageProviderMetadata;
   gcp?: { image?: string; setupCommands?: string[] };
   /** gitterm.dev's own sandboxes: the image name the sandbox service knows; set at startup. */
   gitterm?: { image?: string; size?: string };

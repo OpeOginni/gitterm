@@ -105,6 +105,7 @@ export type ProviderKey =
   | "exedev"
   | "blaxel"
   | "boxd"
+  | "instabox"
   /** Sandboxes only: they can't pause, so no workspace runs there. */
   | "modal"
   | "namespace"
@@ -130,6 +131,7 @@ export type WorkspaceProviderSelection =
         | "exedev"
         | "blaxel"
         | "boxd"
+        | "instabox"
         | "e2b"
         | "boat"
         | "gcp"

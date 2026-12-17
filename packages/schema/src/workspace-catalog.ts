@@ -10,6 +10,7 @@ export const PROVIDER_KEYS = [
   "exedev",
   "blaxel",
   "boxd",
+  "instabox",
   "modal",
   "namespace",
   "computesdk",
@@ -41,6 +42,7 @@ export const PROVIDER_WORKLOADS: Record<ProviderKey, readonly ProviderWorkload[]
   exedev: BOTH,
   blaxel: BOTH,
   boxd: BOTH,
+  instabox: BOTH,
   gcp: BOTH,
   gitterm: BOTH,
   // No pause.
@@ -202,6 +204,30 @@ export const providerMachineOptionsSchemas = {
       memory: z.string().trim().min(1).optional(),
     })
     .strict(),
+  instabox: z
+    .object({
+      template: z.string().trim().min(1).optional(),
+      vcpus: z.number().int().positive().optional(),
+      memMiB: z.number().int().positive().optional(),
+      gpu: z.string().trim().min(1).optional(),
+      windows: z.boolean().optional(),
+      macOS: z.boolean().optional(),
+    })
+    .strict()
+    .refine(
+      (o) =>
+        o.macOS
+          ? !(o.vcpus || o.memMiB || o.gpu || o.windows || (o.template && o.template !== "macos"))
+          : o.template !== "macos",
+      "InstaBox macOS machines set macOS: true and use a fixed size: no vcpus, memMiB, gpu, windows or other template.",
+    )
+    .refine(
+      (o) =>
+        o.windows
+          ? !(o.gpu || o.macOS || (o.template && o.template !== "windows"))
+          : o.template !== "windows",
+      "InstaBox Windows machines set windows: true and cannot combine with gpu, macOS or another template.",
+    ),
   modal: z
     .object({
       windows: z.boolean().optional(),
@@ -293,7 +319,18 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   ...(
-    ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gcp", "gitterm"] as const
+    [
+      "e2b",
+      "daytona",
+      "vercel",
+      "boat",
+      "exedev",
+      "blaxel",
+      "boxd",
+      "instabox",
+      "gcp",
+      "gitterm",
+    ] as const
   ).map((type) => z.object({ type: z.literal(type), ...providerSelectionBase }).strict()),
 ]);
 

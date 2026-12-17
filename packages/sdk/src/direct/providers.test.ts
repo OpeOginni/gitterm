@@ -14,6 +14,7 @@ const configs: DirectProviderConfig[] = [
   { type: "blaxel", apiKey: "key", workspace: "workspace" },
   { type: "namespace", apiToken: "key" },
   { type: "boxd", apiKey: "key" },
+  { type: "instabox", apiKey: "key" },
   {
     type: "railway",
     apiToken: "key",
@@ -36,6 +37,7 @@ describe("built-in direct providers", () => {
       "blaxel",
       "namespace",
       "boxd",
+      "instabox",
       "railway",
     ]);
   });
@@ -113,6 +115,50 @@ describe("built-in direct providers", () => {
       expect(calls).not.toContain("create");
       expect(calls.some((call) => call.startsWith("destroy"))).toBe(false);
       expect(calls.at(-1)).toContain("agent.pid");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("InstaBox leases a Mac only for the literal acceptMinimumLease: true, and refuses Windows", async () => {
+    expect(() =>
+      createDirectGittermClient({
+        provider: { type: "instabox", apiKey: "key", windows: true },
+      }),
+    ).toThrow(/sandboxes only/);
+    expect(() =>
+      createDirectGittermClient({
+        provider: { type: "instabox", apiKey: "key", template: "windows" },
+      }),
+    ).toThrow(/sandboxes only/);
+
+    const macByTemplate = createDirectGittermClient({
+      provider: {
+        type: "instabox",
+        apiKey: "key",
+        template: "macos",
+        acceptMinimumLease: true,
+      },
+    });
+    expect(macByTemplate.provider.capabilities.ephemeralPause).toBe("state-losing");
+
+    const bodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : init?.body);
+      return new Response(JSON.stringify({ error: { code: "unexpected" } }), { status: 500 });
+    }) as unknown as typeof fetch;
+    try {
+      const client = createDirectGittermClient({
+        provider: {
+          type: "instabox",
+          apiKey: "key",
+          macOS: true,
+          acceptMinimumLease: "false" as unknown as boolean,
+        },
+      });
+      await expect(client.workspaces.create({ id: "mac-workspace" })).rejects.toThrow(/24 hours/);
+      expect(bodies).toEqual([]);
     } finally {
       globalThis.fetch = originalFetch;
     }

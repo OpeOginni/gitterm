@@ -3,6 +3,7 @@ import {
   applyMachineProfile,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
+  machineSpecs,
 } from "./machine-profile";
 
 describe("applyMachineProfile", () => {
@@ -22,6 +23,26 @@ describe("applyMachineProfile", () => {
   test("returns the original metadata when no profile is selected", () => {
     const metadata = { e2b: { templateId: "template" } };
     expect(applyMachineProfile(metadata, "e2b", undefined)).toBe(metadata);
+  });
+});
+
+describe("machineSpecs", () => {
+  const base = { id: "p", key: "p", isDefault: false, vcpus: null, memoryGb: null };
+
+  test("an InstaBox macOS profile is an Apple Silicon Mac", () => {
+    expect(machineSpecs({ ...base, providerOptions: { macOS: true } })).toEqual({
+      os: "macos",
+      arch: "arm64",
+      gpu: null,
+    });
+  });
+
+  test("an InstaBox GPU profile is a Linux GPU machine", () => {
+    expect(machineSpecs({ ...base, providerOptions: { gpu: "l4:2" } })).toEqual({
+      os: "linux",
+      arch: null,
+      gpu: "l4:2",
+    });
   });
 });
 

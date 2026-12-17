@@ -23,11 +23,11 @@ A transport has two parts:
 - Connecting to it: `run`, `writeFile`, `readFile` and `preview`. A command that exits
   non-zero is a result, not an error. There are three kinds of connection:
 
-| Connection                          | Providers                                                              |
-| ----------------------------------- | ---------------------------------------------------------------------- |
-| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, Gitterm |
-| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                              |
-| SSH                                 | None yet; the Mac hosts and Lambda need it                             |
+| Connection                          | Providers                                                                        |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, InstaBox, Gitterm |
+| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                                        |
+| SSH                                 | None yet; the Mac hosts and Lambda need it                                       |
 
 With only a transport and its profile, a provider supports:
 
@@ -111,11 +111,11 @@ agent and machine size, and self-hosted admins can use theirs.
 
 ### Providers today
 
-| Provider                                                   | Workspaces                   | Notes                                                                                                                                                            |
-| ---------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
-| AWS                                                        | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
-| Railway                                                    | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
+| Provider                                                             | Workspaces                   | Notes                                                                                                                                                            |
+| -------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
+| AWS                                                                  | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
+| Railway                                                              | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
 
 For AWS, Lambda MicroVMs (launched June 2026) is the closest AWS service to a transport:
 Firecracker VMs from an image, a per-VM IAM role, an authenticated URL per port, and a
@@ -129,16 +129,16 @@ The ComputeSDK board (computesdk.com/benchmarks/sandboxes, runs of Nov 20 to 23,
 lists 41 sandbox providers. Their docs show eight ways they differ. The table says how the
 profile expresses each one today and what it needs.
 
-| Difference            | What providers do                                                                                                                                                                                                                | Profile today                                           | Needed                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| What a pause keeps    | Nothing, no pause (Modal, Daytona GPU). Disk only (Runloop, Northflank, Buddy). Memory and processes (Blaxel, Freestyle, Sprites, Namespace, Superserve, Isorun). Some suspend when idle and wake on a request.                  | `pause: "stateful" \| "state-losing"`                   | `pause: "memory" \| "disk" \| "none"`, and whether a request wakes the sandbox. The resume script covers `disk`. |
-| Snapshots and forks   | None, disk snapshot, memory snapshot, or a live fork of a running sandbox (Tensorlake, Isorun, Kosa8, SFCompute, Arker, Mosaic)                                                                                                  | `snapshots: "pauses" \| "stops" \| "none"`              | Whether a snapshot keeps memory, and a `fork` call where the provider has one                                    |
-| Commands and files    | Native exec with an exit code (most), SSH only (AWS Mac, Scaleway, Orka, Lambda, Vast), or a binary inside your own container (Cloud Run)                                                                                        | `run`, `writeFile`, `readFile`                          | An SSH transport, so SSH-only machines need no per-provider code                                                 |
-| Ports                 | A URL per port, one URL per sandbox (Sprites, Briq, Hopx), or none. Public, token, or org login.                                                                                                                                 | `previews: "private" \| "public" \| "either" \| "none"` | One-URL providers can host one agent port only; the command server can forward the rest                          |
-| Machine size          | Named tiers, CPU and memory numbers, memory only (Blaxel, Sandbox0), fixed (Sprites), or set by the template (E2B, Superserve)                                                                                                   | Machine profiles: `vcpus`, `memoryGb`, provider options | Nothing for CPU and memory. Profiles need a GPU description                                                      |
-| OS, architecture, GPU | Linux x64 everywhere. arm64 on Namespace, Runloop, Sail, Arker, AWS. macOS on Namespace and Mac hosts. Windows on Namespace (early access) and Arker. GPUs on Modal, Daytona, Northflank, Beam, RunPod, Koyeb, Tensorlake, Arker | Not expressed                                           | `platform: { os, arch, gpus }` per provider, and a GPU type and count per machine profile                        |
-| Images                | Any OCI image, a Dockerfile-built template (Blaxel's must contain its own agent), a fixed image (Sprites, Upstash), or a base VM you fork (Freestyle, Arker)                                                                     | `imageProviderMetadata[provider]`                       | Nothing. Fixed-image providers install the runtime in a setup step, which is slower                              |
-| Lifetime and billing  | Max lifetime (Modal 24h, Namespace 3 to 24h by plan), idle action, per-ms to hourly billing, and minimum billing (24h for most Macs, 1 minute on Namespace)                                                                      | `expiry`, `maxLifetimeMs`                               | A minimum billing period, so GitTerm doesn't pause a machine it pays for by the day                              |
+| Difference            | What providers do                                                                                                                                                                                                                                    | Profile today                                           | Needed                                                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| What a pause keeps    | Nothing, no pause (Modal, Daytona GPU). Disk only (Runloop, Northflank, Buddy). Memory and processes (Blaxel, Freestyle, Sprites, Namespace, Superserve, Isorun). Some suspend when idle and wake on a request.                                      | `pause: "stateful" \| "state-losing"`                   | `pause: "memory" \| "disk" \| "none"`, and whether a request wakes the sandbox. The resume script covers `disk`. |
+| Snapshots and forks   | None, disk snapshot, memory snapshot, or a live fork of a running sandbox (Tensorlake, Isorun, Kosa8, SFCompute, Arker, Mosaic)                                                                                                                      | `snapshots: "pauses" \| "stops" \| "none"`              | Whether a snapshot keeps memory, and a `fork` call where the provider has one                                    |
+| Commands and files    | Native exec with an exit code (most), SSH only (AWS Mac, Scaleway, Orka, Lambda, Vast), or a binary inside your own container (Cloud Run)                                                                                                            | `run`, `writeFile`, `readFile`                          | An SSH transport, so SSH-only machines need no per-provider code                                                 |
+| Ports                 | A URL per port, one URL per sandbox (Sprites, Briq, Hopx), or none. Public, token, or org login.                                                                                                                                                     | `previews: "private" \| "public" \| "either" \| "none"` | One-URL providers can host one agent port only; the command server can forward the rest                          |
+| Machine size          | Named tiers, CPU and memory numbers, memory only (Blaxel, Sandbox0), fixed (Sprites), or set by the template (E2B, Superserve)                                                                                                                       | Machine profiles: `vcpus`, `memoryGb`, provider options | Nothing for CPU and memory. Profiles need a GPU description                                                      |
+| OS, architecture, GPU | Linux x64 everywhere. arm64 on Namespace, Runloop, Sail, Arker, AWS. macOS on Namespace, InstaBox and Mac hosts. Windows on Namespace (early access) and Arker. GPUs on Modal, Daytona, InstaBox, Northflank, Beam, RunPod, Koyeb, Tensorlake, Arker | Not expressed                                           | `platform: { os, arch, gpus }` per provider, and a GPU type and count per machine profile                        |
+| Images                | Any OCI image, a Dockerfile-built template (Blaxel's must contain its own agent), a fixed image (Sprites, Upstash), or a base VM you fork (Freestyle, Arker)                                                                                         | `imageProviderMetadata[provider]`                       | Nothing. Fixed-image providers install the runtime in a setup step, which is slower                              |
+| Lifetime and billing  | Max lifetime (Modal 24h, InstaBox 24h, Namespace 3 to 24h by plan), idle action, per-ms to hourly billing, and minimum billing (24h for most Macs, 1 minute on Namespace)                                                                            | `expiry`, `maxLifetimeMs`                               | A minimum billing period, so GitTerm doesn't pause a machine it pays for by the day                              |
 
 ## Providers worth adding
 
@@ -147,13 +147,14 @@ search snippet.
 
 ### GPUs
 
-| Provider   | Commands                                   | GPUs                     | Billing         | Notes                                                              |
-| ---------- | ------------------------------------------ | ------------------------ | --------------- | ------------------------------------------------------------------ |
-| Daytona    | Already integrated                         | H100 to B300, MI355X     | Per second      | No pause or fork for GPU sandboxes; stopping one deletes it        |
-| Modal      | Native exec                                | T4 to B300, up to 8      | Per second      | No pause. 24h max lifetime. GPU sandboxes run on gVisor            |
-| Northflank | Native exec, files as tar over exec        | L4 to B200, 8x H100/H200 | Per second      | Scale to zero wipes the disk outside volumes. Bring your own cloud |
-| RunPod     | Native exec (25 s and 1 MiB caps), and SSH | Up to B300               | Per second      | Any Docker image                                                   |
-| Beam       | Native exec                                | T4, A10G, 4090, H100     | Per millisecond | GPU sandbox billing unverified                                     |
+| Provider   | Commands                                   | GPUs                       | Billing         | Notes                                                              |
+| ---------- | ------------------------------------------ | -------------------------- | --------------- | ------------------------------------------------------------------ |
+| Daytona    | Already integrated                         | H100 to B300, MI355X       | Per second      | No pause or fork for GPU sandboxes; stopping one deletes it        |
+| InstaBox   | Already integrated                         | L4, such as `l4:2` for two | Unverified      | Set with `gpu` on a Linux microVM                                  |
+| Modal      | Native exec                                | T4 to B300, up to 8        | Per second      | No pause. 24h max lifetime. GPU sandboxes run on gVisor            |
+| Northflank | Native exec, files as tar over exec        | L4 to B200, 8x H100/H200   | Per second      | Scale to zero wipes the disk outside volumes. Bring your own cloud |
+| RunPod     | Native exec (25 s and 1 MiB caps), and SSH | Up to B300                 | Per second      | Any Docker image                                                   |
+| Beam       | Native exec                                | T4, A10G, 4090, H100       | Per millisecond | GPU sandbox billing unverified                                     |
 
 Daytona is the cheapest start: it is already a provider, so GPU workspaces need GPU machine
 profiles and handling for "no pause". Modal is the broadest per-second GPU option.
@@ -163,12 +164,13 @@ profiles and handling for "no pause". Modal is the broadest per-second GPU optio
 Apple's licence requires leases of at least 24 hours, and at most 2 macOS VMs per Mac. Most
 providers bill Macs by the day for that reason.
 
-| Provider        | Access                           | Minimum billing | Notes                                                                              |
-| --------------- | -------------------------------- | --------------- | ---------------------------------------------------------------------------------- |
-| Namespace       | API, commands through `nsc ssh`  | 1 minute        | M4 Pro, macOS 14 to 27. Also arm64 Linux and Windows. Check the 24h rule with them |
-| AWS EC2 Mac     | EC2 API, commands over SSH only  | 24 hours        | Dedicated host, 6 to 20 minutes to start, slow scrub after release                 |
-| Scaleway        | REST API, SSH or VNC             | 24 hours        | Paris only. Unverified (pages refused automated access)                            |
-| MacStadium Orka | REST API, commands over SSH only | Sales contract  | No hourly API found                                                                |
+| Provider        | Access                           | Minimum billing | Notes                                                                                                                                           |
+| --------------- | -------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| InstaBox        | Already integrated, native exec  | 24 hours        | Dedicated Apple Silicon Mac, 16 GiB, 128 GiB disk, Xcode CLT. Pro plan or higher; needs `acceptMinimumLease: true`. Stops instead of suspending |
+| Namespace       | API, commands through `nsc ssh`  | 1 minute        | M4 Pro, macOS 14 to 27. Also arm64 Linux and Windows. Check the 24h rule with them                                                              |
+| AWS EC2 Mac     | EC2 API, commands over SSH only  | 24 hours        | Dedicated host, 6 to 20 minutes to start, slow scrub after release                                                                              |
+| Scaleway        | REST API, SSH or VNC             | 24 hours        | Paris only. Unverified (pages refused automated access)                                                                                         |
+| MacStadium Orka | REST API, commands over SSH only | Sales contract  | No hourly API found                                                                                                                             |
 
 Namespace is the only per-minute option, so it fits sandboxes and short workspaces. The 24h
 hosts fit a user's long-lived Mac workspace, created once and kept, and need the SSH

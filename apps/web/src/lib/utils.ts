@@ -90,6 +90,7 @@ export function isOpencodeAgent(agentName: string, provisionerKey?: string): boo
 export function getWorkspaceProjectPath(
   providerKey: string | undefined,
   repositoryUrl?: string | null,
+  options?: { externalInstanceId?: string | null; os?: string | null },
 ): string {
   // Without a repository, these providers make an empty `workspace` directory instead.
   const repoName = repositoryUrl
@@ -98,13 +99,27 @@ export function getWorkspaceProjectPath(
         .split("/")
         .pop()
         ?.replace(/\.git$/i, "")
-    : ["e2b", "gitterm", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "aws"].includes(
-          providerKey ?? "",
-        )
+    : [
+          "e2b",
+          "gitterm",
+          "daytona",
+          "vercel",
+          "boat",
+          "exedev",
+          "blaxel",
+          "boxd",
+          "instabox",
+          "aws",
+        ].includes(providerKey ?? "")
       ? "workspace"
       : undefined;
-  const base =
-    providerKey === "e2b" || providerKey === "gitterm"
+  const isMacSandbox =
+    options?.externalInstanceId?.startsWith("sandbox:daytona:mac-") ||
+    options?.externalInstanceId?.startsWith("sandbox:instabox:mac-") ||
+    ((providerKey === "daytona" || providerKey === "instabox") && options?.os === "macos");
+  const base = isMacSandbox
+    ? "/Users/Shared/gitterm/workspace"
+    : providerKey === "e2b" || providerKey === "gitterm"
       ? "~/workspace"
       : providerKey === "vercel"
         ? "/vercel/sandbox"
@@ -114,7 +129,9 @@ export function getWorkspaceProjectPath(
             ? "/home/exedev"
             : providerKey === "boxd"
               ? "/home/boxd"
-              : "/workspace";
+              : providerKey === "instabox"
+                ? "/data/home/workspace"
+                : "/workspace";
   return repoName ? `${base}/${repoName}` : base;
 }
 

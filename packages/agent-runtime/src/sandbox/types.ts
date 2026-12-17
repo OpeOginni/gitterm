@@ -17,6 +17,7 @@ export const SANDBOX_PROVIDERS = [
   "blaxel",
   "namespace",
   "boxd",
+  "instabox",
   /** ComputeSDK's Sandbox Router: one API in front of many providers. Sandboxes only. */
   "computesdk",
   "railway",
@@ -213,6 +214,7 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "exedev",
   "blaxel",
   "boxd",
+  "instabox",
   "gcp",
   "gitterm",
 ];
@@ -353,6 +355,19 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
     workspaceRoot: "/home/boxd",
+  },
+  instabox: {
+    home: "/data/home",
+    capabilities: {
+      expiry: "hard",
+      previews: "either",
+      pause: "stateful",
+      maxLifetimeMs: DAY,
+      snapshots: "pauses",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/data/home/workspace",
   },
   railway: {
     home: "/root",

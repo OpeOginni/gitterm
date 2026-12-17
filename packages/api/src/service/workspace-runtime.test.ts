@@ -40,6 +40,20 @@ describe("workspace runtime helpers", () => {
     expect(resolveProjectDirectory(null, "daytona")).toBe("/workspace/workspace");
   });
 
+  test("a Mac sandbox keeps its project under /Users/Shared on Daytona and InstaBox", () => {
+    for (const provider of ["daytona", "instabox"])
+      expect(
+        resolveProjectDirectory(
+          "https://github.com/acme/demo",
+          provider,
+          `sandbox:${provider}:mac-abc`,
+        ),
+      ).toBe("/Users/Shared/gitterm/workspace/demo");
+    expect(
+      resolveProjectDirectory("https://github.com/acme/demo", "instabox", "sandbox:instabox:m_1"),
+    ).toBe("/data/home/workspace/demo");
+  });
+
   test("terminated runtimes never expose connection material", () => {
     const runtime = buildWorkspaceRuntimeAccess({
       workspace: { ...workspace, status: "terminated" },

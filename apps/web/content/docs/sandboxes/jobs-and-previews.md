@@ -89,6 +89,7 @@ Whether a preview can be public depends on the provider and the kind of account:
 | Modal        | Always private                        | Always private                       | A connect-token cookie  |
 | Namespace    | Always public                         | Always public                        | Not applicable          |
 | boxd         | Private or public                     | Private or public, served by Gitterm | `Authorization: Bearer` |
+| InstaBox     | Private or public                     | Private or public, served by Gitterm | `Authorization: Bearer` |
 | Vercel       | Always public                         | Always public                        | Not applicable          |
 | AWS          | Not available                         | Always private                       | An access header        |
 

@@ -267,7 +267,7 @@ test("an image the sandbox service doesn't offer is refused before anything is c
 
 /** A transport for `provider` that records what the generic provider asks of it. */
 function recorder(
-  provider: "daytona" | "e2b" | "vercel" | "boat",
+  provider: "daytona" | "e2b" | "vercel" | "boat" | "instabox",
   home: string,
   sandboxHome = home,
 ) {
@@ -352,6 +352,23 @@ test("any provider's transport hosts workspaces, and a resume starts the agent a
       await withSandboxHandles(provider).resumeWorkspace(info.externalServiceId),
     ).toBeUndefined();
     expect(ran).toEqual(['[ ! -f "$HOME/.gitterm/resume.sh" ] || bash "$HOME/.gitterm/resume.sh"']);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("an InstaBox Windows machine is refused for workspaces before anything is created", async () => {
+  const { inputs } = recorder("instabox", "/data/home");
+  try {
+    const provider = new TransportWorkspaceProvider("instabox", { label: "InstaBox" });
+    for (const machine of [{ windows: true }, { template: "windows" }])
+      await expect(
+        provider.createWorkspace({
+          ...config(),
+          imageProviderMetadata: { instabox: { setupCommands: ["true"], ...machine } } as never,
+        }),
+      ).rejects.toThrow(/InstaBox Windows is supported for sandboxes only/);
+    expect(inputs).toHaveLength(0);
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }

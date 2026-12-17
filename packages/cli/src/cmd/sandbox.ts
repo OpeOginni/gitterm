@@ -680,6 +680,7 @@ const DIRECT: ReadonlyArray<{ provider: string; name: string; env: string; key?:
   { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
   { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
   { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
+  { provider: "instabox", name: "InstaBox", env: "INSTABOX_API_KEY" },
   { provider: "computesdk", name: "ComputeSDK", env: "COMPUTE_API_KEY" },
 ];
 
