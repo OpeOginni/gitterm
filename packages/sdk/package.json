@@ -67,7 +67,7 @@
     "@gitterm/agent-runtime": "workspace:*",
     "@gitterm/api": "workspace:*",
     "@gitterm/schema": "workspace:*",
-    "@opencode/client": "2.3.0",
+    "@opencode/client": "2.6.1",
     "@trpc/server": "catalog:",
     "@types/bun": "^1.2.6",
     "typescript": "^5.8.2"

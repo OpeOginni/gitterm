@@ -332,11 +332,17 @@ try {
     headers: { Accept: "text/html" },
     signal,
   });
+  // Browsers land on the web app with the code in the fragment; the web app redeems it for a token.
   check(
-    browser.status === 302 && browser.headers.has("set-cookie"),
-    "Browser pairing did not create a session cookie",
+    browser.status === 302 && browser.headers.get("location")?.startsWith("/#pair="),
+    "Browser pairing did not hand the code to the web app",
   );
-  const reused = await fetch(link.link, { redirect: "manual", signal });
+  const redeemed = await fetch(link.link, { headers: { Accept: "application/json" }, signal });
+  check(
+    redeemed.ok && typeof ((await redeemed.json()) as { token?: unknown }).token === "string",
+    "Pairing code did not redeem for a session token",
+  );
+  const reused = await fetch(link.link, { headers: { Accept: "application/json" }, signal });
   check(reused.status >= 400, "Pairing code was reusable");
   const tui = await createOpencodeConnection(local.target, "tui");
   check(tui.kind === "tui" && tui.token !== password, "TUI pairing leaked the server password");

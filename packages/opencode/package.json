@@ -56,8 +56,8 @@
   "devDependencies": {
     "@gitterm/move": "workspace:*",
     "@gitterm/sdk": "workspace:*",
-    "@opencode/plugin": "^2.3.0",
-    "@opencode/util": "2.3.0",
+    "@opencode/plugin": "^2.6.1",
+    "@opencode/util": "2.6.1",
     "@opentui/core": "0.8.4",
     "@opentui/solid": "0.8.4",
     "@types/bun": "^1.2.6",
