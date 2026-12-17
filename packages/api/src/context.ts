@@ -39,8 +39,19 @@ export async function createContext({ context }: CreateContextOptions) {
   const boatWebhookSignature = context.req.raw.headers.get("x-ascii-signature");
   const hasBoatWebhook = !!boatWebhookDelivery && !!boatWebhookTimestamp && !!boatWebhookSignature;
 
+  // InstaBox signs deliveries per Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+  const instaboxWebhookId = context.req.raw.headers.get("webhook-id");
+  const instaboxWebhookTimestamp = context.req.raw.headers.get("webhook-timestamp");
+  const instaboxWebhookSignature = context.req.raw.headers.get("webhook-signature");
+  const hasInstaboxWebhook =
+    !!instaboxWebhookId && !!instaboxWebhookTimestamp && !!instaboxWebhookSignature;
+
   const rawBody =
-    githubXHubSignature256 || e2bSignature || hasDaytonaWebhook || hasBoatWebhook
+    githubXHubSignature256 ||
+    e2bSignature ||
+    hasDaytonaWebhook ||
+    hasBoatWebhook ||
+    hasInstaboxWebhook
       ? await context.req.text()
       : "";
 
@@ -59,6 +70,9 @@ export async function createContext({ context }: CreateContextOptions) {
     boatWebhookDelivery,
     boatWebhookTimestamp,
     boatWebhookSignature,
+    instaboxWebhookId,
+    instaboxWebhookTimestamp,
+    instaboxWebhookSignature,
     // Connection procedures set cache-control headers on sensitive responses.
     honoContext: context,
   };
@@ -100,8 +114,19 @@ export async function createListenerContext({ context }: CreateContextOptions) {
   const boatWebhookSignature = context.req.raw.headers.get("x-ascii-signature");
   const hasBoatWebhook = !!boatWebhookDelivery && !!boatWebhookTimestamp && !!boatWebhookSignature;
 
+  // InstaBox signs deliveries per Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+  const instaboxWebhookId = context.req.raw.headers.get("webhook-id");
+  const instaboxWebhookTimestamp = context.req.raw.headers.get("webhook-timestamp");
+  const instaboxWebhookSignature = context.req.raw.headers.get("webhook-signature");
+  const hasInstaboxWebhook =
+    !!instaboxWebhookId && !!instaboxWebhookTimestamp && !!instaboxWebhookSignature;
+
   const rawBody =
-    githubXHubSignature256 || e2bSignature || hasDaytonaWebhook || hasBoatWebhook
+    githubXHubSignature256 ||
+    e2bSignature ||
+    hasDaytonaWebhook ||
+    hasBoatWebhook ||
+    hasInstaboxWebhook
       ? await context.req.text()
       : "";
 
@@ -120,6 +145,9 @@ export async function createListenerContext({ context }: CreateContextOptions) {
     boatWebhookDelivery,
     boatWebhookTimestamp,
     boatWebhookSignature,
+    instaboxWebhookId,
+    instaboxWebhookTimestamp,
+    instaboxWebhookSignature,
     honoContext: context,
   };
 }

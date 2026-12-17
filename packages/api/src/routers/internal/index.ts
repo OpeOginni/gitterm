@@ -26,6 +26,11 @@ import { e2bWebhookSchema, verifyE2BWebhookSignature } from "../e2b/webhook";
 import { daytonaWebhookSchema, verifyDaytonaWebhookSignature } from "../daytona/webhook";
 import type { DaytonaConfig } from "../../providers/daytona/types";
 import { boatWebhookBoxId, boatWebhookSchema, verifyBoatWebhookSignature } from "../boat/webhook";
+import {
+  instaboxWebhookSandboxId,
+  instaboxWebhookSchema,
+  verifyInstaboxWebhookSignature,
+} from "../instabox/webhook";
 import { externalIdMatches, sandboxHandle } from "../../service/sandbox-transport";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
 import type { BoatConfig } from "../../providers/boat/types";
@@ -997,6 +1002,111 @@ export const internalRouter = router({
         updated.map((updatedWorkspace) =>
           Promise.all([
             closeUsageSession(updatedWorkspace.id, event === "error" ? "error" : "provider_auto"),
+            deleteRouteAccessOnPause(updatedWorkspace.id),
+            finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
+          ]),
+        ),
+      );
+      return { updated };
+    }),
+
+  processInstaboxWebhook: internalProcedure
+    .input(
+      instaboxWebhookSchema.extend({
+        rawBody: z.string(),
+        webhookId: z.string(),
+        timestamp: z.string(),
+        signature: z.string(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const config = (await getProviderConfigService().getProviderConfigForUse("instabox")) as
+        | { webhookSecret?: string }
+        | undefined;
+      if (!config?.webhookSecret) {
+        console.error("InstaBox webhookSecret is not configured.");
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "InstaBox webhook secret is not configured.",
+        });
+      }
+      const verified = verifyInstaboxWebhookSignature(config.webhookSecret, input.rawBody, {
+        id: input.webhookId,
+        timestamp: input.timestamp,
+        signature: input.signature,
+      });
+      if (!verified) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "InstaBox webhook signature verification failed",
+        });
+      }
+
+      const sandboxId = instaboxWebhookSandboxId(input);
+      const isPauseEvent =
+        input.type === "sandbox.suspended" ||
+        input.type === "sandbox.stopped" ||
+        input.type === "sandbox.error";
+      const isDeleteEvent = input.type === "sandbox.deleted";
+      if ((!isPauseEvent && !isDeleteEvent) || !sandboxId) {
+        return { updated: [] };
+      }
+
+      const eventDate = new Date(input.createdAt);
+      const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
+
+      const [instaboxProvider] = await db
+        .select({ id: cloudProvider.id })
+        .from(cloudProvider)
+        .where(eq(cloudProvider.providerKey, "instabox"));
+      if (!instaboxProvider) return { updated: [] };
+
+      const handles = [
+        sandboxHandle("instabox", sandboxId),
+        sandboxHandle("instabox", `mac-${sandboxId}`),
+      ];
+      const matchStatuses = isDeleteEvent
+        ? (["running", "paused"] as const)
+        : (["running"] as const);
+
+      const candidates = await db
+        .select({ id: workspace.id })
+        .from(workspace)
+        .where(
+          and(
+            eq(workspace.cloudProviderId, instaboxProvider.id),
+            inArray(workspace.status, [...matchStatuses]),
+            eventIsCurrent,
+            inArray(workspace.externalInstanceId, handles),
+          ),
+        );
+      const ids = candidates.map((candidate) => candidate.id);
+      if (ids.length === 0) return { updated: [] };
+
+      const now = new Date();
+      const updated = await updateWorkspaceStatusAndInvalidate(
+        and(
+          inArray(workspace.id, ids),
+          inArray(workspace.status, [...matchStatuses]),
+          eventIsCurrent,
+        ),
+        isDeleteEvent
+          ? {
+              status: "terminated",
+              terminatedAt: eventDate,
+              externalInstanceId: "",
+              updatedAt: now,
+            }
+          : { status: "paused", pausedAt: eventDate, updatedAt: now },
+      );
+
+      await Promise.all(
+        updated.map((updatedWorkspace) =>
+          Promise.all([
+            closeUsageSession(
+              updatedWorkspace.id,
+              input.type === "sandbox.error" ? "error" : "provider_auto",
+            ),
             deleteRouteAccessOnPause(updatedWorkspace.id),
             finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
           ]),
