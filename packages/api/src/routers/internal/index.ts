@@ -47,6 +47,7 @@ import { filterIdleWorkspacesByRedisActivityWith } from "../../service/workspace
 import type { E2BConfig } from "../../providers/e2b/types";
 import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
+import { settleProviderLifecycleEvent } from "../../service/workspace-lifecycle";
 import {
   deleteWorkspaceForUser,
   retryWorkspaceTerminations,
@@ -958,12 +959,6 @@ export const internalRouter = router({
       const boxId = boatWebhookBoxId(input);
       if ((event !== "archived" && event !== "error") || !boxId) return { updated: [] };
 
-      // boat retries deliveries with a fresh signature timestamp. The event itself
-      // can still predate a resume or newer activity, so guard on its creation time
-      // in the UPDATE as well as the candidate query (a resume can race this lookup).
-      const eventDate = new Date(input.createdAt);
-      const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
-
       const [boatProvider] = await db
         .select({ id: cloudProvider.id })
         .from(cloudProvider)
@@ -978,7 +973,6 @@ export const internalRouter = router({
           and(
             eq(workspace.cloudProviderId, boatProvider.id),
             eq(workspace.status, "running"),
-            eventIsCurrent,
             sql`${workspace.externalInstanceId} like ${`%${boxId}%`}`,
           ),
         );
@@ -994,19 +988,14 @@ export const internalRouter = router({
         .map((candidate) => candidate.id);
       if (ids.length === 0) return { updated: [] };
 
-      const updated = await updateWorkspaceStatusAndInvalidate(
-        and(inArray(workspace.id, ids), eq(workspace.status, "running"), eventIsCurrent),
-        { status: "paused", pausedAt: eventDate, updatedAt: new Date() },
-      );
-      await Promise.all(
-        updated.map((updatedWorkspace) =>
-          Promise.all([
-            closeUsageSession(updatedWorkspace.id, event === "error" ? "error" : "provider_auto"),
-            deleteRouteAccessOnPause(updatedWorkspace.id),
-            finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-          ]),
-        ),
-      );
+      // boat retries deliveries with a fresh signature timestamp; the settle guards on the
+      // event's creation time so one that predates a resume or newer activity is ignored.
+      const updated = await settleProviderLifecycleEvent({
+        where: inArray(workspace.id, ids),
+        action: "pause",
+        eventDate: new Date(input.createdAt),
+        closeReason: event === "error" ? "error" : "provider_auto",
+      });
       return { updated };
     }),
 
@@ -1052,9 +1041,6 @@ export const internalRouter = router({
         return { updated: [] };
       }
 
-      const eventDate = new Date(input.createdAt);
-      const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
-
       const [instaboxProvider] = await db
         .select({ id: cloudProvider.id })
         .from(cloudProvider)
@@ -1066,53 +1052,15 @@ export const internalRouter = router({
         sandboxHandle("instabox", `mac-${sandboxId}`),
         sandboxHandle("instabox", `win-${sandboxId}`),
       ];
-      const matchStatuses = isDeleteEvent
-        ? (["running", "paused"] as const)
-        : (["running"] as const);
-
-      const candidates = await db
-        .select({ id: workspace.id })
-        .from(workspace)
-        .where(
-          and(
-            eq(workspace.cloudProviderId, instaboxProvider.id),
-            inArray(workspace.status, [...matchStatuses]),
-            eventIsCurrent,
-            inArray(workspace.externalInstanceId, handles),
-          ),
-        );
-      const ids = candidates.map((candidate) => candidate.id);
-      if (ids.length === 0) return { updated: [] };
-
-      const now = new Date();
-      const updated = await updateWorkspaceStatusAndInvalidate(
-        and(
-          inArray(workspace.id, ids),
-          inArray(workspace.status, [...matchStatuses]),
-          eventIsCurrent,
+      const updated = await settleProviderLifecycleEvent({
+        where: and(
+          eq(workspace.cloudProviderId, instaboxProvider.id),
+          inArray(workspace.externalInstanceId, handles),
         ),
-        isDeleteEvent
-          ? {
-              status: "terminated",
-              terminatedAt: eventDate,
-              externalInstanceId: "",
-              updatedAt: now,
-            }
-          : { status: "paused", pausedAt: eventDate, updatedAt: now },
-      );
-
-      await Promise.all(
-        updated.map((updatedWorkspace) =>
-          Promise.all([
-            closeUsageSession(
-              updatedWorkspace.id,
-              input.type === "sandbox.error" ? "error" : "provider_auto",
-            ),
-            deleteRouteAccessOnPause(updatedWorkspace.id),
-            finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-          ]),
-        ),
-      );
+        action: isDeleteEvent ? "terminate" : "pause",
+        eventDate: new Date(input.createdAt),
+        closeReason: input.type === "sandbox.error" ? "error" : "provider_auto",
+      });
       return { updated };
     }),
 
