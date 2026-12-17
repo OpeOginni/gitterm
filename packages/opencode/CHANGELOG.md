@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.3.0
+
+### Minor Changes
+
+- Sandbox jobs killed for running out of memory now show as out of memory in `sandbox_job` and job notifications, with tips for running them on a larger machine or using less memory.
+
 ## 0.2.1
 
 ### Patch Changes

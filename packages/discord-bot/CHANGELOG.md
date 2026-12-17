@@ -1,5 +1,14 @@
 # @gitterm/discord-bot
 
+## 0.3.8
+
+### Patch Changes
+
+- Updated dependencies [9def99c]
+- Updated dependencies [4cb23d0]
+  - @gitterm/sdk@0.23.0
+  - @gitterm/bot@0.4.6
+
 ## 0.3.7
 
 ### Patch Changes
