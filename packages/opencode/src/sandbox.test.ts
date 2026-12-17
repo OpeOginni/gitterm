@@ -6,6 +6,8 @@ import path from "node:path";
 const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
 let jobStatus = "running";
+let jobExitCode: number | null | undefined;
+let jobOomKilled: boolean | undefined;
 let saved: unknown[] = [];
 let pushes = false;
 let pushed: ((event: { sandboxId: string; jobId: string }) => void) | undefined;
@@ -24,7 +26,8 @@ const jobView = (status: string) => ({
   job: { id: "job1", command: "bun run build", cwd: "/w", snapshotId: null, timeoutMs: 60_000 },
   state: {
     status,
-    exitCode: status === "running" ? null : 1,
+    exitCode: status === "running" ? null : (jobExitCode ?? 1),
+    ...(jobOomKilled ? { oomKilled: true } : {}),
     startedAt: null,
     finishedAt: null,
     processAlive: status === "running",
@@ -598,6 +601,43 @@ test("sandbox_preview can make a port public, asking first unless publicPreviews
     expect(previewed).toMatchObject([{ port: 3000, public: true }]);
     expect(result.output.public).toBe(true);
     expect(asked.includes("gitterm.sandbox.public")).toBe(!publicPreviews);
+    await unload?.();
+  }
+});
+
+test("OOM-killed jobs report oomKilled and larger-machine guidance in sandbox_job and notifications", async () => {
+  jobStatus = "running";
+  jobExitCode = 137;
+  jobOomKilled = true;
+  let unload: (() => Promise<void>) | undefined;
+  try {
+    const registered = await tools();
+    unload = registered.unload;
+    await registered.call("sandbox_exec", {
+      sandboxId: "sbx",
+      command: "bun run build",
+      background: true,
+    });
+    jobStatus = "failed";
+    for (let i = 0; i < 30 && registered.posted.length === 0; i++) await Bun.sleep(25);
+    expect(registered.posted).toHaveLength(1);
+    expect(registered.posted[0]!.description).toContain("[out of memory]");
+    expect(registered.posted[0]!.text).toContain('oom="true"');
+    expect(registered.posted[0]!.text).toContain("larger machine");
+    expect(registered.posted[0]!.metadata).toMatchObject({
+      state: "failed",
+      exitCode: 137,
+      oomKilled: true,
+    });
+
+    const inspected = await registered.call("sandbox_job", { sandboxId: "sbx", jobId: "job1" });
+    expect(inspected.output).toMatchObject({ status: "failed", exitCode: 137, oomKilled: true });
+    expect(inspected.content).toContain("out of memory");
+    expect(inspected.content).toContain("larger machine");
+  } finally {
+    jobStatus = "running";
+    jobExitCode = undefined;
+    jobOomKilled = undefined;
     await unload?.();
   }
 });

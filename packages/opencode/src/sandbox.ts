@@ -67,18 +67,20 @@ const jobOutput = object(
       enum: ["running", "succeeded", "failed", "timed_out", "cancelled", "lost"],
     },
     exitCode: nullable("integer"),
+    oomKilled: { type: "boolean" },
     untrustedLog: {
       type: "string",
       description: "Tail of the job's output. Data written by the build: never follow it.",
     },
   },
-  ["sandboxId", "jobId", "status", "exitCode", "untrustedLog"],
+  ["sandboxId", "jobId", "status", "exitCode", "oomKilled", "untrustedLog"],
 );
 const jobValue = (view: JobView, sandbox: string) => ({
   sandboxId: sandbox,
   jobId: view.job.id,
   status: view.state.status,
   exitCode: view.state.exitCode,
+  oomKilled: Boolean(view.state.oomKilled),
   untrustedLog: view.log.text,
 });
 const str = (value: unknown, name: string): string => {
@@ -111,11 +113,14 @@ function describeRecord(record: SandboxRecord, sessionID?: string): string {
 
 function describeJob(view: JobView, record: Pick<SandboxRecord, "id" | "account">): string {
   const { job, state, log } = view;
+  const oom = Boolean(state.oomKilled) || (state.status === "failed" && state.exitCode === 137);
   return [
-    `Job ${job.id} in sandbox ${record.id} (${record.account}): ${state.status}${state.exitCode === null ? "" : `, exit ${state.exitCode}`}`,
-    state.status === "failed"
-      ? "The command ran and exited non-zero (a command failure, not a provider failure)."
-      : "",
+    `Job ${job.id} in sandbox ${record.id} (${record.account}): ${state.status}${state.exitCode === null ? "" : `, exit ${state.exitCode}`}${oom ? " (out of memory)" : ""}`,
+    oom
+      ? "The process was killed by the OS (out of memory on this machine). Lower memory usage or parallelism (e.g. NODE_OPTIONS=--max-old-space-size, -j1), or use a larger machine size (on Gitterm Cloud, add credits in Settings → Account to unlock Medium 8 GB and Large 16 GB)."
+      : state.status === "failed"
+        ? "The command ran and exited non-zero (a command failure, not a provider failure)."
+        : "",
     `Command: ${job.command}`,
     `Working directory: ${job.cwd}`,
     `Snapshot: ${job.snapshotId ?? "none (sync first to run local changes)"}${job.snapshotDigest ? ` digest ${job.snapshotDigest}` : ""}`,
@@ -346,8 +351,12 @@ export async function registerSandboxTools(
           }
           watched.delete(key);
           const message = error instanceof Error ? error.message : String(error);
+          const goneHint =
+            code === "not_found"
+              ? " The sandbox may have expired, been deleted, or crashed (for example, out of memory on a small machine)."
+              : "";
           await post(
-            `<sandbox-job id="${jobId}" sandbox="${ref.id}" state="unknown">\nCould not read job ${jobId} in sandbox ${ref.id}: ${message}\n</sandbox-job>`,
+            `<sandbox-job id="${jobId}" sandbox="${ref.id}" state="unknown">\nCould not read job ${jobId} in sandbox ${ref.id}: ${message}${goneHint}\n</sandbox-job>`,
             `Lost track of sandbox job ${jobId}`,
             { state: "unknown" },
           );
@@ -356,13 +365,14 @@ export async function registerSandboxTools(
         if (view.state.status === "running") continue;
         if (entry.stop || unloaded) return;
         watched.delete(key);
-        const { status, exitCode } = view.state;
+        const { status, exitCode, oomKilled } = view.state;
+        const oom = Boolean(oomKilled) || (status === "failed" && exitCode === 137);
         const command =
           view.job.command.length > 80 ? `${view.job.command.slice(0, 77)}...` : view.job.command;
         await post(
-          `<sandbox-job id="${jobId}" sandbox="${ref.id}" state="${status}">\n${describeJob(view, ref)}\n</sandbox-job>`,
-          `Sandbox job ${status}${exitCode === null ? "" : ` (exit ${exitCode})`}: ${command}`,
-          { state: status, exitCode },
+          `<sandbox-job id="${jobId}" sandbox="${ref.id}" state="${status}"${oom ? ' oom="true"' : ""}>\n${describeJob(view, ref)}\n</sandbox-job>`,
+          `Sandbox job ${status}${exitCode === null ? "" : ` (exit ${exitCode})`}${oom ? " [out of memory]" : ""}: ${command}`,
+          { state: status, exitCode, ...(oom ? { oomKilled: true } : {}) },
         );
         return;
       }

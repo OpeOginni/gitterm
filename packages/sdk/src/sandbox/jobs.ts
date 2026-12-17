@@ -18,6 +18,8 @@ export type JobState = {
   status: JobStatus;
   /** The command's exit code. A non-zero code is a command failure, not a provider failure. */
   exitCode: number | null;
+  /** True when the OS killed the job for running out of memory (cgroup oom_kill or SIGKILL exit 137). */
+  oomKilled?: boolean;
   startedAt: string | null;
   finishedAt: string | null;
   /** Whether any process of the job's group is still running in the sandbox. */
@@ -80,6 +82,15 @@ pid_alive() {
  */
 const RUNNER = `J="$1"; T="$2"; C="$3"
 ${LIVENESS}
+oom_count() {
+  if [ -r /sys/fs/cgroup/memory.events ]; then
+    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0
+  elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
+    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
 echo $$ > "$J/runner.pid"
 exec > "$J/output.log" 2>&1 < /dev/null
 # On gitterm.dev, Gitterm's own sandboxes have ~/.gitterm/callback.env, so a finished job is
@@ -90,7 +101,8 @@ report() {
   ( . "$F"
     S=failed; [ "$1" = 0 ] && S=succeeded
     [ -e "$J/timed_out" ] && S=timed_out; [ -e "$J/cancelled" ] && S=cancelled
-    B="{\\"sandboxId\\":\\"$GITTERM_CALLBACK_SANDBOX\\",\\"jobId\\":\\"$(basename "$J")\\",\\"status\\":\\"$S\\",\\"exitCode\\":$1}"
+    OOM=""; [ -e "$J/oom" ] && OOM=',"oomKilled":true'
+    B="{\\"sandboxId\\":\\"$GITTERM_CALLBACK_SANDBOX\\",\\"jobId\\":\\"$(basename "$J")\\",\\"status\\":\\"$S\\",\\"exitCode\\":$1$OOM}"
     for i in 1 2 3; do
       if command -v curl >/dev/null 2>&1; then
         curl -fsS -m 10 -H "authorization: Bearer $GITTERM_CALLBACK_TOKEN" -H "content-type: application/json" -d "$B" "$GITTERM_CALLBACK_URL" >/dev/null 2>&1 && break
@@ -102,6 +114,7 @@ report() {
 }
 finish() { ${NOW} > "$J/finished"; echo "$1" > "$J/exit.tmp"; mv "$J/exit.tmp" "$J/exit"; report "$1"; exit "$1"; }
 cd "$C" 2>/dev/null || { echo "gitterm: working directory not found: $C"; finish 127; }
+OOM0=$(oom_count)
 if [ -s "$J/secret-names" ]; then
   setsid -w sh -c 'echo $$ > "$0/pgid"; . "$0/env.sh"; { sh "$0/command.sh"; echo $? > "$0/command-exit"; } 2>&1 | awk -v names="$0/secret-names" -f "$0/redact.awk"; [ -e "$0/command-exit" ] && exit "$(cat "$0/command-exit")"; exit 143' "$J" &
 else
@@ -111,6 +124,10 @@ child=$!
 setsid sh -c 'sleep "$1"; [ -e "$0/exit" ] && exit 0; : > "$0/timed_out"; P=$(cat "$0/pgid"); kill -TERM -"$P" 2>/dev/null; sleep 10; kill -KILL -"$P" 2>/dev/null' "$J" "$T" > /dev/null 2>&1 &
 dog=$!
 wait "$child"; code=$?
+OOM1=$(oom_count)
+if [ ! -e "$J/timed_out" ] && [ ! -e "$J/cancelled" ] && { [ "$OOM1" -gt "$OOM0" ] 2>/dev/null || [ "$code" = 137 ]; }; then
+  : > "$J/oom"
+fi
 P=$(cat "$J/pgid" 2>/dev/null || true)
 if [ -n "$P" ] && group_alive "$P"; then
   kill -TERM -"$P" 2>/dev/null
@@ -243,6 +260,7 @@ export async function readJobState(
       `echo "exit=$(cat "$J/exit" 2>/dev/null)"`,
       `[ ! -e "$J/cancelled" ] || echo cancelled=1`,
       `[ ! -e "$J/timed_out" ] || echo timed_out=1`,
+      `[ ! -e "$J/oom" ] || echo oom=1`,
       `P=$(cat "$J/pgid" 2>/dev/null || true)`,
       `[ -z "$P" ] || ! group_alive "$P" || echo group_alive=1`,
       `echo "log_bytes=$(wc -c < "$J/output.log" 2>/dev/null || echo 0)"`,
@@ -271,10 +289,12 @@ export async function readJobState(
         ? "running"
         : // The runner is gone without recording an exit, e.g. the sandbox restarted.
           "lost";
+  const oomKilled = Boolean(values.oom) || (status === "failed" && exitCode === 137);
   return {
     id,
     status,
     exitCode,
+    ...(oomKilled ? { oomKilled: true } : {}),
     startedAt: values.started || null,
     finishedAt: values.finished || null,
     processAlive: Boolean(values.group_alive),

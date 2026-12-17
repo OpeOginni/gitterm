@@ -77,8 +77,14 @@ export type ProvisionedWorkspace = {
 const RESUME_SCRIPT = '"$HOME/.gitterm/resume.sh"';
 /** Process group of the running agent, so a workspace on a borrowed sandbox can stop it. */
 const AGENT_PID = '"$HOME/.gitterm/agent.pid"';
+const AGENT_EXIT = '"$HOME/.gitterm/agent.exit"';
+const AGENT_OOM = '"$HOME/.gitterm/agent.oom"';
 /** The label that keeps the agent's port, to find its new URL after a resume. */
 export const AGENT_PORT_LABEL = "gitterm_agent_port";
+
+/** Reads cgroup v2/v1 oom_kill count (0 on systems without readable cgroup memory counters). */
+const OOM_COUNT_FN =
+  '_oom(){ if [ -r /sys/fs/cgroup/memory.events ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory.events 2>/dev/null || echo 0; elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0; else echo 0; fi; }';
 
 /**
  * Agents installed by setup commands live in `~/.local/bin` (see `npmInstallCommand` in
@@ -95,11 +101,26 @@ export function lastLines(text: string): string {
   return text.trim().split("\n").slice(-3).join(" ").slice(-500);
 }
 
-/** Starts the agent once: a resume runs this again, so it does nothing when the port answers. */
+/**
+ * Starts the agent once: a resume runs this again, so it does nothing when the port answers.
+ * Supervises the agent in a subshell inside the detached process group so unexpected exits and
+ * kernel OOM kills (SIGKILL / cgroup oom_kill) are recorded to `$HOME/.gitterm/agent.{exit,oom}`
+ * and `/tmp/agent-server.log`.
+ */
 export function startAgentCommand(serve: { command: string; port: number }, directory: string) {
   const answers = `bash -c ${shellQuote(`exec 3<>/dev/tcp/127.0.0.1/${serve.port}`)} 2>/dev/null`;
-  const start = `nohup setsid bash -lc ${shellQuote(withLocalBin(serve.command))} > /tmp/agent-server.log 2>&1 </dev/null & echo $! > ${AGENT_PID}`;
-  const wait = `i=0; until ${answers}; do i=$((i+1)); [ $i -lt 50 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; sleep 1; done`;
+  const supervised = [
+    `rm -f ${AGENT_EXIT} ${AGENT_OOM}`,
+    OOM_COUNT_FN,
+    "_ob=$(_oom); _ob=${_ob:-0}",
+    `(${withLocalBin(serve.command)})`,
+    "_ec=$?",
+    `printf "%s\\n" "$_ec" > ${AGENT_EXIT}`,
+    "_oa=$(_oom); _oa=${_oa:-0}",
+    `if [ "$_ec" -eq 137 ] || [ "$_oa" -gt "$_ob" ]; then printf "1\\n" > ${AGENT_OOM}; echo "[gitterm] Agent server was killed (out of memory, exit $_ec). Use a larger machine size (add credits for Medium 8 GB or Large 16 GB)." >&2; elif [ "$_ec" -ne 0 ]; then echo "[gitterm] Agent server exited unexpectedly (exit $_ec)." >&2; fi`,
+  ].join("; ");
+  const start = `if command -v setsid >/dev/null 2>&1; then nohup setsid bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & else nohup bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & fi; echo $! > ${AGENT_PID}`;
+  const wait = `i=0; until ${answers}; do if [ -f ${AGENT_OOM} ]; then echo "The agent ran out of memory (exit 137). Use a larger machine size (add credits for Medium 8 GB or Large 16 GB)." >&2; exit 1; fi; i=$((i+1)); [ $i -lt 50 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; sleep 1; done`;
   return `cd ${shellQuote(directory)} && mkdir -p "$HOME/.gitterm" && { ${answers} || { ${start}; }; } && { ${wait}; }`;
 }
 

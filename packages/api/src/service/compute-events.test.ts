@@ -205,12 +205,12 @@ test("startComputeEvents connects once without subscribers and skips job lookups
     const received: unknown[] = [];
     computeJobEvents()!.on("user_1", (event) => received.push(event));
     push(
-      'id: 2\nevent: job.finished\ndata: {"sandboxId":"sbx_a","data":{"jobId":"job_2","status":"failed","exitCode":1}}\n\n',
+      'id: 2\nevent: job.finished\ndata: {"sandboxId":"sbx_a","data":{"jobId":"job_2","status":"failed","exitCode":137,"oomKilled":true}}\n\n',
     );
     for (let i = 0; i < 100 && received.length < 1; i++) await Bun.sleep(30);
     expect(findFirst).toHaveBeenCalledTimes(1);
     expect(received).toEqual([
-      { sandboxId: "ws_1", jobId: "job_2", status: "failed", exitCode: 1 },
+      { sandboxId: "ws_1", jobId: "job_2", status: "failed", exitCode: 137, oomKilled: true },
     ]);
     // Neither start nor the subscriber opened a second connection.
     expect(connections).toBe(1);

@@ -157,9 +157,15 @@ function exitWithJob(view: JobView): JobView {
 
 function printJob(view: JobView) {
   const { job, state, log } = view;
+  const oom = Boolean(state.oomKilled) || (state.status === "failed" && state.exitCode === 137);
   console.log(
-    `${chalk.bold(job.id)} ${state.status}${state.exitCode === null ? "" : ` (exit ${state.exitCode})`}`,
+    `${chalk.bold(job.id)} ${state.status}${state.exitCode === null ? "" : ` (exit ${state.exitCode})`}${oom ? chalk.yellow(" [out of memory]") : ""}`,
   );
+  if (oom) {
+    warn(
+      "Killed by the OS (out of memory). Lower memory usage/parallelism or use a larger machine (add credits on Gitterm Cloud to unlock larger sizes).",
+    );
+  }
   console.log(
     chalk.dim(
       `snapshot ${job.snapshotId ?? "none"}  started ${state.startedAt ?? "-"}  finished ${state.finishedAt ?? "-"}  alive ${state.processAlive}`,

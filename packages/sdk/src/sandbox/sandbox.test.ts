@@ -986,3 +986,43 @@ test("a port can be made public and private again where Gitterm serves previews"
     );
   }
 });
+
+test("readJobState flags OOM-killed jobs (exit 137 or cgroup oom marker) without flagging cancels or timeouts", async () => {
+  const { newJobId, readJobState } = await import("./jobs.js");
+  const mockBackend = (files: Record<string, string>) =>
+    ({
+      run: async () => {
+        const lines: string[] = [];
+        for (const [key, value] of Object.entries(files)) lines.push(`${key}=${value}`);
+        return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+      },
+    }) as unknown as Parameters<typeof readJobState>[0];
+
+  expect(
+    await readJobState(mockBackend({ exit: "137", oom: "1" }), "sbx", newJobId()),
+  ).toMatchObject({
+    status: "failed",
+    exitCode: 137,
+    oomKilled: true,
+  });
+  expect(await readJobState(mockBackend({ exit: "137" }), "sbx", newJobId())).toMatchObject({
+    status: "failed",
+    exitCode: 137,
+    oomKilled: true,
+  });
+  const cancelled = await readJobState(
+    mockBackend({ exit: "137", cancelled: "1" }),
+    "sbx",
+    newJobId(),
+  );
+  expect(cancelled).toMatchObject({ status: "cancelled", exitCode: 137 });
+  expect(cancelled?.oomKilled).toBeUndefined();
+
+  const timedOut = await readJobState(
+    mockBackend({ exit: "137", timed_out: "1" }),
+    "sbx",
+    newJobId(),
+  );
+  expect(timedOut).toMatchObject({ status: "timed_out", exitCode: 137 });
+  expect(timedOut?.oomKilled).toBeUndefined();
+});
