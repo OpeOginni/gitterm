@@ -9,7 +9,7 @@ import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot"
  * SANDBOX_DATABASE_TEST_URL must equal DATABASE_URL and point at a throwaway, migrated and
  * seeded database (`db:migrate`, `db:seed`):
  *   DATABASE_URL=$URL SANDBOX_DATABASE_TEST_URL=$URL bun test ...
- * The suite sets the server settings it needs and enables E2B and Boat for its duration.
+ * The suite sets the server settings it needs and enables E2B, Boat and InstaBox for its duration.
  */
 const testUrl = process.env.SANDBOX_DATABASE_TEST_URL;
 if (testUrl && testUrl !== process.env.DATABASE_URL)
@@ -39,6 +39,7 @@ const { getWorkspacePortUrl } = await import("../utils/routing");
 const { Hono } = await import("hono");
 const { auth } = await import("@gitterm/auth");
 const { getWorkspaceRouteAccess } = await import("../service/workspace-route-access");
+const { workspaceRouteAccess } = await import("@gitterm/db/schema/workspace-route-access");
 const { holdWorkspaceOperation } = await import("../service/workspace-operation");
 const { encryptWorkspacePassword } = await import("../utils/workspace-password");
 /** Providers this suite enabled, disabled again afterwards. */
@@ -199,7 +200,10 @@ beforeAll(async () => {
     .update(cloudProvider)
     .set({ isEnabled: true })
     .where(
-      and(inArray(cloudProvider.providerKey, ["e2b", "boat"]), eq(cloudProvider.isEnabled, false)),
+      and(
+        inArray(cloudProvider.providerKey, ["e2b", "boat", "instabox"]),
+        eq(cloudProvider.isEnabled, false),
+      ),
     )
     .returning({ id: cloudProvider.id });
   enabledForTest = disabled.map((row) => row.id);
@@ -448,6 +452,37 @@ integration("Gitterm serves managed previews: public to anyone, private to the o
     const routed = await resolve(boatRow!.subdomain!, 8080);
     expect(routed.status).toBe(200);
     expect(routed.headers.get("X-GitTerm-Boat-Token")).toBe("boat-token");
+
+    // InstaBox's private port token reaches Caddy as the header it turns back into Authorization.
+    await terminateAll(userId);
+    previewHeaders = { Authorization: "Bearer ibp_first" };
+    const instabox = await caller(userId).create({
+      provider: "instabox",
+      name: "instabox",
+      lifetimeMinutes: 30,
+    });
+    await caller(userId).preview({ sandboxId: instabox.id, port: 3000 });
+    const [instaboxRow] = await db.select().from(workspace).where(eq(workspace.id, instabox.id));
+    const signedInOwner = spyOn(auth.api, "getSession").mockResolvedValue({
+      user: { id: userId },
+    } as never);
+    try {
+      const routedInstabox = await resolve(instaboxRow!.subdomain!, 3000);
+      expect(routedInstabox.status).toBe(200);
+      expect(routedInstabox.headers.get("X-GitTerm-Boxd-Auth")).toBe("Bearer ibp_first");
+    } finally {
+      signedInOwner.mockRestore();
+    }
+    // The token never expires, so a day-old route keeps it: a refresh would rotate it and
+    // close the preview's open connections.
+    previewHeaders = { Authorization: "Bearer ibp_rotated" };
+    await db
+      .update(workspaceRouteAccess)
+      .set({ updatedAt: new Date(Date.now() - 2 * 24 * 60 * 60_000) })
+      .where(eq(workspaceRouteAccess.workspaceId, instabox.id));
+    expect(await getWorkspaceRouteAccess(instabox.id, 3000)).toEqual({
+      "X-GitTerm-Boxd-Auth": "Bearer ibp_first",
+    });
   } finally {
     previewHeaders = { "e2b-traffic-access-token": "t" };
     await terminateAll(userId);

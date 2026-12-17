@@ -214,8 +214,11 @@ export const providerMachineOptionsSchemas = {
     })
     .strict()
     .refine(
-      (o) => !(o.macOS && (o.vcpus || o.memMiB || o.gpu)),
-      "InstaBox macOS machines use a fixed hardware size and cannot set vcpus, memMiB or gpu.",
+      (o) =>
+        o.macOS
+          ? !(o.vcpus || o.memMiB || o.gpu || (o.template && o.template !== "macos"))
+          : o.template !== "macos",
+      "InstaBox macOS machines set macOS: true and use a fixed size: no vcpus, memMiB, gpu or other template.",
     ),
   modal: z
     .object({

@@ -1,7 +1,7 @@
 ---
 title: Providers on a self-hosted server
 nav: Providers
-description: Set up E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, ComputeSDK, boxd or AWS on a self-hosted Gitterm server, with the admin fields, webhooks and images each provider needs.
+description: Set up E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, ComputeSDK, boxd, InstaBox or AWS on a self-hosted Gitterm server, with the admin fields, webhooks and images each provider needs.
 ---
 
 On a self-hosted Gitterm server, an admin adds each provider once, in **Admin → Cloud providers**. Users then pick from the enabled providers for sandboxes and cloud workspaces, and the server's provider account pays. The general steps are in [Enable a provider](/docs/self-hosting/overview#enable-a-provider); this page has what each provider needs.
@@ -20,6 +20,7 @@ To use a provider with your own key, without running a server, see its page unde
 | [Namespace](#namespace)   | Yes       | No, it can't pause | No       |
 | [ComputeSDK](#computesdk) | Yes       | No, it can't pause | No       |
 | [boxd](#boxd)             | Yes       | Yes                | No       |
+| [InstaBox](#instabox)     | Yes       | Yes                | No       |
 | [AWS](#aws)               | Yes       | Yes                | No       |
 
 Webhooks go to the listener through the proxy: `<PUBLIC_URL>/listener/trpc/<provider>.handleWebhook`. A provider's page in the admin panel shows the exact URL and events under **Status webhook**.
@@ -219,6 +220,35 @@ Each provider behind the router lays out its machine, tools and ports differentl
 You should see boxd listed as **Configured**. Users can then pick it for sandboxes (`"provider": "boxd"` on a managed account) and for cloud workspaces.
 
 The seed adds machine sizes from 1 to 8 vCPU, with 4 GB of memory per vCPU, including **Extra large** (8 vCPU, 32 GB).
+
+## InstaBox
+
+1. In **Admin → Cloud providers**, select **InstaBox**.
+2. Fill in **Credentials and config**:
+
+   | Field                                                     | Required | What it is                                                                                                             |
+   | --------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+   | **API Key**                                               | Yes      | An InstaBox API key (`ibk_...`) from [API keys](https://dashboard.instabox.sh/api-keys) for the organization that pays |
+   | **Organization ID (optional)**                            | No       | The organization machines are created and billed in. Defaults to the key's organization                                |
+   | **Base URL (optional)**                                   | No       | A different InstaBox API endpoint. Defaults to `https://api.instabox.sh`                                               |
+   | **Allow macOS boxes (accepts 24-hour minimum Mac lease)** | No       | Turn on to let users start Macs. Off by default                                                                        |
+
+   The key needs the `machines:read`, `machines:write`, `machines:delete` and `machines:exec` scopes, plus `images:read` and `images:write` for setup snapshots.
+
+3. Choose **Save settings**, then turn on **Enabled**. InstaBox needs no webhook.
+
+You should see InstaBox listed as **Configured**. Users can then pick it for sandboxes (`"provider": "instabox"` on a managed account) and for cloud workspaces.
+
+The seed adds three machines:
+
+- **Standard** (the default): InstaBox's Linux microVM, 4 vCPU, 8 GiB memory, 20 GiB disk.
+- **Large**: 8 vCPU, 16 GiB memory. Needs an InstaBox Pro plan or higher.
+- **macOS · Apple Silicon**: a dedicated Mac with 16 GiB memory, 128 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and **Allow macOS boxes**.
+
+> [!WARNING]
+> InstaBox leases each Mac for at least 24 hours and bills the whole lease, even if the workspace or sandbox is stopped or deleted sooner. With **Allow macOS boxes** off, starting a Mac fails instead of leasing one. Turn it on only if users may run up that cost.
+
+On a Mac the project lives in `/Users/Shared/gitterm`, and pausing stops the machine and keeps its files. Linux machines suspend and keep memory and running processes.
 
 ## AWS
 

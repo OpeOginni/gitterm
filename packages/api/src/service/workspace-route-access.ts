@@ -125,9 +125,13 @@ export async function getWorkspaceRouteAccess(
       encryptionContext("workspace-route", workspaceId, String(port ?? null)),
     ),
   ) as UpstreamHeaders;
-  // Both credentials last 24 hours, including time spent paused.
+  // Blaxel and boxd credentials last 24 hours, including time spent paused. InstaBox's
+  // `ibp_` port tokens never expire, and refreshing one rotates it, closing open connections.
   if (
-    !(headers["X-Blaxel-Preview-Token"] || headers["X-GitTerm-Boxd-Auth"]) ||
+    !(
+      headers["X-Blaxel-Preview-Token"] ||
+      headers["X-GitTerm-Boxd-Auth"]?.startsWith("Bearer bxdm_")
+    ) ||
     Date.now() - access.updatedAt.getTime() < 23 * 60 * 60_000
   )
     return headers;

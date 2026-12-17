@@ -21,10 +21,13 @@ const rawMachineId = (id: string) =>
   isInstaboxMacId(id) ? id.slice(INSTABOX_MAC_PREFIX.length) : id;
 
 const OPERATION_POLL_LIMIT_MS = 180_000;
+/** A delete right after create can meet the create's setup: InstaBox answers a retryable 409. */
+const DELETE_ATTEMPTS = 5;
+const DELETE_RETRY_CAP_MS = 10_000;
 const SNAPSHOT_POLL_LIMIT_MS = 180_000;
 const SNAPSHOT_POLL_INTERVAL_MS = 2_000;
 
-/** Env names that InstaBox rejects at create time. */
+/** Env names that InstaBox rejects at create time (with 400); names starting `INSTABOX_` or `SSH_` too. */
 const RESERVED_ENV_NAMES = new Set([
   "BASH_ENV",
   "ENV",
@@ -33,6 +36,25 @@ const RESERVED_ENV_NAMES = new Set([
   "IFS",
   "LOGNAME",
   "OLDPWD",
+  "PATH",
+  "PWD",
+  "SHELL",
+  "SHLVL",
+  "USER",
+  "BASHOPTS",
+  "BASH_VERSINFO",
+  "EUID",
+  "PPID",
+  "SHELLOPTS",
+  "UID",
+  "TERM",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "NODE_EXTRA_CA_CERTS",
 ]);
 
 /** macOS has neither util-linux setsid nor GNU sha256sum. Xcode CLT provides Python 3. */
@@ -56,6 +78,9 @@ type InstaboxErrorBody = {
     message?: string;
     reason?: string;
     hint?: string;
+    retryable?: boolean;
+    retryAfterSeconds?: number;
+    operationId?: string | null;
   };
 };
 
@@ -127,13 +152,34 @@ export type InstaboxSandboxConfig = {
 class InstaboxHttpError extends Error {
   readonly status: number;
   readonly code?: string;
-  constructor(status: number, message: string, code?: string) {
+  readonly retryable: boolean;
+  readonly retryAfterSeconds?: number;
+  /** For `operation_conflict`, the operation in the way. */
+  readonly operationId?: string;
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    extra: { retryable?: boolean; retryAfterSeconds?: number; operationId?: string } = {},
+  ) {
     super(message);
     this.name = "InstaboxHttpError";
     this.status = status;
     this.code = code;
+    this.retryable = extra.retryable ?? false;
+    this.retryAfterSeconds = extra.retryAfterSeconds;
+    this.operationId = extra.operationId;
   }
 }
+
+/** File route codes that describe the path, not the credential or the sandbox. */
+const FILE_ERRORS: Record<string, string> = {
+  permission_denied: "the sandbox user cannot access that path",
+  not_a_file: "the path is a directory",
+  missing_parent: "the parent directory does not exist",
+  no_space: "the sandbox disk is full",
+  too_large: "the file is over 5 GiB",
+};
 
 function failure(error: unknown, action: string): SandboxProviderError {
   if (error instanceof SandboxProviderError) return error;
@@ -158,6 +204,11 @@ function failure(error: unknown, action: string): SandboxProviderError {
         "rate_limited",
         `InstaBox rate-limited or reached quota while trying to ${action}.`,
       );
+    if (error.code === "machine_not_running")
+      return new SandboxProviderError(
+        "provider",
+        `The InstaBox sandbox is not running, so Gitterm could not ${action}.`,
+      );
     if (error.status === 401 || error.status === 403)
       return new SandboxProviderError(
         "auth",
@@ -171,6 +222,14 @@ function failure(error: unknown, action: string): SandboxProviderError {
     return new SandboxProviderError("provider", `InstaBox failed to ${action}: ${error.message}`);
   }
   return classifyFailure("InstaBox", error, action);
+}
+
+function fileFailure(error: unknown, verb: "read" | "write", path: string): SandboxProviderError {
+  const reason =
+    error instanceof InstaboxHttpError && error.code ? FILE_ERRORS[error.code] : undefined;
+  if (reason)
+    return new SandboxProviderError("provider", `InstaBox could not ${verb} ${path}: ${reason}.`);
+  return failure(error, `${verb} ${path}`);
 }
 
 function isMacMachine(machine: InstaboxMachine, forceMac = false): boolean {
@@ -224,7 +283,8 @@ function sanitizeEnv(env: Record<string, string> | undefined): Record<string, st
   if (!env) return undefined;
   const cleaned: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (RESERVED_ENV_NAMES.has(key)) continue;
+    if (RESERVED_ENV_NAMES.has(key) || key.startsWith("INSTABOX_") || key.startsWith("SSH_"))
+      continue;
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) continue;
     cleaned[key] = value;
   }
@@ -257,6 +317,17 @@ export function createInstaboxSandboxTransport(
   const baseURL = (config.baseURL?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const orgId = config.orgId?.trim() || undefined;
   const fetchFn: FetchLike = fetchOverride ?? fetch;
+  if (
+    config.macOS &&
+    (config.vcpus ||
+      config.memMiB ||
+      config.gpu ||
+      (config.template && config.template !== "macos"))
+  )
+    throw new SandboxProviderError(
+      "provider",
+      "InstaBox macOS boxes have a fixed size and template: set macOS, or template/vcpus/memMiB/gpu, not both.",
+    );
 
   // Private port tokens are returned only when created or rotated; cache them per port.
   const portTokens = new Map<string, { url: string; token: string }>();
@@ -287,16 +358,25 @@ export function createInstaboxSandboxTransport(
     }
     const response = await fetchFn(`${baseURL}${path}`, { method, headers, body });
     if (!response.ok) {
-      let message = `HTTP ${response.status}`;
-      let code: string | undefined;
+      let parsed: InstaboxErrorBody["error"];
       try {
-        const parsed = (await response.json()) as InstaboxErrorBody;
-        if (parsed?.error?.message) message = parsed.error.message;
-        if (parsed?.error?.code) code = parsed.error.code;
+        parsed = ((await response.json()) as InstaboxErrorBody)?.error;
       } catch {
         // Ignore non-JSON error bodies.
       }
-      throw new InstaboxHttpError(response.status, message, code);
+      const retryAfterHeader = response.headers.get("Retry-After");
+      const retryAfter = retryAfterHeader === null ? NaN : Number(retryAfterHeader);
+      throw new InstaboxHttpError(
+        response.status,
+        parsed?.message || `HTTP ${response.status}`,
+        parsed?.code,
+        {
+          retryable: parsed?.retryable,
+          retryAfterSeconds:
+            parsed?.retryAfterSeconds ?? (Number.isFinite(retryAfter) ? retryAfter : undefined),
+          operationId: parsed?.operationId ?? undefined,
+        },
+      );
     }
     return response;
   }
@@ -343,6 +423,59 @@ export function createInstaboxSandboxTransport(
       `/v1/machines/${encodeURIComponent(rawMachineId(id))}`,
     );
   }
+
+  /**
+   * Deletes the machine. A macOS delete inside its 24-hour lease is scheduled for the lease's
+   * end (`scheduledAt`) and returns at once. A delete that meets another operation (InstaBox
+   * answers 409 `operation_conflict`, e.g. right after create while setup finishes) waits for
+   * that operation or the `Retry-After` and tries again.
+   */
+  async function destroy(id: string): Promise<void> {
+    const raw = rawMachineId(id);
+    for (const key of portTokens.keys()) {
+      if (key.startsWith(`${raw}:`)) portTokens.delete(key);
+    }
+    try {
+      for (let attempt = 1; ; attempt++) {
+        let op: InstaboxOperation | undefined;
+        try {
+          op = await requestJson<InstaboxOperation>(
+            "DELETE",
+            `/v1/machines/${encodeURIComponent(raw)}`,
+            { idempotent: true, extraHeaders: { "X-Confirm-Delete": raw } },
+          );
+        } catch (error) {
+          if (
+            !(error instanceof InstaboxHttpError) ||
+            error.code !== "operation_conflict" ||
+            attempt >= DELETE_ATTEMPTS ||
+            !(error.operationId || error.retryable)
+          )
+            throw error;
+          if (error.operationId) {
+            // The operation in the way may fail; the delete is retried either way.
+            await waitOperation(
+              { id: error.operationId, state: "running" },
+              "wait for the sandbox's current operation",
+            ).catch(() => undefined);
+          } else {
+            const ms = Math.min(DELETE_RETRY_CAP_MS, (error.retryAfterSeconds ?? 1) * 1000);
+            await new Promise((resolve) => setTimeout(resolve, ms));
+          }
+          continue;
+        }
+        if (op && !op.scheduledAt) await waitOperation(op, "delete the sandbox");
+        return;
+      }
+    } catch (error) {
+      const classified = failure(error, "delete the sandbox");
+      if (classified.code !== "not_found") throw classified;
+    }
+  }
+
+  /** A Mac whose lease ended opens a new one on start, which needs the same explicit opt-in. */
+  const startBody = (id: string) =>
+    isInstaboxMacId(id) && config.acceptMinimumLease ? { acceptMinimumLease: true } : {};
 
   const run: SandboxTransport["run"] = async (id, command, options = {}) => {
     try {
@@ -434,20 +567,30 @@ export function createInstaboxSandboxTransport(
         }
       }
 
-      let created: SandboxProviderInfo;
+      let op: InstaboxOperation;
       try {
-        const op = await requestJson<InstaboxOperation>("POST", "/v1/machines", {
+        op = await requestJson<InstaboxOperation>("POST", "/v1/machines", {
           body,
           idempotent: true,
         });
-        const done = await waitOperation(op, "create the sandbox");
-        const machineId = done.machineId ?? op.machineId;
-        const machine = done.machine ?? (machineId ? await getMachine(machineId) : undefined);
-        if (!machine)
-          throw new SandboxProviderError("provider", "InstaBox create did not return a machine.");
-        created = infoFrom(machine, mac);
       } catch (error) {
         throw failure(error, "create the sandbox");
+      }
+
+      // From here the machine may exist: a failure deletes it, or reports it as `leftoverId`.
+      const handle = (machineId: string) =>
+        mac ? `${INSTABOX_MAC_PREFIX}${machineId}` : machineId;
+      let created: SandboxProviderInfo;
+      try {
+        const done = await waitOperation(op, "create the sandbox");
+        const machineId = done.machineId ?? op.machineId;
+        if (!done.machine && !machineId)
+          throw new SandboxProviderError("provider", "InstaBox create did not return a machine.");
+        created = infoFrom(done.machine ?? (await getMachine(handle(machineId!))), mac);
+      } catch (error) {
+        const failed = failure(error, "create the sandbox");
+        if (!op.machineId) throw failed;
+        return discardFailedCreate(destroy, handle(op.machineId), failed);
       }
 
       if (mac) {
@@ -458,7 +601,7 @@ export function createInstaboxSandboxTransport(
               "InstaBox macOS needs Xcode Command Line Tools and Python 3.",
             );
         } catch (error) {
-          return discardFailedCreate((id) => this.destroy(id), created.id, error);
+          return discardFailedCreate(destroy, created.id, error);
         }
       }
 
@@ -504,30 +647,7 @@ export function createInstaboxSandboxTransport(
       }
     },
 
-    async destroy(id) {
-      const raw = rawMachineId(id);
-      try {
-        const op = await requestJson<InstaboxOperation>(
-          "DELETE",
-          `/v1/machines/${encodeURIComponent(raw)}`,
-          {
-            idempotent: true,
-            extraHeaders: { "X-Confirm-Delete": raw },
-          },
-        );
-        // Clean up cached port tokens for this sandbox.
-        for (const key of portTokens.keys()) {
-          if (key.startsWith(`${raw}:`)) portTokens.delete(key);
-        }
-        // If macOS delete is scheduled for lease end, don't hang waiting 24 hours.
-        if (op && !op.scheduledAt && (op.state === "queued" || op.state === "running")) {
-          await waitOperation(op, "delete the sandbox");
-        }
-      } catch (error) {
-        const classified = failure(error, "delete the sandbox");
-        if (classified.code !== "not_found") throw classified;
-      }
-    },
+    destroy,
 
     async pause(id) {
       const raw = rawMachineId(id);
@@ -554,7 +674,7 @@ export function createInstaboxSandboxTransport(
         const op = await requestJson<InstaboxOperation>(
           "POST",
           `/v1/machines/${encodeURIComponent(raw)}/start`,
-          { body: {}, idempotent: true },
+          { body: startBody(id), idempotent: true },
         );
         const done = op ? await waitOperation(op, "resume the sandbox") : undefined;
         if (isInstaboxMacId(id) || done?.machine?.runtime?.processesPreserved === false) {
@@ -580,7 +700,7 @@ export function createInstaboxSandboxTransport(
         const startOp = await requestJson<InstaboxOperation>(
           "POST",
           `/v1/machines/${encodeURIComponent(raw)}/start`,
-          { body: {}, idempotent: true },
+          { body: startBody(id), idempotent: true },
         );
         if (startOp) await waitOperation(startOp, "start the sandbox from disk");
         return { fromDisk: true };
@@ -600,7 +720,7 @@ export function createInstaboxSandboxTransport(
           contentType: "application/octet-stream",
         });
       } catch (error) {
-        throw failure(error, "write a file");
+        throw fileFailure(error, "write", path);
       }
     },
 
@@ -614,7 +734,7 @@ export function createInstaboxSandboxTransport(
         );
         return new Uint8Array(await res.arrayBuffer());
       } catch (error) {
-        throw failure(error, "read a file");
+        throw fileFailure(error, "read", path);
       }
     },
 

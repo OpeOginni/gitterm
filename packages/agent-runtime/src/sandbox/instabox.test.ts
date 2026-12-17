@@ -40,11 +40,29 @@ function mockFetch(handler: (req: RecordedRequest) => Response | Promise<Respons
   return { fetch: fn, requests };
 }
 
-function json(data: unknown, status = 200) {
+function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
   });
+}
+
+const apiError = (status: number, code: string, extra: Record<string, unknown> = {}) =>
+  json({ error: { code, message: code, ...extra } }, status);
+
+const pathOf = (req: RecordedRequest) => {
+  const url = new URL(req.url);
+  return url.pathname + url.search;
+};
+
+async function failureOf(promise: Promise<unknown>): Promise<SandboxProviderError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(SandboxProviderError);
+    return error as SandboxProviderError;
+  }
+  throw new Error("expected a failure");
 }
 
 describe("createInstaboxSandboxTransport", () => {
@@ -321,5 +339,483 @@ describe("createInstaboxSandboxTransport", () => {
       ["m_2", "paused"],
     ]);
     expect(requests[0]?.url).toContain("metadata=a%3A1");
+  });
+});
+
+describe("InstaBox edge cases", () => {
+  const id = "m_dddddddddddddddddddddddddd";
+
+  test("refuses macOS combined with a size, GPU or other template at construction", () => {
+    for (const extra of [{ vcpus: 4 }, { memMiB: 8192 }, { gpu: "l4" }, { template: "ubuntu" }])
+      expect(() => createInstaboxSandboxTransport({ apiKey: "k", macOS: true, ...extra })).toThrow(
+        /fixed size/,
+      );
+    expect(() =>
+      createInstaboxSandboxTransport({ apiKey: "k", macOS: true, template: "macos" }),
+    ).not.toThrow();
+  });
+
+  test("sends GPU, template, orgId and baseURL, and drops reserved env names", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "op", machineId: id, state: "succeeded", machine: { id, state: "running" } }),
+    );
+    const transport = createInstaboxSandboxTransport(
+      { apiKey: "k", orgId: "org_1", baseURL: "https://ib.example/", gpu: "l4:2" },
+      fetchMock,
+    );
+    await transport.create({
+      labels: { "bad key!": "x", ok: "y" },
+      timeoutMs: 60_000,
+      template: "cuda",
+      env: { PATH: "/x", SSH_AUTH_SOCK: "/s", INSTABOX_X: "1", TERM: "x", "1BAD": "z", KEEP: "1" },
+    });
+    expect(requests[0]!.url).toBe("https://ib.example/v1/machines");
+    expect(requests[0]!.body).toMatchObject({
+      orgId: "org_1",
+      templateId: "cuda",
+      gpu: "l4:2",
+      env: { KEEP: "1" },
+      metadata: { ok: "y" },
+      deleteAfterSeconds: 60,
+    });
+    expect(Object.keys((requests[0]!.body as { env: object }).env)).toEqual(["KEEP"]);
+    expect((requests[0]!.body as { metadata: object }).metadata).toEqual({ ok: "y" });
+  });
+
+  test("a snapshot create drops the size and keeps no deleteAt when sandboxes pause", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "op", machineId: id, state: "succeeded", machine: { id, state: "running" } }),
+    );
+    const transport = createInstaboxSandboxTransport(
+      { apiKey: "k", vcpus: 8, memMiB: 16384 },
+      fetchMock,
+    );
+    await transport.create({
+      labels: {},
+      timeoutMs: 600_000,
+      snapshot: "sn_1",
+      onTimeout: "pause",
+    });
+    const body = requests[0]!.body as Record<string, unknown>;
+    expect(body.snapshotId).toBe("sn_1");
+    expect(body.vcpus).toBeUndefined();
+    expect(body.memMiB).toBeUndefined();
+    expect(body.deleteAfterSeconds).toBeUndefined();
+  });
+
+  test("a create whose operation fails deletes the machine it placed", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (req.method === "POST" && path === "/v1/machines")
+        return json({ id: "op_c", machineId: id, state: "running" }, 202);
+      if (path.startsWith("/v1/operations/op_c"))
+        return json({
+          id: "op_c",
+          machineId: id,
+          state: "failed",
+          error: { code: "no_capacity", message: "no hosts" },
+        });
+      if (req.method === "DELETE") return json({ id: "op_d", machineId: id, state: "succeeded" });
+      return json({}, 500);
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const error = await failureOf(transport.create({ labels: {}, timeoutMs: 600_000 }));
+    expect(error.message).toMatch(/no capacity/);
+    expect(error.leftoverId).toBeUndefined();
+    const del = requests.find((r) => r.method === "DELETE");
+    expect(del?.url).toEndWith(`/v1/machines/${id}`);
+    expect(del?.headers["x-confirm-delete"]).toBe(id);
+  });
+
+  test("a create that cannot read its machine or delete it reports leftoverId", async () => {
+    const { fetch: fetchMock } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (req.method === "POST" && path === "/v1/machines")
+        return json({ id: "op_c", machineId: id, state: "succeeded" }, 202);
+      if (req.method === "GET" && path === `/v1/machines/${id}`)
+        return apiError(503, "host_unavailable");
+      if (req.method === "DELETE") return apiError(500, "internal");
+      return json({}, 500);
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const error = await failureOf(transport.create({ labels: {}, timeoutMs: 600_000 }));
+    expect(error.leftoverId).toBe(id);
+  });
+
+  test("a failed macOS prepare deletes the Mac under its mac- handle", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (req.method === "POST" && path === "/v1/machines")
+        return json({
+          id: "op",
+          machineId: id,
+          state: "succeeded",
+          machine: { id, state: "running", template: { id: "macos" }, suspendable: false },
+        });
+      if (path === `/v1/machines/${id}/exec`)
+        return json({ exitCode: 127, stdout: "", stderr: "python3: not found", timedOut: false });
+      if (req.method === "DELETE")
+        return json({
+          id: "op_d",
+          machineId: id,
+          state: "succeeded",
+          scheduledAt: "2026-12-18T00:00:00Z",
+        });
+      return json({}, 500);
+    });
+    const transport = createInstaboxSandboxTransport(
+      { apiKey: "k", macOS: true, acceptMinimumLease: true },
+      fetchMock,
+    );
+    const error = await failureOf(transport.create({ labels: {}, timeoutMs: 600_000 }));
+    expect(error.message).toMatch(/Xcode Command Line Tools/);
+    expect(error.leftoverId).toBeUndefined();
+    expect(requests.find((r) => r.method === "DELETE")?.url).toEndWith(`/v1/machines/${id}`);
+  });
+
+  test("a macOS delete inside the lease is scheduled and not waited on", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "DELETE")
+        return json(
+          {
+            id: "op_d",
+            machineId: id,
+            state: "succeeded",
+            scheduledAt: "2026-12-18T00:00:00Z",
+          },
+          202,
+        );
+      return json({}, 500);
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.destroy(`${INSTABOX_MAC_PREFIX}${id}`);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toEndWith(`/v1/machines/${id}`);
+    expect(requests[0]!.headers["x-confirm-delete"]).toBe(id);
+  });
+
+  test("a delete that meets a running operation waits for it and retries", async () => {
+    let deletes = 0;
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (req.method === "DELETE") {
+        deletes++;
+        if (deletes === 1) return apiError(409, "operation_conflict", { operationId: "op_setup" });
+        if (deletes === 2)
+          return json(
+            { error: { code: "operation_conflict", message: "setup", retryable: true } },
+            409,
+            { "Retry-After": "0" },
+          );
+        return json({ id: "op_d", machineId: id, state: "running" }, 202);
+      }
+      if (path === "/v1/operations/op_setup?wait=10")
+        return json({ id: "op_setup", machineId: id, state: "succeeded" });
+      if (path === "/v1/operations/op_d?wait=10")
+        return json({ id: "op_d", machineId: id, state: "succeeded" });
+      return json({}, 500);
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.destroy(id);
+    expect(deletes).toBe(3);
+    expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
+      `DELETE /v1/machines/${id}`,
+      "GET /v1/operations/op_setup?wait=10",
+      `DELETE /v1/machines/${id}`,
+      `DELETE /v1/machines/${id}`,
+      "GET /v1/operations/op_d?wait=10",
+    ]);
+    // Each attempt is its own request, so each has its own idempotency key.
+    const keys = requests
+      .filter((r) => r.method === "DELETE")
+      .map((r) => r.headers["idempotency-key"]);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  test("a conflict that is not retryable, and an already deleted machine", async () => {
+    let status = 409;
+    const { fetch: fetchMock } = mockFetch(() =>
+      status === 409 ? apiError(409, "operation_conflict") : apiError(404, "not_found"),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect((await failureOf(transport.destroy(id))).code).toBe("provider");
+    status = 404;
+    await transport.destroy(id);
+  });
+
+  test("info maps a missing machine to terminated and machine states to Gitterm states", async () => {
+    let state = "running";
+    let missing = false;
+    const { fetch: fetchMock } = mockFetch(() =>
+      missing
+        ? apiError(404, "not_found")
+        : json({ id, state, metadata: { a: "1" }, deleteAt: "2026-12-18T00:00:00Z" }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const states: Record<string, string> = {
+      running: "running",
+      creating: "pending",
+      starting: "pending",
+      resuming: "pending",
+      suspended: "paused",
+      suspending: "paused",
+      stopped: "paused",
+      stopping: "paused",
+      deleting: "terminated",
+      deleted: "terminated",
+      error: "terminated",
+    };
+    for (const [raw, mapped] of Object.entries(states)) {
+      state = raw;
+      expect((await transport.info(id)).state).toBe(mapped as never);
+    }
+    expect((await transport.info(id)).expiresAt).toBe("2026-12-18T00:00:00Z");
+    missing = true;
+    expect(await transport.info(id)).toMatchObject({ id, state: "terminated" });
+  });
+
+  test("classifies InstaBox errors", async () => {
+    const cases: [Response, string, RegExp?][] = [
+      [apiError(400, "minimum_lease_required"), "provider", /24 hours/],
+      [apiError(503, "no_capacity", { retryable: true }), "provider", /no capacity/],
+      [apiError(429, "quota_exceeded"), "rate_limited"],
+      [apiError(429, "rate_limited"), "rate_limited"],
+      [apiError(400, "spec_not_allowed"), "provider", /machine size/],
+      [apiError(401, "invalid_key"), "auth"],
+      [apiError(403, "missing_scope"), "auth"],
+      [new Response("<html>bad gateway</html>", { status: 502 }), "provider", /HTTP 502/],
+    ];
+    for (const [response, code, message] of cases) {
+      const { fetch: fetchMock } = mockFetch(() => response.clone());
+      const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+      const error = await failureOf(transport.create({ labels: {}, timeoutMs: 600_000 }));
+      expect(error.code).toBe(code as never);
+      if (message) expect(error.message).toMatch(message);
+    }
+  });
+
+  test("a timed-out command is a timeout; a non-zero exit is a result", async () => {
+    let timedOut = true;
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ exitCode: timedOut ? 124 : 3, stdout: "", stderr: "boom", timedOut }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const error = await failureOf(transport.run(id, "sleep 999", { timeoutMs: 5_000_000 }));
+    expect(error.code).toBe("timeout");
+    // InstaBox caps exec at 600 seconds.
+    expect((requests[0]!.body as { timeoutSeconds: number }).timeoutSeconds).toBe(600);
+    timedOut = false;
+    expect(await transport.run(id, "false", { env: { A: "1" } })).toEqual({
+      exitCode: 3,
+      stdout: "",
+      stderr: "boom",
+    });
+    expect(requests[1]!.body).toMatchObject({
+      envs: { A: "1" },
+      noHistory: true,
+      timeoutSeconds: 60,
+    });
+  });
+
+  test("macOS commands find the setsid and sha256sum shims", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ exitCode: 0, stdout: "", stderr: "", timedOut: false }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.run(`${INSTABOX_MAC_PREFIX}${id}`, "setsid -w true");
+    expect(requests[0]!.url).toEndWith(`/v1/machines/${id}/exec`);
+    expect((requests[0]!.body as { cmd: string }).cmd).toStartWith(
+      'export PATH="$HOME/.local/bin:$PATH"',
+    );
+  });
+
+  test("file errors say what is wrong with the path", async () => {
+    let response: () => Response = () => apiError(409, "machine_not_running");
+    const { fetch: fetchMock, requests } = mockFetch(() => response());
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+
+    let error = await failureOf(transport.readFile(id, "/data/home/a.txt"));
+    expect(error.code).toBe("provider");
+    expect(error.message).toMatch(/not running/);
+
+    response = () => apiError(409, "not_a_file");
+    error = await failureOf(transport.readFile(id, "/data/home"));
+    expect(error.message).toMatch(/\/data\/home: the path is a directory/);
+
+    response = () => apiError(404, "not_found");
+    error = await failureOf(transport.readFile(id, "/data/home/missing"));
+    expect(error.code).toBe("not_found");
+
+    // A path the sandbox user cannot write is not a credential problem.
+    response = () => apiError(403, "permission_denied");
+    error = await failureOf(transport.writeFile(id, "/etc/x", new Uint8Array([1])));
+    expect(error.code).toBe("provider");
+    expect(error.message).toMatch(/cannot access/);
+
+    response = () => apiError(507, "no_space");
+    error = await failureOf(transport.writeFile(id, "/data/home/big", new Uint8Array([1])));
+    expect(error.message).toMatch(/disk is full/);
+
+    const write = requests.findLast((r) => r.method === "PUT")!;
+    const url = new URL(write.url);
+    expect(url.pathname).toBe(`/v1/machines/${id}/files`);
+    expect(url.searchParams.get("path")).toBe("/data/home/big");
+    expect(url.searchParams.get("parents")).toBe("true");
+    expect(write.headers["content-type"]).toBe("application/octet-stream");
+  });
+
+  test("public previews publish a public port with no access header", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "GET")
+        return json({ id, state: "running", metadata: { gitterm_public_previews: "true" } });
+      return json({ port: 3000, access: "public", url: "https://3000-box.instabox.sh" });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect(await transport.preview(id, 3000)).toEqual({
+      url: "https://3000-box.instabox.sh",
+      headers: {},
+    });
+    expect(requests[1]!.body).toEqual({ port: 3000, access: "public" });
+  });
+
+  test("public previews label the sandbox at create", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "op", machineId: id, state: "succeeded", machine: { id, state: "running" } }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.create({ labels: {}, timeoutMs: 600_000, publicPreviews: true });
+    expect(requests[0]!.body).toMatchObject({ metadata: { gitterm_public_previews: "true" } });
+  });
+
+  test("a deleted sandbox forgets its cached preview token", async () => {
+    let token = 0;
+    const { fetch: fetchMock } = mockFetch((req) => {
+      if (req.method === "GET") return json({ id, state: "running", metadata: {} });
+      if (req.method === "DELETE") return json({ id: "op", machineId: id, state: "succeeded" });
+      token++;
+      return json({ port: 3000, access: "private", url: "https://u", token: `ibp_${token}` });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect((await transport.preview(id, 3000)).headers).toEqual({ Authorization: "Bearer ibp_1" });
+    await transport.destroy(id);
+    expect((await transport.preview(id, 3000)).headers).toEqual({ Authorization: "Bearer ibp_2" });
+  });
+
+  test("a paused sandbox that lost its processes resumes from disk", async () => {
+    const { fetch: fetchMock } = mockFetch(() =>
+      json({
+        id: "op",
+        machineId: id,
+        state: "succeeded",
+        machine: { id, state: "running", runtime: { ready: true, processesPreserved: false } },
+      }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect(await transport.resume(id)).toEqual({ fromDisk: true });
+  });
+
+  test("resumeFromDisk discards a paused sandbox's memory, then boots from disk", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "GET") return json({ id, state: "suspended" });
+      return json({ id: "op", machineId: id, state: "succeeded" });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect(await transport.resumeFromDisk!(id)).toEqual({ fromDisk: true });
+    expect(requests.map((r) => [r.method, pathOf(r), r.body])).toEqual([
+      ["GET", `/v1/machines/${id}`, undefined],
+      ["POST", `/v1/machines/${id}/stop`, { discardMemory: true }],
+      ["POST", `/v1/machines/${id}/start`, {}],
+    ]);
+  });
+
+  test("resumeFromDisk of a stopped sandbox only starts it", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "GET") return json({ id, state: "stopped" });
+      return json({ id: "op", machineId: id, state: "succeeded" });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.resumeFromDisk!(id);
+    expect(requests.map((r) => pathOf(r))).toEqual([
+      `/v1/machines/${id}`,
+      `/v1/machines/${id}/start`,
+    ]);
+  });
+
+  test("starting a Mac sends the lease opt-in only when the account accepted it", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "op", machineId: id, state: "succeeded" }),
+    );
+    const mac = `${INSTABOX_MAC_PREFIX}${id}`;
+    await createInstaboxSandboxTransport(
+      { apiKey: "k", acceptMinimumLease: true },
+      fetchMock,
+    ).resume(mac);
+    await createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock).resume(mac);
+    await createInstaboxSandboxTransport(
+      { apiKey: "k", acceptMinimumLease: true },
+      fetchMock,
+    ).resume(id);
+    expect(requests.map((r) => r.body)).toEqual([{ acceptMinimumLease: true }, {}, {}]);
+  });
+
+  test("a scheduled macOS stop is not waited on", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "GET")
+        return json({ id, state: "running", template: { id: "macos" }, suspendable: false });
+      return json(
+        { id: "op_s", machineId: id, state: "succeeded", scheduledAt: "2026-12-18T00:00:00Z" },
+        202,
+      );
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.pause(`${INSTABOX_MAC_PREFIX}${id}`);
+    expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
+      `GET /v1/machines/${id}`,
+      `POST /v1/machines/${id}/stop`,
+    ]);
+  });
+
+  test("pausing a paused sandbox does nothing", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() => json({ id, state: "suspended" }));
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.pause(id);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("a failed snapshot reports InstaBox's reason", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "sn_1", status: "failed", error: "disk busy" }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const error = await failureOf(transport.snapshots!.create(id, "sn_bad name"));
+    expect(error.message).toMatch(/disk busy/);
+    const name = (requests[0]!.body as { name: string }).name;
+    expect(name).toMatch(/^gt-sn_bad-name-[0-9a-f]{8}$/);
+  });
+
+  test("deleting a snapshot that is gone succeeds", async () => {
+    const { fetch: fetchMock, requests } = mockFetch(() => apiError(404, "not_found"));
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.snapshots!.delete("sn_gone");
+    expect(requests[0]!.headers["x-confirm-delete"]).toBe("sn_gone");
+  });
+
+  test("list recognises Macs by template and lease", async () => {
+    const { fetch: fetchMock } = mockFetch(() =>
+      json({
+        machines: [
+          { id: "m_mac", state: "stopped", template: { id: "macos" } },
+          { id: "m_lease", state: "running", lease: { id: 1 } },
+          { id: "m_linux", state: "running" },
+        ],
+        nextCursor: null,
+      }),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    expect((await transport.list({})).map((i) => i.id)).toEqual([
+      `${INSTABOX_MAC_PREFIX}m_mac`,
+      `${INSTABOX_MAC_PREFIX}m_lease`,
+      "m_linux",
+    ]);
   });
 });
