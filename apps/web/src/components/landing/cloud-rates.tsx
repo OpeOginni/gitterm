@@ -104,10 +104,13 @@ export function FreeCreditCallout() {
 function Row({
   name,
   detail,
+  prefix,
   price,
 }: {
   name: string;
   detail: string;
+  /** Optional qualifier before the price, such as "from". */
+  prefix?: string;
   /** Hourly price; none means coming soon. */
   price?: string;
 }) {
@@ -121,6 +124,7 @@ function Row({
       </div>
       {price ? (
         <p className="flex shrink-0 items-baseline gap-1">
+          {prefix && <span className="text-[14px] text-fg-3">{prefix}</span>}
           <span className="font-display text-[28px] leading-none font-medium tracking-[-0.02em] text-fg tabular-nums">
             {price}
           </span>
@@ -133,31 +137,39 @@ function Row({
   );
 }
 
-/** The rate card: one row per size with its hourly price, then the machines that are coming. */
+/** The rate card: one row per size with its hourly price, a grouped GPU row, then what is coming. */
 export function RatesGrid({ initial }: { initial?: Rate[] }) {
   const rates = useRates(initial);
   if (!isBillingEnabled()) return null;
+  const standardRates = rates.filter((r) => !r.gpu);
+  const gpuRates = rates.filter((r) => Boolean(r.gpu));
+  const lowestGpuPrice = gpuRates.length
+    ? Math.min(...gpuRates.map((r) => r.priceMicrosPerHour))
+    : null;
+  const gpuDetail =
+    gpuRates
+      .map((r) => r.name.replace(/^GPU\s*[·:-]\s*/i, "").trim() || r.gpu!)
+      .filter(Boolean)
+      .join(", ") || "NVIDIA GPUs";
   const hasWindows = rates.some((r) => r.os === "windows");
   const hasMac = rates.some((r) => r.os === "macos");
-  const hasGpu = rates.some((r) => Boolean(r.gpu));
   const comingSoon = SOON.filter(
     (m) =>
       !(
         (m.kind === "windows" && hasWindows) ||
         (m.kind === "macos" && hasMac) ||
-        (m.kind === "gpu" && hasGpu)
+        (m.kind === "gpu" && gpuRates.length > 0)
       ),
   );
   return (
     <ul className="m-0 grid list-none gap-px border border-line bg-line p-0 [&>*]:bg-background">
-      {rates.map((rate) => (
+      {standardRates.map((rate) => (
         <Row
           key={rate.key}
           name={rate.name}
           detail={[
             rate.vcpus && `${rate.vcpus} vCPU`,
             rate.memoryGb && `${rate.memoryGb} GB`,
-            rate.gpu,
             rate.os === "windows" && "Windows",
             rate.os === "macos" && "macOS",
           ]
@@ -166,6 +178,15 @@ export function RatesGrid({ initial }: { initial?: Rate[] }) {
           price={dollars(rate.priceMicrosPerHour)}
         />
       ))}
+      {lowestGpuPrice !== null && (
+        <Row
+          key="gpu"
+          name="GPU"
+          detail={gpuDetail}
+          prefix="from"
+          price={dollars(lowestGpuPrice)}
+        />
+      )}
       {comingSoon.map((machine) => (
         <Row key={machine.name} name={machine.name} detail={machine.detail} />
       ))}
