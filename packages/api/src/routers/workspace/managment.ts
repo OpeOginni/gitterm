@@ -10,6 +10,7 @@ import {
   workspace,
   workspaceTermination,
   usageSession,
+  type SessionStopSource,
 } from "@gitterm/db/schema/workspace";
 import { agentType, image, cloudProvider, machineProfile, region } from "@gitterm/db/schema/cloud";
 import { user } from "@gitterm/db/schema/auth";
@@ -134,7 +135,8 @@ import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
-import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { SandboxProviderError, type SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
+import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
 import {
   INSTABOX_MAC_LEASE_MESSAGE,
   instaboxMacsAllowed,
@@ -524,6 +526,23 @@ const enabledMachineProfiles = {
   where: eq(machineProfile.isEnabled, true),
   orderBy: [asc(machineProfile.vcpus), asc(machineProfile.memoryGb), asc(machineProfile.name)],
 };
+
+/**
+ * How to record a stop the provider made on its own. A crash or OOM closes usage as an error;
+ * anything else (an expiry, a timeout) as the provider's doing.
+ */
+export function providerStopRecord(stopped: SandboxStopped | undefined): {
+  stopSource: SessionStopSource;
+  stopReason: SandboxStopped["reason"] | null;
+  stopReasonDetail: string | null;
+} {
+  return {
+    stopSource:
+      stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",
+    stopReason: stopped?.reason ?? null,
+    stopReasonDetail: stopped?.detail ?? null,
+  };
+}
 
 /**
  * Whether the viewer may run `workload` on a provider: implemented here, able to run that
@@ -3920,6 +3939,7 @@ export const workspaceRouter = router({
         if (!shouldUpdate) return;
 
         const now = new Date();
+        const stopped = live.status === "paused" || live.status === "terminated";
         const [reconciled] = await updateWorkspaceStatusAndInvalidate(
           and(eq(workspace.id, workspaceRecord.id), eq(workspace.status, workspaceRecord.status)),
           {
@@ -3931,6 +3951,7 @@ export const workspaceRouter = router({
             ...(live.status === "paused" ? { pausedAt: now } : {}),
             ...(live.status === "terminated" ? { terminatedAt: now } : {}),
           },
+          stopped ? providerStopRecord(live.stopped) : undefined,
         );
         if (!reconciled) return;
 
@@ -4032,6 +4053,20 @@ export const workspaceRouter = router({
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: `WORKSPACE_START_FAILED: provider reported ${status}`,
+            });
+          }
+          // The machine stays up after its agent dies (an OOM kill); waiting out the timeout
+          // would only hide why. The worker's status sweep pauses it and records the reason.
+          const agentStop = existingWorkspace?.externalInstanceId
+            ? await inspectWorkspaceAgentExit(
+                existingWorkspace.externalInstanceId,
+                existingWorkspace.cloudProviderId,
+              )
+            : null;
+          if (agentStop) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `WORKSPACE_START_FAILED: ${agentStop.detail}`,
             });
           }
         },

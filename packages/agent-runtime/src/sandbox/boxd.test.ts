@@ -230,6 +230,7 @@ describe("boxd sandbox transport", () => {
     await transport.pause("vm_123");
     expect(calls.some((c) => c.method === "machines.hibernate")).toBe(true);
     expect((await transport.info("vm_123")).state).toBe("paused");
+    expect((await transport.info("vm_123")).stopped).toBeUndefined();
 
     // Pausing an already hibernated machine is a no-op.
     const countBefore = calls.filter((c) => c.method === "machines.hibernate").length;
@@ -309,6 +310,11 @@ describe("boxd sandbox transport", () => {
     expect(
       (await createBoxdSandboxTransport({ apiKey: "bxd_test" }, missing.client).info("gone")).state,
     ).toBe("terminated");
+
+    const failed = fakeBoxd({ get: async () => makeMachine({ status: "failed" }) });
+    expect(
+      await createBoxdSandboxTransport({ apiKey: "bxd_test" }, failed.client).info("vm_123"),
+    ).toMatchObject({ state: "terminated", stopped: { reason: "error" } });
 
     const badAuth = fakeBoxd({
       list: async () => {

@@ -1,30 +1,51 @@
 import type { SQL } from "drizzle-orm";
-import { and, inArray, sql } from "@gitterm/db";
-import { workspace, type SessionStopSource } from "@gitterm/db/schema/workspace";
+import { and, inArray, isNull, lt, lte, or, sql } from "@gitterm/db";
+import { workspace } from "@gitterm/db/schema/workspace";
+import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { deleteAllWorkspaceRouteAccess, deleteRouteAccessOnPause } from "./workspace-route-access";
 import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
 
 /**
- * Apply a provider's own pause or termination of the matching workspaces. Providers retry
- * deliveries, so an event that predates a resume or newer activity is ignored, and a pause
- * only applies to running workspaces.
+ * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
+ * retry deliveries, so a pause or termination that predates newer activity is ignored, and a
+ * pause only applies to running workspaces.
  */
 export async function settleProviderLifecycleEvent({
   where,
-  action,
+  kind,
   eventDate,
-  closeReason,
+  stopped,
 }: {
-  where: SQL | undefined;
-  action: "pause" | "terminate";
+  where: SQL;
+  kind: "paused" | "resumed" | "terminated";
   eventDate: Date;
-  closeReason: SessionStopSource;
+  stopped?: SandboxStopped;
 }) {
   const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
   const now = new Date();
-  const terminate = action === "terminate";
 
+  if (kind === "resumed") {
+    // A Gitterm restart leaves some providers' workspaces pending until this event, stamped
+    // when the sandbox resumed: before the restart recorded its activity, so `eventIsCurrent`
+    // would drop it. A started workspace is only taken over once no operation holds it.
+    return updateWorkspaceStatusAndInvalidate(
+      and(
+        where,
+        inArray(workspace.status, ["paused", "pending"]),
+        or(
+          isNull(workspace.upstreamUrl),
+          and(
+            lte(workspace.updatedAt, eventDate),
+            or(isNull(workspace.operationLeaseUntil), lt(workspace.operationLeaseUntil, now)),
+          ),
+        ),
+      ),
+      { status: "running", updatedAt: eventDate },
+    );
+  }
+
+  const terminate = kind === "terminated";
   const updated = await updateWorkspaceStatusAndInvalidate(
     and(
       where,
@@ -34,7 +55,13 @@ export async function settleProviderLifecycleEvent({
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
       : { status: "paused", pausedAt: eventDate, updatedAt: now },
-    { stopSource: closeReason, stoppedAt: eventDate },
+    {
+      stopSource:
+        stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",
+      stoppedAt: eventDate,
+      stopReason: stopped?.reason ?? null,
+      stopReasonDetail: stopped?.detail ?? null,
+    },
   );
 
   await Promise.all(

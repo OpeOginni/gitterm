@@ -23,6 +23,8 @@ const failure = (error: unknown, action: string) => classifyFailure("Daytona", e
 
 function infoFrom(sandbox: Sandbox): SandboxProviderInfo {
   const state = String(sandbox.state ?? "");
+  const detail = sandbox.errorReason || undefined;
+  const reason = /oom|out of memory/i.test(detail ?? "") ? "oom" : "error";
   return {
     id: sandbox.id,
     state: ["started"].includes(state)
@@ -37,6 +39,9 @@ function infoFrom(sandbox: Sandbox): SandboxProviderInfo {
     labels: sandbox.labels ?? {},
     startedAt: sandbox.createdAt ?? null,
     expiresAt: sandbox.labels?.gitterm_expires_at ?? null,
+    ...(state === "error" || state === "build_failed"
+      ? { stopped: detail ? { reason, detail } : { reason } }
+      : {}),
   };
 }
 

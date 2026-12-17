@@ -4,7 +4,7 @@ import { ElasticLoadBalancingV2Client } from "@aws-sdk/client-elastic-load-balan
 import { EFSClient } from "@aws-sdk/client-efs";
 import { EC2Client } from "@aws-sdk/client-ec2";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
-import { AwsProvider, type AwsConfig } from ".";
+import { AwsProvider, ecsTaskStopped, type AwsConfig } from ".";
 import type { WorkspaceConfig } from "../compute";
 
 const config: AwsConfig = {
@@ -355,6 +355,66 @@ describe("AWS workspace lifecycle", () => {
     expect((await provider.getStatus(JSON.stringify(handle))).status).toBe("pending");
     service = { status: "INACTIVE" };
     expect((await provider.getStatus(JSON.stringify(handle))).status).toBe("terminated");
+  });
+
+  test("a pending service reports why its last task stopped", async () => {
+    service = { desiredCount: 1, runningCount: 0, status: "ACTIVE" };
+    const original = (ECSClient.prototype.send as any).getMockImplementation();
+    spyOn(ECSClient.prototype, "send").mockImplementation(async function (this: any, command: any) {
+      if (command.constructor.name !== "DescribeTasksCommand") return original.call(this, command);
+      return {
+        tasks: [
+          {
+            stoppedAt: new Date(1_000),
+            stoppedReason: "Scaling activity initiated by (deployment)",
+          },
+          {
+            stoppedAt: new Date(2_000),
+            stopCode: "EssentialContainerExited",
+            stoppedReason: "Essential container in task exited",
+            containers: [
+              { exitCode: 137, reason: "OutOfMemoryError: Container killed due to memory usage" },
+            ],
+          },
+        ],
+      };
+    });
+    expect(await provider.getStatus(JSON.stringify(handle))).toMatchObject({
+      status: "pending",
+      stopped: {
+        reason: "oom",
+        detail: "OutOfMemoryError: Container killed due to memory usage",
+        exitCode: 137,
+      },
+    });
+  });
+
+  test("ecsTaskStopped tells OOM and crashes from Gitterm's own stops", () => {
+    expect(ecsTaskStopped({ containers: [{ exitCode: 137 }] })).toEqual({
+      reason: "oom",
+      exitCode: 137,
+    });
+    expect(
+      ecsTaskStopped({
+        stoppedReason: "Essential container in task exited",
+        containers: [{ exitCode: 1 }],
+      }),
+    ).toEqual({ reason: "error", detail: "Essential container in task exited", exitCode: 1 });
+    expect(
+      ecsTaskStopped({ stopCode: "TaskFailedToStart", stoppedReason: "CannotPullContainerError" }),
+    ).toEqual({ reason: "error", detail: "CannotPullContainerError" });
+    // A scale-down (pause) that ends in SIGKILL is not an OOM.
+    expect(
+      ecsTaskStopped({
+        stopCode: "ServiceSchedulerInitiated",
+        stoppedReason: "Scaling activity initiated by (deployment ecs-svc/1)",
+        containers: [{ exitCode: 137 }],
+      }),
+    ).toBeUndefined();
+    expect(
+      ecsTaskStopped({ stopCode: "UserInitiated", containers: [{ exitCode: 143 }] }),
+    ).toBeUndefined();
+    expect(ecsTaskStopped({ containers: [{ exitCode: 0 }] })).toBeUndefined();
   });
 
   test("resume refreshes only this workspace's extra ports, including paginated rules", async () => {

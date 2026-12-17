@@ -379,6 +379,13 @@
       "when": 1797084363876,
       "tag": "0053_prepaid_credits",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797516726833,
+      "tag": "0054_workspace_stop_reason",
+      "breakpoints": true
     }
   ]
 }

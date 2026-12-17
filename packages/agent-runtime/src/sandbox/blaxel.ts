@@ -118,6 +118,7 @@ export function createBlaxelSandboxTransport(config: {
       labels,
       startedAt: labels[STARTED_LABEL] ?? null,
       expiresAt: labels[EXPIRES_LABEL] ?? null,
+      ...(status === "FAILED" ? { stopped: { reason: "error" as const } } : {}),
     };
   }
 

@@ -1,78 +1,17 @@
 import z from "zod";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { boatWebhookProcedure, router } from "../../index";
 import { WORKSPACE_EVENTS } from "../../events/workspace";
 import { getInternalClient } from "../../client";
 
-// boat sends account-wide lifecycle events, signed with the endpoint's secret.
-// See https://docs.boat.dev/webhooks. The public API names them `sandbox.*` with
-// `data.sandbox`; the Box API and its SDK name the same events `box.*` with `data.box`.
-const boatEventType = z.enum([
-  "sandbox.ready",
-  "sandbox.hydrated",
-  "sandbox.error",
-  "sandbox.archived",
-  "sandbox.degraded",
-  "sandbox.recovered",
-  "box.ready",
-  "box.hydrated",
-  "box.error",
-  "box.archived",
-]);
-
-const boatSubject = z.looseObject({ id: z.string() });
-
-export const boatWebhookSchema = z.looseObject({
-  id: z.string(),
-  type: boatEventType,
-  createdAt: z.string().refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date"),
-  data: z.looseObject({
-    sandbox: boatSubject.optional(),
-    box: boatSubject.optional(),
-    previousState: z.string().optional(),
-    state: z.string().optional(),
-  }),
-});
-
-export type BoatWebhookPayload = z.infer<typeof boatWebhookSchema>;
-
-/** The box an event is about, under either naming. */
-export const boatWebhookBoxId = (payload: BoatWebhookPayload) =>
-  payload.data.sandbox?.id ?? payload.data.box?.id;
-
-/** Deliveries older (or newer) than this are rejected as replays. */
-const MAX_SKEW_SECONDS = 300;
-
-/**
- * Verifies boat's `X-Ascii-Signature` (`v1=` + hex HMAC-SHA256 of
- * `delivery.timestamp.raw_body`) and that the attempt is recent.
- */
-export function verifyBoatWebhookSignature(
-  secret: string,
-  rawBody: string,
-  headers: { delivery: string; timestamp: string; signature: string },
-  now = Date.now(),
-): boolean {
-  const issuedAt = Number(headers.timestamp);
-  if (!Number.isFinite(issuedAt) || Math.abs(now / 1000 - issuedAt) > MAX_SKEW_SECONDS) {
-    return false;
-  }
-  const supplied = headers.signature.replace(/^v1=/, "");
-  if (!/^[a-f0-9]{64}$/i.test(supplied)) return false;
-  const expected = createHmac("sha256", secret)
-    .update(`${headers.delivery}.${headers.timestamp}.`)
-    .update(rawBody)
-    .digest("hex");
-  return timingSafeEqual(Buffer.from(supplied.toLowerCase(), "hex"), Buffer.from(expected, "hex"));
-}
-
+// boat sends account-wide lifecycle events, signed with the endpoint's secret
+// (https://docs.boat.dev/webhooks). The internal hop verifies and parses the raw body with
+// SANDBOX_WEBHOOKS.boat.
 export const boatWebhookRouter = router({
-  handleWebhook: boatWebhookProcedure.input(boatWebhookSchema).mutation(async ({ input, ctx }) => {
+  handleWebhook: boatWebhookProcedure.input(z.looseObject({})).mutation(async ({ ctx }) => {
     try {
       // Signature material travels in the payload so it survives the internal hop.
       const result = await getInternalClient().internal.processBoatWebhook.mutate({
-        ...input,
         rawBody: ctx.rawBody,
         delivery: ctx.boatWebhookDelivery ?? "",
         timestamp: ctx.boatWebhookTimestamp ?? "",
@@ -91,9 +30,7 @@ export const boatWebhookRouter = router({
       return result;
     } catch (error) {
       console.error("[boat-webhook] processing failed", {
-        event: input.type,
-        id: input.id,
-        boxId: boatWebhookBoxId(input),
+        delivery: ctx.boatWebhookDelivery,
         error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
       });
       if (error instanceof TRPCError) throw error;

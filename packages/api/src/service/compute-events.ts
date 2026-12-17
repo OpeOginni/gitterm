@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { db, eq } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import env, { isComputeEnabled } from "@gitterm/env/server";
+import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { WORKSPACE_EVENTS } from "../events/workspace";
 import { sandboxHandle } from "./sandbox-transport";
 import { settleProviderLifecycleEvent } from "./workspace-lifecycle";
@@ -137,6 +138,7 @@ type ComputeEvent = {
     exitCode?: number | null;
     oomKilled?: boolean;
     reason?: string;
+    stopped?: SandboxStopped;
     at?: string;
   };
 };
@@ -148,9 +150,10 @@ async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", ev
   const eventDate = Number.isNaN(parsed) ? new Date() : new Date(parsed);
   const updated = await settleProviderLifecycleEvent({
     where: eq(workspace.externalInstanceId, sandboxHandle("gitterm", event.sandboxId)),
-    action: type === "sandbox.terminated" ? "terminate" : "pause",
+    kind: type === "sandbox.terminated" ? "terminated" : "paused",
     eventDate,
-    closeReason: event.data?.reason === "error" ? "error" : "provider_auto",
+    stopped:
+      event.data?.stopped ?? (event.data?.reason === "error" ? { reason: "error" } : undefined),
   });
 
   for (const record of updated) {

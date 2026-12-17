@@ -110,3 +110,16 @@ test("snapshots are saved, started from and deleted through Compute", async () =
     service.stop(true);
   }
 });
+
+test("info passes through why Compute says a sandbox stopped", async () => {
+  const sandbox = { id: "sbx1", labels: {}, startedAt: null, expiresAt: null };
+  reply = () =>
+    Response.json({ ...sandbox, state: "terminated", stopped: { reason: "oom", exitCode: 137 } });
+  expect(await transport.info("sbx1")).toEqual({
+    ...sandbox,
+    state: "terminated",
+    stopped: { reason: "oom", exitCode: 137 },
+  });
+  reply = () => Response.json({ ...sandbox, state: "running" });
+  expect(await transport.info("sbx1")).toEqual({ ...sandbox, state: "running" });
+});

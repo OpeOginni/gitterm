@@ -1261,7 +1261,14 @@ integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", a
     .set({ startedAt: startedTenMinAgo })
     .where(eq(usageSession.workspaceId, erroredBox.id));
   const errored = await instaboxWebhook("sandbox.error", "ib-err", erroredFiveMinAgo);
-  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([[erroredBox.id, "paused"]]);
+  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([
+    [erroredBox.id, "terminated"],
+  ]);
+  const [errWorkspace] = await db
+    .select({ stopReason: workspace.stopReason })
+    .from(workspace)
+    .where(eq(workspace.id, erroredBox.id));
+  expect(errWorkspace?.stopReason).toBe("error");
   const [errSession] = await db
     .select()
     .from(usageSession)

@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { db } from "@gitterm/db";
 import env from "@gitterm/env/server";
+import * as lifecycle from "./workspace-lifecycle";
 import {
   computeJobEvents,
   followComputeEvents,
@@ -218,6 +219,59 @@ test("startComputeEvents connects once without subscribers and skips job lookups
     computeJobEvents()?.removeAllListeners();
     stopComputeEvents();
     findFirst.mockRestore();
+    Object.assign(env, saved);
+    server.stop(true);
+  }
+}, 15_000);
+
+test("sandbox lifecycle events settle with the provider's stop reason", async () => {
+  const encoder = new TextEncoder();
+  let push: (message: string) => void = () => {};
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch() {
+      const stream = new ReadableStream({
+        start(controller) {
+          push = (message) => controller.enqueue(encoder.encode(message));
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const saved = {
+    DEPLOYMENT_MODE: env.DEPLOYMENT_MODE,
+    COMPUTE_URL: env.COMPUTE_URL,
+    COMPUTE_SERVICE_TOKEN: env.COMPUTE_SERVICE_TOKEN,
+  };
+  Object.assign(env, {
+    DEPLOYMENT_MODE: "managed",
+    COMPUTE_URL: `http://127.0.0.1:${server.port}`,
+    COMPUTE_SERVICE_TOKEN: "secret",
+  });
+  const settle = spyOn(lifecycle, "settleProviderLifecycleEvent").mockResolvedValue([]);
+  try {
+    expect(startComputeEvents()).toBe(true);
+    for (let i = 0; i < 100 && settle.mock.calls.length < 2; i++) {
+      if (i === 3)
+        push(
+          'id: 1\nevent: sandbox.terminated\ndata: {"sandboxId":"sbx_a","data":{"at":"2026-12-17T08:00:00.000Z","stopped":{"reason":"oom","detail":"Killed"}}}\n\n' +
+            'id: 2\nevent: sandbox.paused\ndata: {"sandboxId":"sbx_b","data":{"reason":"error"}}\n\n',
+        );
+      await Bun.sleep(30);
+    }
+    const calls = settle.mock.calls.map(([input]) => ({
+      kind: input.kind,
+      stopped: input.stopped,
+    }));
+    expect(calls).toEqual([
+      { kind: "terminated", stopped: { reason: "oom", detail: "Killed" } },
+      { kind: "paused", stopped: { reason: "error" } },
+    ]);
+    expect(settle.mock.calls[0]![0].eventDate.toISOString()).toBe("2026-12-17T08:00:00.000Z");
+  } finally {
+    stopComputeEvents();
+    settle.mockRestore();
     Object.assign(env, saved);
     server.stop(true);
   }

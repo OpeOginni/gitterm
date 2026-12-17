@@ -52,6 +52,7 @@ function summaryInfo(summary: Summary): SandboxProviderInfo {
       !summary.persistent && summary.timeout
         ? new Date(summary.createdAt + summary.timeout).toISOString()
         : null,
+    ...(summary.status === "failed" ? { stopped: { reason: "error" as const } } : {}),
   };
 }
 

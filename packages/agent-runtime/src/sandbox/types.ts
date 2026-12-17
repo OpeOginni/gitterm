@@ -77,6 +77,16 @@ export async function discardFailedCreate(
 
 export type SandboxProviderState = "pending" | "running" | "paused" | "terminated";
 
+/** Why a sandbox stopped without the caller asking it to. */
+export const SANDBOX_STOP_REASONS = ["oom", "error", "expired", "deleted"] as const;
+export type SandboxStopReason = (typeof SANDBOX_STOP_REASONS)[number];
+export type SandboxStopped = {
+  reason: SandboxStopReason;
+  /** The provider's own words, such as Daytona's `errorReason`. */
+  detail?: string;
+  exitCode?: number;
+};
+
 export type SandboxProviderInfo = {
   id: string;
   state: SandboxProviderState;
@@ -84,6 +94,11 @@ export type SandboxProviderInfo = {
   startedAt: string | null;
   /** When the provider itself deletes the sandbox, if it does. */
   expiresAt: string | null;
+  /**
+   * Set only with state `terminated` or `paused`, and only when the provider says why the
+   * sandbox stopped.
+   */
+  stopped?: SandboxStopped;
 };
 
 export type SandboxCommandResult = { exitCode: number; stdout: string; stderr: string };

@@ -135,9 +135,29 @@ async function runOnce() {
       console.error("[idle-reaper] Failed to renew always-on workspace leases:", error);
     }
     try {
-      const { paused } = await internalClient.internal.settleProviderPausedWorkspaces.mutate();
+      const { paused, agentExited } =
+        await internalClient.internal.settleProviderPausedWorkspaces.mutate();
       if (paused > 0)
-        console.log(`[idle-reaper] Marked ${paused} provider-stopped workspace(s) paused`);
+        console.log(`[idle-reaper] Marked ${paused} provider-stopped workspace(s) stopped`);
+      // The agent died (often of OOM) but its machine still runs and bills. Pausing keeps the
+      // files, stops billing, and records why, so the dashboard shows the upgrade banner.
+      for (const ws of agentExited) {
+        try {
+          await internalClient.internal.pauseWorkspaceInternal.mutate({
+            workspaceId: ws.id,
+            stopSource: "error",
+            stopReason: ws.stopReason,
+            stopReasonDetail: ws.stopReasonDetail,
+          });
+          console.log(`[idle-reaper] Paused workspace ${ws.id}: ${ws.stopReasonDetail}`);
+          totalTransitions++;
+        } catch (error) {
+          console.error(
+            `[idle-reaper] Failed to pause workspace ${ws.id} after agent exit:`,
+            error,
+          );
+        }
+      }
     } catch (error) {
       console.error("[idle-reaper] Failed to check provider-stopped workspaces:", error);
     }

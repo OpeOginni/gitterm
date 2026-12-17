@@ -3,6 +3,7 @@ import type { Entitlements } from "@gitterm/schema/billing";
 import {
   canRunOnProvider,
   pickDefaultProvider,
+  providerStopRecord,
   resolveRepositoryProvisioningAuth,
   workspaceCreateSchema,
 } from "./managment";
@@ -74,5 +75,25 @@ describe("workspace provider eligibility", () => {
       )?.id,
     ).toBe("boat-row");
     expect(pickDefaultProvider([], "boat-row")).toBeUndefined();
+  });
+});
+
+describe("provider stop record", () => {
+  test("a crash or OOM closes usage as an error and keeps the provider's words", () => {
+    expect(providerStopRecord({ reason: "oom", detail: "OOMKilled", exitCode: 137 })).toEqual({
+      stopSource: "error",
+      stopReason: "oom",
+      stopReasonDetail: "OOMKilled",
+    });
+    expect(providerStopRecord({ reason: "error" }).stopSource).toBe("error");
+  });
+
+  test("an expiry or an unexplained stop is the provider's doing and clears old reasons", () => {
+    expect(providerStopRecord({ reason: "expired" }).stopSource).toBe("provider_auto");
+    expect(providerStopRecord(undefined)).toEqual({
+      stopSource: "provider_auto",
+      stopReason: null,
+      stopReasonDetail: null,
+    });
   });
 });

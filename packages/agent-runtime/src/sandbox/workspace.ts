@@ -374,3 +374,25 @@ export async function stopAgent(transport: SandboxTransport, id: string): Promis
     `[ ! -f ${AGENT_PID} ] || { _p=$(cat ${AGENT_PID}); kill -- -"$_p" 2>/dev/null || kill "$_p" 2>/dev/null; rm -f ${AGENT_PID}; }`,
   );
 }
+
+export type AgentExitInfo = { exitCode: number; oom: boolean };
+
+/**
+ * How the agent server last exited, as `startAgentCommand` recorded it. `null` while it runs,
+ * before it ever started, or when the sandbox cannot be reached.
+ */
+export async function readAgentExit(
+  transport: SandboxTransport,
+  id: string,
+): Promise<AgentExitInfo | null> {
+  const result = await transport
+    .run(
+      id,
+      `[ -f ${AGENT_EXIT} ] || exit 0; printf "exit=%s\\n" "$(cat ${AGENT_EXIT})"; [ ! -f ${AGENT_OOM} ] || echo oom=1`,
+      { timeoutMs: 10_000 },
+    )
+    .catch(() => null);
+  const exit = result?.exitCode === 0 ? /^exit=(\d+)\s*$/m.exec(result.stdout) : null;
+  if (!exit) return null;
+  return { exitCode: Number(exit[1]), oom: /^oom=1\s*$/m.test(result!.stdout) };
+}
