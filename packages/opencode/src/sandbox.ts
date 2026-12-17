@@ -111,13 +111,20 @@ function describeRecord(record: SandboxRecord, sessionID?: string): string {
   ].join("\n");
 }
 
-function describeJob(view: JobView, record: Pick<SandboxRecord, "id" | "account">): string {
+function describeJob(
+  view: JobView,
+  record: Pick<SandboxRecord, "id" | "account"> & { mode?: SandboxRecord["mode"] },
+): string {
   const { job, state, log } = view;
-  const oom = Boolean(state.oomKilled) || (state.status === "failed" && state.exitCode === 137);
+  const oom = Boolean(state.oomKilled);
+  const upgradeHint =
+    record.mode === "managed"
+      ? "or use a larger machine size (on Gitterm Cloud, add credits in Settings → Account to unlock Medium 8 GB and Large 16 GB)."
+      : "or use a larger machine size.";
   return [
-    `Job ${job.id} in sandbox ${record.id} (${record.account}): ${state.status}${state.exitCode === null ? "" : `, exit ${state.exitCode}`}${oom ? " (out of memory)" : ""}`,
+    `Job ${job.id} in sandbox ${record.id} (${record.account}): ${state.status}${state.exitCode === null ? "" : `, exit ${state.exitCode}`}${oom ? " (likely out of memory)" : ""}`,
     oom
-      ? "The process was killed by the OS (out of memory on this machine). Lower memory usage or parallelism (e.g. NODE_OPTIONS=--max-old-space-size, -j1), or use a larger machine size (on Gitterm Cloud, add credits in Settings → Account to unlock Medium 8 GB and Large 16 GB)."
+      ? `The process was killed (likely out of memory on this machine). Lower memory usage or parallelism (e.g. NODE_OPTIONS=--max-old-space-size, -j1), ${upgradeHint}`
       : state.status === "failed"
         ? "The command ran and exited non-zero (a command failure, not a provider failure)."
         : "",
@@ -366,7 +373,7 @@ export async function registerSandboxTools(
         if (entry.stop || unloaded) return;
         watched.delete(key);
         const { status, exitCode, oomKilled } = view.state;
-        const oom = Boolean(oomKilled) || (status === "failed" && exitCode === 137);
+        const oom = Boolean(oomKilled);
         const command =
           view.job.command.length > 80 ? `${view.job.command.slice(0, 77)}...` : view.job.command;
         await post(

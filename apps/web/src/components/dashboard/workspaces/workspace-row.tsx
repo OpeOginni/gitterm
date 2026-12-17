@@ -694,8 +694,8 @@ function WorkspaceDetails({
               <p className="text-[13px] text-fg-3">
                 {workspace.status === "pending"
                   ? "Connection details appear once it is running."
-                  : workspace.status === "terminated" && hasLockedLargerLinux
-                    ? "This workspace stopped — it may have expired or run out of memory on Small."
+                  : workspace.status === "terminated"
+                    ? "This workspace has stopped."
                     : "Restart it to connect."}
               </p>
             </DetailGroup>
@@ -805,7 +805,7 @@ function WorkspaceDetails({
             {hasLockedLargerLinux && (
               <div className="mt-1 rounded-md border border-[#e2c47c]/25 bg-[#e2c47c]/[0.06] px-3 py-2 text-[12.5px] leading-relaxed text-fg-2">
                 <p>
-                  Hitting memory limits or crashes on {profile.name}?{" "}
+                  Need more memory than {profile.name}?{" "}
                   <Link
                     href={"/dashboard/settings/account#billing" as Route}
                     className="inline-flex items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"

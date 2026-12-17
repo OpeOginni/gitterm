@@ -1025,4 +1025,8 @@ test("readJobState flags OOM-killed jobs (exit 137 or cgroup oom marker) without
   );
   expect(timedOut).toMatchObject({ status: "timed_out", exitCode: 137 });
   expect(timedOut?.oomKilled).toBeUndefined();
+
+  const succeeded = await readJobState(mockBackend({ exit: "0", oom: "1" }), "sbx", newJobId());
+  expect(succeeded).toMatchObject({ status: "succeeded", exitCode: 0 });
+  expect(succeeded?.oomKilled).toBeUndefined();
 });

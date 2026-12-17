@@ -82,9 +82,9 @@ const AGENT_OOM = '"$HOME/.gitterm/agent.oom"';
 /** The label that keeps the agent's port, to find its new URL after a resume. */
 export const AGENT_PORT_LABEL = "gitterm_agent_port";
 
-/** Reads cgroup v2/v1 oom_kill count (0 on systems without readable cgroup memory counters). */
+/** Reads cgroup v2/v1 oom_kill count, falling back to /proc/vmstat on root-cgroup Linux VMs. */
 const OOM_COUNT_FN =
-  '_oom(){ if [ -r /sys/fs/cgroup/memory.events ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory.events 2>/dev/null || echo 0; elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0; else echo 0; fi; }';
+  '_oom(){ local cg; cg=$(sed -n "s/^0:://p" /proc/self/cgroup 2>/dev/null | head -n 1); if [ -n "$cg" ] && [ -r "/sys/fs/cgroup${cg%/}/memory.events" ]; then awk "/^oom_kill /{print \\$2}" "/sys/fs/cgroup${cg%/}/memory.events" 2>/dev/null || echo 0; elif [ -r /sys/fs/cgroup/memory.events ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory.events 2>/dev/null || echo 0; elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then awk "/^oom_kill /{print \\$2}" /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0; elif [ "$cg" = "/" ] && [ -r /proc/vmstat ]; then awk "/^oom_kill /{print \\$2}" /proc/vmstat 2>/dev/null || echo 0; else echo 0; fi; }';
 
 /**
  * Agents installed by setup commands live in `~/.local/bin` (see `npmInstallCommand` in
@@ -110,17 +110,16 @@ export function lastLines(text: string): string {
 export function startAgentCommand(serve: { command: string; port: number }, directory: string) {
   const answers = `bash -c ${shellQuote(`exec 3<>/dev/tcp/127.0.0.1/${serve.port}`)} 2>/dev/null`;
   const supervised = [
-    `rm -f ${AGENT_EXIT} ${AGENT_OOM}`,
     OOM_COUNT_FN,
     "_ob=$(_oom); _ob=${_ob:-0}",
     `(${withLocalBin(serve.command)})`,
     "_ec=$?",
     `printf "%s\\n" "$_ec" > ${AGENT_EXIT}`,
     "_oa=$(_oom); _oa=${_oa:-0}",
-    `if [ "$_ec" -eq 137 ] || [ "$_oa" -gt "$_ob" ]; then printf "1\\n" > ${AGENT_OOM}; echo "[gitterm] Agent server was killed (out of memory, exit $_ec). Use a larger machine size (add credits for Medium 8 GB or Large 16 GB)." >&2; elif [ "$_ec" -ne 0 ]; then echo "[gitterm] Agent server exited unexpectedly (exit $_ec)." >&2; fi`,
+    `if [ "$_ec" -ne 0 ] && { [ "$_ec" -eq 137 ] || [ "$_oa" -gt "$_ob" ] || tail -c 4096 /tmp/agent-server.log 2>/dev/null | grep -qiE "JavaScript heap out of memory|FATAL ERROR:.*Allocation failed"; }; then printf "1\\n" > ${AGENT_OOM}; echo "[gitterm] Agent server was killed (likely out of memory, exit $_ec). Use a larger machine size." >&2; elif [ "$_ec" -ne 0 ]; then echo "[gitterm] Agent server exited unexpectedly (exit $_ec)." >&2; fi`,
   ].join("; ");
-  const start = `if command -v setsid >/dev/null 2>&1; then nohup setsid bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & else nohup bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & fi; echo $! > ${AGENT_PID}`;
-  const wait = `i=0; until ${answers}; do if [ -f ${AGENT_OOM} ]; then echo "The agent ran out of memory (exit 137). Use a larger machine size (add credits for Medium 8 GB or Large 16 GB)." >&2; exit 1; fi; i=$((i+1)); [ $i -lt 50 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; sleep 1; done`;
+  const start = `rm -f ${AGENT_EXIT} ${AGENT_OOM}; if command -v setsid >/dev/null 2>&1; then nohup setsid bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & else nohup bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & fi; echo $! > ${AGENT_PID}`;
+  const wait = `i=0; until ${answers}; do if [ -f ${AGENT_OOM} ]; then echo "The agent ran out of memory (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 137)). Use a larger machine size." >&2; exit 1; fi; if [ -f ${AGENT_EXIT} ]; then echo "The agent exited unexpectedly (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 1)); see /tmp/agent-server.log" >&2; exit 1; fi; i=$((i+1)); [ $i -lt 50 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; sleep 1; done`;
   return `cd ${shellQuote(directory)} && mkdir -p "$HOME/.gitterm" && { ${answers} || { ${start}; }; } && { ${wait}; }`;
 }
 
@@ -375,6 +374,6 @@ export async function afterResume(
 export async function stopAgent(transport: SandboxTransport, id: string): Promise<void> {
   await transport.run(
     id,
-    `[ ! -f ${AGENT_PID} ] || { kill -- -"$(cat ${AGENT_PID})" 2>/dev/null; rm -f ${AGENT_PID}; }`,
+    `[ ! -f ${AGENT_PID} ] || { _p=$(cat ${AGENT_PID}); kill -- -"$_p" 2>/dev/null || kill "$_p" 2>/dev/null; rm -f ${AGENT_PID}; }`,
   );
 }

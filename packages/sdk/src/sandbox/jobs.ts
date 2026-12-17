@@ -83,10 +83,15 @@ pid_alive() {
 const RUNNER = `J="$1"; T="$2"; C="$3"
 ${LIVENESS}
 oom_count() {
-  if [ -r /sys/fs/cgroup/memory.events ]; then
+  CG=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+  if [ -n "$CG" ] && [ -r "/sys/fs/cgroup\${CG%/}/memory.events" ]; then
+    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' "/sys/fs/cgroup\${CG%/}/memory.events" 2>/dev/null || echo 0
+  elif [ -r /sys/fs/cgroup/memory.events ]; then
     awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0
   elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
     awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null || echo 0
+  elif [ "$CG" = "/" ] && [ -r /proc/vmstat ]; then
+    awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /proc/vmstat 2>/dev/null || echo 0
   else
     echo 0
   fi
@@ -125,7 +130,7 @@ setsid sh -c 'sleep "$1"; [ -e "$0/exit" ] && exit 0; : > "$0/timed_out"; P=$(ca
 dog=$!
 wait "$child"; code=$?
 OOM1=$(oom_count)
-if [ ! -e "$J/timed_out" ] && [ ! -e "$J/cancelled" ] && { [ "$OOM1" -gt "$OOM0" ] 2>/dev/null || [ "$code" = 137 ]; }; then
+if [ "$code" != 0 ] && [ ! -e "$J/timed_out" ] && [ ! -e "$J/cancelled" ] && { [ "$OOM1" -gt "$OOM0" ] 2>/dev/null || [ "$code" = 137 ] || tail -c 4096 "$J/output.log" 2>/dev/null | grep -qiE 'JavaScript heap out of memory|FATAL ERROR:.*Allocation failed'; }; then
   : > "$J/oom"
 fi
 P=$(cat "$J/pgid" 2>/dev/null || true)
@@ -289,7 +294,7 @@ export async function readJobState(
         ? "running"
         : // The runner is gone without recording an exit, e.g. the sandbox restarted.
           "lost";
-  const oomKilled = Boolean(values.oom) || (status === "failed" && exitCode === 137);
+  const oomKilled = status === "failed" && (Boolean(values.oom) || exitCode === 137);
   return {
     id,
     status,

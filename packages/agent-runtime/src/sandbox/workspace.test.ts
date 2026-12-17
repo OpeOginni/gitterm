@@ -26,6 +26,23 @@ test("startAgentCommand records OOM exit and fails fast when the agent exits 137
     expect(stderr).toContain("larger machine");
     expect((await readFile(path.join(home, ".gitterm", "agent.exit"), "utf8")).trim()).toBe("137");
     expect((await readFile(path.join(home, ".gitterm", "agent.oom"), "utf8")).trim()).toBe("1");
+
+    // A non-OOM crash also fails fast and clears any stale agent.oom from the previous run.
+    const crashCommand = startAgentCommand({ command: "exit 2", port: 59_137 }, workdir);
+    const crashStarted = Date.now();
+    const crashProc = Bun.spawn(["bash", "-c", crashCommand], {
+      env: { ...process.env, HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [crashExit, crashStderr] = await Promise.all([
+      crashProc.exited,
+      new Response(crashProc.stderr).text(),
+    ]);
+    expect(crashExit).toBe(1);
+    expect(Date.now() - crashStarted).toBeLessThan(10_000);
+    expect(crashStderr).toContain("exited unexpectedly (exit 2)");
+    expect(crashStderr).not.toContain("ran out of memory");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
