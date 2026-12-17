@@ -331,6 +331,13 @@ export function createInstaboxSandboxTransport(
 
   // Private port tokens are returned only when created or rotated; cache them per port.
   const portTokens = new Map<string, { url: string; token: string }>();
+  // Cache whether a machine uses public previews to avoid a redundant GET before publishing ports.
+  const machinePublicPreviews = new Map<string, boolean>();
+  const rememberMachine = (machine: InstaboxMachine) => {
+    if (machine.metadata) {
+      machinePublicPreviews.set(machine.id, machine.metadata[PUBLIC_PREVIEWS_LABEL] === "true");
+    }
+  };
 
   async function requestRaw(
     method: string,
@@ -432,6 +439,7 @@ export function createInstaboxSandboxTransport(
    */
   async function destroy(id: string): Promise<void> {
     const raw = rawMachineId(id);
+    machinePublicPreviews.delete(raw);
     for (const key of portTokens.keys()) {
       if (key.startsWith(`${raw}:`)) portTokens.delete(key);
     }
@@ -586,7 +594,10 @@ export function createInstaboxSandboxTransport(
         const machineId = done.machineId ?? op.machineId;
         if (!done.machine && !machineId)
           throw new SandboxProviderError("provider", "InstaBox create did not return a machine.");
-        created = infoFrom(done.machine ?? (await getMachine(handle(machineId!))), mac);
+        const machine = done.machine ?? (await getMachine(handle(machineId!)));
+        rememberMachine(machine);
+        machinePublicPreviews.set(machine.id, Boolean(input.publicPreviews));
+        created = infoFrom(machine, mac);
       } catch (error) {
         const failed = failure(error, "create the sandbox");
         if (!op.machineId) throw failed;
@@ -611,6 +622,7 @@ export function createInstaboxSandboxTransport(
     async info(id) {
       try {
         const machine = await getMachine(id);
+        rememberMachine(machine);
         return infoFrom(machine, isInstaboxMacId(id));
       } catch (error) {
         const classified = failure(error, "read the sandbox");
@@ -636,6 +648,7 @@ export function createInstaboxSandboxTransport(
             nextCursor?: string | null;
           }>("GET", `/v1/machines${qs ? `?${qs}` : ""}`);
           for (const machine of page.machines ?? []) {
+            rememberMachine(machine);
             const info = infoFrom(machine);
             if (info.state !== "terminated") results.push(info);
           }
@@ -651,18 +664,38 @@ export function createInstaboxSandboxTransport(
 
     async pause(id) {
       const raw = rawMachineId(id);
+      const mac = isInstaboxMacId(id);
+      const primary = mac ? "stop" : "suspend";
       try {
-        const machine = await getMachine(id);
-        const info = infoFrom(machine, isInstaboxMacId(id));
-        if (info.state === "paused") return;
-        const canSuspend = !isInstaboxMacId(id) && machine.suspendable !== false;
-        const endpoint = canSuspend ? "suspend" : "stop";
-        const op = await requestJson<InstaboxOperation>(
-          "POST",
-          `/v1/machines/${encodeURIComponent(raw)}/${endpoint}`,
-          { body: {}, idempotent: true },
-        );
-        if (op && !op.scheduledAt) await waitOperation(op, "pause the sandbox");
+        try {
+          const op = await requestJson<InstaboxOperation>(
+            "POST",
+            `/v1/machines/${encodeURIComponent(raw)}/${primary}`,
+            { body: {}, idempotent: true },
+          );
+          if (op && !op.scheduledAt) await waitOperation(op, "pause the sandbox");
+          return;
+        } catch (error) {
+          if (
+            !(error instanceof InstaboxHttpError) ||
+            (error.status !== 400 && error.status !== 409)
+          )
+            throw error;
+          // Fall back to reading state: already paused is a no-op; non-suspendable machines use stop.
+          const machine = await getMachine(id);
+          rememberMachine(machine);
+          if (infoFrom(machine, mac).state === "paused") return;
+          if (!mac && machine.suspendable === false) {
+            const op = await requestJson<InstaboxOperation>(
+              "POST",
+              `/v1/machines/${encodeURIComponent(raw)}/stop`,
+              { body: {}, idempotent: true },
+            );
+            if (op && !op.scheduledAt) await waitOperation(op, "pause the sandbox");
+            return;
+          }
+          throw error;
+        }
       } catch (error) {
         throw failure(error, "pause the sandbox");
       }
@@ -741,9 +774,24 @@ export function createInstaboxSandboxTransport(
     async preview(id, port) {
       validatePort(port);
       const raw = rawMachineId(id);
+      const cacheKey = `${raw}:${port}`;
       try {
-        const machine = await getMachine(id);
-        const isPublic = machine.metadata?.[PUBLIC_PREVIEWS_LABEL] === "true";
+        const cached = portTokens.get(cacheKey);
+        if (cached) {
+          return {
+            url: cached.url,
+            headers: { Authorization: `Bearer ${cached.token}` },
+          };
+        }
+
+        let isPublic = machinePublicPreviews.get(raw);
+        if (isPublic === undefined) {
+          const machine = await getMachine(id);
+          rememberMachine(machine);
+          isPublic = machine.metadata?.[PUBLIC_PREVIEWS_LABEL] === "true";
+          machinePublicPreviews.set(raw, isPublic);
+        }
+
         if (isPublic) {
           const published = await requestJson<InstaboxPort>(
             "POST",
@@ -753,15 +801,6 @@ export function createInstaboxSandboxTransport(
           if (!published.url)
             throw new SandboxProviderError("provider", "InstaBox did not return a preview URL.");
           return { url: published.url, headers: {} as Record<string, string> };
-        }
-
-        const cacheKey = `${raw}:${port}`;
-        const cached = portTokens.get(cacheKey);
-        if (cached) {
-          return {
-            url: cached.url,
-            headers: { Authorization: `Bearer ${cached.token}` },
-          };
         }
 
         let published = await requestJson<InstaboxPort>(
@@ -805,10 +844,12 @@ export function createInstaboxSandboxTransport(
             },
           );
           const deadline = Date.now() + SNAPSHOT_POLL_LIMIT_MS;
+          let intervalMs = 500;
           while (snap.status === "pending") {
             if (Date.now() > deadline)
               throw new SandboxProviderError("timeout", "InstaBox timed out saving the snapshot.");
-            await new Promise((resolve) => setTimeout(resolve, SNAPSHOT_POLL_INTERVAL_MS));
+            await new Promise((resolve) => setTimeout(resolve, intervalMs));
+            intervalMs = Math.min(SNAPSHOT_POLL_INTERVAL_MS, intervalMs * 2);
             snap = await requestJson<InstaboxSnapshot>(
               "GET",
               `/v1/snapshots/${encodeURIComponent(snap.id)}`,

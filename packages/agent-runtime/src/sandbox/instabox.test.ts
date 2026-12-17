@@ -759,27 +759,31 @@ describe("InstaBox edge cases", () => {
   });
 
   test("a scheduled macOS stop is not waited on", async () => {
-    const { fetch: fetchMock, requests } = mockFetch((req) => {
-      if (req.method === "GET")
-        return json({ id, state: "running", template: { id: "macos" }, suspendable: false });
-      return json(
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json(
         { id: "op_s", machineId: id, state: "succeeded", scheduledAt: "2026-12-18T00:00:00Z" },
         202,
-      );
-    });
+      ),
+    );
     const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
     await transport.pause(`${INSTABOX_MAC_PREFIX}${id}`);
     expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
-      `GET /v1/machines/${id}`,
       `POST /v1/machines/${id}/stop`,
     ]);
   });
 
   test("pausing a paused sandbox does nothing", async () => {
-    const { fetch: fetchMock, requests } = mockFetch(() => json({ id, state: "suspended" }));
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "POST")
+        return json({ error: { code: "operation_conflict", message: "already suspended" } }, 409);
+      return json({ id, state: "suspended" });
+    });
     const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
     await transport.pause(id);
-    expect(requests).toHaveLength(1);
+    expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
+      `POST /v1/machines/${id}/suspend`,
+      `GET /v1/machines/${id}`,
+    ]);
   });
 
   test("a failed snapshot reports InstaBox's reason", async () => {
