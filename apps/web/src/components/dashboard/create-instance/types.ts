@@ -135,6 +135,7 @@ export const ICON_MAP: Record<string, string> = {
   boxd: "/boxd.svg",
   modal: "/modal.svg",
   namespace: "/namespace.svg",
+  computesdk: "/computesdk.svg",
   "exe.dev": "/exe.png",
   exedev: "/exe.png",
   gcp: "/google-cloud.svg",

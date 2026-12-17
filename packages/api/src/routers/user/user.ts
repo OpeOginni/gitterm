@@ -1,7 +1,7 @@
 import z from "zod";
 import { protectedProcedure, router } from "../..";
 import { TRPCError } from "@trpc/server";
-import { db, eq, and, sql, desc } from "@gitterm/db";
+import { db, eq, and, sql, asc, desc } from "@gitterm/db";
 import { user } from "@gitterm/db/schema/auth";
 import {
   workspace,
@@ -13,30 +13,29 @@ import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { sendAdminMessage } from "../../utils/discord";
 import { closeUsageSession } from "../../utils/metering";
 import { getProviderByCloudProviderId } from "../../providers";
-import { agentConfigKindSchema, validateAgentConfig } from "@gitterm/schema";
+import { agentConfigKindSchema, supportsWorkload, validateAgentConfig } from "@gitterm/schema";
 import { getBilling } from "../../billing";
+import { canRunOnProvider, pickDefaultProvider } from "../workspace/managment";
 import { deleteAllWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import { updateWorkspaceByIdAndInvalidate } from "../../service/workspace-mutations";
 import { isValidSshPublicKey, normalizeSshPublicKey } from "../../utils/ssh-public-key";
 
-async function resolveDefaultCloudProviderId(storedId?: string | null): Promise<string | null> {
-  const availableProviders = await db.query.cloudProvider.findMany({
-    where: eq(cloudProvider.isEnabled, true),
-    columns: { id: true, providerKey: true, preferredDefault: true },
-    orderBy: [desc(cloudProvider.preferredDefault)],
-  });
-
-  const storedProvider = availableProviders.find((provider) => provider.id === storedId);
-  if (storedProvider) return storedProvider.id;
-
-  // The deployment's preferred provider (seeded as boat) is the default. An
-  // explicit user preference still wins; without one, every surface (API and
-  // UI) falls back the same way instead of depending on provider ordering.
-  return (
-    availableProviders.find((provider) => provider.preferredDefault)?.id ??
-    availableProviders[0]?.id ??
-    null
+async function resolveDefaultCloudProviderId(
+  userId: string,
+  storedId?: string | null,
+): Promise<string | null> {
+  const [entitlements, providers] = await Promise.all([
+    (await getBilling()).getEntitlements(userId),
+    db.query.cloudProvider.findMany({
+      where: eq(cloudProvider.isEnabled, true),
+      columns: { id: true, providerKey: true, preferredDefault: true },
+      orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
+    }),
+  ]);
+  const eligible = providers.filter((provider) =>
+    canRunOnProvider(entitlements, provider.providerKey, "workspace"),
   );
+  return pickDefaultProvider(eligible, storedId)?.id ?? null;
 }
 
 export const userRouter = router({
@@ -134,7 +133,7 @@ export const userRouter = router({
     });
 
     return {
-      cloudProviderId: await resolveDefaultCloudProviderId(record?.defaultCloudProviderId),
+      cloudProviderId: await resolveDefaultCloudProviderId(userId, record?.defaultCloudProviderId),
     };
   }),
 
@@ -159,13 +158,27 @@ export const userRouter = router({
             eq(cloudProvider.id, input.cloudProviderId),
             eq(cloudProvider.isEnabled, true),
           ),
-          columns: { id: true },
+          columns: { id: true, name: true, providerKey: true },
         });
 
         if (!provider) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "That cloud provider is not available.",
+          });
+        }
+        const entitlements = await (await getBilling()).getEntitlements(userId);
+        if (!canRunOnProvider(entitlements, provider.providerKey, "workspace")) {
+          const isLocal = provider.providerKey.toLowerCase() === "local";
+          if (!isLocal && !supportsWorkload(provider.providerKey, "workspace")) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `${provider.name} runs sandboxes only, not workspaces.`,
+            });
+          }
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Your plan can't use this provider. Upgrade to use it.",
           });
         }
       }
@@ -181,7 +194,10 @@ export const userRouter = router({
 
       return {
         success: true,
-        cloudProviderId: await resolveDefaultCloudProviderId(updated?.defaultCloudProviderId),
+        cloudProviderId: await resolveDefaultCloudProviderId(
+          userId,
+          updated?.defaultCloudProviderId,
+        ),
       };
     }),
 

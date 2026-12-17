@@ -17,6 +17,8 @@ export const SANDBOX_PROVIDERS = [
   "blaxel",
   "namespace",
   "boxd",
+  /** ComputeSDK's Sandbox Router: one API in front of many providers. Sandboxes only. */
+  "computesdk",
   "railway",
   "aws",
   "gcp",
@@ -323,6 +325,21 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
     workspaceRoot: "/workspace",
+  },
+  // The router places each sandbox on a provider its order picks, and each lays out its machine
+  // differently, so Gitterm works under /tmp, which every one lets the command user write.
+  computesdk: {
+    home: "/tmp/gitterm",
+    capabilities: {
+      expiry: "hard",
+      previews: "public",
+      pause: "none",
+      maxLifetimeMs: DAY,
+      snapshots: "none",
+    },
+    resumeCommand: false,
+    resumeChangesPreviewUrls: false,
+    workspaceRoot: "/tmp/gitterm/workspace",
   },
   boxd: {
     home: "/home/boxd",

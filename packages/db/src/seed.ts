@@ -223,6 +223,26 @@ const seedCloudProviders: Array<{
     terminationSettlement: "immediate" as ProviderSettlement,
   },
   {
+    // Sandboxes only: the router has no pause, so an idle one is terminated, and no image runs an agent there.
+    name: "ComputeSDK",
+    providerKey: "computesdk",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: false,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
+  {
     name: "exe.dev",
     providerKey: "exedev",
     isEnabled: false,
@@ -334,14 +354,14 @@ const SANDBOX_E2B_TEMPLATE = `${E2B_TEMPLATE_OWNER}/gitterm-sandbox:${RUNTIME_IM
 const SEEDED_E2B_TEMPLATE = /^brightoginni123\/gitterm-/;
 
 /**
- * The seed owns an image's provider settings, except the prebuilt an admin chose: a
- * `snapshot`, or an E2B `templateId` other than GitTerm's.
+ * Preserve images registered by compute:setup and admin-selected snapshots or E2B templates.
  */
-function keepPrebuilt(
+export function keepPrebuilt(
   existing: ImageProviderMetadata | null | undefined,
   seeded: ImageProviderMetadata,
 ): ImageProviderMetadata {
   const merged: Record<string, Record<string, unknown>> = { ...seeded } as never;
+  if (existing?.gitterm) merged.gitterm = existing.gitterm;
   for (const [provider, options] of Object.entries(existing ?? {})) {
     if (!options || typeof options !== "object") continue;
     const { snapshot, templateId } = options as { snapshot?: unknown; templateId?: unknown };
@@ -697,6 +717,16 @@ const seedMachineProfiles: Array<{
       vcpus: cpu,
       memoryGb: memory,
       providerOptions: { vcpus: cpu, memoryMb: memory * 1024 },
+      isDefault,
+    },
+    {
+      // Raw resources, not a router size: a size means something different on each provider.
+      providerName: "ComputeSDK",
+      key,
+      name,
+      vcpus: cpu,
+      memoryGb: memory,
+      providerOptions: { cpus: cpu, memoryMb: memory * 1024 },
       isDefault,
     },
     {

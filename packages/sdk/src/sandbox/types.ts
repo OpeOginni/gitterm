@@ -15,6 +15,7 @@ export type SandboxProviderKey =
   | "blaxel"
   | "namespace"
   | "boxd"
+  | "computesdk"
   | "railway"
   | "aws"
   | "gcp"

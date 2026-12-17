@@ -175,6 +175,22 @@ export async function managedSandboxTransport(
         ...(config.org ? { org: config.org } : {}),
         ...(config.baseURL ? { baseURL: config.baseURL } : {}),
       });
+    // Sandboxes only: the router has no pause, so the idle reaper terminates these.
+    case "computesdk":
+      if (!config.apiKey) throw missing();
+      return createSandboxTransport({
+        provider,
+        apiKey: config.apiKey,
+        ...(config.providerOrder
+          ? {
+              providerOrder: String(config.providerOrder)
+                .split(",")
+                .map((entry) => entry.trim())
+                .filter(Boolean),
+            }
+          : {}),
+        ...(config.image ? { image: config.image } : {}),
+      });
     case "railway":
       if (!config.apiToken || !config.projectId || !config.environmentId) throw missing();
       return createSandboxTransport({

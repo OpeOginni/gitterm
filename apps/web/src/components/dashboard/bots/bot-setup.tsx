@@ -162,7 +162,7 @@ export function BotSetup({
 
   // Compute: one entry per provider type (AWS has a row per region).
   const { data: providersList } = useQuery(
-    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
   );
   const computeOptions: ComputeOption[] = [
     ...new Map(

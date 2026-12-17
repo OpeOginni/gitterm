@@ -85,6 +85,8 @@ import { opencodeConnectionProcedures } from "./opencode-connection";
 import {
   configKindsForAgentType,
   providerKeySchema,
+  supportsWorkload,
+  type ProviderWorkload,
   workspaceProviderSelectionSchema,
   workspaceSecretFilesSchema,
   workspaceSetupSchema,
@@ -515,6 +517,37 @@ const enabledMachineProfiles = {
   orderBy: [asc(machineProfile.vcpus), asc(machineProfile.memoryGb), asc(machineProfile.name)],
 };
 
+/**
+ * Whether the viewer may run `workload` on a provider: implemented here, able to run that
+ * workload, and allowed by their plan. Local runs workspaces on the user's own machine, outside
+ * billing, and never sandboxes.
+ */
+export function canRunOnProvider(
+  entitlements: Entitlements,
+  providerKey: string | null | undefined,
+  workload: ProviderWorkload,
+): boolean {
+  const key = (providerKey ?? "local").toLowerCase();
+  if (key === "local") return workload === "workspace";
+  return (
+    isProviderImplemented(key) &&
+    supportsWorkload(key, workload) &&
+    canUseProvider(entitlements, key)
+  );
+}
+
+/** The user's saved default, else the deployment's preferred provider, else the first one. */
+export function pickDefaultProvider<T extends { id: string; preferredDefault: boolean }>(
+  eligible: T[],
+  savedProviderId: string | null | undefined,
+): T | undefined {
+  return (
+    eligible.find((provider) => provider.id === savedProviderId) ??
+    eligible.find((provider) => provider.preferredDefault) ??
+    eligible[0]
+  );
+}
+
 async function resolveWorkspaceCreateIntent(
   rawInput: z.infer<typeof workspaceCreateSchema>,
   userId: string,
@@ -542,11 +575,8 @@ async function resolveWorkspaceCreateIntent(
     },
     orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
   });
-  const eligibleProviders = providerRows.filter(
-    (candidate) =>
-      canUseProvider(entitlements, candidate.providerKey) &&
-      (candidate.providerKey.toLowerCase() === "local" ||
-        isProviderImplemented(candidate.providerKey)),
+  const eligibleProviders = providerRows.filter((candidate) =>
+    canRunOnProvider(entitlements, candidate.providerKey, "workspace"),
   );
 
   let candidates = eligibleProviders;
@@ -567,13 +597,11 @@ async function resolveWorkspaceCreateIntent(
     }
   } else {
     const currentUser = await db.query.user.findFirst({ where: eq(user.id, userId) });
-    const savedDefault = eligibleProviders.find(
-      (candidate) => candidate.id === currentUser?.defaultCloudProviderId,
+    const effectiveDefault = pickDefaultProvider(
+      eligibleProviders,
+      currentUser?.defaultCloudProviderId,
     );
-    // The user's saved choice, else the deployment's preferred provider (boat by default).
-    const preferredDefault = eligibleProviders.find((candidate) => candidate.preferredDefault);
-    const effectiveDefault = savedDefault ?? preferredDefault;
-    candidates = effectiveDefault ? [effectiveDefault] : eligibleProviders;
+    candidates = effectiveDefault ? [effectiveDefault] : [];
   }
 
   const selectedProvider = candidates[0];
@@ -1027,6 +1055,8 @@ export const workspaceRouter = router({
           cloudOnly: z.boolean().optional(),
           sandboxOnly: z.boolean().optional(),
           nonSandboxOnly: z.boolean().optional(),
+          /** Only providers that can run this, such as `workspace` for the workspace pickers. */
+          workload: z.enum(["workspace", "sandbox"]).optional(),
         })
         .optional(),
     )
@@ -1070,12 +1100,13 @@ export const workspaceRouter = router({
             providers.flatMap((provider) => provider.machineProfiles.map((profile) => profile.id)),
           ),
         ]);
-        const planVisibleProviders = providers.filter((provider) => {
-          const providerKey = (provider.providerKey ?? "local").toLowerCase();
-          return (
-            (providerKey === "local" || isProviderImplemented(providerKey)) &&
-            (providerKey === "local" || canUseProvider(entitlements, providerKey))
+        const workloadsOf = (providerKey: string | null): ProviderWorkload[] =>
+          (["workspace", "sandbox"] as const).filter((workload) =>
+            canRunOnProvider(entitlements, providerKey, workload),
           );
+        const planVisibleProviders = providers.filter((provider) => {
+          const workloads = workloadsOf(provider.providerKey);
+          return input?.workload ? workloads.includes(input.workload) : workloads.length > 0;
         });
 
         const providersWithEditorSupport = await Promise.all(
@@ -1129,6 +1160,7 @@ export const workspaceRouter = router({
                 billing.enabled && provider.providerKey !== "local" ? prices : null,
               ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
+              workloads: workloadsOf(provider.providerKey),
             };
           }),
         );
@@ -1179,20 +1211,14 @@ export const workspaceRouter = router({
         )?.tier3NetworkAccess === true
       : true;
 
-    const eligibleDefaultProviders = providers.filter((provider) => {
-      const parsedKey = providerKeySchema.safeParse(provider.providerKey);
-      return (
-        parsedKey.success &&
-        isProviderImplemented(parsedKey.data) &&
-        canUseProvider(entitlements, parsedKey.data)
-      );
-    });
-    const effectiveDefaultProvider =
-      eligibleDefaultProviders.find(
-        (provider) => provider.id === currentUser?.defaultCloudProviderId,
-      ) ??
-      eligibleDefaultProviders.find((provider) => provider.preferredDefault) ??
-      eligibleDefaultProviders[0];
+    // The catalog lists cloud providers only: local has no provider key.
+    const catalogEligible = (providerKey: string) =>
+      providerKeySchema.safeParse(providerKey).success &&
+      canRunOnProvider(entitlements, providerKey, "workspace");
+    const effectiveDefaultProvider = pickDefaultProvider(
+      providers.filter((provider) => catalogEligible(provider.providerKey)),
+      currentUser?.defaultCloudProviderId,
+    );
 
     const awsProfiles = new Map(
       await Promise.all(
@@ -1218,12 +1244,7 @@ export const workspaceRouter = router({
     );
     const catalogProviders = providers.flatMap((provider) => {
       const parsedKey = providerKeySchema.safeParse(provider.providerKey);
-      if (
-        !parsedKey.success ||
-        !isProviderImplemented(parsedKey.data) ||
-        !canUseProvider(entitlements, parsedKey.data)
-      )
-        return [];
+      if (!parsedKey.success || !catalogEligible(parsedKey.data)) return [];
 
       const agentKeys = agents
         .filter((agent) =>
@@ -2230,11 +2251,20 @@ export const workspaceRouter = router({
         let selectedProviderConfig: DecryptedProviderConfig | null = null;
 
         const providerKey = (cloudProviderRecord.providerKey ?? "local").toLowerCase();
-        if (providerKey !== "local" && !isProviderImplemented(providerKey)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Selected cloud provider is no longer supported",
-          });
+        if (!canRunOnProvider(entitlements, providerKey, "workspace")) {
+          throw new TRPCError(
+            !isProviderImplemented(providerKey)
+              ? { code: "BAD_REQUEST", message: "Selected cloud provider is no longer supported" }
+              : !supportsWorkload(providerKey, "workspace")
+                ? {
+                    code: "BAD_REQUEST",
+                    message: `${cloudProviderRecord.name} runs sandboxes only, not workspaces. Choose another provider.`,
+                  }
+                : {
+                    code: "FORBIDDEN",
+                    message: "Your plan can't use this provider. Upgrade to use it.",
+                  },
+          );
         }
         const selectedMachineProfile = await resolveMachineSelection(
           cloudProviderRecord,
@@ -2289,15 +2319,7 @@ export const workspaceRouter = router({
         if (input.alwaysOn && !isLocal && !entitlements.alwaysOn) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "Always-on workspaces require a paid plan.",
-          });
-        }
-
-        // Local workspaces don't consume managed compute, so they're exempt.
-        if (!isLocal && !canUseProvider(entitlements, providerKey)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Your plan can't use this provider. Upgrade to use it.",
+            message: "Keeping a workspace running while idle needs credits you bought.",
           });
         }
 

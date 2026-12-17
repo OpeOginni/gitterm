@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   parseProviderMachineOptions,
+  PROVIDER_KEYS,
   providerKeySchema,
+  supportsWorkload,
   workspaceProviderSelectionSchema,
 } from "./workspace-catalog";
 
@@ -51,5 +53,27 @@ describe("workspace catalog schemas", () => {
     expect(() =>
       workspaceProviderSelectionSchema.parse({ type: "e2b", region: "us-east-1" }),
     ).toThrow();
+  });
+});
+
+describe("provider workloads", () => {
+  test("providers without pause run sandboxes only; every other provider runs both", () => {
+    const sandboxesOnly = PROVIDER_KEYS.filter((key) => !supportsWorkload(key, "workspace"));
+    expect(sandboxesOnly.toSorted()).toEqual(["computesdk", "modal", "namespace", "railway"]);
+    for (const key of PROVIDER_KEYS) expect(supportsWorkload(key, "sandbox")).toBe(true);
+  });
+
+  test("an unknown provider runs nothing", () => {
+    expect(supportsWorkload("local", "workspace")).toBe(false);
+    expect(supportsWorkload("nope", "sandbox")).toBe(false);
+  });
+
+  test("ComputeSDK machines take a router size or raw resources, not both", () => {
+    expect(parseProviderMachineOptions("computesdk", { size: "large" })).toEqual({ size: "large" });
+    expect(parseProviderMachineOptions("computesdk", { cpus: 2, memoryMb: 4096 })).toEqual({
+      cpus: 2,
+      memoryMb: 4096,
+    });
+    expect(() => parseProviderMachineOptions("computesdk", { size: "small", cpus: 2 })).toThrow();
   });
 });

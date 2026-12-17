@@ -27,7 +27,8 @@
         "providers/modal",
         "providers/blaxel",
         "providers/namespace",
-        "providers/boxd"
+        "providers/boxd",
+        "providers/computesdk"
       ]
     },
     {

@@ -559,6 +559,51 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       },
     ],
   },
+  // Sandboxes only. Without a provider order, ComputeSDK follows the organization's saved
+  // routing (ComputeSDK credits included). An order bypasses that and uses the organization's
+  // connected provider keys (BYOK).
+  computesdk: {
+    name: "computesdk",
+    displayName: "ComputeSDK",
+    category: "sandbox",
+    configSchema: z.object({
+      apiKey: z.string().min(1, "API key is required"),
+      providerOrder: z
+        .string()
+        .regex(
+          /^\s*(?:[a-z0-9-]+\s*(?:,\s*[a-z0-9-]+\s*)*)?$/,
+          "List provider ids separated by commas, such as e2b, daytona",
+        )
+        .optional(),
+      image: z.string().optional(),
+    }),
+    fields: [
+      {
+        fieldName: "apiKey",
+        fieldLabel: "API Key",
+        fieldType: "password",
+        isRequired: true,
+        isEncrypted: true,
+        sortOrder: 1,
+      },
+      {
+        fieldName: "providerOrder",
+        fieldLabel: "Provider order (optional, BYOK only; e.g. e2b, daytona)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 2,
+      },
+      {
+        fieldName: "image",
+        fieldLabel: "Image (optional, provider-specific)",
+        fieldType: "text",
+        isRequired: false,
+        isEncrypted: false,
+        sortOrder: 3,
+      },
+    ],
+  },
   boxd: {
     name: "boxd",
     displayName: "boxd",

@@ -23,7 +23,7 @@ import type { Route } from "next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Link from "next/link";
-import type { ProviderKey } from "@gitterm/schema";
+import { supportsWorkload, type ProviderKey } from "@gitterm/schema";
 import { getIcon } from "@/components/dashboard/create-instance";
 import Image from "next/image";
 
@@ -43,11 +43,12 @@ const PROVIDER_KEYS = [
   "boxd",
   "modal",
   "namespace",
+  "computesdk",
 ];
 
 const GROUPS = [
   { state: "setup", title: "Needs setup", description: "Enabled, but workspaces can't start yet." },
-  { state: "ready", title: "Ready", description: "Users can start workspaces here." },
+  { state: "ready", title: "Ready", description: "Users can start workspaces or sandboxes here." },
   { state: "off", title: "Off", description: "Hidden from users." },
 ] as const;
 
@@ -81,7 +82,12 @@ function ProviderLink({ provider }: { provider: ProviderRow }) {
     ? `${provider.regions.length} region${provider.regions.length === 1 ? "" : "s"}`
     : null;
   const credentials = status.state === "off" && !provider.providerConfig ? "No credentials" : null;
-  const meta = [regions, credentials].filter(Boolean).join(" · ");
+  // Providers that can't pause run sandboxes, never workspaces.
+  const sandboxesOnly =
+    provider.providerKey && !supportsWorkload(provider.providerKey, "workspace")
+      ? "Sandboxes only"
+      : null;
+  const meta = [sandboxesOnly, regions, credentials].filter(Boolean).join(" · ");
 
   return (
     <Link

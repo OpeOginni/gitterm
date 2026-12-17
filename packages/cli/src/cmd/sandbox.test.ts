@@ -373,6 +373,26 @@ test("setup with a rejected key leaves the working account and writes no key", a
   });
 });
 
+test("ComputeSDK setup saves a provider order, and Enter clears it for saved routing", async () => {
+  await inProject(async () => {
+    const file = process.env.GITTERM_SANDBOX_CONFIG!;
+    // ComputeSDK (index 9), from an environment variable, COMPUTE_API_KEY, then the order.
+    answers.push(9, 1, "COMPUTE_API_KEY", " e2b, daytona ");
+    await setUpOwnProvider();
+    expect(JSON.parse(await readFile(file, "utf8")).accounts.computesdk).toEqual({
+      provider: "computesdk",
+      apiKey: "{env:COMPUTE_API_KEY}",
+      providerOrder: ["e2b", "daytona"],
+    });
+    answers.push(9, 1, "COMPUTE_API_KEY", "");
+    await setUpOwnProvider();
+    expect(JSON.parse(await readFile(file, "utf8")).accounts.computesdk).toEqual({
+      provider: "computesdk",
+      apiKey: "{env:COMPUTE_API_KEY}",
+    });
+  });
+});
+
 test("setup on the GitTerm plan signs in first, and a non-default provider stays a GitTerm account", async () => {
   const server = Bun.serve({
     port: 0,

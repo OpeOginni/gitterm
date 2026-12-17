@@ -1,6 +1,7 @@
 import { createBlaxelSandboxTransport } from "./blaxel";
 import { createBoatSandboxTransport } from "./boat";
 import { createBoxdSandboxTransport } from "./boxd";
+import { createComputeSdkSandboxTransport } from "./computesdk-router";
 import { createDaytonaSandboxTransport } from "./daytona";
 import { createE2BSandboxTransport } from "./e2b";
 import { createExeDevSandboxTransport } from "./exedev";
@@ -97,6 +98,13 @@ export type SandboxTransportConfig =
       snapshot?: string;
       vcpu?: number;
       memory?: string;
+    }
+  | {
+      provider: "computesdk";
+      apiKey: string;
+      providerOrder?: string[];
+      image?: string;
+      size?: string;
     };
 
 export function createSandboxTransport(config: SandboxTransportConfig): SandboxTransport {
@@ -121,5 +129,7 @@ export function createSandboxTransport(config: SandboxTransportConfig): SandboxT
       return createNamespaceSandboxTransport(config);
     case "boxd":
       return createBoxdSandboxTransport(config);
+    case "computesdk":
+      return createComputeSdkSandboxTransport(config);
   }
 }
