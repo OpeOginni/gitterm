@@ -47,7 +47,7 @@
     "@gitterm/move": "workspace:*",
     "@gitterm/schema": "workspace:*",
     "@gitterm/sdk": "workspace:*",
-    "@opencode/client": "2.3.0",
+    "@opencode/client": "2.6.1",
     "@types/bun": "^1.2.6",
     "@types/yargs": "^17.0.35",
     "typescript": "^5.0.0"

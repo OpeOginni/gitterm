@@ -11,7 +11,7 @@
 import { ENSURE_NODE_COMMAND } from "./agent-install.js";
 import { TERMINAL_INSTALL_COMMAND, type TerminalAgent } from "./terminal.js";
 
-export const PI_PACKAGE = "@earendil-works/pi-coding-agent@1.6.0";
+export const PI_PACKAGE = "@earendil-works/pi-coding-agent@1.10.0";
 /** Pi's global extension folder, below `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`). */
 export const PI_EXTENSION_PATH = "extensions/gitterm.ts";
 
