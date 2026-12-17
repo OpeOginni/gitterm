@@ -232,10 +232,15 @@ The seed adds machine sizes from 1 to 8 vCPU, with 4 GB of memory per vCPU, incl
    | **Organization ID (optional)**                            | No       | The organization machines are created and billed in. Defaults to the key's organization                                |
    | **Base URL (optional)**                                   | No       | A different InstaBox API endpoint. Defaults to `https://api.instabox.sh`                                               |
    | **Allow macOS boxes (accepts 24-hour minimum Mac lease)** | No       | Turn on to let users start Macs. Off by default                                                                        |
+   | **Webhook Signing Secret (optional)**                     | No       | InstaBox `whsec_...` signing secret for syncing idle auto-suspends and external deletes immediately                    |
 
    The key needs the `machines:read`, `machines:write`, `machines:delete` and `machines:exec` scopes, plus `images:read` and `images:write` for setup snapshots.
 
-3. Choose **Save settings**, then turn on **Enabled**. InstaBox needs no webhook.
+3. Choose **Save settings**, then turn on **Enabled**.
+4. _(Optional)_ To sync InstaBox auto-suspends, stops, errors, and external deletes immediately on a public deployment, add a webhook endpoint in the InstaBox dashboard:
+   - URL: `<PUBLIC_URL>/listener/trpc/instabox.handleWebhook`
+   - Events: `sandbox.suspended`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error`
+   - Copy the `whsec_...` signing secret shown once into **Webhook Signing Secret (optional)** and save.
 
 You should see InstaBox listed as **Configured**. Users can then pick it for sandboxes (`"provider": "instabox"` on a managed account) and for cloud workspaces.
 

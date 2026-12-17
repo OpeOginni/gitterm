@@ -26,6 +26,11 @@ import { e2bWebhookSchema, verifyE2BWebhookSignature } from "../e2b/webhook";
 import { daytonaWebhookSchema, verifyDaytonaWebhookSignature } from "../daytona/webhook";
 import type { DaytonaConfig } from "../../providers/daytona/types";
 import { boatWebhookBoxId, boatWebhookSchema, verifyBoatWebhookSignature } from "../boat/webhook";
+import {
+  instaboxWebhookSandboxId,
+  instaboxWebhookSchema,
+  verifyInstaboxWebhookSignature,
+} from "../instabox/webhook";
 import { externalIdMatches, sandboxHandle } from "../../service/sandbox-transport";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
 import type { BoatConfig } from "../../providers/boat/types";
@@ -42,6 +47,7 @@ import { filterIdleWorkspacesByRedisActivityWith } from "../../service/workspace
 import type { E2BConfig } from "../../providers/e2b/types";
 import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
+import { settleProviderLifecycleEvent } from "../../service/workspace-lifecycle";
 import {
   deleteWorkspaceForUser,
   retryWorkspaceTerminations,
@@ -953,12 +959,6 @@ export const internalRouter = router({
       const boxId = boatWebhookBoxId(input);
       if ((event !== "archived" && event !== "error") || !boxId) return { updated: [] };
 
-      // boat retries deliveries with a fresh signature timestamp. The event itself
-      // can still predate a resume or newer activity, so guard on its creation time
-      // in the UPDATE as well as the candidate query (a resume can race this lookup).
-      const eventDate = new Date(input.createdAt);
-      const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
-
       const [boatProvider] = await db
         .select({ id: cloudProvider.id })
         .from(cloudProvider)
@@ -973,7 +973,6 @@ export const internalRouter = router({
           and(
             eq(workspace.cloudProviderId, boatProvider.id),
             eq(workspace.status, "running"),
-            eventIsCurrent,
             sql`${workspace.externalInstanceId} like ${`%${boxId}%`}`,
           ),
         );
@@ -989,19 +988,79 @@ export const internalRouter = router({
         .map((candidate) => candidate.id);
       if (ids.length === 0) return { updated: [] };
 
-      const updated = await updateWorkspaceStatusAndInvalidate(
-        and(inArray(workspace.id, ids), eq(workspace.status, "running"), eventIsCurrent),
-        { status: "paused", pausedAt: eventDate, updatedAt: new Date() },
-      );
-      await Promise.all(
-        updated.map((updatedWorkspace) =>
-          Promise.all([
-            closeUsageSession(updatedWorkspace.id, event === "error" ? "error" : "provider_auto"),
-            deleteRouteAccessOnPause(updatedWorkspace.id),
-            finalizeWorkspaceAgentRuns(updatedWorkspace.id, updatedWorkspace.userId),
-          ]),
+      // boat retries deliveries with a fresh signature timestamp; the settle guards on the
+      // event's creation time so one that predates a resume or newer activity is ignored.
+      const updated = await settleProviderLifecycleEvent({
+        where: inArray(workspace.id, ids),
+        action: "pause",
+        eventDate: new Date(input.createdAt),
+        closeReason: event === "error" ? "error" : "provider_auto",
+      });
+      return { updated };
+    }),
+
+  processInstaboxWebhook: internalProcedure
+    .input(
+      instaboxWebhookSchema.extend({
+        rawBody: z.string(),
+        webhookId: z.string(),
+        timestamp: z.string(),
+        signature: z.string(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const config = (await getProviderConfigService().getProviderConfigForUse("instabox")) as
+        | { webhookSecret?: string }
+        | undefined;
+      if (!config?.webhookSecret) {
+        console.error("InstaBox webhookSecret is not configured.");
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "InstaBox webhook secret is not configured.",
+        });
+      }
+      const verified = verifyInstaboxWebhookSignature(config.webhookSecret, input.rawBody, {
+        id: input.webhookId,
+        timestamp: input.timestamp,
+        signature: input.signature,
+      });
+      if (!verified) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "InstaBox webhook signature verification failed",
+        });
+      }
+
+      const sandboxId = instaboxWebhookSandboxId(input);
+      const isPauseEvent =
+        input.type === "sandbox.suspended" ||
+        input.type === "sandbox.stopped" ||
+        input.type === "sandbox.error";
+      const isDeleteEvent = input.type === "sandbox.deleted";
+      if ((!isPauseEvent && !isDeleteEvent) || !sandboxId) {
+        return { updated: [] };
+      }
+
+      const [instaboxProvider] = await db
+        .select({ id: cloudProvider.id })
+        .from(cloudProvider)
+        .where(eq(cloudProvider.providerKey, "instabox"));
+      if (!instaboxProvider) return { updated: [] };
+
+      const handles = [
+        sandboxHandle("instabox", sandboxId),
+        sandboxHandle("instabox", `mac-${sandboxId}`),
+        sandboxHandle("instabox", `win-${sandboxId}`),
+      ];
+      const updated = await settleProviderLifecycleEvent({
+        where: and(
+          eq(workspace.cloudProviderId, instaboxProvider.id),
+          inArray(workspace.externalInstanceId, handles),
         ),
-      );
+        action: isDeleteEvent ? "terminate" : "pause",
+        eventDate: new Date(input.createdAt),
+        closeReason: input.type === "sandbox.error" ? "error" : "provider_auto",
+      });
       return { updated };
     }),
 

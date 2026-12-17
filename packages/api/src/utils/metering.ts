@@ -55,18 +55,25 @@ export async function closeUsageSession(
   return { durationMinutes: closed?.durationMinutes ?? 0 };
 }
 
-/** Close the open sessions of these workspaces now; returns what was closed. */
+/**
+ * Close the open sessions of these workspaces; returns what was closed.
+ * When `stoppedAt` is supplied (e.g. a provider lifecycle event's timestamp), it is clamped
+ * to `[startedAt, now]` so delayed deliveries never bill past when the machine stopped.
+ */
 export async function closeOpenUsageSessions(
   workspaceIds: string[],
   stopSource: SessionStopSource,
+  stoppedAt?: Date,
 ): Promise<Array<{ workspaceId: string; durationMinutes: number }>> {
   if (workspaceIds.length === 0) return [];
   const now = new Date();
+  const effective = stoppedAt && stoppedAt.getTime() < now.getTime() ? stoppedAt : now;
+  const clampedStop = sql`greatest(${usageSession.startedAt}, ${effective.toISOString()}::timestamp)`;
   const closed = await db
     .update(usageSession)
     .set({
-      stoppedAt: now,
-      durationMinutes: sql`greatest(1, ceil(extract(epoch from (${now.toISOString()}::timestamp - ${usageSession.startedAt})) / 60))::int`,
+      stoppedAt: clampedStop,
+      durationMinutes: sql`greatest(1, ceil(extract(epoch from (${clampedStop} - ${usageSession.startedAt})) / 60))::int`,
       stopSource,
     })
     .where(and(inArray(usageSession.workspaceId, workspaceIds), isNull(usageSession.stoppedAt)))

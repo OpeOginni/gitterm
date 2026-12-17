@@ -1172,6 +1172,119 @@ integration("#5 a signed Boat archive webhook pauses a Boat sandbox", async () =
   expect((await caller(userId).get({ sandboxId: sandbox.id })).status).toBe("paused");
 });
 
+/** Delivers an InstaBox lifecycle webhook signed per Standard Webhooks, as the listener does. */
+async function instaboxWebhook(
+  type: string,
+  sandboxId: string,
+  createdAt: Date,
+  secret = WEBHOOK_SECRET,
+) {
+  const event = {
+    id: randomUUID(),
+    type,
+    createdAt: createdAt.toISOString(),
+    data: { sandbox: { id: sandboxId } },
+  };
+  const rawBody = JSON.stringify(event);
+  const webhookId = `msg_${randomUUID()}`;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = `v1,${createHmac("sha256", secret).update(`${webhookId}.${timestamp}.${rawBody}`).digest("base64")}`;
+  return (await internal().processInstaboxWebhook({
+    ...event,
+    rawBody,
+    webhookId,
+    timestamp,
+    signature,
+  } as never)) as { updated: { id: string; status: string }[] };
+}
+
+integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", async () => {
+  await terminateAll(userId);
+  const [windows, mac] = await Promise.all(
+    ["instabox-win", "instabox-mac"].map((name) =>
+      caller(userId).create({ provider: "instabox", name, lifetimeMinutes: 5 }),
+    ),
+  );
+  // Windows and Mac sandboxes keep a platform prefix on the ID InstaBox reports in events.
+  await db
+    .update(workspace)
+    .set({ externalInstanceId: "sandbox:instabox:win-ib-windows" })
+    .where(eq(workspace.id, windows!.id));
+  await db
+    .update(workspace)
+    .set({ externalInstanceId: "sandbox:instabox:mac-ib-mac" })
+    .where(eq(workspace.id, mac!.id));
+  const later = new Date(Date.now() + 1_000);
+  const statusOf = async (id: string) => (await caller(userId).get({ sandboxId: id })).status;
+
+  await expect(
+    instaboxWebhook("sandbox.suspended", "ib-windows", later, "wrong-secret"),
+  ).rejects.toThrow(/signature verification failed/);
+  expect(await statusOf(windows!.id)).toBe("running");
+
+  // A retried delivery of an event that predates the sandbox's activity changes nothing.
+  const stale = await instaboxWebhook(
+    "sandbox.suspended",
+    "ib-windows",
+    new Date(Date.now() - 3_600_000),
+  );
+  expect(stale.updated).toHaveLength(0);
+  expect(await statusOf(windows!.id)).toBe("running");
+
+  const suspended = await instaboxWebhook("sandbox.suspended", "ib-windows", later);
+  expect(suspended.updated.map((row) => [row.id, row.status])).toEqual([[windows!.id, "paused"]]);
+  expect(await statusOf(windows!.id)).toBe("paused");
+  const sessions = await db
+    .select()
+    .from(usageSession)
+    .where(eq(usageSession.workspaceId, windows!.id));
+  expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
+
+  // A delayed error event stops metering at the provider event timestamp and records "error".
+  const erroredBox = await caller(userId).create({
+    provider: "instabox",
+    name: "instabox-err",
+    lifetimeMinutes: 5,
+  });
+  const startedTenMinAgo = new Date(Date.now() - 10 * 60_000);
+  const erroredFiveMinAgo = new Date(Date.now() - 5 * 60_000);
+  await db
+    .update(workspace)
+    .set({
+      externalInstanceId: "sandbox:instabox:ib-err",
+      startedAt: startedTenMinAgo,
+      lastActiveAt: startedTenMinAgo,
+    })
+    .where(eq(workspace.id, erroredBox.id));
+  await db
+    .update(usageSession)
+    .set({ startedAt: startedTenMinAgo })
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  const errored = await instaboxWebhook("sandbox.error", "ib-err", erroredFiveMinAgo);
+  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([[erroredBox.id, "paused"]]);
+  const [errSession] = await db
+    .select()
+    .from(usageSession)
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  expect(errSession?.stopSource).toBe("error");
+  expect(
+    Math.abs((errSession?.stoppedAt?.getTime() ?? 0) - erroredFiveMinAgo.getTime()),
+  ).toBeLessThan(1_000);
+  expect(errSession?.durationMinutes).toBe(5);
+
+  // Deletion settles paused and running sandboxes alike and drops the provider handle.
+  for (const [sandbox, sandboxId] of [
+    [windows!, "ib-windows"],
+    [mac!, "ib-mac"],
+  ] as const) {
+    const deleted = await instaboxWebhook("sandbox.deleted", sandboxId, later);
+    expect(deleted.updated.map((row) => [row.id, row.status])).toEqual([
+      [sandbox.id, "terminated"],
+    ]);
+    expect(await handleOf(sandbox.id)).toBe("");
+  }
+});
+
 integration("#6 concurrent creates cannot exceed the plan's workspace limit", async () => {
   await terminateAll(userId);
   workspaceLimit = 1;

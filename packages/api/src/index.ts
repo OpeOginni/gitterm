@@ -278,6 +278,17 @@ export const boatWebhookProcedure = t.procedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
+export const instaboxWebhookProcedure = t.procedure.use(({ ctx, next }) => {
+  if (!ctx.instaboxWebhookId || !ctx.instaboxWebhookTimestamp || !ctx.instaboxWebhookSignature) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "InstaBox webhook signature headers required",
+    });
+  }
+
+  return next({ ctx });
+});
+
 /**
  * Workspace-authenticated procedure
  * Uses JWT tokens for workspace-to-backend communication

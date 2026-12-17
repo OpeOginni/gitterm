@@ -658,6 +658,7 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
       orgId: z.string().optional(),
       baseURL: z.url("Must be a valid URL").optional(),
       acceptMinimumLease: z.boolean().optional(),
+      webhookSecret: z.string().optional(),
     }),
     fields: [
       {
@@ -691,6 +692,14 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
         isRequired: false,
         isEncrypted: false,
         sortOrder: 4,
+      },
+      {
+        fieldName: "webhookSecret",
+        fieldLabel: "Webhook Signing Secret (optional)",
+        fieldType: "password",
+        isRequired: false,
+        isEncrypted: true,
+        sortOrder: 5,
       },
     ],
   },
