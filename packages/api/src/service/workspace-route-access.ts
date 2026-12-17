@@ -105,26 +105,52 @@ export async function deleteRouteAccessOnPause(workspaceId: string): Promise<voi
   await deleteAllWorkspaceRouteAccess(workspaceId);
 }
 
-export async function getWorkspaceRouteAccess(
+/** The stored headers for exactly this route: no fallback to the workspace's agent route. */
+async function readRouteAccess(
   workspaceId: string,
-  port?: number | null,
-): Promise<UpstreamHeaders | null> {
+  port: number | null,
+): Promise<{ headers: UpstreamHeaders; updatedAt: Date } | null> {
   const [access] = await db
     .select({
       encryptedHeaders: workspaceRouteAccess.encryptedHeaders,
       updatedAt: workspaceRouteAccess.updatedAt,
     })
     .from(workspaceRouteAccess)
-    .where(getRouteAccessCondition(workspaceId, port ?? null))
+    .where(getRouteAccessCondition(workspaceId, port))
     .limit(1);
-
-  if (!access) return port == null ? null : getWorkspaceRouteAccess(workspaceId);
+  if (!access) return null;
   const headers = JSON.parse(
     encryption.decryptForRecord(
       access.encryptedHeaders,
-      encryptionContext("workspace-route", workspaceId, String(port ?? null)),
+      encryptionContext("workspace-route", workspaceId, String(port)),
     ),
   ) as UpstreamHeaders;
+  return { headers, updatedAt: access.updatedAt };
+}
+
+/**
+ * A private InstaBox port's stored access, to reopen it without a new token: InstaBox returns a
+ * port token only when it is created or rotated, and rotating closes open connections.
+ */
+export async function reusableInstaboxPreview(
+  workspaceId: string,
+  port: number,
+  upstreamUrl: string | undefined,
+): Promise<{ url: string; headers: UpstreamHeaders } | null> {
+  if (!upstreamUrl) return null;
+  const auth = (await readRouteAccess(workspaceId, port))?.headers["X-GitTerm-Boxd-Auth"];
+  return auth?.startsWith("Bearer ibp_")
+    ? { url: upstreamUrl, headers: { Authorization: auth } }
+    : null;
+}
+
+export async function getWorkspaceRouteAccess(
+  workspaceId: string,
+  port?: number | null,
+): Promise<UpstreamHeaders | null> {
+  const access = await readRouteAccess(workspaceId, port ?? null);
+  if (!access) return port == null ? null : getWorkspaceRouteAccess(workspaceId);
+  const { headers } = access;
   // Blaxel and boxd credentials last 24 hours, including time spent paused. InstaBox's
   // `ibp_` port tokens never expire, and refreshing one rotates it, closing open connections.
   if (

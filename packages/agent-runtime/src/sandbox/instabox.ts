@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { commandWithSandboxEnv } from "./computesdk-router";
 import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
+import { AGENT_PORT_LABEL } from "./workspace";
 import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
   SandboxProviderError,
+  shellQuote,
   terminated,
   validateLifetime,
   validatePort,
@@ -16,6 +19,8 @@ const profile = SANDBOX_PROVIDER_PROFILES.instabox;
 const DEFAULT_BASE_URL = "https://api.instabox.sh";
 const NAME_PREFIX = "gitterm-sbx-";
 const PUBLIC_PREVIEWS_LABEL = "gitterm_public_previews";
+/** InstaBox rejects create `env` on Windows: sandbox-wide variables live here and every command sources it. */
+const WINDOWS_ENV_FILE = `${profile.home}/.gitterm-env`;
 export const INSTABOX_MAC_PREFIX = "mac-";
 export const INSTABOX_WINDOWS_PREFIX = "win-";
 export const isInstaboxMacId = (id: string) => id.startsWith(INSTABOX_MAC_PREFIX);
@@ -147,13 +152,13 @@ export type InstaboxSandboxConfig = {
   memMiB?: number;
   /** GPU selector, e.g. `l4` or `l4:2`. */
   gpu?: string;
-  /** Provision an InstaBox Windows VM (`templateId: "windows"`). */
+  /** Provision an InstaBox Windows VM (`templateId: "windows"`). Only the literal `true` counts. */
   windows?: boolean;
   /** Provision a dedicated Apple Silicon macOS box (`templateId: "macos"`). Requires `acceptMinimumLease: true`. */
   macOS?: boolean;
   /**
    * Explicitly accept InstaBox's 24-hour minimum whole-Mac lease (required for macOS sandboxes).
-   * Gitterm never sends `acceptMinimumLease: true` unless this is set.
+   * Gitterm never sends `acceptMinimumLease: true` unless this is the literal boolean `true`.
    */
   acceptMinimumLease?: boolean;
 };
@@ -329,8 +334,9 @@ function sanitizeSnapshotName(name: string): string {
 }
 
 /**
- * InstaBox sandboxes: Firecracker Linux microVMs, GPU machines, and dedicated Apple Silicon
- * macOS boxes (24-hour minimum lease with explicit `acceptMinimumLease` opt-in).
+ * InstaBox sandboxes: Firecracker Linux microVMs, GPU machines, Windows VMs, and dedicated Apple
+ * Silicon macOS boxes (24-hour minimum lease with explicit `acceptMinimumLease` opt-in). A Mac
+ * stops and deletes at once (`?now=true`); the 24-hour minimum charge still applies.
  */
 export function createInstaboxSandboxTransport(
   config: InstaboxSandboxConfig,
@@ -342,11 +348,11 @@ export function createInstaboxSandboxTransport(
   const orgId = config.orgId?.trim() || undefined;
   const fetchFn: FetchLike = fetchOverride ?? fetch;
   if (
-    config.macOS &&
+    config.macOS === true &&
     (config.vcpus ||
       config.memMiB ||
       config.gpu ||
-      config.windows ||
+      config.windows === true ||
       (config.template && config.template !== "macos"))
   )
     throw new SandboxProviderError(
@@ -354,8 +360,8 @@ export function createInstaboxSandboxTransport(
       "InstaBox macOS boxes have a fixed size and template: set macOS, or template/vcpus/memMiB/gpu/windows, not both.",
     );
   if (
-    config.windows &&
-    (config.gpu || config.macOS || (config.template && config.template !== "windows"))
+    config.windows === true &&
+    (config.gpu || config.macOS === true || (config.template && config.template !== "windows"))
   )
     throw new SandboxProviderError(
       "provider",
@@ -364,11 +370,16 @@ export function createInstaboxSandboxTransport(
 
   // Private port tokens are returned only when created or rotated; cache them per port.
   const portTokens = new Map<string, { url: string; token: string }>();
-  // Cache whether a machine uses public previews to avoid a redundant GET before publishing ports.
-  const machinePublicPreviews = new Map<string, boolean>();
+  // Each machine's preview policy, cached to skip a GET before publishing a port. On an agent
+  // workspace only the agent port is public; ports the user exposes stay private.
+  type PreviewPolicy = { publicPreviews: boolean; agentPort?: string };
+  const previewPolicies = new Map<string, PreviewPolicy>();
   const rememberMachine = (machine: InstaboxMachine) => {
     if (machine.metadata) {
-      machinePublicPreviews.set(machine.id, machine.metadata[PUBLIC_PREVIEWS_LABEL] === "true");
+      previewPolicies.set(machine.id, {
+        publicPreviews: machine.metadata[PUBLIC_PREVIEWS_LABEL] === "true",
+        agentPort: machine.metadata[AGENT_PORT_LABEL],
+      });
     }
   };
 
@@ -465,14 +476,28 @@ export function createInstaboxSandboxTransport(
   }
 
   /**
-   * Deletes the machine. A macOS delete inside its 24-hour lease is scheduled for the lease's
-   * end (`scheduledAt`) and returns at once. A delete that meets another operation (InstaBox
-   * answers 409 `operation_conflict`, e.g. right after create while setup finishes) waits for
-   * that operation or the `Retry-After` and tries again.
+   * Waits for a stop or delete. `?now=true` makes a Mac stop or delete at once inside its lease,
+   * so an operation scheduled for later means the machine is still there.
+   */
+  async function waitImmediate(op: InstaboxOperation | undefined, action: string): Promise<void> {
+    if (!op) return;
+    if (op.scheduledAt)
+      throw new SandboxProviderError(
+        "provider",
+        `InstaBox scheduled the request to ${action} for ${op.scheduledAt} instead of running it now.`,
+      );
+    await waitOperation(op, action);
+  }
+
+  /**
+   * Deletes the machine at once (`?now=true`, which ends a Mac's lease early; the 24-hour minimum
+   * charge still applies). A delete that meets another operation (InstaBox answers 409
+   * `operation_conflict`, e.g. right after create while setup finishes) waits for that operation
+   * or the `Retry-After` and tries again.
    */
   async function destroy(id: string): Promise<void> {
     const raw = rawMachineId(id);
-    machinePublicPreviews.delete(raw);
+    previewPolicies.delete(raw);
     for (const key of portTokens.keys()) {
       if (key.startsWith(`${raw}:`)) portTokens.delete(key);
     }
@@ -482,7 +507,7 @@ export function createInstaboxSandboxTransport(
         try {
           op = await requestJson<InstaboxOperation>(
             "DELETE",
-            `/v1/machines/${encodeURIComponent(raw)}`,
+            `/v1/machines/${encodeURIComponent(raw)}?now=true`,
             { idempotent: true, extraHeaders: { "X-Confirm-Delete": raw } },
           );
         } catch (error) {
@@ -505,7 +530,7 @@ export function createInstaboxSandboxTransport(
           }
           continue;
         }
-        if (op && !op.scheduledAt) await waitOperation(op, "delete the sandbox");
+        await waitImmediate(op, "delete the sandbox");
         return;
       }
     } catch (error) {
@@ -516,7 +541,7 @@ export function createInstaboxSandboxTransport(
 
   /** A Mac whose lease ended opens a new one on start, which needs the same explicit opt-in. */
   const startBody = (id: string) =>
-    isInstaboxMacId(id) && config.acceptMinimumLease ? { acceptMinimumLease: true } : {};
+    isInstaboxMacId(id) && config.acceptMinimumLease === true ? { acceptMinimumLease: true } : {};
 
   const run: SandboxTransport["run"] = async (id, command, options = {}) => {
     try {
@@ -528,7 +553,15 @@ export function createInstaboxSandboxTransport(
       );
       const execBody: Record<string, unknown> = win
         ? {
-            argv: [WINDOWS_BASH, "-c", windowsScript(command, options.cwd ?? profile.home)],
+            // Sandbox-wide env is sourced from a file; per-command `env` still wins.
+            argv: [
+              WINDOWS_BASH,
+              "-c",
+              windowsScript(
+                commandWithSandboxEnv(command, options.env, WINDOWS_ENV_FILE),
+                options.cwd ?? profile.home,
+              ),
+            ],
             ...(options.env && Object.keys(options.env).length > 0 ? { envs: options.env } : {}),
             timeoutSeconds,
             noHistory: true,
@@ -568,18 +601,18 @@ export function createInstaboxSandboxTransport(
       const snapshot = input.snapshot ?? config.snapshot;
       const requestedTemplate =
         input.template ?? (input.machine?.template as string | undefined) ?? config.template;
-      const mac = Boolean(input.machine?.macOS ?? config.macOS) || requestedTemplate === "macos";
+      // Only the literal `true` counts: a string such as "false" must never pick a Mac or a lease.
+      const mac = (input.machine?.macOS ?? config.macOS) === true || requestedTemplate === "macos";
       const win =
-        Boolean(input.machine?.windows ?? config.windows) || requestedTemplate === "windows";
+        (input.machine?.windows ?? config.windows) === true || requestedTemplate === "windows";
       if (mac && win) {
         throw new SandboxProviderError(
           "provider",
           "Choose either macOS or windows for an InstaBox sandbox, not both.",
         );
       }
-      const acceptMinimumLease = Boolean(
-        input.machine?.acceptMinimumLease ?? config.acceptMinimumLease,
-      );
+      const acceptMinimumLease =
+        (input.machine?.acceptMinimumLease ?? config.acceptMinimumLease) === true;
       if (mac && !acceptMinimumLease) {
         throw new SandboxProviderError(
           "provider",
@@ -607,7 +640,8 @@ export function createInstaboxSandboxTransport(
         metadata,
         ...(orgId ? { orgId } : {}),
         ...(deleteAfterSeconds ? { deleteAfterSeconds } : {}),
-        ...(env ? { env } : {}),
+        // InstaBox answers 400 to `env` on Windows; it is written to a file after boot instead.
+        ...(env && !win ? { env } : {}),
       };
       if (snapshot) {
         body.snapshotId = snapshot;
@@ -653,7 +687,10 @@ export function createInstaboxSandboxTransport(
           throw new SandboxProviderError("provider", "InstaBox create did not return a machine.");
         const machine = done.machine ?? (await getMachine(handle(machineId!)));
         rememberMachine(machine);
-        machinePublicPreviews.set(machine.id, Boolean(input.publicPreviews));
+        previewPolicies.set(machine.id, {
+          publicPreviews: input.publicPreviews === true,
+          agentPort: input.labels[AGENT_PORT_LABEL],
+        });
         created = infoFrom(machine, { mac, win });
       } catch (error) {
         const failed = failure(error, "create the sandbox");
@@ -671,24 +708,45 @@ export function createInstaboxSandboxTransport(
         } catch (error) {
           return discardFailedCreate(destroy, created.id, error);
         }
-      } else if (win && !snapshot) {
+      } else if (win) {
         try {
-          const setup = await requestJson<{
-            exitCode?: number;
-            stderr?: string;
-            timedOut?: boolean;
-          }>("POST", `/v1/machines/${encodeURIComponent(rawMachineId(created.id))}/exec`, {
-            body: {
-              argv: powershell(WINDOWS_SETUP),
-              timeoutSeconds: 600,
-              noHistory: true,
-            },
-          });
-          if (setup.timedOut || (setup.exitCode ?? 1) !== 0)
-            throw new SandboxProviderError(
-              "provider",
-              `InstaBox Windows setup failed: ${setup.stderr || "PowerShell exited non-zero"}`,
+          if (!snapshot) {
+            const setup = await requestJson<{
+              exitCode?: number;
+              stderr?: string;
+              timedOut?: boolean;
+            }>("POST", `/v1/machines/${encodeURIComponent(rawMachineId(created.id))}/exec`, {
+              body: {
+                argv: powershell(WINDOWS_SETUP),
+                timeoutSeconds: 600,
+                noHistory: true,
+              },
+            });
+            if (setup.timedOut || (setup.exitCode ?? 1) !== 0)
+              throw new SandboxProviderError(
+                "provider",
+                `InstaBox Windows setup failed: ${setup.stderr || "PowerShell exited non-zero"}`,
+              );
+          }
+          if (env) {
+            const lines = Object.entries(env)
+              .map(([key, value]) => `export ${key}=${shellQuote(value)}\n`)
+              .join("");
+            const params = new URLSearchParams({
+              path: windowsPath(WINDOWS_ENV_FILE),
+              parents: "true",
+            });
+            await requestRaw(
+              "PUT",
+              `/v1/machines/${encodeURIComponent(rawMachineId(created.id))}/files?${params}`,
+              { rawBody: new TextEncoder().encode(lines) },
             );
+            if ((await run(created.id, `chmod 600 ${WINDOWS_ENV_FILE}`)).exitCode !== 0)
+              throw new SandboxProviderError(
+                "provider",
+                "InstaBox Windows could not protect the sandbox environment file.",
+              );
+          }
         } catch (error) {
           return discardFailedCreate(destroy, created.id, error);
         }
@@ -743,7 +801,8 @@ export function createInstaboxSandboxTransport(
     async pause(id) {
       const raw = rawMachineId(id);
       const mac = isInstaboxMacId(id);
-      const primary = mac ? "stop" : "suspend";
+      // A Mac stops at once inside its lease (`?now=true`); the minimum charge is unchanged.
+      const primary = mac ? "stop?now=true" : "suspend";
       try {
         try {
           const op = await requestJson<InstaboxOperation>(
@@ -751,7 +810,7 @@ export function createInstaboxSandboxTransport(
             `/v1/machines/${encodeURIComponent(raw)}/${primary}`,
             { body: {}, idempotent: true },
           );
-          if (op && !op.scheduledAt) await waitOperation(op, "pause the sandbox");
+          await waitImmediate(op, "pause the sandbox");
           return;
         } catch (error) {
           if (
@@ -766,10 +825,10 @@ export function createInstaboxSandboxTransport(
           if (!mac && machine.suspendable === false) {
             const op = await requestJson<InstaboxOperation>(
               "POST",
-              `/v1/machines/${encodeURIComponent(raw)}/stop`,
+              `/v1/machines/${encodeURIComponent(raw)}/stop?now=true`,
               { body: {}, idempotent: true },
             );
-            if (op && !op.scheduledAt) await waitOperation(op, "pause the sandbox");
+            await waitImmediate(op, "pause the sandbox");
             return;
           }
           throw error;
@@ -864,13 +923,18 @@ export function createInstaboxSandboxTransport(
           };
         }
 
-        let isPublic = machinePublicPreviews.get(raw);
-        if (isPublic === undefined) {
+        let policy = previewPolicies.get(raw);
+        if (!policy) {
           const machine = await getMachine(id);
-          rememberMachine(machine);
-          isPublic = machine.metadata?.[PUBLIC_PREVIEWS_LABEL] === "true";
-          machinePublicPreviews.set(raw, isPublic);
+          policy = {
+            publicPreviews: machine.metadata?.[PUBLIC_PREVIEWS_LABEL] === "true",
+            agentPort: machine.metadata?.[AGENT_PORT_LABEL],
+          };
+          previewPolicies.set(raw, policy);
         }
+        // Only the agent port of an agent workspace (or any port of a plain public sandbox).
+        const isPublic =
+          policy.publicPreviews && (!policy.agentPort || policy.agentPort === String(port));
 
         if (isPublic) {
           const published = await requestJson<InstaboxPort>(

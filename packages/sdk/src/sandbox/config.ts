@@ -549,10 +549,10 @@ function describeMachine(account: SandboxAccount): string {
       return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     }
     case "instabox": {
-      if (config.macOS || config.template === "macos") {
+      if (config.macOS === true || config.template === "macos") {
         return `macOS on a dedicated InstaBox Apple Silicon Mac (16 GiB RAM, 128 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
       }
-      if (config.windows || config.template === "windows") {
+      if (config.windows === true || config.template === "windows") {
         const size =
           config.vcpus || config.memMiB
             ? `${config.vcpus ?? 4} vCPU, ${config.memMiB ? `${Math.round(config.memMiB / 1024)} GiB` : "default"} memory`

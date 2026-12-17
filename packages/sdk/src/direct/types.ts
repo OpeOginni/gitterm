@@ -399,7 +399,7 @@ export type InstaboxDirectProviderConfig = {
   memMiB?: number;
   /** GPU selector, e.g. `l4` or `l4:2`. */
   gpu?: string;
-  /** Provision an InstaBox Windows VM (`templateId: "windows"`). */
+  /** Not supported yet: InstaBox Windows runs sandboxes only, so `true` is rejected. */
   windows?: boolean;
   /** Provision a dedicated Apple Silicon macOS box. Requires `acceptMinimumLease: true`. */
   macOS?: boolean;

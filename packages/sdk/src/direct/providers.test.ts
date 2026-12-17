@@ -119,4 +119,33 @@ describe("built-in direct providers", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  test("InstaBox leases a Mac only for the literal acceptMinimumLease: true, and refuses Windows", async () => {
+    expect(() =>
+      createDirectGittermClient({
+        provider: { type: "instabox", apiKey: "key", windows: true },
+      }),
+    ).toThrow(/sandboxes only/);
+
+    const bodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : init?.body);
+      return new Response(JSON.stringify({ error: { code: "unexpected" } }), { status: 500 });
+    }) as unknown as typeof fetch;
+    try {
+      const client = createDirectGittermClient({
+        provider: {
+          type: "instabox",
+          apiKey: "key",
+          macOS: true,
+          acceptMinimumLease: "false" as unknown as boolean,
+        },
+      });
+      await expect(client.workspaces.create({ id: "mac-workspace" })).rejects.toThrow(/24 hours/);
+      expect(bodies).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

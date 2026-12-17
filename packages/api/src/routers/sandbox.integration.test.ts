@@ -42,6 +42,7 @@ const { getWorkspaceRouteAccess } = await import("../service/workspace-route-acc
 const { workspaceRouteAccess } = await import("@gitterm/db/schema/workspace-route-access");
 const { holdWorkspaceOperation } = await import("../service/workspace-operation");
 const { encryptWorkspacePassword } = await import("../utils/workspace-password");
+const { createInstaboxSandboxTransport } = await import("@gitterm/agent-runtime/sandbox/instabox");
 /** Providers this suite enabled, disabled again afterwards. */
 let enabledForTest: string[] = [];
 /** The deployment's preferred providers before the suite made E2B preferred. */
@@ -86,6 +87,12 @@ let beforeLeftover: ((workspaceId: string) => Promise<void>) | undefined;
 /** What the fake provider asked for, and the access headers its previews return. */
 const providerPublic: boolean[] = [];
 let previewHeaders: Record<string, string> = { "e2b-traffic-access-token": "t" };
+/** Replaces the fake provider for the transport lookups that follow. */
+let transportOverride: (() => unknown) | undefined;
+/** The InstaBox provider config the deployment reads. */
+let instaboxConfig: Record<string, unknown> = {};
+/** Billing prices every machine, so machine lists show them. */
+let priceAll = false;
 
 beforeAll(async () => {
   if (!testUrl) return;
@@ -173,7 +180,10 @@ beforeAll(async () => {
   mocks.push(
     // Like the real lookup, resolving the transport reads provider config from the database.
     spyOn(transportModule, "managedSandboxTransport").mockImplementation(
-      async () => (await new Promise((resolve) => setTimeout(resolve, 50)), fake as never),
+      async () => (
+        await new Promise((resolve) => setTimeout(resolve, 50)),
+        (transportOverride?.() ?? fake) as never
+      ),
     ),
     spyOn(billing, "getBilling").mockResolvedValue({
       ...billing.unlimitedBilling,
@@ -184,6 +194,7 @@ beforeAll(async () => {
         maxSnapshots: snapshotLimit,
         machineAccess,
       }),
+      getMachinePrices: async (ids: string[]) => new Map(priceAll ? ids.map((id) => [id, 1]) : []),
       checkRunAllowance: async (id: string, input: unknown) => {
         allowanceChecks.push({ id, input });
         return { allowed: true };
@@ -193,7 +204,10 @@ beforeAll(async () => {
     spyOn(proxyCache, "invalidateProxyCacheForWorkspace").mockResolvedValue(),
     spyOn(proxyCache, "invalidateAllProxyRouteAccessCache").mockResolvedValue(),
     spyOn(providerConfig, "getProviderConfigService").mockReturnValue({
-      getProviderConfigForUse: async () => ({ webhookSecret: WEBHOOK_SECRET }),
+      getProviderConfigForUse: async (name: string) => ({
+        webhookSecret: WEBHOOK_SECRET,
+        ...(name === "instabox" ? instaboxConfig : {}),
+      }),
     } as never),
   );
   const disabled = await db
@@ -488,6 +502,111 @@ integration("Gitterm serves managed previews: public to anyone, private to the o
     await terminateAll(userId);
   }
 });
+
+integration(
+  "a reopened InstaBox preview reuses its stored token instead of rotating it",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({
+      provider: "instabox",
+      name: "instabox-reopen",
+      lifetimeMinutes: 30,
+    });
+    const requests: { path: string; body: Record<string, unknown> }[] = [];
+    let token = 0;
+    const instaboxFetch = (async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if ((init?.method ?? "GET") === "GET")
+        return Response.json({ id: path.split("/")[3], state: "running", metadata: {} });
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requests.push({ path, body });
+      // Like InstaBox: a token only when the port is first published or rotated.
+      const fresh = token === 0 || body.rotateToken === true;
+      if (fresh) token++;
+      return Response.json({
+        port: body.port,
+        access: "private",
+        url: "https://3000-box.instabox.sh",
+        ...(fresh ? { token: `ibp_${token}` } : {}),
+      });
+    }) as unknown as typeof fetch;
+    // Each request resolves a fresh transport, as each server process does: no cached token.
+    transportOverride = () => createInstaboxSandboxTransport({ apiKey: "ibk_test" }, instaboxFetch);
+    try {
+      const first = await caller(userId).preview({ sandboxId: sandbox.id, port: 3000 });
+      const second = await caller(userId).preview({
+        sandboxId: sandbox.id,
+        port: 3000,
+        public: true,
+      });
+      expect(first!.headers).toEqual({ Authorization: "Bearer ibp_1" });
+      expect(second!.headers).toEqual({ Authorization: "Bearer ibp_1" });
+      expect(requests.filter((request) => request.body.rotateToken === true)).toHaveLength(0);
+      expect(requests).toHaveLength(1);
+      // Visibility still changes, and the route keeps the same token.
+      const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+      expect(row!.exposedPorts?.["3000"]?.visibility).toBe("public");
+      expect(await getWorkspaceRouteAccess(sandbox.id, 3000)).toEqual({
+        "X-GitTerm-Boxd-Auth": "Bearer ibp_1",
+      });
+    } finally {
+      transportOverride = undefined;
+      await terminateAll(userId);
+    }
+  },
+);
+
+integration(
+  "an InstaBox Mac is offered only once the admin accepts its 24-hour lease",
+  async () => {
+    await terminateAll(userId);
+    // The seeded InstaBox Mac.
+    const macKey = "macos";
+    priceAll = true;
+    const workspaceCaller = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    const offered = async () => ({
+      sandbox: (await caller(userId).machines({ provider: "instabox" })).map((p) => p.key),
+      workspace: (await workspaceCaller.listCloudProviders()).cloudProviders
+        .filter((provider) => provider.providerKey === "instabox")
+        .flatMap((provider) => provider.machineProfiles.map((p) => p.key)),
+    });
+    try {
+      for (const acceptMinimumLease of [undefined, false, "false"]) {
+        instaboxConfig = { acceptMinimumLease };
+        const keys = await offered();
+        expect(keys.sandbox).toContain("standard");
+        expect(keys.workspace).toContain("standard");
+        expect(keys.sandbox).not.toContain(macKey);
+        expect(keys.workspace).not.toContain(macKey);
+        await expect(
+          caller(userId).create({ provider: "instabox", machine: macKey, lifetimeMinutes: 5 }),
+        ).rejects.toThrow(/24-hour minimum Mac lease/);
+      }
+      instaboxConfig = { acceptMinimumLease: true };
+      const keys = await offered();
+      expect(keys.sandbox).toContain(macKey);
+      expect(keys.workspace).toContain(macKey);
+      // InstaBox Windows runs sandboxes only.
+      expect(keys.sandbox).toContain("windows");
+      expect(keys.workspace).not.toContain("windows");
+      const sandbox = await caller(userId).create({
+        provider: "instabox",
+        machine: macKey,
+        lifetimeMinutes: 5,
+      });
+      const providerId = (
+        await db.select().from(workspace).where(eq(workspace.id, sandbox.id))
+      )[0]!.externalInstanceId.slice("sandbox:instabox:".length);
+      expect(requested.get(providerId)?.machine).toEqual({ macOS: true });
+    } finally {
+      instaboxConfig = {};
+      priceAll = false;
+      await terminateAll(userId);
+    }
+  },
+);
 
 const internal = () =>
   internalRouter.createCaller({

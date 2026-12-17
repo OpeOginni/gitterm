@@ -94,6 +94,7 @@ import {
 } from "@gitterm/schema";
 import {
   deleteWorkspaceRouteAccess,
+  reusableInstaboxPreview,
   upsertWorkspaceRouteAccess,
 } from "../../service/workspace-route-access";
 import {
@@ -129,11 +130,18 @@ import {
   resolveProjectDirectory,
 } from "../../service/workspace-runtime";
 import { getWorkspaceRouteAccess } from "../../service/workspace-route-access";
+import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
-import { parseSandboxHandle } from "../../service/sandbox-transport";
+import {
+  INSTABOX_MAC_LEASE_MESSAGE,
+  instaboxMacsAllowed,
+  isInstaboxMacProfile,
+  isInstaboxWindowsProfile,
+  parseSandboxHandle,
+} from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
 import {
   findProjectSnapshot,
@@ -647,20 +655,42 @@ async function resolveWorkspaceCreateIntent(
   };
 }
 
+const INSTABOX_WINDOWS_WORKSPACE_MESSAGE =
+  "InstaBox Windows is supported for sandboxes only right now. Choose another machine.";
+
+/**
+ * Why a profile can't run a workspace, or null. InstaBox Windows runs sandboxes only, and an
+ * InstaBox Mac needs the admin to have accepted the 24-hour minimum lease.
+ */
+function workspaceProfileBlock(
+  providerKey: string | null,
+  profile: Pick<MachineProfileType, "providerOptions">,
+  instaboxMacs: boolean,
+): string | null {
+  if (isInstaboxWindowsProfile(providerKey, profile)) return INSTABOX_WINDOWS_WORKSPACE_MESSAGE;
+  if (isInstaboxMacProfile(providerKey, profile) && !instaboxMacs)
+    return INSTABOX_MAC_LEASE_MESSAGE;
+  return null;
+}
+
 /**
  * The sizes the admin's policy offers on a provider, flagged with whether the
  * viewer's plan may use them, so locked sizes can be shown as upgrades.
  */
 function describeMachineProfiles(
-  provider: Pick<CloudProviderType, "machineSelectionPolicy"> & {
+  provider: Pick<CloudProviderType, "machineSelectionPolicy" | "providerKey"> & {
     machineProfiles: MachineProfileType[];
   },
   entitlements: Entitlements,
   /** Hourly price per profile id in millionths of a dollar; null without billing. */
   prices: Map<string, number> | null,
+  instaboxMacs: boolean,
 ) {
   return describeMachines(
-    provider.machineProfiles.filter((p) => !p.providerOptions.gpu),
+    provider.machineProfiles.filter(
+      (p) =>
+        !p.providerOptions.gpu && !workspaceProfileBlock(provider.providerKey, p, instaboxMacs),
+    ),
     provider.machineSelectionPolicy.mode,
     entitlements.machineAccess,
     prices,
@@ -683,7 +713,16 @@ async function resolveMachineSelection(
     ...enabledMachineProfiles,
     where: and(enabledMachineProfiles.where, eq(machineProfile.cloudProviderId, provider.id)),
   });
-  const selectable = getSelectableMachineProfiles(profiles, mode, access);
+  const instaboxMacs = provider.providerKey === "instabox" && (await instaboxMacsAllowed());
+  const requestedProfile = profiles.find((p) => p.id === requested.machineProfileId);
+  const blocked =
+    requestedProfile && workspaceProfileBlock(provider.providerKey, requestedProfile, instaboxMacs);
+  if (blocked) throw new TRPCError({ code: "BAD_REQUEST", message: blocked });
+  const selectable = getSelectableMachineProfiles(
+    profiles.filter((p) => !workspaceProfileBlock(provider.providerKey, p, instaboxMacs)),
+    mode,
+    access,
+  );
   if (!requested.machineProfileId) {
     const selected = getDefaultMachineProfile(selectable);
     if (profiles.length && !selected)
@@ -1108,6 +1147,9 @@ export const workspaceRouter = router({
             providers.flatMap((provider) => provider.machineProfiles.map((profile) => profile.id)),
           ),
         ]);
+        const instaboxMacs = providers.some((provider) => provider.providerKey === "instabox")
+          ? await instaboxMacsAllowed()
+          : false;
         const workloadsOf = (providerKey: string | null): ProviderWorkload[] =>
           (["workspace", "sandbox"] as const).filter((workload) =>
             canRunOnProvider(entitlements, providerKey, workload),
@@ -1166,6 +1208,7 @@ export const workspaceRouter = router({
                 provider,
                 entitlements,
                 billing.enabled && provider.providerKey !== "local" ? prices : null,
+                instaboxMacs,
               ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
               workloads: workloadsOf(provider.providerKey),
@@ -1218,6 +1261,10 @@ export const workspaceRouter = router({
           } | null
         )?.tier3NetworkAccess === true
       : true;
+
+    const instaboxMacs = providers.some((provider) => provider.providerKey === "instabox")
+      ? await instaboxMacsAllowed()
+      : false;
 
     // The catalog lists cloud providers only: local has no provider key.
     const catalogEligible = (providerKey: string) =>
@@ -1293,7 +1340,12 @@ export const workspaceRouter = router({
             location: providerRegion.location,
           })),
           location: provider.location,
-          machines: describeMachineProfiles(provider, entitlements, billing.enabled ? prices : null)
+          machines: describeMachineProfiles(
+            provider,
+            entitlements,
+            billing.enabled ? prices : null,
+            instaboxMacs,
+          )
             .filter((profile) => profile.available)
             .map(({ available: _available, ...profile }) => profile),
           agentKeys,
@@ -4314,11 +4366,22 @@ export const workspaceRouter = router({
 
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
 
-      const { domain, externalPortDomainId, upstreamAccess } =
-        await computeProvider.createOrGetExposedPortDomain(
-          fetchedWorkspace.externalInstanceId,
-          input.port,
-        );
+      const existingPort = fetchedWorkspace.exposedPorts?.[input.port];
+      // A fresh transport has no InstaBox token cache: reuse the stored token, not a rotated one.
+      const reused =
+        provider.providerKey === "instabox"
+          ? await reusableInstaboxPreview(input.workspaceId, input.port, existingPort?.upstreamUrl)
+          : null;
+      const { domain, externalPortDomainId, upstreamAccess } = reused
+        ? {
+            domain: reused.url,
+            externalPortDomainId: existingPort?.externalPortDomainId,
+            upstreamAccess: { headers: proxyRouteHeaders(reused.headers) },
+          }
+        : await computeProvider.createOrGetExposedPortDomain(
+            fetchedWorkspace.externalInstanceId,
+            input.port,
+          );
 
       await updateWorkspaceRoutingAndInvalidate(
         input.workspaceId,

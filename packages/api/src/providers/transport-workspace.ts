@@ -152,6 +152,11 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       ...profile
     } = metadata;
     const machine = Object.keys(profile).length ? profile : defaultMachine;
+    if (
+      this.name === "instabox" &&
+      (machine?.windows === true || machine?.template === "windows" || template === "windows")
+    )
+      throw new Error("InstaBox Windows is supported for sandboxes only right now.");
     const native = this.name === "daytona" && (machine?.macModel || machine?.windows);
     if (native && (config.snapshot || snapshot))
       throw new Error(
@@ -168,6 +173,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         onTimeout: "pause",
         // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
         // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.
+        // Only the agent port is public: ports the user exposes stay private upstream.
         ...(this.name === "boxd" || this.name === "instabox" ? { publicPreviews: true } : {}),
         template: native ? undefined : (image ?? template ?? templateId),
         ...(machine ? { machine } : {}),

@@ -4,21 +4,25 @@ import type { DirectProviderAdapter, InstaboxDirectProviderConfig } from "./type
 
 /**
  * InstaBox sandboxes: Firecracker Linux microVMs, GPU machines, and dedicated Apple Silicon
- * macOS boxes (requires `acceptMinimumLease: true` for the 24-hour minimum Mac lease).
- * Agent workspaces use public port URLs protected by the workspace password, since InstaBox
- * private ports use `Authorization: Bearer` which collides with OpenCode's Basic auth.
+ * macOS boxes (requires the literal `acceptMinimumLease: true` for the 24-hour minimum Mac lease).
+ * The agent port is public, protected by the workspace password, since InstaBox private ports
+ * use `Authorization: Bearer` which collides with OpenCode's Basic auth. Other ports stay private.
  */
 export function createInstaboxDirectProvider(
   config: InstaboxDirectProviderConfig,
 ): DirectProviderAdapter {
   if (!config.apiKey.trim()) throw new Error("InstaBox apiKey is required");
+  if (config.windows === true)
+    throw new Error("InstaBox Windows is supported for sandboxes only right now, not workspaces.");
+  const macOS = config.macOS === true;
+  const acceptMinimumLease = config.acceptMinimumLease === true;
   return createTransportDirectProvider({
     name: "instabox",
     capabilities: {
       persistence: "supported",
       recommendedLifecycle: "ephemeral",
       supportsPause: true,
-      ephemeralPause: config.macOS ? "state-losing" : "stateful",
+      ephemeralPause: macOS ? "state-losing" : "stateful",
       supportsKeepAlive: false,
     },
     transport: createSandboxTransport({
@@ -28,17 +32,15 @@ export function createInstaboxDirectProvider(
       ...(config.baseURL ? { baseURL: config.baseURL } : {}),
       ...(config.template ? { template: config.template } : {}),
       ...(config.snapshot ? { snapshot: config.snapshot } : {}),
-      ...(config.windows ? { windows: true } : {}),
-      ...(config.macOS ? { macOS: true } : {}),
-      ...(config.acceptMinimumLease ? { acceptMinimumLease: true } : {}),
+      ...(macOS ? { macOS: true } : {}),
+      ...(acceptMinimumLease ? { acceptMinimumLease: true } : {}),
     }),
     machine: {
       ...(config.vcpus ? { vcpus: config.vcpus } : {}),
       ...(config.memMiB ? { memMiB: config.memMiB } : {}),
       ...(config.gpu ? { gpu: config.gpu } : {}),
-      ...(config.windows ? { windows: true } : {}),
-      ...(config.macOS ? { macOS: true } : {}),
-      ...(config.acceptMinimumLease ? { acceptMinimumLease: true } : {}),
+      ...(macOS ? { macOS: true } : {}),
+      ...(acceptMinimumLease ? { acceptMinimumLease: true } : {}),
     },
     publicPreviews: true,
     timeoutMs: config.timeoutMs ?? 60 * 60_000,

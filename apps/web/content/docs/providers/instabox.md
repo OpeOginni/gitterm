@@ -8,18 +8,18 @@ description: Give OpenCode, Pi, Codex and Claude Code remote InstaBox sandboxes,
 
 ## At a glance
 
-| What                | InstaBox                                                                    |
-| ------------------- | --------------------------------------------------------------------------- |
-| Sandboxes           | Yes, with your own key or on a self-hosted Gitterm server                   |
-| Cloud workspaces    | With the SDK's direct mode or a self-hosted Gitterm server                  |
-| Default image       | InstaBox's Debian Firecracker microVM: 4 vCPU, 8 GiB memory, 20 GiB `/data` |
-| Previews            | Private or public, chosen when the sandbox is created                       |
-| Setup snapshots     | Yes, on Linux and macOS                                                     |
-| Pause               | Linux keeps memory and processes; macOS stops and keeps files               |
-| Abandoned sandbox   | InstaBox deletes it at its lifetime                                         |
-| Longest lifetime    | 24 hours                                                                    |
-| Specialty machines  | macOS (Apple Silicon, 16 GiB memory, 128 GiB disk, Xcode CLT) and GPU       |
-| CLI login supported | No                                                                          |
+| What                | InstaBox                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| Sandboxes           | Yes, with your own key or on a self-hosted Gitterm server                                         |
+| Cloud workspaces    | With the SDK's direct mode or a self-hosted Gitterm server                                        |
+| Default image       | InstaBox's Debian Firecracker microVM: 4 vCPU, 8 GiB memory, 20 GiB `/data`                       |
+| Previews            | Private or public, chosen when the sandbox is created                                             |
+| Setup snapshots     | Yes, on Linux and macOS                                                                           |
+| Pause               | Linux keeps memory and processes; macOS stops and keeps files                                     |
+| Abandoned sandbox   | InstaBox deletes it at its lifetime                                                               |
+| Longest lifetime    | 24 hours                                                                                          |
+| Specialty machines  | Android 14 (`android`), Omarchy / Arch Linux (`omarchy`), Windows, GPU, and macOS (Apple Silicon) |
+| CLI login supported | No                                                                                                |
 
 ## Get an InstaBox API key
 
@@ -90,9 +90,19 @@ For a GPU machine:
 { "provider": "instabox", "apiKey": "{env:INSTABOX_API_KEY}", "gpu": "l4" }
 ```
 
+For Android 14 (with `adb` and an emulator on the desktop) or Omarchy (Arch Linux with Hyprland):
+
+```json
+{ "provider": "instabox", "apiKey": "{env:INSTABOX_API_KEY}", "template": "android" }
+```
+
+```json
+{ "provider": "instabox", "apiKey": "{env:INSTABOX_API_KEY}", "template": "omarchy" }
+```
+
 ### macOS
 
-InstaBox leases a dedicated Apple Silicon Mac (16 GiB memory, 128 GiB disk, Xcode Command Line Tools) on the InstaBox **Pro plan or higher**. Apple's license requires a minimum 24-hour lease per Mac, so InstaBox bills each Mac for at least 24 hours (about $12 at InstaBox's rate), even if you stop or delete it sooner.
+InstaBox leases a dedicated Apple Silicon Mac (16 GiB memory, 128 GiB disk, Xcode Command Line Tools) on the InstaBox **Pro plan or higher**. Apple's license requires a minimum 24-hour lease per Mac, so InstaBox bills each Mac for at least 24 hours (about $12 at InstaBox's rate), even if you stop or delete it sooner. Gitterm stops and deletes a Mac right away when you ask; that doesn't lower the 24-hour charge.
 
 Gitterm refuses to start a Mac unless the account also sets `"acceptMinimumLease": true`, so no one leases one by accident:
 
@@ -156,7 +166,7 @@ await sandboxes.destroy(sandbox);
 
 ### Cloud workspaces without a Gitterm server
 
-`@gitterm/sdk/direct` runs OpenCode workspaces on your InstaBox account. Your app keeps the state and cleans up. A paused Linux workspace keeps its memory and processes; a paused Mac is stopped and keeps its files. The agent URL is a public InstaBox port, protected by the workspace password.
+`@gitterm/sdk/direct` runs OpenCode workspaces on your InstaBox account. Your app keeps the state and cleans up. A paused Linux workspace keeps its memory and processes; a paused Mac is stopped and keeps its files. The agent URL is a public InstaBox port, protected by the workspace password. Other ports you open stay private.
 
 ```ts
 import { createDirectGittermClient } from "@gitterm/sdk/direct";
@@ -200,7 +210,7 @@ See [Direct provider mode](/docs/reference/sdk#direct-provider-mode).
 - Previews are private or public, chosen when the sandbox is created. A private preview needs an InstaBox port token in `Authorization: Bearer`, which Gitterm's local proxy adds. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 - A managed Linux sandbox or workspace suspends when it pauses, keeping memory and running processes. A Mac can't suspend, so it stops instead: files are kept, processes are not.
 - Direct sandboxes are never paused. InstaBox deletes them at their lifetime.
-- **macOS** needs an InstaBox Pro plan or higher and `acceptMinimumLease: true`. Each Mac is billed for at least 24 hours. Deleting one early ends it in Gitterm, but InstaBox may keep the lease until the 24 hours are up.
+- **macOS** needs an InstaBox Pro plan or higher and `acceptMinimumLease: true`. Each Mac is billed for at least 24 hours. Stopping or deleting one early happens at once, but the 24-hour minimum is still charged.
 - **Larger Linux machines** (`vcpus`, `memMiB`) need a paid InstaBox plan.
 - [Setup snapshots](/docs/sandboxes/setup#setup-snapshots) work with your own key and on a server, on Linux and macOS. A Mac snapshot can keep tools that take long to install, such as the full Xcode.
 - Workspaces on InstaBox don't offer SSH editor access.

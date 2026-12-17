@@ -18,6 +18,9 @@ import { accountProcedure, router } from "../index";
 import { COMPUTE_PROVIDER_KEY } from "../service/compute-provider";
 import { canUseProvider, getBilling } from "../billing";
 import {
+  INSTABOX_MAC_LEASE_MESSAGE,
+  instaboxMacsAllowed,
+  isInstaboxMacProfile,
   managedSandboxTransport,
   parseSandboxHandle,
   sandboxHandle,
@@ -43,7 +46,10 @@ import {
   updateWorkspaceByIdAndInvalidate,
   updateWorkspaceStatusAndInvalidate,
 } from "../service/workspace-mutations";
-import { upsertWorkspaceRouteAccess } from "../service/workspace-route-access";
+import {
+  reusableInstaboxPreview,
+  upsertWorkspaceRouteAccess,
+} from "../service/workspace-route-access";
 import { getWorkspacePortUrl } from "../utils/routing";
 import type { ExposedPort } from "@gitterm/schema/workspace-ports";
 import { workspaceMetadataSchema } from "./workspace/managment";
@@ -313,7 +319,11 @@ export const sandboxRouter = router({
         },
       });
       if (!provider) return [];
-      const profiles = provider.machineProfiles;
+      // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease.
+      const instaboxMacs = input.provider === "instabox" && (await instaboxMacsAllowed());
+      const profiles = provider.machineProfiles.filter(
+        (p) => instaboxMacs || !isInstaboxMacProfile(input.provider, p),
+      );
       return describeMachines(
         profiles,
         provider.machineSelectionPolicy.mode,
@@ -407,7 +417,7 @@ export const sandboxRouter = router({
         });
 
       // The sandbox is provisioned at the machine profile it is billed at.
-      const profiles = await db.query.machineProfile.findMany({
+      const allProfiles = await db.query.machineProfile.findMany({
         orderBy: [
           asc(machineProfile.vcpus),
           asc(machineProfile.memoryGb),
@@ -418,6 +428,20 @@ export const sandboxRouter = router({
           eq(machineProfile.isEnabled, true),
         ),
       });
+      // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease.
+      const instaboxMacs = providerKey === "instabox" && (await instaboxMacsAllowed());
+      const profiles = allProfiles.filter(
+        (p) => instaboxMacs || !isInstaboxMacProfile(providerKey, p),
+      );
+      if (profiles.length < allProfiles.length) {
+        const wantedMac = allProfiles.find(
+          (p) =>
+            !profiles.includes(p) &&
+            (p.key === input.machine || p.id === snapshot?.machineProfileId),
+        );
+        if (wantedMac)
+          throw new TRPCError({ code: "BAD_REQUEST", message: INSTABOX_MAC_LEASE_MESSAGE });
+      }
       const selectable = getSelectableMachineProfiles(
         profiles,
         provider.machineSelectionPolicy.mode,
@@ -688,9 +712,18 @@ export const sandboxRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { transport, id, row } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
+      // A fresh transport has no InstaBox token cache: reuse the stored token, not a rotated one.
+      const reused =
+        row.provider === "instabox"
+          ? await reusableInstaboxPreview(
+              row.workspace.id,
+              input.port,
+              row.workspace.exposedPorts?.[input.port]?.upstreamUrl,
+            )
+          : null;
       let access;
       try {
-        access = await transport.preview(id, input.port);
+        access = reused ?? (await transport.preview(id, input.port));
       } catch (error) {
         toTRPCError(error);
       }

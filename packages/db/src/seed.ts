@@ -676,7 +676,7 @@ const extraProfiles = [
     providerOptions: { resources: { cpu, memory: cpu * 2 } },
   })),
 ];
-const seedMachineProfiles: Array<{
+export const seedMachineProfiles: Array<{
   providerName: string;
   key: string;
   name: string;
@@ -688,7 +688,7 @@ const seedMachineProfiles: Array<{
   isDefault: boolean;
 }> = [
   ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
-  ...extraProfiles.map((profile) => ({ ...profile, isDefault: false, insertOnly: true })),
+  ...extraProfiles.map((profile) => ({ isDefault: false, ...profile, insertOnly: true })),
   // E2B fixes resources per template; build.ts builds each template at every size.
   {
     providerName: "E2B",

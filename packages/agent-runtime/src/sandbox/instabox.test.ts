@@ -147,7 +147,7 @@ describe("createInstaboxSandboxTransport", () => {
           machine: { id: machineId, state: "running", runtime: { processesPreserved: true } },
         });
       }
-      if (req.method === "DELETE" && path === `/v1/machines/${machineId}`) {
+      if (req.method === "DELETE" && path === `/v1/machines/${machineId}?now=true`) {
         return json({ id: "op_del", machineId, state: "succeeded" }, 202);
       }
       return json(
@@ -211,7 +211,7 @@ describe("createInstaboxSandboxTransport", () => {
 
     await transport.destroy(machineId);
     const delReq = requests.find(
-      (r) => r.method === "DELETE" && r.url.endsWith(`/v1/machines/${machineId}`),
+      (r) => r.method === "DELETE" && r.url.endsWith(`/v1/machines/${machineId}?now=true`),
     );
     expect(delReq?.headers["x-confirm-delete"]).toBe(machineId);
   });
@@ -257,6 +257,7 @@ describe("createInstaboxSandboxTransport", () => {
         return json({ id: rawId, state: "running", suspendable: false, template: { id: "macos" } });
       }
       if (req.method === "POST" && path === `/v1/machines/${rawId}/stop`) {
+        expect(new URL(req.url).search).toBe("?now=true");
         return json({ id: "op_stop", machineId: rawId, state: "succeeded" });
       }
       if (req.method === "POST" && path === `/v1/machines/${rawId}/start`) {
@@ -280,7 +281,7 @@ describe("createInstaboxSandboxTransport", () => {
     expect((execReq?.body as { cmd: string } | undefined)?.cmd).toContain("/Users/Shared/gitterm");
 
     await transport.pause(created.id);
-    expect(requests.some((r) => r.url.endsWith(`/v1/machines/${rawId}/stop`))).toBe(true);
+    expect(requests.some((r) => r.url.endsWith(`/v1/machines/${rawId}/stop?now=true`))).toBe(true);
     expect(requests.some((r) => r.url.endsWith(`/v1/machines/${rawId}/suspend`))).toBe(false);
 
     const resumed = await transport.resume(created.id);
@@ -427,7 +428,7 @@ describe("InstaBox edge cases", () => {
     expect(error.message).toMatch(/no capacity/);
     expect(error.leftoverId).toBeUndefined();
     const del = requests.find((r) => r.method === "DELETE");
-    expect(del?.url).toEndWith(`/v1/machines/${id}`);
+    expect(del?.url).toEndWith(`/v1/machines/${id}?now=true`);
     expect(del?.headers["x-confirm-delete"]).toBe(id);
   });
 
@@ -458,13 +459,7 @@ describe("InstaBox edge cases", () => {
         });
       if (path === `/v1/machines/${id}/exec`)
         return json({ exitCode: 127, stdout: "", stderr: "python3: not found", timedOut: false });
-      if (req.method === "DELETE")
-        return json({
-          id: "op_d",
-          machineId: id,
-          state: "succeeded",
-          scheduledAt: "2026-12-18T00:00:00Z",
-        });
+      if (req.method === "DELETE") return json({ id: "op_d", machineId: id, state: "succeeded" });
       return json({}, 500);
     });
     const transport = createInstaboxSandboxTransport(
@@ -474,28 +469,39 @@ describe("InstaBox edge cases", () => {
     const error = await failureOf(transport.create({ labels: {}, timeoutMs: 600_000 }));
     expect(error.message).toMatch(/Xcode Command Line Tools/);
     expect(error.leftoverId).toBeUndefined();
-    expect(requests.find((r) => r.method === "DELETE")?.url).toEndWith(`/v1/machines/${id}`);
+    expect(requests.find((r) => r.method === "DELETE")?.url).toEndWith(
+      `/v1/machines/${id}?now=true`,
+    );
   });
 
-  test("a macOS delete inside the lease is scheduled and not waited on", async () => {
+  test("a macOS delete inside the lease runs now and is waited on", async () => {
     const { fetch: fetchMock, requests } = mockFetch((req) => {
       if (req.method === "DELETE")
-        return json(
-          {
-            id: "op_d",
-            machineId: id,
-            state: "succeeded",
-            scheduledAt: "2026-12-18T00:00:00Z",
-          },
-          202,
-        );
+        return json({ id: "op_d", machineId: id, state: "running" }, 202);
+      if (pathOf(req) === "/v1/operations/op_d?wait=10")
+        return json({ id: "op_d", machineId: id, state: "succeeded" });
       return json({}, 500);
     });
     const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
     await transport.destroy(`${INSTABOX_MAC_PREFIX}${id}`);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]!.url).toEndWith(`/v1/machines/${id}`);
+    expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
+      `DELETE /v1/machines/${id}?now=true`,
+      "GET /v1/operations/op_d?wait=10",
+    ]);
     expect(requests[0]!.headers["x-confirm-delete"]).toBe(id);
+  });
+
+  test("a stop or delete InstaBox schedules for later is a failure, not a success", async () => {
+    const { fetch: fetchMock } = mockFetch(() =>
+      json(
+        { id: "op_s", machineId: id, state: "queued", scheduledAt: "2026-12-18T00:00:00Z" },
+        202,
+      ),
+    );
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    const mac = `${INSTABOX_MAC_PREFIX}${id}`;
+    expect((await failureOf(transport.destroy(mac))).message).toMatch(/scheduled/);
+    expect((await failureOf(transport.pause(mac))).message).toMatch(/scheduled/);
   });
 
   test("a delete that meets a running operation waits for it and retries", async () => {
@@ -523,10 +529,10 @@ describe("InstaBox edge cases", () => {
     await transport.destroy(id);
     expect(deletes).toBe(3);
     expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
-      `DELETE /v1/machines/${id}`,
+      `DELETE /v1/machines/${id}?now=true`,
       "GET /v1/operations/op_setup?wait=10",
-      `DELETE /v1/machines/${id}`,
-      `DELETE /v1/machines/${id}`,
+      `DELETE /v1/machines/${id}?now=true`,
+      `DELETE /v1/machines/${id}?now=true`,
       "GET /v1/operations/op_d?wait=10",
     ]);
     // Each attempt is its own request, so each has its own idempotency key.
@@ -682,6 +688,58 @@ describe("InstaBox edge cases", () => {
     expect(requests[1]!.body).toEqual({ port: 3000, access: "public" });
   });
 
+  test("an agent workspace publishes only its agent port; user ports stay private", async () => {
+    let token = 0;
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "POST" && pathOf(req) === "/v1/machines")
+        return json({
+          id: "op",
+          machineId: id,
+          state: "succeeded",
+          machine: { id, state: "running" },
+        });
+      const body = req.body as { port: number; access: string };
+      if (body.access === "public")
+        return json({ port: body.port, access: "public", url: `https://${body.port}-box` });
+      token++;
+      return json({
+        port: body.port,
+        access: "private",
+        url: `https://${body.port}-box`,
+        token: `ibp_${token}`,
+      });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.create({
+      labels: { gitterm_agent_port: "4096" },
+      timeoutMs: 600_000,
+      publicPreviews: true,
+    });
+    expect(await transport.preview(id, 4096)).toEqual({ url: "https://4096-box", headers: {} });
+    expect(await transport.preview(id, 3000)).toEqual({
+      url: "https://3000-box",
+      headers: { Authorization: "Bearer ibp_1" },
+    });
+    expect(requests.slice(1).map((r) => r.body)).toEqual([
+      { port: 4096, access: "public" },
+      { port: 3000, access: "private" },
+    ]);
+
+    // A fresh transport reads the same policy from the machine's metadata.
+    const { fetch: readFetch, requests: readRequests } = mockFetch((req) => {
+      if (req.method === "GET")
+        return json({
+          id,
+          state: "running",
+          metadata: { gitterm_public_previews: "true", gitterm_agent_port: "4096" },
+        });
+      return json({ port: 3000, access: "private", url: "https://3000-box", token: "ibp_x" });
+    });
+    const fresh = createInstaboxSandboxTransport({ apiKey: "k" }, readFetch);
+    expect((await fresh.preview(id, 3000)).headers).toEqual({ Authorization: "Bearer ibp_x" });
+    expect(readRequests[1]!.body).toEqual({ port: 3000, access: "private" });
+  });
+
   test("public previews label the sandbox at create", async () => {
     const { fetch: fetchMock, requests } = mockFetch(() =>
       json({ id: "op", machineId: id, state: "succeeded", machine: { id, state: "running" } }),
@@ -745,6 +803,39 @@ describe("InstaBox edge cases", () => {
     ]);
   });
 
+  test("a lease opt-in that is not the literal true never leases a Mac", async () => {
+    const notTrue = "false" as unknown as boolean;
+    const { fetch: fetchMock, requests } = mockFetch(() =>
+      json({ id: "op", machineId: id, state: "succeeded" }),
+    );
+    const byConfig = createInstaboxSandboxTransport(
+      { apiKey: "k", macOS: true, acceptMinimumLease: notTrue },
+      fetchMock,
+    );
+    expect((await failureOf(byConfig.create({ labels: {}, timeoutMs: 600_000 }))).message).toMatch(
+      /24 hours/,
+    );
+    const byMachine = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await failureOf(
+      byMachine.create({
+        labels: {},
+        timeoutMs: 600_000,
+        machine: { macOS: true, acceptMinimumLease: notTrue },
+      }),
+    );
+    expect(requests).toHaveLength(0);
+    // A string `macOS` does not pick a Mac either.
+    await byMachine.create({
+      labels: {},
+      timeoutMs: 600_000,
+      machine: { macOS: "true", acceptMinimumLease: "true" },
+    });
+    expect(requests[0]!.body).not.toHaveProperty("acceptMinimumLease");
+    expect(requests[0]!.body).not.toHaveProperty("templateId");
+    await byConfig.resume(`${INSTABOX_MAC_PREFIX}${id}`);
+    expect(requests.at(-1)!.body).toEqual({});
+  });
+
   test("starting a Mac sends the lease opt-in only when the account accepted it", async () => {
     const { fetch: fetchMock, requests } = mockFetch(() =>
       json({ id: "op", machineId: id, state: "succeeded" }),
@@ -762,17 +853,32 @@ describe("InstaBox edge cases", () => {
     expect(requests.map((r) => r.body)).toEqual([{ acceptMinimumLease: true }, {}, {}]);
   });
 
-  test("a scheduled macOS stop is not waited on", async () => {
-    const { fetch: fetchMock, requests } = mockFetch(() =>
-      json(
-        { id: "op_s", machineId: id, state: "succeeded", scheduledAt: "2026-12-18T00:00:00Z" },
-        202,
-      ),
-    );
+  test("a macOS stop runs now and is waited on", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "POST") return json({ id: "op_s", machineId: id, state: "running" }, 202);
+      return json({ id: "op_s", machineId: id, state: "succeeded" });
+    });
     const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
     await transport.pause(`${INSTABOX_MAC_PREFIX}${id}`);
     expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
-      `POST /v1/machines/${id}/stop`,
+      `POST /v1/machines/${id}/stop?now=true`,
+      "GET /v1/operations/op_s?wait=10",
+    ]);
+  });
+
+  test("a Linux machine that cannot suspend stops now instead", async () => {
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (path.endsWith("/suspend")) return apiError(400, "not_suspendable");
+      if (req.method === "GET") return json({ id, state: "running", suspendable: false });
+      return json({ id: "op_s", machineId: id, state: "succeeded" });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock);
+    await transport.pause(id);
+    expect(requests.map((r) => `${r.method} ${pathOf(r)}`)).toEqual([
+      `POST /v1/machines/${id}/suspend`,
+      `GET /v1/machines/${id}`,
+      `POST /v1/machines/${id}/stop?now=true`,
     ]);
   });
 
@@ -886,5 +992,45 @@ describe("InstaBox edge cases", () => {
     const bytes = await transport.readFile(created.id, "/data/home/f.txt");
     expect(new URL(requests[4]!.url).searchParams.get("path")).toBe("C:/cygwin64/data/home/f.txt");
     expect(Array.from(bytes)).toEqual([65, 66]);
+  });
+
+  test("Windows keeps env out of create, writes it to a private file, and sources it per command", async () => {
+    const rawId = "m_ffffffffffffffffffffffffff";
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      if (req.method === "POST" && pathOf(req) === "/v1/machines")
+        return json({
+          id: "op",
+          machineId: rawId,
+          state: "succeeded",
+          machine: { id: rawId, state: "running", template: { id: "windows" } },
+        });
+      if (req.method === "PUT") return json({ created: true });
+      return json({ exitCode: 0, stdout: "", stderr: "" });
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "k", windows: true }, fetchMock);
+    const created = await transport.create({
+      labels: {},
+      timeoutMs: 600_000,
+      env: { API_TOKEN: "s3cr'et", HOME: "/x" },
+    });
+    expect(requests[0]!.body).not.toHaveProperty("env");
+
+    const put = requests.find((r) => r.method === "PUT")!;
+    expect(new URL(put.url).searchParams.get("path")).toBe("C:/cygwin64/data/home/.gitterm-env");
+    expect(new TextDecoder().decode(put.body as Uint8Array)).toBe(
+      `export API_TOKEN='s3cr'"'"'et'\n`,
+    );
+    const chmod = requests.at(-1)!.body as { argv: string[] };
+    expect(chmod.argv[2]).toContain("chmod 600 /data/home/.gitterm-env");
+
+    await transport.run(created.id, "echo $API_TOKEN", { env: { API_TOKEN: "override" } });
+    const run = requests.at(-1)!.body as { argv: string[]; envs: Record<string, string> };
+    expect(run.envs).toEqual({ API_TOKEN: "override" });
+    const script = run.argv[2]!;
+    // The file's value never reaches the command; the per-command value is restored after sourcing.
+    expect(script).not.toContain("s3cr");
+    expect(script).toContain(
+      '__gitterm0="$API_TOKEN"; [ -f /data/home/.gitterm-env ] && . /data/home/.gitterm-env; export API_TOKEN="$__gitterm0"',
+    );
   });
 });

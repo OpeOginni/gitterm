@@ -21,8 +21,10 @@ import { encryptWorkspacePassword } from "../../utils/workspace-password";
 import { updateWorkspaceByIdAndInvalidate } from "../../service/workspace-mutations";
 import {
   deleteWorkspaceRouteAccess,
+  reusableInstaboxPreview,
   upsertWorkspaceRouteAccess,
 } from "../../service/workspace-route-access";
+import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { updateWorkspaceRoutingAndInvalidate } from "../../service/workspace-mutations";
 import { getProviderByCloudProviderId } from "../../providers";
 import { getWorkspacePortUrl, getWorkspaceUrl } from "../../utils/routing";
@@ -225,9 +227,21 @@ export const workspaceOperationsRouter = router({
       }
 
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
-      const exposed = await withPortDomainTimeout(
-        computeProvider.createOrGetExposedPortDomain(ws.externalInstanceId, input.port),
-      );
+      const existingPort = ws.exposedPorts?.[input.port];
+      // A fresh transport has no InstaBox token cache: reuse the stored token, not a rotated one.
+      const reused =
+        provider.providerKey === "instabox"
+          ? await reusableInstaboxPreview(ws.id, input.port, existingPort?.upstreamUrl)
+          : null;
+      const exposed = reused
+        ? {
+            domain: reused.url,
+            externalPortDomainId: existingPort?.externalPortDomainId,
+            upstreamAccess: { headers: proxyRouteHeaders(reused.headers) },
+          }
+        : await withPortDomainTimeout(
+            computeProvider.createOrGetExposedPortDomain(ws.externalInstanceId, input.port),
+          );
       const entry: ExposedPort = {
         port: input.port,
         name: input.name,
