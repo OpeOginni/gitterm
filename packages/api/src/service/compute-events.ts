@@ -2,7 +2,9 @@ import { EventEmitter } from "node:events";
 import { db, eq } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import env, { isComputeEnabled } from "@gitterm/env/server";
+import { WORKSPACE_EVENTS } from "../events/workspace";
 import { sandboxHandle } from "./sandbox-transport";
+import { settleProviderLifecycleEvent } from "./workspace-lifecycle";
 
 /** A job in one of the user's sandboxes finished. `sandboxId` is the Gitterm sandbox id. */
 export type SandboxJobFinished = {
@@ -15,29 +17,40 @@ export type SandboxJobFinished = {
 /** Keyed by user id. */
 const jobs = new EventEmitter();
 jobs.setMaxListeners(0);
-let started = false;
+let controller: AbortController | null = null;
 
 /**
  * gitterm.dev only. Each server process keeps one connection to the sandbox service's event
- * stream and hands job events to its own subscribers, so any number of server replicas work
- * without a shared bus. It starts with the first subscriber and follows new events only;
- * anything missed while no process listened is covered by the plugin's slower polling.
+ * stream, so any number of server replicas work without a shared bus. The server starts it at
+ * boot to settle `sandbox.paused` and `sandbox.terminated`; job events are only looked up and
+ * handed on while this process has subscribers. It follows new events only: job events missed
+ * while no process listened are covered by the plugin's slower polling.
  */
-export function computeJobEvents(): EventEmitter | undefined {
-  if (!isComputeEnabled()) return undefined;
-  if (!started) {
-    started = true;
-    follow();
+export function startComputeEvents(): boolean {
+  if (!isComputeEnabled()) return false;
+  if (!controller) {
+    controller = new AbortController();
+    void followComputeEvents({
+      url: env.COMPUTE_URL!,
+      serviceToken: env.COMPUTE_SERVICE_TOKEN!,
+      onJobFinished: deliver,
+      onSandboxLifecycle: handleLifecycle,
+      signal: controller.signal,
+    });
   }
-  return jobs;
+  return true;
 }
 
-function follow() {
-  void followComputeEvents({
-    url: env.COMPUTE_URL!,
-    serviceToken: env.COMPUTE_SERVICE_TOKEN!,
-    onJobFinished: deliver,
-  });
+/** Stops the active Compute event stream, if running. */
+export function stopComputeEvents(): void {
+  controller?.abort();
+  controller = null;
+}
+
+/** Finished-job events keyed by user id, or undefined where Compute is off. */
+export function computeJobEvents(): EventEmitter | undefined {
+  if (!startComputeEvents()) return undefined;
+  return jobs;
 }
 
 /**
@@ -48,6 +61,10 @@ export async function followComputeEvents(options: {
   url: string;
   serviceToken: string;
   onJobFinished: (event: ComputeEvent) => Promise<void> | void;
+  onSandboxLifecycle?: (
+    type: "sandbox.paused" | "sandbox.terminated",
+    event: ComputeEvent,
+  ) => Promise<void> | void;
   signal?: AbortSignal;
 }) {
   let after = "latest";
@@ -86,6 +103,14 @@ export async function followComputeEvents(options: {
           if (fields.id && after === "latest") after = String(Number(fields.id) - 1);
           if (fields.event === "job.finished")
             await options.onJobFinished(JSON.parse(fields.data ?? "{}") as ComputeEvent);
+          else if (
+            (fields.event === "sandbox.paused" || fields.event === "sandbox.terminated") &&
+            options.onSandboxLifecycle
+          )
+            await options.onSandboxLifecycle(
+              fields.event,
+              JSON.parse(fields.data ?? "{}") as ComputeEvent,
+            );
           // Only once handled: a failed delivery ends the stream and is read again on reconnect.
           if (fields.id) after = fields.id;
         }
@@ -104,11 +129,41 @@ export async function followComputeEvents(options: {
 
 type ComputeEvent = {
   sandboxId?: string;
-  data?: { jobId?: string; status?: string; exitCode?: number | null };
+  at?: string;
+  data?: {
+    jobId?: string;
+    status?: string;
+    exitCode?: number | null;
+    reason?: string;
+    at?: string;
+  };
 };
 
+async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", event: ComputeEvent) {
+  if (!event.sandboxId) return;
+  const eventAt = event.data?.at ?? event.at;
+  const parsed = eventAt ? Date.parse(eventAt) : Number.NaN;
+  const eventDate = Number.isNaN(parsed) ? new Date() : new Date(parsed);
+  const updated = await settleProviderLifecycleEvent({
+    where: eq(workspace.externalInstanceId, sandboxHandle("gitterm", event.sandboxId)),
+    action: type === "sandbox.terminated" ? "terminate" : "pause",
+    eventDate,
+    closeReason: event.data?.reason === "error" ? "error" : "provider_auto",
+  });
+
+  for (const record of updated) {
+    WORKSPACE_EVENTS.emitStatus({
+      workspaceId: record.id,
+      status: record.status,
+      updatedAt: new Date(record.updatedAt),
+      userId: record.userId,
+      workspaceDomain: record.workspaceDomain,
+    });
+  }
+}
+
 async function deliver(event: ComputeEvent) {
-  if (!event.sandboxId || !event.data?.jobId || !jobs.listenerCount) return;
+  if (!event.sandboxId || !event.data?.jobId || jobs.eventNames().length === 0) return;
   const row = await db.query.workspace.findFirst({
     where: eq(workspace.externalInstanceId, sandboxHandle("gitterm", event.sandboxId)),
     columns: { id: true, userId: true },

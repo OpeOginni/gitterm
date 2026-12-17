@@ -4,6 +4,7 @@ import { protectedProcedure, publicProcedure, router } from "../index";
 import { getBilling } from "../billing";
 import { and, asc, db, eq } from "@gitterm/db";
 import { cloudProvider, machineProfile } from "@gitterm/db/schema/cloud";
+import { machineSpecs } from "../providers/machine-profile";
 import { COMPUTE_PROVIDER_KEY } from "../service/compute-provider";
 
 export const billingRouter = router({
@@ -28,6 +29,7 @@ export const billingRouter = router({
         name: machineProfile.name,
         vcpus: machineProfile.vcpus,
         memoryGb: machineProfile.memoryGb,
+        providerOptions: machineProfile.providerOptions,
       })
       .from(machineProfile)
       .innerJoin(cloudProvider, eq(machineProfile.cloudProviderId, cloudProvider.id))
@@ -40,9 +42,18 @@ export const billingRouter = router({
       )
       .orderBy(asc(machineProfile.vcpus), asc(machineProfile.memoryGb));
     const prices = await billing.getMachinePrices(sizes.map((size) => size.id));
-    return sizes.flatMap(({ id, ...size }) => {
+    return sizes.flatMap(({ id, providerOptions, ...size }) => {
       const priceMicrosPerHour = prices.get(id);
-      return priceMicrosPerHour === undefined ? [] : [{ ...size, priceMicrosPerHour }];
+      if (priceMicrosPerHour === undefined) return [];
+      const { os, gpu } = machineSpecs({
+        id,
+        key: size.key,
+        isDefault: false,
+        vcpus: size.vcpus,
+        memoryGb: size.memoryGb,
+        providerOptions,
+      });
+      return [{ ...size, os, gpu, priceMicrosPerHour }];
     });
   }),
 
