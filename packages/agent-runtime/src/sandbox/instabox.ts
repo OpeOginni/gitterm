@@ -24,7 +24,7 @@ const OPERATION_POLL_LIMIT_MS = 180_000;
 /** A delete right after create can meet the create's setup: InstaBox answers a retryable 409. */
 const DELETE_ATTEMPTS = 5;
 const DELETE_RETRY_CAP_MS = 10_000;
-const SNAPSHOT_POLL_LIMIT_MS = 180_000;
+const SNAPSHOT_POLL_LIMIT_MS = 600_000;
 const SNAPSHOT_POLL_INTERVAL_MS = 2_000;
 
 /** Env names that InstaBox rejects at create time (with 400); names starting `INSTABOX_` or `SSH_` too. */
