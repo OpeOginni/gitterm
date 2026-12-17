@@ -1240,6 +1240,38 @@ integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", a
     .where(eq(usageSession.workspaceId, windows!.id));
   expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
 
+  // A delayed error event stops metering at the provider event timestamp and records "error".
+  const erroredBox = await caller(userId).create({
+    provider: "instabox",
+    name: "instabox-err",
+    lifetimeMinutes: 5,
+  });
+  const startedTenMinAgo = new Date(Date.now() - 10 * 60_000);
+  const erroredFiveMinAgo = new Date(Date.now() - 5 * 60_000);
+  await db
+    .update(workspace)
+    .set({
+      externalInstanceId: "sandbox:instabox:ib-err",
+      startedAt: startedTenMinAgo,
+      lastActiveAt: startedTenMinAgo,
+    })
+    .where(eq(workspace.id, erroredBox.id));
+  await db
+    .update(usageSession)
+    .set({ startedAt: startedTenMinAgo })
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  const errored = await instaboxWebhook("sandbox.error", "ib-err", erroredFiveMinAgo);
+  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([[erroredBox.id, "paused"]]);
+  const [errSession] = await db
+    .select()
+    .from(usageSession)
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  expect(errSession?.stopSource).toBe("error");
+  expect(
+    Math.abs((errSession?.stoppedAt?.getTime() ?? 0) - erroredFiveMinAgo.getTime()),
+  ).toBeLessThan(1_000);
+  expect(errSession?.durationMinutes).toBe(5);
+
   // Deletion settles paused and running sandboxes alike and drops the provider handle.
   for (const [sandbox, sandboxId] of [
     [windows!, "ib-windows"],

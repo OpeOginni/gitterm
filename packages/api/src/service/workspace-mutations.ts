@@ -1,6 +1,6 @@
 import type { SQL } from "drizzle-orm";
 import { and, db, eq, ne } from "@gitterm/db";
-import { workspace } from "@gitterm/db/schema/workspace";
+import { workspace, type SessionStopSource } from "@gitterm/db/schema/workspace";
 import { invalidateProxyCacheForWorkspace } from "./proxy-cache";
 import { closeOpenUsageSessions } from "../utils/metering";
 
@@ -22,14 +22,27 @@ export type WorkspaceStatusUpdateResult = {
   subdomain: string | null;
 };
 
+export type WorkspaceUsageCloseOptions = {
+  stopSource?: SessionStopSource;
+  stoppedAt?: Date;
+};
+
 /**
  * A workspace that stops running must stop metering. Paths that close the
  * session themselves (with a specific stop source) do so first; this catches
  * every other way a workspace becomes paused or terminated.
  */
-async function closeUsageIfStopped(workspaceIds: string[], set: WorkspaceUpdate) {
+async function closeUsageIfStopped(
+  workspaceIds: string[],
+  set: WorkspaceUpdate,
+  usageClose?: WorkspaceUsageCloseOptions,
+) {
   if (set.status === "paused" || set.status === "terminated") {
-    await closeOpenUsageSessions(workspaceIds, "provider_auto");
+    await closeOpenUsageSessions(
+      workspaceIds,
+      usageClose?.stopSource ?? "provider_auto",
+      usageClose?.stoppedAt ?? set.terminatedAt ?? set.pausedAt ?? undefined,
+    );
   }
 }
 
@@ -80,6 +93,7 @@ export async function updateWorkspaceByIdReturningAndInvalidate(
 export async function updateWorkspaceStatusAndInvalidate(
   where: SQL | undefined,
   set: WorkspaceUpdate,
+  usageClose?: WorkspaceUsageCloseOptions,
 ) {
   const updatedWorkspaces = await db
     .update(workspace)
@@ -97,6 +111,7 @@ export async function updateWorkspaceStatusAndInvalidate(
   await closeUsageIfStopped(
     updatedWorkspaces.map((row) => row.id),
     set,
+    usageClose,
   );
   await invalidateUpdatedWorkspaces(updatedWorkspaces);
   return updatedWorkspaces satisfies WorkspaceStatusUpdateResult[];

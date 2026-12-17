@@ -1,7 +1,6 @@
 import type { SQL } from "drizzle-orm";
 import { and, inArray, sql } from "@gitterm/db";
 import { workspace, type SessionStopSource } from "@gitterm/db/schema/workspace";
-import { closeUsageSession } from "../utils/metering";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
 import { deleteAllWorkspaceRouteAccess, deleteRouteAccessOnPause } from "./workspace-route-access";
 import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
@@ -35,12 +34,12 @@ export async function settleProviderLifecycleEvent({
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
       : { status: "paused", pausedAt: eventDate, updatedAt: now },
+    { stopSource: closeReason, stoppedAt: eventDate },
   );
 
   await Promise.all(
     updated.map((updatedWorkspace) =>
       Promise.all([
-        closeUsageSession(updatedWorkspace.id, closeReason),
         terminate
           ? deleteAllWorkspaceRouteAccess(updatedWorkspace.id)
           : deleteRouteAccessOnPause(updatedWorkspace.id),
