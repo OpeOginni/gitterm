@@ -398,6 +398,10 @@ export function WorkspaceRow({
   }
 
   const lastSeen = workspace.lastActiveAt ?? workspace.startedAt;
+  const providerBadgeLogo =
+    providerKey && providerKey !== "gitterm" && providerKey !== "local"
+      ? PROVIDER_LOGOS[providerKey]
+      : undefined;
 
   return (
     <li>
@@ -408,7 +412,7 @@ export function WorkspaceRow({
           aria-expanded={open}
           className="group flex min-w-0 flex-1 items-center gap-3.5 rounded-md text-left focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:outline-none"
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
+          <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
             {sandbox ? (
               <Box className="size-4 text-fg-3" />
             ) : (
@@ -420,6 +424,20 @@ export function WorkspaceRow({
                 className="size-[18px] object-contain"
               />
             )}
+            {providerBadgeLogo ? (
+              <span
+                title={providerName}
+                className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-[5px] border border-line-2 bg-fill-2 ring-2 ring-card"
+              >
+                <Image
+                  src={providerBadgeLogo}
+                  alt=""
+                  width={11}
+                  height={11}
+                  className="size-[11px] object-contain"
+                />
+              </span>
+            ) : null}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
