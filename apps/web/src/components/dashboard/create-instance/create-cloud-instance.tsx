@@ -88,6 +88,12 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const [accountError, setAccountError] = useState<
     (ComputeAccountErrorData & { message: string }) | null
   >(null);
+  const accountErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (accountError) {
+      accountErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [accountError]);
   const pathname = usePathname();
   const signIn = useComputeAccountSignIn();
   // Editor (SSH) access is no longer offered here; every workspace uses the standard profile.
@@ -1136,12 +1142,14 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
       </div>
 
       {accountError ? (
-        <ComputeAccountErrorNotice
-          error={accountError}
-          isSubmitting={isSubmitting || signIn.pendingProvider != null}
-          onReconnect={(provider) => signIn.start(provider, pathname)}
-          onUseGittermCredits={() => handleSubmit({ useGittermCredits: true })}
-        />
+        <div ref={accountErrorRef} className="scroll-mb-24 pb-3">
+          <ComputeAccountErrorNotice
+            error={accountError}
+            isSubmitting={isSubmitting || signIn.pendingProvider != null}
+            onReconnect={(provider) => signIn.start(provider, pathname)}
+            onUseGittermCredits={() => handleSubmit({ useGittermCredits: true })}
+          />
+        </div>
       ) : null}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel} disabled={isSubmitting}>
