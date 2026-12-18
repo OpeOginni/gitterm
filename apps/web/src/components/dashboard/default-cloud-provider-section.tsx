@@ -268,31 +268,32 @@ function ProviderCell({
         </div>
 
         {sizes.length > 0 ? (
-          <ul className="w-full divide-y divide-line border-t border-line">
+          <ul className="grid w-full grid-cols-[minmax(4.5rem,auto)_minmax(0,1fr)_auto] border-t border-line">
             {sizes.map((size) => {
               const unavailable = size.available === false;
               const spec = formatMachineSize(size);
+              const trailing = unavailable
+                ? "Not on your plan"
+                : size.priceMicrosPerHour != null
+                  ? formatHourlyPrice(size.priceMicrosPerHour)
+                  : hasMacLease(provider, size)
+                    ? "24h min lease"
+                    : "";
               return (
                 <li
                   key={size.id}
                   className={cn(
-                    "flex items-baseline gap-3 py-2 text-[12.5px] last:pb-0",
+                    "col-span-3 grid grid-cols-subgrid items-baseline gap-x-3 border-b border-line py-2 text-[12.5px] last:border-b-0 last:pb-0",
                     unavailable ? "text-fg-4" : "text-fg-3",
                   )}
                 >
-                  <span className={cn("w-16 shrink-0", unavailable ? "text-fg-4" : "text-fg-2")}>
+                  <span
+                    className={cn("sm:whitespace-nowrap", unavailable ? "text-fg-4" : "text-fg-2")}
+                  >
                     {size.name}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{spec ?? ""}</span>
-                  <span className="shrink-0 font-mono tabular-nums">
-                    {unavailable
-                      ? "Not on your plan"
-                      : size.priceMicrosPerHour != null
-                        ? formatHourlyPrice(size.priceMicrosPerHour)
-                        : hasMacLease(provider, size)
-                          ? "24h min lease"
-                          : ""}
-                  </span>
+                  <span className="min-w-0 truncate">{spec ?? ""}</span>
+                  <span className="text-right font-mono tabular-nums">{trailing}</span>
                 </li>
               );
             })}
