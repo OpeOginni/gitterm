@@ -100,25 +100,30 @@ export function ComputeAccountsSection() {
           ) : null;
 
           return (
-            <PanelRow key={provider} className="flex-wrap gap-y-3 py-4">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
-                <Image
-                  src={getIcon(provider)}
-                  alt=""
-                  width={18}
-                  height={18}
-                  className="size-[18px] object-contain"
-                />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-medium text-fg">{providerName}</span>
-                <span className="mt-0.5 block text-[13px] leading-snug text-fg-3">
-                  {available
-                    ? `Workspaces on ${providerName} run in your ${providerName} account.`
-                    : `Disabled by admin. Existing workspaces keep running; disconnect once they're deleted.`}
+            <PanelRow
+              key={provider}
+              className="flex-col items-start gap-y-3 py-4 sm:flex-row sm:items-center"
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
+                  <Image
+                    src={getIcon(provider)}
+                    alt=""
+                    width={18}
+                    height={18}
+                    className="size-[18px] object-contain"
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-medium text-fg">{providerName}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-fg-3">
+                    {available
+                      ? `Workspaces on ${providerName} run in your ${providerName} account.`
+                      : `Disabled by admin. Existing workspaces keep running; disconnect once they're deleted.`}
+                  </span>
                 </span>
               </span>
-              <span className="flex shrink-0 items-center gap-2">
+              <span className="flex w-full shrink-0 items-center justify-between gap-2 pl-12 sm:w-auto sm:justify-end sm:pl-0">
                 {!connection ? (
                   <Button size="sm" disabled={connecting} onClick={() => signIn.start(provider)}>
                     {connecting ? <Loader2 className="size-3.5 animate-spin" /> : null}
