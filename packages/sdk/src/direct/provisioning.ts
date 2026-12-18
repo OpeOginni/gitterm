@@ -21,6 +21,7 @@ import {
   opencodeCredentialFiles,
   type OpencodeCredentialEntry,
 } from "@gitterm/agent-runtime/opencode-credentials";
+import { repositoryName as parseRepositoryName } from "@gitterm/schema/sandbox-name";
 
 export const DIRECT_OPENCODE_PORT = 4096;
 export const DIRECT_OPENCODE_COMMAND = `opencode serve --hostname 0.0.0.0 --port ${DIRECT_OPENCODE_PORT}`;
@@ -114,19 +115,9 @@ function validateName(value: string, kind: string): string {
 }
 
 export function repositoryName(url: string): string {
-  let pathname: string;
-  try {
-    pathname = new URL(url).pathname;
-  } catch {
-    pathname = url;
-  }
-  const name =
-    pathname
-      .replace(/\/$/, "")
-      .split("/")
-      .at(-1)
-      ?.replace(/\.git$/, "") ?? "";
-  return validateName(name, "repository name");
+  const name = parseRepositoryName(url);
+  if (!name) throw new Error(`Invalid repository name: ${url}`);
+  return name;
 }
 
 export function buildDirectProvisioningPlan(

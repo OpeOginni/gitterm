@@ -104,8 +104,8 @@ test("Pi asks the CLI's question and runs again with the answer", async () => {
   expect(
     calls.map((call) => call.filter((arg) => arg.startsWith("--") && arg !== "--json")),
   ).toEqual([
-    ["--dir", "--session", "--name"],
-    ["--dir", "--session", "--name", "--always"],
+    ["--dir", "--session"],
+    ["--dir", "--session", "--always"],
   ]);
   // "No" runs nothing more.
   await expect(
@@ -149,4 +149,27 @@ test("sandbox_create passes the agent's choice of public previews, false too", a
     ["--public"],
     [],
   ]);
+});
+
+test("sandbox_rename hands the activity and checkout to the CLI", async () => {
+  const { tools, calls } = await load("rename", "/nonexistent", () =>
+    ok({ ...record, name: "gitterm: run e2e" }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(calls[0]!.slice(3)).toEqual([
+    "sandbox",
+    "rename",
+    "sbx",
+    "run e2e",
+    "--dir",
+    root,
+    "--json",
+  ]);
+  expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "gitterm: run e2e".');
 });

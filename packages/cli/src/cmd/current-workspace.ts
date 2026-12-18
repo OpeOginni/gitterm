@@ -1,5 +1,5 @@
 import { createGittermWorkspaceClient, type WorkspacePortVisibility } from "@gitterm/sdk";
-import { handleError, printJson, startSpinner, success } from "../ui.js";
+import { handleError, printJson, startSpinner, success, warn } from "../ui.js";
 
 type JsonArgs = { json?: boolean };
 
@@ -13,6 +13,28 @@ export async function runCurrentWorkspaceInfo(args: JsonArgs) {
     console.log(`Status: ${result.status}`);
     if (result.repositoryUrl) console.log(`Repository: ${result.repositoryUrl}`);
     if (result.url) console.log(`URL: ${result.url}`);
+  } catch (error) {
+    spin?.stop();
+    handleError(error, args.json);
+  }
+}
+
+/**
+ * Titles this workspace `<repo>: <activity>`. The server takes the repo from the workspace's
+ * repository URL first; `--repo` or the checkout name only help a workspace without one.
+ */
+export async function runCurrentWorkspaceRename(
+  args: JsonArgs & { activity: string; repo?: string },
+) {
+  const spin = startSpinner("Renaming workspace...", args.json);
+  try {
+    const result = await createGittermWorkspaceClient().self.setTitle(args.activity, {
+      repo: args.repo,
+    });
+    spin?.stop();
+    if (args.json) return printJson(result);
+    if (result.applied) success(`Renamed workspace to ${result.name}`);
+    else warn(`Workspace name is locked by the user (${result.name}); kept existing name.`);
   } catch (error) {
     spin?.stop();
     handleError(error, args.json);

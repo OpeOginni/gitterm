@@ -4,9 +4,11 @@ import { parseEnv } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import {
   captureSource,
+  checkoutName,
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  formatAgentActivityName,
   listSandboxMachines,
   projectDir,
   resolveSandboxAccount,
@@ -235,6 +237,12 @@ export async function registerSandboxTools(
       (current) => current.canPause,
       () => true,
     ));
+  const renameOn =
+    !!settings &&
+    (await sandbox().then(
+      (current) => current.canRename,
+      () => true,
+    ));
 
   function snapshotAdvice(
     effect: "pauses" | "stops",
@@ -399,6 +407,9 @@ export async function registerSandboxTools(
         pauseOn
           ? "To stop paying for one but keep it, pause it with sandbox_pause; the next call that uses it resumes it. Idle sandboxes also pause on their own."
           : "",
+        renameOn
+          ? "When you reuse a sandbox for a different task, rename it with sandbox_rename so the user can tell what it is for."
+          : "",
         "Manage sandboxes only with these tools. If one you need is missing, tell the user instead of using the gitterm CLI.",
         snapshotsOn
           ? "This account keeps setup snapshots: new sandboxes can start from one with dependencies and services already set up. After a slow setup (installs, toolchains, databases) succeeds, save one with sandbox_snapshot; a checkout can have several. sandbox_create and sandbox_list show which exist and which are out of date."
@@ -429,7 +440,7 @@ export async function registerSandboxTools(
           description:
             "Managed machine key from sandbox_list. Omit for the configured default. A snapshot fixes the machine.",
         },
-        name: { type: "string" },
+        name: { type: "string", description: "Display name; defaults to '<repo>: <purpose>'" },
         purpose: { type: "string", description: "Why it exists, e.g. 'run integration tests'" },
         lifetimeMinutes: {
           type: "integer",
@@ -501,11 +512,19 @@ export async function registerSandboxTools(
             : (wanted ??
               snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
               null);
+        const purpose = typeof args.purpose === "string" ? args.purpose : "";
+        const name =
+          typeof args.name === "string" && args.name
+            ? args.name
+            : (formatAgentActivityName({
+                repo: await checkoutName(directory),
+                activity: purpose,
+              }) ?? "OpenCode sandbox");
         const record = await current
           .create({
-            name: typeof args.name === "string" && args.name ? args.name : "OpenCode sandbox",
+            name,
             ...(machine ? { machine } : {}),
-            purpose: typeof args.purpose === "string" ? args.purpose : "",
+            purpose,
             project: directory,
             sessionId: context.sessionID,
             lifetimeMinutes,
@@ -1054,6 +1073,38 @@ export async function registerSandboxTools(
               .filter(Boolean)
               .join(" "),
             metadata: { sandbox: ref.id, state: record.state },
+          };
+        },
+      });
+
+    if (renameOn)
+      editor.add({
+        name: "sandbox_rename",
+        options: LISTED,
+        description:
+          "Rename a sandbox to '<repo>: <activity>' so the user can tell what it is for, e.g. when you reuse it for a different task.",
+        input: object(
+          {
+            sandboxId,
+            activity: {
+              type: "string",
+              description:
+                "Short description of what you are using the sandbox for (under 40 chars, without the repo name), e.g. 'run integration tests'",
+            },
+          },
+          ["sandboxId", "activity"],
+        ),
+        async execute(input, context) {
+          const args = input as Record<string, unknown>;
+          const ref = await refFor(str(args.sandboxId, "sandboxId"));
+          const activity = str(args.activity, "activity");
+          const repo = await checkoutName(await sessionDirectory(context));
+          const record = await (
+            await sandbox()
+          ).rename(ref, { activity, ...(repo ? { repo } : {}) });
+          return {
+            content: `Renamed sandbox ${ref.id} to "${record.name}".`,
+            metadata: { sandbox: ref.id, name: record.name },
           };
         },
       });

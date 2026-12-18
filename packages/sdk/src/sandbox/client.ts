@@ -5,6 +5,7 @@ import {
   type SandboxBackend,
   type SandboxInfo,
   type SandboxRef,
+  type SandboxRenameInput,
 } from "./backend.js";
 import { applyArtifact, fetchArtifact, type FetchedArtifact } from "./artifacts.js";
 import {
@@ -184,6 +185,8 @@ export function createSandboxClient(options: {
     record.state = info.state;
     record.macOS = info.macOS;
     record.expiresAt = info.expiresAt ?? record.expiresAt;
+    // Picks up renames made from another client.
+    if (info.name) record.name = info.name;
   };
 
   async function load(ref: SandboxRef): Promise<SandboxRecord> {
@@ -676,6 +679,20 @@ export function createSandboxClient(options: {
       if (!backend.resume)
         throw new Error(`${ref.provider} sandboxes on this account cannot be resumed.`);
       return (await resumeSandbox(ref, backend.resume)).record;
+    },
+
+    /** Whether this account can rename sandboxes (managed accounts only). */
+    canRename: Boolean(backend.rename),
+
+    /** A string sets the name as given; `activity` names it `<repo>: <activity>`. */
+    async rename(ref: SandboxRef, input: string | SandboxRenameInput): Promise<SandboxRecord> {
+      assertRef(ref);
+      if (!backend.rename) throw new Error("Renaming sandboxes needs a managed GitTerm account.");
+      const info = await backend.rename(
+        ref.id,
+        typeof input === "string" ? { name: input } : input,
+      );
+      return (await store.update(ref, applyInfo(info))) ?? recordFrom(info, null);
     },
 
     /** How saving a snapshot affects the sandbox, or null where this account cannot snapshot. */

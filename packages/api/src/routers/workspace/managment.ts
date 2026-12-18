@@ -171,6 +171,7 @@ import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { workspaceModelsSchema } from "@gitterm/schema/workspace-models";
 import { getModelProviderDefinition } from "@gitterm/schema/model-providers";
 import { getPortVisibility, portVisibilitySchema } from "@gitterm/schema/workspace-ports";
+import { WORKSPACE_NAME_MAX, sanitizeWorkspaceName } from "@gitterm/schema/sandbox-name";
 import { getWorkspaceModelAccess } from "../../service/workspace-model-access";
 import {
   maskWorkspaceEnvironment,
@@ -378,6 +379,21 @@ export function resolveRepositoryProvisioningAuth(
 }
 
 const MAX_WORKSPACE_METADATA_KEYS = 20;
+/** A display name, cleaned for storage; rejected when nothing printable is left. */
+export const workspaceNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(WORKSPACE_NAME_MAX)
+  .transform((value, ctx) => {
+    try {
+      return sanitizeWorkspaceName(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Name is empty" });
+      return z.NEVER;
+    }
+  });
+
 export const workspaceMetadataSchema = z
   .record(
     z
@@ -957,7 +973,7 @@ async function startPausedWorkspace(
                 WORKSPACE_AUTH_TOKEN: workspaceJWT.generateToken(
                   record.id,
                   record.userId,
-                  ["workspace:read", "port:*"],
+                  ["workspace:read", "workspace:name", "port:*"],
                   "workspace",
                   record.authVersion,
                 ),
@@ -2996,7 +3012,7 @@ export const workspaceRouter = router({
         const workspaceAuthToken = workspaceJWT.generateToken(
           workspaceId,
           userId,
-          ["workspace:read", "port:*"],
+          ["workspace:read", "workspace:name", "port:*"],
           "workspace",
         );
         const workspaceAgentAuthToken = workspaceJWT.generateToken(
@@ -4161,6 +4177,25 @@ export const workspaceRouter = router({
       }
 
       return { alwaysOn: input.alwaysOn };
+    }),
+
+  /** A user-chosen name, which agent activity titles no longer replace. */
+  rename: accountProcedure("workspace:write")
+    .input(z.object({ workspaceId: z.uuid(), name: workspaceNameSchema }))
+    .mutation(async ({ input, ctx }) => {
+      const where = and(
+        eq(workspace.id, input.workspaceId),
+        eq(workspace.userId, ctx.session.user.id),
+      );
+      const [existing] = await db.select({ status: workspace.status }).from(workspace).where(where);
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+      const [updated] = await db
+        .update(workspace)
+        .set({ name: input.name, nameLocked: true, updatedAt: new Date() })
+        .where(and(where, ne(workspace.status, "terminated")))
+        .returning({ id: workspace.id, name: workspace.name, nameLocked: workspace.nameLocked });
+      if (!updated) throw new TRPCError({ code: "CONFLICT", message: "Workspace is terminated" });
+      return { success: true, workspace: updated };
     }),
 
   pauseWorkspace: accountProcedure("workspace:write")

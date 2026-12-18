@@ -11,11 +11,13 @@ import {
 } from "@gitterm/sdk";
 import {
   captureSource,
+  checkoutName,
   CLI_LOGIN_PROVIDERS,
   cliLogin,
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  formatAgentActivityName,
   listSandboxMachines,
   isOwnKey,
   loadSandboxSettingsFile,
@@ -253,9 +255,14 @@ export async function runSandboxCreate(
       args,
       "Creating sandbox...",
       async () => {
+        // Only a purpose the caller gave goes in the name, not the "cli" default.
+        const name =
+          args.name ??
+          formatAgentActivityName({ repo: await checkoutName(project), activity: args.purpose }) ??
+          "CLI sandbox";
         const record = await client
           .create({
-            name: args.name ?? "CLI sandbox",
+            name,
             ...(args.machine ? { machine: args.machine } : {}),
             purpose: args.purpose ?? "cli",
             project,
@@ -566,6 +573,25 @@ export async function runSandboxPause(args: Common & { sandboxId: string }) {
     },
     (record) =>
       success(`Sandbox ${record.id} is ${record.state}. Its files are kept; using it resumes it.`),
+  );
+}
+
+/** `--name` sets the name as given; an activity names it `<repo>: <activity>`. */
+export async function runSandboxRename(
+  args: Common & { sandboxId: string; activity?: string; name?: string; dir?: string },
+) {
+  await guarded(
+    args,
+    "Renaming...",
+    async () => {
+      if (!args.name && !args.activity) throw new Error("Give an activity, or --name.");
+      const { client } = await clientFor(args);
+      const ref = refOf(client, args.sandboxId);
+      if (args.name) return client.rename(ref, args.name);
+      const repo = await checkoutName(await checkout(args.dir));
+      return client.rename(ref, { activity: args.activity, ...(repo ? { repo } : {}) });
+    },
+    (record) => success(`Sandbox ${record.id} is now "${record.name}".`),
   );
 }
 

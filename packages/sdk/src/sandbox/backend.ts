@@ -46,6 +46,8 @@ export type SandboxCreateRequest = {
   snapshot?: string;
 };
 
+export type SandboxRenameInput = { name?: string; activity?: string; repo?: string };
+
 /** Provider snapshots of a sandbox's disk. Stored in, and billed to, the provider account. */
 export type SandboxSnapshotSupport = {
   /** What saving does to the sandbox: `pauses` it briefly, or `stops` it for good (Vercel). */
@@ -71,6 +73,8 @@ export interface SandboxBackend {
   /** Managed sandboxes also pause when idle; direct ones only on request. */
   pause?(id: string): Promise<void>;
   resume?(id: string): Promise<void>;
+  /** Managed only. `activity` names it `<repo>: <activity>`; `name` is used as given. */
+  rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo>;
   run(
     id: string,
     command: string,
@@ -358,6 +362,7 @@ export function createManagedSandboxBackend(options: {
     destroy: (id) => client.sandboxes.terminate(id),
     pause: (id) => client.sandboxes.pause(id),
     resume: (id) => client.sandboxes.resume(id),
+    rename: async (id, input) => toInfo(await client.sandboxes.rename(id, input)),
     // Only Gitterm's own sandboxes report finished jobs.
     ...(provider === "gitterm"
       ? { onJobFinished: (listener) => client.sandboxes.onJobFinished(listener) }

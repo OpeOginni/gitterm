@@ -1,0 +1,191 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { db, eq } from "@gitterm/db";
+import { user } from "@gitterm/db/schema/auth";
+import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
+import { workspace } from "@gitterm/db/schema/workspace";
+import type { Context } from "../../context";
+import { workspaceJWT } from "../../service/auth/workspace-jwt";
+import { workspaceRouter } from "./managment";
+import { workspaceOperationsRouter } from "./operations";
+import { sandboxRouter } from "../sandbox";
+
+/**
+ * Workspace and sandbox renaming against a disposable, migrated and seeded local database:
+ *   DATABASE_URL=$URL WORKSPACE_DATABASE_TEST_URL=$URL bun test ...
+ */
+const testUrl = process.env.WORKSPACE_DATABASE_TEST_URL;
+if (testUrl && testUrl !== process.env.DATABASE_URL)
+  throw new Error("DATABASE_URL must equal the explicit disposable WORKSPACE_DATABASE_TEST_URL");
+const integration = testUrl ? test : test.skip;
+
+const userId = `rename-test-${randomUUID()}`;
+const otherId = `rename-other-${randomUUID()}`;
+const session = (id: string) => ({ session: { user: { id } } }) as unknown as Context;
+const owner = () => workspaceRouter.createCaller(session(userId));
+const sandboxes = () => sandboxRouter.createCaller(session(userId));
+const agent = (workspaceId: string, scopes = ["workspace:read", "workspace:name", "port:*"]) =>
+  workspaceOperationsRouter.createCaller({
+    session: null,
+    bearerToken: workspaceJWT.generateToken(workspaceId, userId, scopes, "workspace"),
+  } as unknown as Context);
+
+async function createWorkspace(
+  values: Partial<typeof workspace.$inferInsert> & { agent?: string } = {},
+) {
+  const { agent: agentKey = "opencode", ...rest } = values;
+  const [provider] = await db
+    .select()
+    .from(cloudProvider)
+    .where(eq(cloudProvider.providerKey, "e2b"));
+  const [agentImage] = await db
+    .select({ id: image.id })
+    .from(image)
+    .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
+    .where(eq(agentType.key, agentKey))
+    .limit(1);
+  const id = randomUUID();
+  const now = new Date();
+  await db.insert(workspace).values({
+    id,
+    userId,
+    externalInstanceId: `sandbox:e2b:sbx-${id}`,
+    imageId: agentImage!.id,
+    cloudProviderId: provider!.id,
+    domain: "",
+    status: "running",
+    name: "Workspace",
+    startedAt: now,
+    updatedAt: now,
+    ...rest,
+  });
+  return id;
+}
+
+const read = async (id: string) =>
+  (await db.select().from(workspace).where(eq(workspace.id, id)))[0]!;
+
+beforeAll(async () => {
+  if (!testUrl) return;
+  const now = new Date();
+  await db.insert(user).values(
+    [userId, otherId].map((id) => ({
+      id,
+      name: "Rename test",
+      email: `${id}@example.test`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    })),
+  );
+});
+
+afterAll(async () => {
+  if (!testUrl) return;
+  await db.delete(workspace).where(eq(workspace.userId, userId));
+  await db.delete(user).where(eq(user.id, userId));
+  await db.delete(user).where(eq(user.id, otherId));
+});
+
+integration("workspace.rename cleans the name and locks it", async () => {
+  const id = await createWorkspace();
+  const result = await owner().rename({ workspaceId: id, name: '  "My\u0000  repo work"  ' });
+  expect(result).toEqual({
+    success: true,
+    workspace: { id, name: "My repo work", nameLocked: true },
+  });
+  expect((await read(id)).nameLocked).toBe(true);
+
+  await expect(owner().rename({ workspaceId: id, name: "\u0001\u0002" })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+  await expect(
+    workspaceRouter.createCaller(session(otherId)).rename({ workspaceId: id, name: "Mine" }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+  const ended = await createWorkspace({ status: "terminated" });
+  await expect(owner().rename({ workspaceId: ended, name: "Late" })).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
+});
+
+integration("workspaceOps.setTitle titles the workspace from its repository", async () => {
+  const id = await createWorkspace({
+    repositoryUrl: "https://github.com/OpeOginni/gitterm.git",
+  });
+  expect(await agent(id).setTitle({ activity: "Fix login redirect." })).toEqual({
+    name: "gitterm: Fix login redirect",
+    applied: true,
+  });
+  expect((await read(id)).name).toBe("gitterm: Fix login redirect");
+  expect((await read(id)).nameLocked).toBe(false);
+
+  // The repository URL wins over the agent's guess; a repeated prefix is not doubled.
+  const before = (await read(id)).updatedAt;
+  expect(await agent(id).setTitle({ activity: "gitterm: Fix login redirect", repo: "x" })).toEqual({
+    name: "gitterm: Fix login redirect",
+    applied: true,
+  });
+  expect((await read(id)).updatedAt).toEqual(before);
+
+  await expect(agent(id).setTitle({ activity: "..." })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+  await expect(
+    agent(id, ["workspace:read", "port:*"]).setTitle({ activity: "Anything" }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+integration("workspaceOps.setTitle uses the agent's repo when the workspace has none", async () => {
+  const id = await createWorkspace();
+  expect(await agent(id).setTitle({ activity: "Ship docs", repo: "owner/site" })).toEqual({
+    name: "site: Ship docs",
+    applied: true,
+  });
+  expect(await agent(await createWorkspace()).setTitle({ activity: "Ship docs" })).toEqual({
+    name: "Ship docs",
+    applied: true,
+  });
+});
+
+integration("workspaceOps.setTitle leaves a user-named workspace alone", async () => {
+  const id = await createWorkspace({ repositoryUrl: "OpeOginni/gitterm" });
+  await owner().rename({ workspaceId: id, name: "Release prep" });
+  expect(await agent(id).setTitle({ activity: "Refactor auth" })).toEqual({
+    name: "Release prep",
+    applied: false,
+  });
+  expect((await read(id)).name).toBe("Release prep");
+});
+
+integration("sandbox.rename takes an agent activity or a literal name", async () => {
+  const id = await createWorkspace({ agent: "sandbox", name: "Sandbox" });
+  const renamed = await sandboxes().rename({
+    sandboxId: id,
+    activity: "Run integration tests in CI right now please",
+    repo: "git@github.com:OpeOginni/gitterm.git",
+  });
+  expect(renamed.name).toBe("gitterm: Run integration tests in CI right now");
+  expect((await read(id)).nameLocked).toBe(false);
+
+  expect((await sandboxes().rename({ sandboxId: id, name: " 'Build box' " })).name).toBe(
+    "Build box",
+  );
+  await expect(sandboxes().rename({ sandboxId: id })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+  await expect(sandboxes().rename({ sandboxId: id, activity: "--" })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+
+  await db.update(workspace).set({ status: "terminated" }).where(eq(workspace.id, id));
+  await expect(sandboxes().rename({ sandboxId: id, name: "Late" })).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
+});
+
+integration("sandbox.create rejects a name with nothing printable", async () => {
+  await expect(
+    sandboxes().create({ name: "\u0000\u0007", lifetimeMinutes: 5 }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});

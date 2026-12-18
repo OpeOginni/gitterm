@@ -11,6 +11,8 @@ let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
 };
 /** Client calls that start or resume compute, and pauses. */
 const woke: string[] = [];
+const created: string[] = [];
+const renames: unknown[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
   state: {
@@ -53,7 +55,15 @@ mock.module("@gitterm/sdk/sandbox", () => ({
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     capabilities: { previews: "either" },
-    create: async () => (woke.push("create"), { id: "sbx", account: "e2b", expiresAt: null }),
+    create: async (input: { name: string }) => (
+      woke.push("create"),
+      created.push(input.name),
+      { id: "sbx", account: "e2b", expiresAt: null }
+    ),
+    rename: async (ref: { id: string }, input: unknown) => (
+      renames.push(input),
+      { id: ref.id, name: typeof input === "string" ? input : "renamed" }
+    ),
     job: async () => (woke.push("job"), view()),
     wait: async () => (woke.push("job"), view()),
     cancel: async () => (woke.push("cancel"), view()),
@@ -89,6 +99,7 @@ const {
   runSandboxExec,
   runSandboxJob,
   runSandboxPause,
+  runSandboxRename,
   runSandboxResume,
   runSandboxSetup,
   runSandboxSync,
@@ -354,6 +365,35 @@ test("create with public previews asks one question that --always cannot answer"
     expect(woke).toEqual([]);
     await runSandboxCreate({ ...args, yes: true });
     expect(woke).toEqual(["create"]);
+  });
+});
+
+test("create names the sandbox '<repo>: <purpose>', and just the repo without --purpose", async () => {
+  await inProject(async (checkout) => {
+    const repo = path.basename(checkout);
+    created.length = 0;
+    await runSandboxCreate({ dir: checkout, json: true, yes: true, purpose: "run e2e" });
+    await runSandboxCreate({ dir: checkout, json: true, yes: true });
+    await runSandboxCreate({ dir: checkout, json: true, yes: true, name: "Mine" });
+    expect(created).toEqual([`${repo}: run e2e`, repo, "Mine"]);
+  });
+});
+
+test("rename sends the activity with the checkout's repo, or a literal --name", async () => {
+  await inProject(async (checkout) => {
+    renames.length = 0;
+    await runSandboxRename({
+      sandboxId: "sbx",
+      activity: "debug flaky e2e",
+      dir: checkout,
+      json: true,
+    });
+    await runSandboxRename({ sandboxId: "sbx", name: "Release checks", json: true });
+    expect(renames).toEqual([
+      { activity: "debug flaky e2e", repo: path.basename(checkout) },
+      "Release checks",
+    ]);
+    await expect(runSandboxRename({ sandboxId: "sbx", json: true })).rejects.toThrow("exit");
   });
 });
 

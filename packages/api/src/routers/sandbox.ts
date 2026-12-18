@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { on } from "node:events";
 import z from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, db, desc, eq, gt, inArray, isNotNull, or, sql } from "@gitterm/db";
+import { and, asc, db, desc, eq, gt, inArray, isNotNull, ne, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace, workspaceTermination } from "@gitterm/db/schema/workspace";
 import {
@@ -52,7 +52,8 @@ import {
 } from "../service/workspace-route-access";
 import { getWorkspacePortUrl } from "../utils/routing";
 import type { ExposedPort } from "@gitterm/schema/workspace-ports";
-import { workspaceMetadataSchema } from "./workspace/managment";
+import { workspaceMetadataSchema, workspaceNameSchema } from "./workspace/managment";
+import { formatAgentActivityName, repositoryName } from "@gitterm/schema/sandbox-name";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 import { computeJobEvents, type SandboxJobFinished } from "../service/compute-events";
 
@@ -341,7 +342,7 @@ export const sandboxRouter = router({
       z.object({
         /** Defaults to the deployment's default; see `providers`. */
         provider: z.enum(SANDBOX_PROVIDERS).optional(),
-        name: z.string().trim().min(1).max(120).optional(),
+        name: workspaceNameSchema.optional(),
         lifetimeMinutes: z.number().int().min(1).max(MAX_LIFETIME_MINUTES),
         /** Machine profile key; defaults to the account's default size. */
         machine: z.string().trim().min(1).max(64).optional(),
@@ -623,6 +624,61 @@ export const sandboxRouter = router({
     .query(async ({ input, ctx }) => {
       const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
       return present(await reconcile(row));
+    }),
+
+  /** A literal `name` (locks the name), or `<repo>: <activity>` from an agent (respects lock). */
+  rename: accountProcedure("workspace:write")
+    .input(
+      sandboxIdSchema
+        .extend({
+          name: workspaceNameSchema.optional(),
+          activity: z.string().trim().min(1).max(200).optional(),
+          repo: z.string().trim().max(120).optional(),
+        })
+        .refine(
+          (value) => Boolean(value.name) !== Boolean(value.activity),
+          "Provide either activity or name, not both.",
+        ),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
+      if (row.workspace.status === "terminated")
+        throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
+      if (input.activity) {
+        if (row.workspace.nameLocked) return present(row);
+        const formatted = formatAgentActivityName({
+          repo: repositoryName(row.workspace.repositoryUrl) ?? input.repo,
+          activity: input.activity,
+          requireActivity: true,
+        });
+        if (!formatted) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+        const [updated] = await db
+          .update(workspace)
+          .set({ name: formatted, updatedAt: new Date() })
+          .where(
+            and(
+              eq(workspace.id, row.workspace.id),
+              eq(workspace.nameLocked, false),
+              ne(workspace.status, "terminated"),
+            ),
+          )
+          .returning();
+        if (!updated) {
+          const current = await loadSandbox(ctx.session.user.id, input.sandboxId);
+          if (current.workspace.status === "terminated")
+            throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
+          return present(current);
+        }
+        return present({ ...row, workspace: updated });
+      }
+      const [updated] = await db
+        .update(workspace)
+        .set({ name: input.name!, nameLocked: true, updatedAt: new Date() })
+        .where(and(eq(workspace.id, row.workspace.id), ne(workspace.status, "terminated")))
+        .returning();
+      if (!updated)
+        throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
+      return present({ ...row, workspace: updated });
     }),
 
   run: accountProcedure("workspace:access")

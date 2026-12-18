@@ -10,7 +10,7 @@ import {
   workspaceSetupAuthProcedure,
   router,
 } from "../../index";
-import { db, eq, and, inArray } from "@gitterm/db";
+import { db, eq, and, inArray, ne } from "@gitterm/db";
 import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceSetup } from "@gitterm/db/schema/workspace-setup";
@@ -37,6 +37,7 @@ import {
   portVisibilitySchema,
   type ExposedPort,
 } from "@gitterm/schema/workspace-ports";
+import { formatAgentActivityName, repositoryName } from "@gitterm/schema/sandbox-name";
 
 const workspacePortSchema = z.number().int().min(1).max(65535);
 const PORT_DOMAIN_TIMEOUT_MS = 15_000;
@@ -191,6 +192,71 @@ export const workspaceOperationsRouter = router({
       ),
     };
   }),
+
+  /** Titles the workspace `<repo>: <activity>` unless the user has named it. */
+  setTitle: workspaceAuthProcedure
+    .input(
+      z.object({
+        activity: z.string().trim().min(1).max(200),
+        repo: z.string().trim().max(120).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const { workspaceAuth } = ctx;
+      if (!workspaceJWT.hasScope(workspaceAuth, "workspace:name")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
+      }
+      const [row] = await db
+        .select({
+          id: workspace.id,
+          name: workspace.name,
+          nameLocked: workspace.nameLocked,
+          status: workspace.status,
+          repositoryUrl: workspace.repositoryUrl,
+        })
+        .from(workspace)
+        .where(
+          and(
+            eq(workspace.id, workspaceAuth.workspaceId),
+            eq(workspace.userId, workspaceAuth.userId),
+          ),
+        );
+      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+      if (row.status === "terminated") {
+        throw new TRPCError({ code: "CONFLICT", message: "Workspace is terminated" });
+      }
+      if (row.nameLocked) return { name: row.name, applied: false };
+
+      const repo = repositoryName(row.repositoryUrl) ?? input.repo ?? null;
+      const name = formatAgentActivityName({
+        repo,
+        activity: input.activity,
+        requireActivity: true,
+      });
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+      if (row.name === name) return { name, applied: true };
+
+      const [updated] = await db
+        .update(workspace)
+        .set({ name, updatedAt: new Date() })
+        .where(
+          and(
+            eq(workspace.id, row.id),
+            eq(workspace.nameLocked, false),
+            ne(workspace.status, "terminated"),
+          ),
+        )
+        .returning({ name: workspace.name });
+      if (!updated) {
+        // The user named it (or it ended) while this ran.
+        const [current] = await db
+          .select({ name: workspace.name })
+          .from(workspace)
+          .where(eq(workspace.id, row.id));
+        return { name: current?.name ?? row.name, applied: false };
+      }
+      return { name: updated.name, applied: true };
+    }),
 
   listPorts: workspaceAuthProcedure.query(async ({ ctx }) => {
     const { workspaceAuth } = ctx;

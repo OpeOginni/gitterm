@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
+const created: { name?: string; publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
 let jobStatus = "running";
 let jobExitCode: number | null | undefined;
@@ -13,6 +13,8 @@ let pushes = false;
 let pushed: ((event: { sandboxId: string; jobId: string }) => void) | undefined;
 let failRead: { code: string; message: string } | undefined;
 let canPause = false;
+let canRename = false;
+const renamed: Array<{ id: string; input: unknown }> = [];
 let jobReads = 0;
 /** While set, job reads wait for it, like a slow read still under way when a pause starts. */
 let heldRead: Promise<void> | undefined;
@@ -86,6 +88,13 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     get canPause() {
       return canPause;
     },
+    get canRename() {
+      return canRename;
+    },
+    rename: async (ref: { id: string }, input: { activity: string; repo?: string }) => {
+      renamed.push({ id: ref.id, input });
+      return { id: ref.id, name: `${input.repo}: ${input.activity}` };
+    },
     pause: async (ref: { id: string }) => {
       events.push("pause");
       paused.push(ref.id);
@@ -128,7 +137,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
       if (failRead) throw Object.assign(new Error(failRead.message), { code: failRead.code });
       return jobView(jobStatus);
     },
-    create: async (input: { publicPreviews?: boolean; snapshot?: string }) => {
+    create: async (input: { name?: string; publicPreviews?: boolean; snapshot?: string }) => {
       created.push(input);
       return {
         id: "sbx",
@@ -315,6 +324,39 @@ test("sandbox_pause is offered only where the account can pause", async () => {
   expect(managed.names).toContain("sandbox_pause");
   await managed.unload();
   canPause = false;
+});
+
+test("sandbox_create names the sandbox '<repo>: <purpose>' unless given a name", async () => {
+  const repo = await (await import("@gitterm/sdk/sandbox")).checkoutName(process.cwd());
+  await createSandbox({}, { purpose: "run integration tests" });
+  expect(created[0]?.name).toBe(`${repo}: run integration tests`);
+  await createSandbox({}, { name: "Mine", purpose: "run integration tests" });
+  expect(created[0]?.name).toBe("Mine");
+  await createSandbox({}, {});
+  expect(created[0]?.name).toBe(repo!);
+});
+
+test("sandbox_rename is offered only where the account can rename, and adds the repo", async () => {
+  canRename = false;
+  const direct = await tools();
+  expect(direct.names).not.toContain("sandbox_rename");
+  await direct.unload();
+  canRename = true;
+  try {
+    const managed = await tools();
+    expect(managed.names).toContain("sandbox_rename");
+    renamed.length = 0;
+    const result = await managed.call("sandbox_rename", {
+      sandboxId: "sbx",
+      activity: "debug flaky e2e",
+    });
+    const repo = await (await import("@gitterm/sdk/sandbox")).checkoutName(process.cwd());
+    expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e", repo } }]);
+    expect(result.content).toBe(`Renamed sandbox sbx to "${repo}: debug flaky e2e".`);
+    await managed.unload();
+  } finally {
+    canRename = false;
+  }
 });
 
 test("pausing stops the job watch, which would otherwise resume the sandbox", async () => {

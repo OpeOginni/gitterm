@@ -42,7 +42,17 @@ export type WorkspaceClientOptions = Partial<WorkspaceEnvironment> & {
 export type GittermWorkspaceClient = {
   workspaceId: string;
   serverUrl: string;
-  self: { get(): Promise<WorkspaceSelf> };
+  self: {
+    get(): Promise<WorkspaceSelf>;
+    /**
+     * Titles the workspace `<repo>: <activity>`. `applied` is false when the user has named it,
+     * and `name` is then the name they chose.
+     */
+    setTitle(
+      activity: string,
+      options?: { repo?: string },
+    ): Promise<{ name: string | null; applied: boolean }>;
+  };
   ports: {
     list(): Promise<WorkspacePort[]>;
     /** Ports open as `private` unless `visibility` is set; reopening keeps the current visibility. */
@@ -120,7 +130,11 @@ export function createGittermWorkspaceClient(
   return {
     workspaceId,
     serverUrl,
-    self: { get: () => run(() => trpc.workspaceOps.getSelf.query()) },
+    self: {
+      get: () => run(() => trpc.workspaceOps.getSelf.query()),
+      setTitle: (activity, titleOptions) =>
+        run(() => trpc.workspaceOps.setTitle.mutate({ activity, repo: titleOptions?.repo })),
+    },
     ports: {
       list: () => run(() => trpc.workspaceOps.listPorts.query()),
       open: (port, input) => run(() => trpc.workspaceOps.openPort.mutate({ port, ...input })),

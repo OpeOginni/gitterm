@@ -21,6 +21,7 @@ import {
   MemoryStick,
   Monitor,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -64,6 +65,7 @@ import {
   EditorAccessDialog,
   OpencodeAppDialog,
   OpenPortDialog,
+  RenameDialog,
   RestartFromDiskDialog,
   TerminateDialog,
 } from "./workspace-dialogs";
@@ -86,7 +88,14 @@ const invalidateWorkspaces = () =>
 const ago = (date: Date | string) => formatDistanceToNow(new Date(date), { addSuffix: true });
 
 /** How long a sandbox has before it removes itself; sandboxes are created with a lifetime. */
-type RowDialog = "editor" | "port" | "terminate" | "app" | "restart-from-disk" | "resume";
+type RowDialog =
+  | "editor"
+  | "port"
+  | "rename"
+  | "terminate"
+  | "app"
+  | "restart-from-disk"
+  | "resume";
 
 const endsIn = (workspace: Workspace) => {
   if (!workspace.autoTerminateAt) return null;
@@ -465,6 +474,14 @@ export function WorkspaceRow({
         pending={restart.isPending}
         mayResumeFromMemory={dialog === "resume"}
       />
+      <RenameDialog
+        workspaceId={workspace.id}
+        currentName={workspace.name ?? ""}
+        isSandbox={sandbox}
+        open={dialog === "rename"}
+        onOpenChange={(o) => setDialog(o ? "rename" : null)}
+        onSuccess={() => void invalidateWorkspaces()}
+      />
       <TerminateDialog
         workspace={workspace}
         open={dialog === "terminate"}
@@ -516,6 +533,7 @@ function WorkspaceDetails({
 }) {
   const isRunning = workspace.status === "running";
   const canPause = isRunning || workspace.status === "pending";
+  const isTerminated = workspace.status === "terminated";
   const region = provider?.regions?.find((r) => r.id === workspace.regionId);
   const profile = machineProfileOf(workspace, provider);
   const size = profile ? formatMachineSize(profile) : null;
@@ -681,6 +699,17 @@ function WorkspaceDetails({
           </Button>
         )}
         <div className="flex items-center gap-1 max-sm:-ml-2.5 max-sm:basis-full sm:ml-auto">
+          {!isTerminated && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-fg-2"
+              onClick={() => onDialog("rename")}
+            >
+              <Pencil className="size-3.5" />
+              Rename
+            </Button>
+          )}
           {canPause && (
             <Button
               size="sm"

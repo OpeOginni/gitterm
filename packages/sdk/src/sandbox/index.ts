@@ -7,6 +7,7 @@ export {
   type SandboxMode,
   type SandboxProvider,
   type SandboxRef,
+  type SandboxRenameInput,
   type SandboxState,
 } from "./backend.js";
 export {
@@ -56,6 +57,8 @@ export {
 } from "./setup-snapshots.js";
 export {
   captureSource,
+  checkoutName,
+  formatAgentActivityName,
   MAX_SOURCE_BYTES,
   projectDir,
   sensitivePath,

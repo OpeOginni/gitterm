@@ -441,10 +441,11 @@ export default function (pi) {
       "In sandbox_exec, chain dependent steps in one command (bun install && bun run build), not one call per step.",
       "Run long sandbox_exec jobs with background: true, then carry on or end your turn: a message arrives when each job finishes, so never poll with sandbox_job.",
       "A sandbox you leave alone keeps its files and installs. Use sandbox_destroy only when the user is done with it; sandbox_pause stops billing and keeps it.",
+      "When you reuse a sandbox for a different task, rename it with sandbox_rename so the user can tell what it is for.",
       "After a slow setup succeeds in a sandbox, save it with sandbox_snapshot so later sandboxes start ready (when the account keeps setup snapshots).",
     ],
     parameters: Type.Object({
-      name: Type.Optional(Type.String()),
+      name: Type.Optional(Type.String({ description: "Display name; defaults to '<repo>: <purpose>'" })),
       machine: Type.Optional(Type.String({description:"Managed machine key from sandbox_list. Omit for the account default."})),
       purpose: Type.Optional(Type.String({ description: "Why it exists, e.g. 'run integration tests'" })),
       lifetimeMinutes: Type.Optional(Type.Integer({ minimum: 1, description: "Minutes the sandbox lives; what happens then depends on the provider" })),
@@ -455,7 +456,7 @@ export default function (pi) {
       const record = await sandbox(
         [
           "create", "--dir", ctx.cwd, "--session", ctx.sessionManager.getSessionId(),
-          "--name", params.name || "Pi sandbox",
+          ...(params.name ? ["--name", params.name] : []),
           ...(params.machine ? ["--machine", params.machine] : []),
           ...(params.purpose ? ["--purpose", params.purpose] : []),
           ...(params.lifetimeMinutes ? ["--lifetime", String(params.lifetimeMinutes)] : []),
@@ -696,6 +697,20 @@ export default function (pi) {
       unwatch(params.sandboxId);
       const record = await sandbox(["pause", params.sandboxId], signal);
       return reply("Sandbox " + record.id + " is " + record.state + ". Its files are kept; using it again resumes it.");
+    },
+  });
+
+  pi.registerTool({
+    name: "sandbox_rename",
+    label: "Rename sandbox",
+    description: "Rename a sandbox to '<repo>: <activity>' so the user can tell what it is for, e.g. when you reuse it for a different task. GitTerm accounts only.",
+    parameters: Type.Object({
+      sandboxId,
+      activity: Type.String({ description: "Short description of what you are using the sandbox for (under 40 chars, without the repo name), e.g. 'run integration tests'" }),
+    }),
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      const record = await sandbox(["rename", params.sandboxId, params.activity, "--dir", ctx.cwd], signal);
+      return reply("Renamed sandbox " + record.id + ' to "' + record.name + '".');
     },
   });
 
