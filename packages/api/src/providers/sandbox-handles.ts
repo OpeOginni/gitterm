@@ -4,7 +4,7 @@ import {
   SandboxProviderError,
   type SandboxStopped,
 } from "@gitterm/agent-runtime/sandbox/types";
-import { managedSandboxTransport, parseSandboxHandle } from "../service/sandbox-transport";
+import { transportForSandboxHandle } from "../service/sandbox-transport";
 import { afterResume, readAgentExit } from "@gitterm/agent-runtime/sandbox/workspace";
 import { pollHttpRuntimeHealth } from "../utils/runtime-health";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
@@ -20,15 +20,8 @@ export function withSandboxHandles(
   provider: ComputeProvider,
   cloudProviderId?: string,
 ): ComputeProvider {
-  const transportFor = async (handle: string) => {
-    const parsed = parseSandboxHandle(handle);
-    return parsed
-      ? {
-          transport: await managedSandboxTransport(parsed.provider, cloudProviderId),
-          id: parsed.id,
-        }
-      : null;
-  };
+  // A sandbox on the user's own account is reached with their token, found from its row.
+  const transportFor = (handle: string) => transportForSandboxHandle(handle, cloudProviderId);
   return new Proxy(provider, {
     get(target, property, receiver) {
       const original = Reflect.get(target, property, receiver);
@@ -168,10 +161,9 @@ export async function inspectWorkspaceAgentExit(
   externalId: string,
   cloudProviderId?: string,
 ): Promise<SandboxStopped | null> {
-  const parsed = parseSandboxHandle(externalId);
-  if (!parsed) return null;
-  const transport = await managedSandboxTransport(parsed.provider, cloudProviderId);
-  const exit = await readAgentExit(transport, parsed.id);
+  const sandbox = await transportForSandboxHandle(externalId, cloudProviderId);
+  if (!sandbox) return null;
+  const exit = await readAgentExit(sandbox.transport, sandbox.id);
   if (!exit) return null;
   const { exitCode, oom } = exit;
   return oom

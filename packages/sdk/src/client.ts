@@ -9,6 +9,8 @@ import type { AppRouter } from "@gitterm/api/routers/index";
 import { EventSource } from "eventsource";
 import { DEFAULT_GITTERM_SERVER_URL, loadConfigSync } from "./config.js";
 import {
+  COMPUTE_ACCOUNT_ERROR_CODES,
+  ComputeAccountError,
   GittermError,
   WORKSPACE_LIFECYCLE_ERROR_CODES,
   WorkspaceLifecycleError,
@@ -504,12 +506,39 @@ function credentialErrorCode(message: string): CredentialErrorCode | undefined {
   return match?.[1] as CredentialErrorCode | undefined;
 }
 
+/** The structured data of a compute account failure, when the server sent it whole. */
+function computeAccountErrorData(
+  value: unknown,
+): ConstructorParameters<typeof ComputeAccountError>[0] | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  const code = COMPUTE_ACCOUNT_ERROR_CODES.find((candidate) => candidate === data.code);
+  if (!code || (data.provider !== "boat" && data.provider !== "instabox")) return null;
+  return {
+    code,
+    provider: data.provider,
+    providerName:
+      typeof data.providerName === "string"
+        ? data.providerName
+        : data.provider === "boat"
+          ? "Boat"
+          : "InstaBox",
+    billingUrl: typeof data.billingUrl === "string" ? data.billingUrl : null,
+    canUseGittermCredits: data.canUseGittermCredits === true,
+  };
+}
+
 function toGittermError(serverUrl: string, error: unknown): GittermError {
   if (error instanceof GittermError) return error;
 
   if (error instanceof TRPCClientError) {
     const data = error.data as
-      | { code?: string; httpStatus?: number; workspaceLifecycleCode?: unknown }
+      | {
+          code?: string;
+          httpStatus?: number;
+          workspaceLifecycleCode?: unknown;
+          computeAccountError?: unknown;
+        }
       | undefined;
     // No error envelope means the request never produced a tRPC response
     // (connection refused, DNS failure, non-tRPC proxy error, ...).
@@ -527,6 +556,8 @@ function toGittermError(serverUrl: string, error: unknown): GittermError {
     if (structuredLifecycleCode) {
       return new WorkspaceLifecycleError(structuredLifecycleCode, error.message, status);
     }
+    const account = computeAccountErrorData(data.computeAccountError);
+    if (account) return new ComputeAccountError(account, error.message, status);
     if (error.message.startsWith("INPUT_NOT_PENDING:"))
       return new GittermError("INPUT_NOT_PENDING", error.message, status);
     const credentialCode = credentialErrorCode(error.message);

@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import { getIcon } from "../create-instance/types";
 import { choiceTile } from "./step";
 
-export type ComputeOption = { key: string; name: string };
+/** `ownAccount`: sandboxes here run and bill on the user's own account. */
+export type ComputeOption = { key: string; name: string; ownAccount?: boolean };
 
 /** Where new sandboxes run. Your default is pre-selected; regions and sizes stay default. */
 export function ComputeStepBody({
@@ -23,6 +24,12 @@ export function ComputeStepBody({
     <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-3" role="radiogroup">
       {options.map((option) => {
         const isSelected = option.key === selected;
+        const note = [
+          option.key === defaultKey && "Your default",
+          option.ownAccount && "Your account",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <button
             key={option.key}
@@ -43,9 +50,7 @@ export function ComputeStepBody({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium text-fg">{option.name}</span>
-              {option.key === defaultKey ? (
-                <span className="block text-[13px] text-fg-3">Your default</span>
-              ) : null}
+              {note ? <span className="block truncate text-[13px] text-fg-3">{note}</span> : null}
             </span>
           </button>
         );

@@ -617,3 +617,67 @@ test("an agent that died inside a running sandbox is reported with its exit", as
     mocks[0]!.mockResolvedValue(fake as never);
   }
 });
+
+test("on the user's own account, the admin's prebuilt images give way to the install", async () => {
+  const { ran, inputs } = recorder("instabox", "/home/user");
+  try {
+    const provider = new TransportWorkspaceProvider("instabox", { label: "InstaBox" });
+    const metadata = {
+      instabox: {
+        setupCommands: ["install-agent"],
+        snapshot: "admin-snap",
+        templateId: "admin-template",
+        image: "admin-image",
+        template: "gpu",
+        gpu: "t4",
+      },
+    };
+    await provider.createWorkspace({
+      ...config(),
+      providerConnectionId: "conn-1",
+      imageProviderMetadata: metadata as never,
+    });
+    expect(mocks[0]!).toHaveBeenLastCalledWith("instabox", undefined, "conn-1");
+    // InstaBox's public GPU template and the machine stay; the admin's snapshot does not.
+    expect(inputs[0]).toMatchObject({ template: "gpu", machine: { gpu: "t4" } });
+    expect(inputs[0]!.snapshot).toBeUndefined();
+    expect(ran).toContain('export PATH="$HOME/.local/bin:$PATH"; install-agent');
+
+    // A custom template lives in the admin's account only; the user's project snapshot stays.
+    await provider.createWorkspace({
+      ...config(),
+      providerConnectionId: "conn-1",
+      snapshot: "user-snap",
+      imageProviderMetadata: { instabox: { ...metadata.instabox, template: "admin-custom" } },
+    });
+    expect(inputs[1]!.template).toBeUndefined();
+    expect(inputs[1]!.snapshot).toBe("user-snap");
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("on the user's own account, a billing refusal reaches the router as the provider said", async () => {
+  const billing = new SandboxProviderError("billing", "Boat needs a plan.");
+  const { transport } = recorder("boat", "/home/user");
+  transport.create = async () => {
+    throw billing;
+  };
+  try {
+    const provider = new TransportWorkspaceProvider("boat", { label: "Boat" });
+    const metadata = { boat: { setupCommands: ["install-agent"] } } as never;
+    await expect(
+      provider.createWorkspace({
+        ...config(),
+        providerConnectionId: "conn-1",
+        imageProviderMetadata: metadata,
+      }),
+    ).rejects.toBe(billing);
+    // On GitTerm's account it stays a provisioning failure.
+    await expect(
+      provider.createWorkspace({ ...config(), imageProviderMetadata: metadata }),
+    ).rejects.toThrow("Boat couldn't start a machine. Boat needs a plan.");
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});

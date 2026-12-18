@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, db, eq, inArray, ne, sql } from "@gitterm/db";
+import { and, db, eq, inArray, isNull, ne, sql } from "@gitterm/db";
 import { bot } from "@gitterm/db/schema/bot";
 import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import type { Entitlements } from "@gitterm/schema/billing";
@@ -38,7 +38,7 @@ const runningLimitMessage = ({ kind, max }: RunningLimit) =>
 
 /**
  * How many of `kind` the user has running or starting. Paused ones don't count, and neither do
- * local workspaces, which use none of our compute.
+ * local workspaces or those on the user's own compute account, which use none of our compute.
  */
 async function countRunning(executor: typeof db | Transaction, userId: string, kind: ComputeKind) {
   const isSandbox = eq(agentType.key, SANDBOX_AGENT_KEY);
@@ -53,6 +53,7 @@ async function countRunning(executor: typeof db | Transaction, userId: string, k
         eq(workspace.userId, userId),
         inArray(workspace.status, ["pending", "running"]),
         ne(cloudProvider.providerKey, "local"),
+        isNull(workspace.providerConnectionId),
         kind === "sandbox" ? isSandbox : ne(agentType.key, SANDBOX_AGENT_KEY),
       ),
     );
@@ -67,9 +68,14 @@ async function checkRunningLimit(tx: Transaction, userId: string, limit: Running
     throw new TRPCError({ code: "FORBIDDEN", message: runningLimitMessage(limit) });
 }
 
+/** Whether the user can start another of `kind` under their plan's running limit. */
+export async function isUnderRunningLimit(userId: string, limit: RunningLimit) {
+  return limit.max === null || (await countRunning(db, userId, limit.kind)) < limit.max;
+}
+
 /** A quick refusal before any provider work; `reserveWorkspace` and `startWithinLimit` decide. */
 export async function assertUnderRunningLimit(userId: string, limit: RunningLimit) {
-  if (limit.max !== null && (await countRunning(db, userId, limit.kind)) >= limit.max)
+  if (!(await isUnderRunningLimit(userId, limit)))
     throw new TRPCError({ code: "FORBIDDEN", message: runningLimitMessage(limit) });
 }
 

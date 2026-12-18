@@ -79,6 +79,10 @@
     "./service/compute-events": {
       "default": "./src/service/compute-events.ts"
     },
+    "./service/compute-accounts": {
+      "types": "./src/service/compute-accounts.ts",
+      "default": "./src/service/compute-accounts.ts"
+    },
     "./service/*": {
       "default": "./src/service/*/index.ts"
     },

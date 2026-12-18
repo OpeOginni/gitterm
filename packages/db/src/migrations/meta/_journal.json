@@ -400,6 +400,13 @@
       "when": 1797669103023,
       "tag": "0056_workspace_session_count",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797848187918,
+      "tag": "0057_sandbox_provider_connection",
+      "breakpoints": true
     }
   ]
 }

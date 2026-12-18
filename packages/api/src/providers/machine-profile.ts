@@ -29,14 +29,18 @@ interface MachineProfileLike {
 export function machineSpecs(profile: Pick<MachineProfileLike, "providerOptions">) {
   const o = profile.providerOptions ?? {};
   const os =
-    o.macModel || o.macOS || o.os === "macos"
+    o.macModel || o.macOS || o.os === "macos" || o.template === "macos"
       ? "macos"
       : o.windows || o.os === "windows" || o.template === "windows"
         ? "windows"
         : "linux";
   const gpu = typeof o.gpu === "string" ? o.gpu : null;
   const arch =
-    o.macModel || o.macOS || o.arch === "arm64" || o.architecture === "ARM64"
+    o.macModel ||
+    o.macOS ||
+    o.template === "macos" ||
+    o.arch === "arm64" ||
+    o.architecture === "ARM64"
       ? "arm64"
       : o.windows ||
           o.template === "windows" ||

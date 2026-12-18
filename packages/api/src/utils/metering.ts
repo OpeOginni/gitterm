@@ -59,11 +59,17 @@ export async function ensureOpenUsageSession(
   const effectiveStart = startedAt && startedAt.getTime() < now.getTime() ? startedAt : now;
   const run = async (tx: Pick<typeof db, "select" | "insert">) => {
     const [ws] = await tx
-      .select({ id: workspace.id, status: workspace.status })
+      .select({
+        id: workspace.id,
+        status: workspace.status,
+        providerConnectionId: workspace.providerConnectionId,
+      })
       .from(workspace)
       .where(eq(workspace.id, workspaceId))
       .for("update");
     if (!ws || ws.status === "paused" || ws.status === "terminated") return null;
+    // The user's own compute account bills them directly; GitTerm meters nothing.
+    if (ws.providerConnectionId) return null;
     const [existing] = await tx
       .select({ id: usageSession.id })
       .from(usageSession)

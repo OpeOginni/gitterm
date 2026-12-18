@@ -31,6 +31,49 @@ export interface ProviderDefinition {
   metadataFields?: string[];
 }
 
+/** Providers whose users can connect their own compute account with OAuth. */
+export const OAUTH_SANDBOX_PROVIDERS = ["boat", "instabox"] as const;
+export type OAuthSandboxProviderKey = (typeof OAUTH_SANDBOX_PROVIDERS)[number];
+export function isOAuthSandboxProvider(key: string): key is OAuthSandboxProviderKey {
+  return (OAUTH_SANDBOX_PROVIDERS as readonly string[]).includes(key);
+}
+
+const oauthClientSchema = {
+  oauthClientId: z.string().optional(),
+  oauthClientSecret: z.string().optional(),
+};
+
+/** The deployment's own API key, a user OAuth app, or both. */
+function requireApiKeyOrOAuthClient<
+  T extends z.ZodObject<{ apiKey: z.ZodOptional<z.ZodString> } & typeof oauthClientSchema>,
+>(schema: T) {
+  return schema.refine((config) => Boolean(config.apiKey?.trim() || config.oauthClientId?.trim()), {
+    message: "Provide either an API key or an OAuth client ID.",
+    path: ["apiKey"],
+  });
+}
+
+function oauthClientFields(sortOrder: number): ProviderConfigField[] {
+  return [
+    {
+      fieldName: "oauthClientId",
+      fieldLabel: "OAuth client ID (lets users connect their own account)",
+      fieldType: "text",
+      isRequired: false,
+      isEncrypted: false,
+      sortOrder,
+    },
+    {
+      fieldName: "oauthClientSecret",
+      fieldLabel: "OAuth client secret (confidential apps)",
+      fieldType: "password",
+      isRequired: false,
+      isEncrypted: true,
+      sortOrder: sortOrder + 1,
+    },
+  ];
+}
+
 export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
   railway: {
     name: "railway",
@@ -374,16 +417,19 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
     name: "boat",
     displayName: "Boat",
     category: "sandbox",
-    configSchema: z.object({
-      apiKey: z.string().min(1, "API key is required"),
-      webhookSecret: z.string().optional(),
-    }),
+    configSchema: requireApiKeyOrOAuthClient(
+      z.object({
+        apiKey: z.string().optional(),
+        webhookSecret: z.string().optional(),
+        ...oauthClientSchema,
+      }),
+    ),
     fields: [
       {
         fieldName: "apiKey",
-        fieldLabel: "Boat API key",
+        fieldLabel: "Boat API key (optional with OAuth)",
         fieldType: "password",
-        isRequired: true,
+        isRequired: false,
         isEncrypted: true,
         sortOrder: 1,
       },
@@ -395,6 +441,7 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
         isEncrypted: true,
         sortOrder: 2,
       },
+      ...oauthClientFields(3),
     ],
   },
   gcp: {
@@ -653,19 +700,22 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
     name: "instabox",
     displayName: "InstaBox",
     category: "sandbox",
-    configSchema: z.object({
-      apiKey: z.string().min(1, "API key is required"),
-      orgId: z.string().optional(),
-      baseURL: z.url("Must be a valid URL").optional(),
-      acceptMinimumLease: z.boolean().optional(),
-      webhookSecret: z.string().optional(),
-    }),
+    configSchema: requireApiKeyOrOAuthClient(
+      z.object({
+        apiKey: z.string().optional(),
+        orgId: z.string().optional(),
+        baseURL: z.url("Must be a valid URL").optional(),
+        acceptMinimumLease: z.boolean().optional(),
+        webhookSecret: z.string().optional(),
+        ...oauthClientSchema,
+      }),
+    ),
     fields: [
       {
         fieldName: "apiKey",
-        fieldLabel: "API Key",
+        fieldLabel: "API Key (optional with OAuth)",
         fieldType: "password",
-        isRequired: true,
+        isRequired: false,
         isEncrypted: true,
         sortOrder: 1,
       },
@@ -701,6 +751,7 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
         isEncrypted: true,
         sortOrder: 5,
       },
+      ...oauthClientFields(6),
     ],
   },
 };

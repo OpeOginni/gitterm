@@ -12,6 +12,7 @@ import { checkBotRequest, type BotIdentity } from "./service/auth/bot-policy";
 import type { ApiTokenScope } from "@gitterm/schema";
 import type { WorkspaceTokenPurpose } from "./service/auth/workspace-jwt";
 import { WorkspaceLifecycleTRPCError } from "./utils/workspace-lifecycle-error";
+import { ComputeAccountTRPCError } from "./utils/compute-account-error";
 
 // Internal service API key for service-to-service communication
 const INTERNAL_API_KEY = env.INTERNAL_API_KEY;
@@ -26,6 +27,8 @@ export const t = initTRPC.context<Context>().create({
         ...shape.data,
         workspaceLifecycleCode:
           error instanceof WorkspaceLifecycleTRPCError ? error.workspaceLifecycleCode : null,
+        computeAccountError:
+          error instanceof ComputeAccountTRPCError ? error.computeAccountError : null,
       },
     };
   },

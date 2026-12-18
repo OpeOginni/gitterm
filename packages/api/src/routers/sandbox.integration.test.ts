@@ -43,6 +43,8 @@ const { workspaceRouteAccess } = await import("@gitterm/db/schema/workspace-rout
 const { holdWorkspaceOperation } = await import("../service/workspace-operation");
 const { encryptWorkspacePassword } = await import("../utils/workspace-password");
 const { createInstaboxSandboxTransport } = await import("@gitterm/agent-runtime/sandbox/instabox");
+const { sandboxProviderConnection } = await import("@gitterm/db/schema/sandbox-connection");
+const { ComputeAccountTRPCError } = await import("../utils/compute-account-error");
 /** Providers this suite enabled, disabled again afterwards. */
 let enabledForTest: string[] = [];
 /** The deployment's preferred providers before the suite made E2B preferred. */
@@ -308,6 +310,64 @@ integration("a create without a provider uses the deployment's default", async (
       .where(eq(cloudProvider.providerKey, "e2b"));
   }
 });
+
+integration(
+  "a sandbox on the user's own Boat account skips GitTerm billing and limits",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected", accountLabel: "Acme" })
+      .returning();
+    const transportCalls = (
+      transportModule.managedSandboxTransport as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls;
+    const checksBefore = allowanceChecks.length;
+    const ids: string[] = [];
+    try {
+      expect((await caller(userId).providers()).providers).toContain("boat");
+      // More than the plan's two running sandboxes: the user's account has no GitTerm limit.
+      for (const name of ["one", "two", "three"]) {
+        const sandbox = await caller(userId).create({
+          name,
+          provider: "boat",
+          lifetimeMinutes: 30,
+        });
+        ids.push(sandbox.id);
+        expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+      }
+      const rows = await db.select().from(workspace).where(inArray(workspace.id, ids));
+      expect(rows.map((row) => row.providerConnectionId)).toEqual(ids.map(() => connection!.id));
+      expect(
+        await db.select().from(usageSession).where(inArray(usageSession.workspaceId, ids)),
+      ).toEqual([]);
+      expect(allowanceChecks).toHaveLength(checksBefore);
+
+      // A connection needing a new sign-in is explained; Boat isn't hosted here, so no credits.
+      await db
+        .update(sandboxProviderConnection)
+        .set({ status: "needs_reauth" })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const error = await caller(userId)
+        .create({ provider: "boat", lifetimeMinutes: 30 })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ComputeAccountTRPCError);
+      expect((error as InstanceType<typeof ComputeAccountTRPCError>).computeAccountError).toEqual({
+        code: "COMPUTE_ACCOUNT_NEEDS_REAUTH",
+        provider: "boat",
+        providerName: "Boat",
+        billingUrl: null,
+        canUseGittermCredits: false,
+      });
+    } finally {
+      for (const sandboxId of ids) await caller(userId).terminate({ sandboxId });
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+    // Teardown reached the sandboxes through the user's account too.
+    expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+  },
+);
 
 integration(
   "managed sandboxes are billed workspaces with usage sessions and plan limits",

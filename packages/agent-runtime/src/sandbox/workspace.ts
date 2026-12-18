@@ -54,8 +54,9 @@ export class WorkspaceSetupError extends Error {
   constructor(
     readonly stage: WorkspaceSetupStage,
     readonly output: string,
+    options?: ErrorOptions,
   ) {
-    super(`Workspace ${stage} failed${output ? `: ${output}` : ""}`);
+    super(`Workspace ${stage} failed${output ? `: ${output}` : ""}`, options);
     this.name = "WorkspaceSetupError";
   }
 }
@@ -167,6 +168,7 @@ export async function provisionWorkspace(
           throw new WorkspaceSetupError(
             "create",
             error instanceof Error ? error.message : String(error),
+            { cause: error },
           );
         }),
     );

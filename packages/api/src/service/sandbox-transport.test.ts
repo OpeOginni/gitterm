@@ -1,5 +1,9 @@
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import * as sandboxIndex from "@gitterm/agent-runtime/sandbox/index";
+import { TRPCError } from "@trpc/server";
+import * as computeAccounts from "./compute-accounts";
 import * as providerConfig from "./config/provider-config";
+import { computeAccountNeedsReauthError } from "../utils/compute-account-error";
 import {
   acceptsMinimumLease,
   instaboxMacsAllowed,
@@ -39,4 +43,144 @@ test("a managed InstaBox Mac start sends the lease opt-in only when the admin ac
     globalThis.fetch = originalFetch;
   }
   expect(bodies).toEqual([{}, { acceptMinimumLease: true }]);
+});
+
+/** A user's connected account: the provider config, availability and tokens it resolves to. */
+function connectedAccount(options: {
+  enabled?: boolean;
+  baseURL?: string | null;
+  tokens: Array<string | Error>;
+  orgId?: string;
+}) {
+  const calls: Array<{ id: string; failedToken?: string }> = [];
+  const created: Record<string, unknown>[] = [];
+  const marked: Array<{ id: string; failedToken?: string }> = [];
+  const spies = [
+    spyOn(computeAccounts, "markComputeAccountNeedsReauth").mockImplementation(
+      async (id, input = {}) => {
+        marked.push({ id, ...input });
+        if (input.failedToken === "unmarkable") throw new Error("database down");
+      },
+    ),
+    spyOn(computeAccounts, "getComputeAccountProviderAvailability").mockResolvedValue({
+      enabled: options.enabled ?? true,
+      oauthConfigured: true,
+      gittermHosted: false,
+      oauthOnly: true,
+      oauthClientId: "client",
+      oauthClientSecret: null,
+      baseURL: options.baseURL ?? null,
+    }),
+    spyOn(computeAccounts, "getComputeAccountAccessToken").mockImplementation(
+      async (id, input = {}) => {
+        calls.push({ id, ...(input.failedToken ? { failedToken: input.failedToken } : {}) });
+        const next = options.tokens.shift() ?? new Error("no more tokens");
+        if (next instanceof Error) throw next;
+        return {
+          accessToken: next,
+          providerKey: "boat",
+          ...(options.orgId ? { orgId: options.orgId } : {}),
+        };
+      },
+    ),
+    spyOn(sandboxIndex, "createSandboxTransport").mockImplementation((config) => {
+      created.push(config as Record<string, unknown>);
+      return { provider: config.provider } as never;
+    }),
+  ];
+  restoreAfter.push(...spies);
+  return { calls, created, marked };
+}
+
+const restoreAfter: { mockRestore(): void }[] = [];
+afterEach(() => {
+  for (const spy of restoreAfter.splice(0)) spy.mockRestore();
+});
+
+test("a connected Boat account runs on the user's token and organization", async () => {
+  instabox = { apiKey: "admin-boat-key", oauthClientId: "client" };
+  const timeout = new TRPCError({ code: "BAD_GATEWAY", message: "Could not refresh" });
+  const { calls, created, marked } = connectedAccount({
+    tokens: ["boat-1", "boat-2", "boat-3", computeAccountNeedsReauthError("boat"), timeout],
+    orgId: "org_9",
+  });
+  await managedSandboxTransport("boat", undefined, "conn-1");
+  const config = created[0] as {
+    provider: string;
+    apiKey?: unknown;
+    org?: string;
+    accessToken: () => Promise<string>;
+    onAuthExpired: (failed: string) => Promise<string | null>;
+    onAuthRevoked: (failed: string) => Promise<void>;
+  };
+  expect(config).toMatchObject({ provider: "boat", org: "org_9" });
+  // Never the deployment's own key.
+  expect(config.apiKey).toBeUndefined();
+  // Checked when the transport is made, then read again before each request.
+  expect(calls).toEqual([{ id: "conn-1" }]);
+  expect(await config.accessToken()).toBe("boat-2");
+  expect(await config.onAuthExpired("boat-2")).toBe("boat-3");
+  expect(calls.at(-1)).toEqual({ id: "conn-1", failedToken: "boat-2" });
+  // A dead grant gives up, so the 401 surfaces; the token lookup already marked it.
+  expect(await config.onAuthExpired("boat-3")).toBeNull();
+  // A failed refresh says nothing about the grant: it must not turn into a 401.
+  await expect(config.onAuthExpired("boat-3")).rejects.toBe(timeout);
+  expect(marked).toEqual([]);
+
+  // A token the provider rejected for good is marked, guarded by that exact token.
+  await config.onAuthRevoked("boat-3");
+  await config.onAuthRevoked("unmarkable");
+  expect(marked).toEqual([
+    { id: "conn-1", failedToken: "boat-3" },
+    { id: "conn-1", failedToken: "unmarkable" },
+  ]);
+});
+
+test("a connected InstaBox account never sends the admin's organization", async () => {
+  instabox = { apiKey: "ibk_admin", orgId: "org_admin", baseURL: "https://admin.example" };
+  const { created } = connectedAccount({ tokens: ["iboa_1"], baseURL: "https://ib.example" });
+  await managedSandboxTransport("instabox", undefined, "conn-2");
+  expect(created[0]).toMatchObject({
+    provider: "instabox",
+    baseURL: "https://ib.example",
+    // Choosing a Mac on their own account is the user's acceptance of the lease.
+    acceptMinimumLease: true,
+  });
+  expect(created[0]).not.toHaveProperty("orgId");
+  expect(created[0]).not.toHaveProperty("apiKey");
+});
+
+test("a connection that needs a new sign-in fails before any call", async () => {
+  connectedAccount({ tokens: [computeAccountNeedsReauthError("boat")] });
+  await expect(managedSandboxTransport("boat", undefined, "conn-3")).rejects.toMatchObject({
+    computeAccountError: { code: "COMPUTE_ACCOUNT_NEEDS_REAUTH" },
+  });
+});
+
+test("a provider an admin turned off still serves the user's existing sandboxes", async () => {
+  const { calls, created } = connectedAccount({ enabled: false, tokens: ["iboa_1"] });
+  await managedSandboxTransport("instabox", undefined, "conn-4");
+  expect(created[0]).toMatchObject({ provider: "instabox" });
+  expect(calls).toEqual([{ id: "conn-4" }]);
+});
+
+test("an OAuth-only provider without a connection asks the user to connect", async () => {
+  instabox = { oauthClientId: "client" };
+  await expect(managedSandboxTransport("instabox")).rejects.toThrow(
+    "Connect your InstaBox account in Compute settings to use InstaBox.",
+  );
+  await expect(managedSandboxTransport("boat")).rejects.toThrow(
+    "Connect your Boat account in Compute settings to use Boat.",
+  );
+  // A provider with neither still points at the admin settings.
+  instabox = {};
+  await expect(managedSandboxTransport("boat")).rejects.toThrow("configured by an admin");
+});
+
+test("a connection id on a provider without user accounts is ignored", async () => {
+  instabox = { apiKey: "e2b_admin" };
+  const { created, calls } = connectedAccount({ tokens: [] });
+  await managedSandboxTransport("e2b", undefined, "conn-5");
+  expect(created[0]).toEqual({ provider: "e2b", apiKey: "e2b_admin" });
+  expect(calls).toHaveLength(0);
 });

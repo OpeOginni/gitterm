@@ -5,13 +5,18 @@ import { trackIntegrationAdded } from "@/lib/analytics";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
 import { toast } from "sonner";
-import { GITHUB_RETURN_TO_KEY } from "@/components/dashboard/github-connection";
+import { takeReturnTo } from "@/lib/return-to";
+import { queryClient, trpc } from "@/utils/trpc";
 
 /**
  * Client component that handles URL search params for success/error toasts
- * after GitHub OAuth callback redirects
+ * after OAuth callback redirects (GitHub, MCP servers, compute accounts)
  */
-export function IntegrationCallbackHandler() {
+export function IntegrationCallbackHandler({
+  basePath = "/dashboard/integrations",
+}: {
+  basePath?: string;
+}) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const handledCallback = useRef(false);
@@ -23,15 +28,29 @@ export function IntegrationCallbackHandler() {
     if (handledCallback.current) return;
     handledCallback.current = true;
 
-    // A page that started the install (e.g. bot setup) asked to get the user back.
-    const returnTo = sessionStorage.getItem(GITHUB_RETURN_TO_KEY);
-    sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
+    // A page that started the sign-in (e.g. bot setup) asked to get the user back.
+    const returnTo = takeReturnTo();
     const leave = () =>
-      returnTo?.startsWith("/dashboard/")
-        ? router.replace(returnTo as Route)
-        : window.history.replaceState({}, "", "/dashboard/integrations");
+      returnTo ? router.replace(returnTo as Route) : window.history.replaceState({}, "", basePath);
 
-    if (success === "mcp_connected" || error === "mcp_sign_in") {
+    if (success === "compute_connected" || error === "compute_sign_in") {
+      const name = searchParams.get("provider") === "instabox" ? "InstaBox" : "Boat";
+      if (success) {
+        void queryClient.invalidateQueries({ queryKey: trpc.computeAccounts.list.queryKey() });
+        void queryClient.invalidateQueries({
+          queryKey: trpc.workspace.listCloudProviders.queryKey(),
+        });
+        void queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
+        toast.success(`${name} connected`, {
+          description: `New ${name} workspaces bill your ${name} account.`,
+        });
+      } else {
+        toast.error("Sign-in didn't finish", {
+          description: searchParams.get("message") ?? undefined,
+        });
+      }
+      leave();
+    } else if (success === "mcp_connected" || error === "mcp_sign_in") {
       const message = searchParams.get("message") ?? undefined;
       if (success) toast.success("Signed in", { description: message });
       else toast.error("Sign-in didn't finish", { description: message });
@@ -54,7 +73,7 @@ export function IntegrationCallbackHandler() {
       });
       leave();
     }
-  }, [router, searchParams]);
+  }, [basePath, router, searchParams]);
 
   // This component doesn't render anything visible
   return null;
