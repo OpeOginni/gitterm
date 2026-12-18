@@ -35,9 +35,6 @@ export function githubInstallUrl(slug: string): string {
   return `https://github.com/apps/${slug}/installations/new?redirect_uri=${encodeURIComponent(redirectUrl)}`;
 }
 
-/** Remembered across the GitHub round trip so the callback can return the user to this page. */
-export const GITHUB_RETURN_TO_KEY = "gitterm:github-return-to";
-
 type Installation = {
   id: string;
   integrationId: string;

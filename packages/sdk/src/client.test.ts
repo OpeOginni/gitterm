@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { GittermError, WorkspaceLifecycleError } from "./errors";
+import { ComputeAccountError, GittermError, WorkspaceLifecycleError } from "./errors";
 import { createGittermClient } from "./client";
 import { apiEndpoint, trpcEndpoint } from "./transport";
 import type { WorkspaceCreateInput, WorkspaceProviderSelection } from "./types";
@@ -185,6 +185,76 @@ test.each([
     if (expected !== "BAD_REQUEST") expect(error).toBeInstanceOf(WorkspaceLifecycleError);
   },
 );
+
+test("maps a refused compute account to ComputeAccountError, and retries can use GitTerm credits", async () => {
+  const bodies: unknown[] = [];
+  const fetchStub = (async (_input: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(
+      JSON.stringify([
+        {
+          error: {
+            message: "COMPUTE_ACCOUNT_BILLING: Boat needs a plan change on the account.",
+            code: -32600,
+            data: {
+              code: "PAYMENT_REQUIRED",
+              httpStatus: 402,
+              path: "sandbox.create",
+              computeAccountError: {
+                code: "COMPUTE_ACCOUNT_BILLING",
+                provider: "boat",
+                providerName: "Boat",
+                billingUrl: "https://boat.dev/billing",
+                canUseGittermCredits: true,
+              },
+            },
+          },
+        },
+      ]),
+      { status: 402, headers: { "content-type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+  const client = createGittermClient({ token: "gt_test", fetch: fetchStub });
+
+  const error = await client.sandboxes
+    .create({ provider: "boat", lifetimeMinutes: 30, useGittermCredits: true })
+    .catch((caught: unknown) => caught);
+  expect(JSON.stringify(bodies[0])).toContain('"useGittermCredits":true');
+  expect(error).toBeInstanceOf(ComputeAccountError);
+  expect(error).toBeInstanceOf(GittermError);
+  expect(error).toMatchObject({
+    code: "COMPUTE_ACCOUNT_BILLING",
+    computeAccountCode: "COMPUTE_ACCOUNT_BILLING",
+    provider: "boat",
+    providerName: "Boat",
+    billingUrl: "https://boat.dev/billing",
+    canUseGittermCredits: true,
+    status: 402,
+  });
+
+  // Without structured data it stays an ordinary error.
+  const plain = createGittermClient({
+    token: "gt_test",
+    fetch: (async () =>
+      new Response(
+        JSON.stringify([
+          {
+            error: {
+              message: "COMPUTE_ACCOUNT_BILLING: from an older server",
+              code: -32600,
+              data: { code: "BAD_REQUEST", httpStatus: 400, computeAccountError: null },
+            },
+          },
+        ]),
+        { status: 400, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch,
+  });
+  const older = await plain.sandboxes
+    .create({ lifetimeMinutes: 30 })
+    .catch((caught: unknown) => caught);
+  expect(older).not.toBeInstanceOf(ComputeAccountError);
+  expect((older as GittermError).code).toBe("BAD_REQUEST");
+});
 
 function trpcOk(result: unknown): Response {
   return new Response(JSON.stringify([{ result: { data: result } }]), {

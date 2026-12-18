@@ -150,6 +150,18 @@ import {
   parseSandboxHandle,
 } from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
+import { ComputeAccountTRPCError } from "../../utils/compute-account-error";
+import {
+  canUseGittermCreditsFor,
+  getComputeAccountProviderAvailability,
+  resolveComputeAccountPayer,
+  translateComputeAccountError,
+} from "../../service/compute-accounts";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
+import {
+  isOAuthSandboxProvider,
+  type OAuthSandboxProviderKey,
+} from "@gitterm/schema/provider-registry";
 import {
   findProjectSnapshot,
   projectSnapshotProvider,
@@ -394,6 +406,11 @@ export const workspaceMetadataSchema = z
 
 const workspaceCreateBaseSchema = z.strictObject({
   name: z.string().optional(),
+  /**
+   * Run Boat or InstaBox on GitTerm credits even when the user connected their own account,
+   * for example after their account ran out of credit.
+   */
+  useGittermCredits: z.literal(true).optional(),
   idempotencyKey: z.string().trim().min(1).max(255).optional(),
   /** Caller-owned tags, returned on the workspace and filterable in listWorkspaces. */
   metadata: workspaceMetadataSchema.optional(),
@@ -623,9 +640,19 @@ async function resolveWorkspaceCreateIntent(
     },
     orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
   });
-  const eligibleProviders = providerRows.filter((candidate) =>
-    canRunOnProvider(entitlements, candidate.providerKey, "workspace"),
-  );
+  // The user's own compute account bills them directly, so their plan doesn't limit it.
+  const accounts = rawInput.useGittermCredits
+    ? new Map<string, { account: ComputeAccountView | null; hidden: boolean }>()
+    : await userComputeAccounts(userId, providerRows);
+  const eligibleProviders = providerRows.filter((candidate) => {
+    const own = accounts.get(candidate.providerKey);
+    // Only users' own accounts run there, and this user has none.
+    if (own?.hidden) return false;
+    return own?.account?.status === "connected"
+      ? isProviderImplemented(candidate.providerKey) &&
+          supportsWorkload(candidate.providerKey, "workspace")
+      : canRunOnProvider(entitlements, candidate.providerKey, "workspace");
+  });
 
   let candidates = eligibleProviders;
   if (providerSelection) {
@@ -750,15 +777,18 @@ async function resolveMachineSelection(
   provider: CloudProviderType,
   entitlements: Entitlements,
   requested: { machineProfileId?: string },
+  /** On the user's own compute account: any size, and Macs whose lease they accept by choosing. */
+  userAccount = false,
 ): Promise<MachineProfileType | undefined> {
   const mode = provider.machineSelectionPolicy.mode;
-  const access = entitlements.machineAccess;
+  const access = userAccount ? "any" : entitlements.machineAccess;
 
   const profiles = await db.query.machineProfile.findMany({
     ...enabledMachineProfiles,
     where: and(enabledMachineProfiles.where, eq(machineProfile.cloudProviderId, provider.id)),
   });
-  const instaboxMacs = provider.providerKey === "instabox" && (await instaboxMacsAllowed());
+  const instaboxMacs =
+    provider.providerKey === "instabox" && (userAccount || (await instaboxMacsAllowed()));
   const requestedProfile = profiles.find((p) => p.id === requested.machineProfileId);
   const blocked =
     requestedProfile && workspaceProfileBlock(provider.providerKey, requestedProfile, instaboxMacs);
@@ -853,12 +883,16 @@ async function startPausedWorkspace(
     });
   }
   const billing = await getBilling();
-  const allowance = await billing.checkRunAllowance(record.userId, {
-    action,
-    workspaceId: record.id,
-    machineProfileId: record.machineProfileId,
-  });
-  if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+  // On the user's own compute account they pay the provider, so GitTerm credits don't apply.
+  const userAccount = Boolean(record.providerConnectionId);
+  if (!userAccount) {
+    const allowance = await billing.checkRunAllowance(record.userId, {
+      action,
+      workspaceId: record.id,
+      machineProfileId: record.machineProfileId,
+    });
+    if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+  }
 
   const [provider] = await db
     .select()
@@ -882,9 +916,9 @@ async function startPausedWorkspace(
   });
   const isSandbox = imageRecord?.agentType.key === SANDBOX_AGENT_KEY;
   // Paused ones don't count toward the running limit, so resuming one has to check it. Local
-  // workspaces use none of our compute.
+  // workspaces and those on the user's own compute account use none of our compute.
   const limit =
-    provider.providerKey === "local"
+    provider.providerKey === "local" || userAccount
       ? { kind: "workspace" as const, max: null }
       : runningLimit(
           await billing.getEntitlements(record.userId),
@@ -1045,6 +1079,13 @@ async function startPausedWorkspace(
         if (error instanceof SandboxProviderError && error.code === "disk_unavailable") {
           throw new WorkspaceLifecycleTRPCError("WORKSPACE_NON_RECOVERABLE", error.message);
         }
+        if (record.providerConnectionId && isOAuthSandboxProvider(provider.providerKey)) {
+          const translated = await translateComputeAccountError(error, {
+            provider: provider.providerKey,
+            canUseGittermCredits: false,
+          });
+          if (translated instanceof ComputeAccountTRPCError) throw translated;
+        }
         if (error instanceof TRPCError) throw error;
         if (action === "resume") {
           throw new TRPCError({
@@ -1058,6 +1099,66 @@ async function startPausedWorkspace(
     },
     claimLease,
   );
+}
+
+const noGittermCredits = async () => false;
+
+type ComputeAccountView = { status: "connected" | "needs_reauth"; label: string | null };
+
+const computeAccountColumns = {
+  columns: { providerKey: true, accountLabel: true, status: true },
+} as const;
+
+/** The user's own compute account a workspace runs on, or null for GitTerm's. */
+function presentComputeAccount(
+  connection: { providerKey: string; accountLabel: string | null; status: string } | null,
+): {
+  provider: OAuthSandboxProviderKey;
+  label: string | null;
+  status: ComputeAccountView["status"];
+} | null {
+  if (!connection || !isOAuthSandboxProvider(connection.providerKey)) return null;
+  return {
+    provider: connection.providerKey,
+    label: connection.accountLabel,
+    // A reconnect in progress keeps the grant it replaces.
+    status: connection.status === "needs_reauth" ? "needs_reauth" : "connected",
+  };
+}
+
+/**
+ * For each Boat or InstaBox provider in `providers`: the user's own account there, and whether
+ * to hide the provider because only users' own accounts run there and the user has none.
+ */
+async function userComputeAccounts(
+  userId: string,
+  providers: Array<{ providerKey: string }>,
+): Promise<Map<string, { account: ComputeAccountView | null; hidden: boolean }>> {
+  const keys = [
+    ...new Set(providers.map((provider) => provider.providerKey).filter(isOAuthSandboxProvider)),
+  ];
+  const result = new Map<string, { account: ComputeAccountView | null; hidden: boolean }>();
+  if (!keys.length) return result;
+  const rows = await db
+    .select({
+      providerKey: sandboxProviderConnection.providerKey,
+      status: sandboxProviderConnection.status,
+      label: sandboxProviderConnection.accountLabel,
+    })
+    .from(sandboxProviderConnection)
+    .where(eq(sandboxProviderConnection.userId, userId));
+  await Promise.all(
+    keys.map(async (key) => {
+      const row = rows.find((candidate) => candidate.providerKey === key);
+      const account =
+        row && row.status !== "pending"
+          ? { status: row.status as ComputeAccountView["status"], label: row.label }
+          : null;
+      const hidden = !account && (await getComputeAccountProviderAvailability(key)).oauthOnly;
+      result.set(key, { account, hidden });
+    }),
+  );
+  return result;
 }
 
 export const workspaceRouter = router({
@@ -1195,11 +1296,17 @@ export const workspaceRouter = router({
         const instaboxMacs = providers.some((provider) => provider.providerKey === "instabox")
           ? await instaboxMacsAllowed()
           : false;
+        const accounts = await userComputeAccounts(ctx.session.user.id, providers);
         const workloadsOf = (providerKey: string | null): ProviderWorkload[] =>
           (["workspace", "sandbox"] as const).filter((workload) =>
-            canRunOnProvider(entitlements, providerKey, workload),
+            // The user's own account bills them directly, so their plan doesn't limit it.
+            accounts.get(providerKey ?? "")?.account
+              ? isProviderImplemented(providerKey!) && supportsWorkload(providerKey!, workload)
+              : canRunOnProvider(entitlements, providerKey, workload),
           );
         const planVisibleProviders = providers.filter((provider) => {
+          // Not hosted by GitTerm and not connected: the user connects it in Compute settings.
+          if (accounts.get(provider.providerKey)?.hidden) return false;
           const workloads = workloadsOf(provider.providerKey);
           return input?.workload ? workloads.includes(input.workload) : workloads.length > 0;
         });
@@ -1207,6 +1314,7 @@ export const workspaceRouter = router({
         const providersWithEditorSupport = await Promise.all(
           planVisibleProviders.map(async (provider) => {
             let regions = provider.regions;
+            const account = accounts.get(provider.providerKey)?.account ?? null;
 
             if (provider.providerKey === "aws") {
               // AWS providers are region-scoped (one cloud_provider row per region).
@@ -1248,15 +1356,28 @@ export const workspaceRouter = router({
                     )
                   : [],
               regions,
-              // Local compute isn't billed, so its sizes need no price.
-              machineProfiles: describeMachineProfiles(
-                provider,
-                entitlements,
-                billing.enabled && provider.providerKey !== "local" ? prices : null,
-                instaboxMacs,
-              ),
+              // Local compute and the user's own account aren't billed by GitTerm, so their
+              // sizes need no price.
+              // A connection needing a new sign-in shows GitTerm's sizes: that is where it can run.
+              machineProfiles:
+                account?.status === "connected"
+                  ? describeMachineProfiles(
+                      provider,
+                      { ...entitlements, machineAccess: "any" },
+                      null,
+                      // Choosing a Mac on their own account accepts its 24-hour lease.
+                      true,
+                    )
+                  : describeMachineProfiles(
+                      provider,
+                      entitlements,
+                      billing.enabled && provider.providerKey !== "local" ? prices : null,
+                      instaboxMacs,
+                    ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
               workloads: workloadsOf(provider.providerKey),
+              /** The user's own compute account on this provider, when connected. */
+              account,
             };
           }),
         );
@@ -1311,10 +1432,15 @@ export const workspaceRouter = router({
       ? await instaboxMacsAllowed()
       : false;
 
-    // The catalog lists cloud providers only: local has no provider key.
+    const accounts = await userComputeAccounts(ctx.session.user.id, providers);
+    // The catalog lists cloud providers only: local has no provider key. The user's own compute
+    // account bills them directly, so their plan doesn't limit it.
     const catalogEligible = (providerKey: string) =>
       providerKeySchema.safeParse(providerKey).success &&
-      canRunOnProvider(entitlements, providerKey, "workspace");
+      !accounts.get(providerKey)?.hidden &&
+      (accounts.get(providerKey)?.account
+        ? isProviderImplemented(providerKey) && supportsWorkload(providerKey, "workspace")
+        : canRunOnProvider(entitlements, providerKey, "workspace"));
     const effectiveDefaultProvider = pickDefaultProvider(
       providers.filter((provider) => catalogEligible(provider.providerKey)),
       currentUser?.defaultCloudProviderId,
@@ -1385,11 +1511,19 @@ export const workspaceRouter = router({
             location: providerRegion.location,
           })),
           location: provider.location,
-          machines: describeMachineProfiles(
-            provider,
-            entitlements,
-            billing.enabled ? prices : null,
-            instaboxMacs,
+          machines: (accounts.get(provider.providerKey)?.account?.status === "connected"
+            ? describeMachineProfiles(
+                provider,
+                { ...entitlements, machineAccess: "any" },
+                null,
+                true,
+              )
+            : describeMachineProfiles(
+                provider,
+                entitlements,
+                billing.enabled ? prices : null,
+                instaboxMacs,
+              )
           )
             .filter((profile) => profile.available)
             .map(({ available: _available, ...profile }) => profile),
@@ -1481,6 +1615,7 @@ export const workspaceRouter = router({
               },
             },
             cloudProvider: true,
+            providerConnection: computeAccountColumns,
           },
           orderBy: (workspaceTable, { desc: descending }) =>
             status === "terminated"
@@ -1492,11 +1627,12 @@ export const workspaceRouter = router({
 
         return {
           success: true,
-          workspaces: workspaces.map((record) => ({
+          workspaces: workspaces.map(({ providerConnection, ...record }) => ({
             ...record,
             serverPassword: null,
             hasAccessCredential: Boolean(record.serverPassword),
             keepsFilesWhenPaused: keepsFilesWhenPaused(record),
+            computeAccount: presentComputeAccount(providerConnection),
           })),
           pagination: {
             total,
@@ -1535,6 +1671,7 @@ export const workspaceRouter = router({
                 agentType: true,
               },
             },
+            providerConnection: computeAccountColumns,
           },
         });
 
@@ -1545,12 +1682,14 @@ export const workspaceRouter = router({
           });
         }
 
+        const { providerConnection, ...record } = workspaceRecord;
         return {
           success: true,
           workspace: {
-            ...workspaceRecord,
+            ...record,
             serverPassword: null,
-            hasAccessCredential: Boolean(workspaceRecord.serverPassword),
+            hasAccessCredential: Boolean(record.serverPassword),
+            computeAccount: presentComputeAccount(providerConnection),
           },
         };
       } catch (error) {
@@ -2325,6 +2464,10 @@ export const workspaceRouter = router({
 
       let selectedProviderName = "unknown provider";
       let selectedProviderKey = "unknown";
+      // The user's own Boat or InstaBox account the workspace runs on; null for GitTerm's.
+      let providerConnectionId: string | null = null;
+      // Whether a create the user's account refused could run on GitTerm credits instead.
+      let canUseGittermCredits: () => Promise<boolean> = noGittermCredits;
       let workspaceReservedBeforeProvision = false;
       let provisionStartedAt = 0;
       // Set once a machine is being started from a project snapshot.
@@ -2357,7 +2500,36 @@ export const workspaceRouter = router({
         let selectedProviderConfig: DecryptedProviderConfig | null = null;
 
         const providerKey = (cloudProviderRecord.providerKey ?? "local").toLowerCase();
-        if (!canRunOnProvider(entitlements, providerKey, "workspace")) {
+        if (isOAuthSandboxProvider(providerKey)) {
+          canUseGittermCredits = async () =>
+            canUseGittermCreditsFor({
+              userId,
+              provider: providerKey,
+              kind: "workspace",
+              entitlements,
+              // The plan's own machine rules, as a create on GitTerm credits would apply them.
+              machineAllowed:
+                canRunOnProvider(entitlements, providerKey, "workspace") &&
+                (await resolveMachineSelection(cloudProviderRecord, entitlements, input).then(
+                  () => true,
+                  () => false,
+                )),
+              machineProfileId: input.machineProfileId,
+            });
+          providerConnectionId = await resolveComputeAccountPayer({
+            userId,
+            providerKey,
+            useGittermCredits: input.useGittermCredits,
+            canUseGittermCredits,
+          });
+        }
+        // The user's own compute account bills them directly: no plan, credit or running limit.
+        const userAccount = providerConnectionId !== null;
+        if (
+          userAccount
+            ? !isProviderImplemented(providerKey) || !supportsWorkload(providerKey, "workspace")
+            : !canRunOnProvider(entitlements, providerKey, "workspace")
+        ) {
           throw new TRPCError(
             !isProviderImplemented(providerKey)
               ? { code: "BAD_REQUEST", message: "Selected cloud provider is no longer supported" }
@@ -2376,6 +2548,7 @@ export const workspaceRouter = router({
           cloudProviderRecord,
           entitlements,
           input,
+          userAccount,
         );
 
         if (providerKey !== "local") {
@@ -2453,8 +2626,9 @@ export const workspaceRouter = router({
           }
         }
 
-        // Check quota only for cloud workspaces (local doesn't use our resources)
-        if (!isLocal) {
+        // Check quota only for cloud workspaces on GitTerm's account (local and the user's own
+        // compute account don't use our resources)
+        if (!isLocal && !userAccount) {
           const allowance = await billing.checkRunAllowance(userId, {
             action: "create",
             machineProfileId: selectedMachineProfile?.id,
@@ -2464,8 +2638,10 @@ export const workspaceRouter = router({
           }
         }
 
-        // Local workspaces use none of our compute, so they have no running limit.
-        const workspaceLimit = isLocal ? undefined : runningLimit(entitlements, "workspace");
+        // Local workspaces and the user's own account use none of our compute, so they have no
+        // running limit.
+        const workspaceLimit =
+          isLocal || userAccount ? undefined : runningLimit(entitlements, "workspace");
         if (workspaceLimit) await assertUnderRunningLimit(userId, workspaceLimit);
 
         // Get region info
@@ -3319,6 +3495,7 @@ export const workspaceRouter = router({
                 userId,
                 repositoryUrl: input.repo,
                 cloudProviderId: input.cloudProviderId,
+                providerConnectionId,
                 imageId: imageRecord.id,
               })
             : undefined;
@@ -3376,6 +3553,7 @@ export const workspaceRouter = router({
             googleCloudIntegrationId: googleCloudIntegrationId ?? null,
             repositoryUrl: input.repo ?? null,
             snapshotId: startSnapshot?.id ?? null,
+            providerConnectionId,
             domain,
             subdomain,
             status: "pending",
@@ -3447,6 +3625,7 @@ export const workspaceRouter = router({
                     environmentVariables: DEFAULT_DOCKER_ENV_VARS,
                     provisioningSpec,
                     snapshot: startSnapshot?.externalSnapshotId ?? undefined,
+                    providerConnectionId,
                     persistent: effectivePersistent,
                   })
                 : computeProvider.createWorkspace({
@@ -3465,6 +3644,7 @@ export const workspaceRouter = router({
                     environmentVariables: DEFAULT_DOCKER_ENV_VARS,
                     provisioningSpec,
                     snapshot: startSnapshot?.externalSnapshotId ?? undefined,
+                    providerConnectionId,
                   }),
             ),
         );
@@ -3487,6 +3667,7 @@ export const workspaceRouter = router({
           cloudProviderId: input.cloudProviderId,
           machineProfileId: selectedMachineProfile?.id ?? null,
           snapshotId: startSnapshot?.id ?? null,
+          providerConnectionId,
           launchProfileId: null,
           gitIntegrationId: input.repositoryCredentials ? null : (gitIntegrationId ?? null),
           sharedGitConnectionId,
@@ -3566,7 +3747,7 @@ export const workspaceRouter = router({
                 workspaceInfo.upstreamAccess.headers,
                 tx,
               );
-            if (!isLocal) await createUsageSession(workspaceId, userId, tx);
+            if (!isLocal && !userAccount) await createUsageSession(workspaceId, userId, tx);
           },
         );
         if (settled.cancelled) {
@@ -3685,6 +3866,8 @@ export const workspaceRouter = router({
               status: "terminated",
               authVersion: sql`${workspace.authVersion} + 1`,
               updatedAt: new Date(),
+              // A retry with the same key, say on GitTerm credits, makes a new workspace.
+              idempotencyKey: null,
               metadata:
                 selectedProviderKey === "aws" && error instanceof AwsWorkspaceStartupError
                   ? {
@@ -3713,6 +3896,14 @@ export const workspaceRouter = router({
               console.error("Failed provisioning cleanup will be retried:", cleanupError),
             );
           }
+        }
+        // The user's own account refused: say how to fix it there, or to use GitTerm credits.
+        if (providerConnectionId && isOAuthSandboxProvider(selectedProviderKey)) {
+          const translated = await translateComputeAccountError(error, {
+            provider: selectedProviderKey,
+            canUseGittermCredits,
+          });
+          if (translated instanceof ComputeAccountTRPCError) throw translated;
         }
         // A snapshot that no longer starts must not stop the caller from working: say so in
         // a way it can recognise, so it can create the workspace fresh instead.

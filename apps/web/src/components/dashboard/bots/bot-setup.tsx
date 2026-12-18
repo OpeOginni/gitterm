@@ -168,7 +168,11 @@ export function BotSetup({
     ...new Map(
       (providersList?.cloudProviders ?? []).map((entry) => [
         entry.providerKey,
-        { key: entry.providerKey, name: entry.providerKey === "aws" ? "AWS" : entry.name },
+        {
+          key: entry.providerKey,
+          name: entry.providerKey === "aws" ? "AWS" : entry.name,
+          ownAccount: entry.account?.status === "connected",
+        },
       ]),
     ).values(),
   ];

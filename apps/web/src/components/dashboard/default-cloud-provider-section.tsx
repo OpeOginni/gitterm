@@ -15,6 +15,8 @@ import {
   formatHourlyPrice,
   formatMachineSize,
   getIcon,
+  hasMacLease,
+  MAC_LEASE_NOTE,
   type CloudProvider,
 } from "@/components/dashboard/create-instance/types";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -180,6 +182,7 @@ function ProviderCell({
 }) {
   const regionCount = provider.regions?.length ?? 0;
   const sizes = provider.machineProfiles ?? [];
+  const ownAccount = provider.account?.status === "connected";
 
   return (
     <LineCell className="p-0">
@@ -205,8 +208,18 @@ function ProviderCell({
             />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-medium text-fg">{provider.name}</span>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[15px] font-medium text-fg">{provider.name}</span>
+              {ownAccount ? (
+                <span className="shrink-0 text-[12.5px] text-fg-3">Your account</span>
+              ) : provider.account?.status === "needs_reauth" ? (
+                <StatusDot tone="warn" className="shrink-0">
+                  Sign in again
+                </StatusDot>
+              ) : null}
+            </span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-fg-3">
+              {ownAccount ? <span>Billed by {provider.name}</span> : null}
               {regionCount > 0 ? (
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="size-3" />
@@ -276,12 +289,17 @@ function ProviderCell({
                       ? "Not on your plan"
                       : size.priceMicrosPerHour != null
                         ? formatHourlyPrice(size.priceMicrosPerHour)
-                        : ""}
+                        : hasMacLease(provider, size)
+                          ? "24h min lease"
+                          : ""}
                   </span>
                 </li>
               );
             })}
           </ul>
+        ) : null}
+        {sizes.some((size) => hasMacLease(provider, size)) ? (
+          <span className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</span>
         ) : null}
       </button>
     </LineCell>

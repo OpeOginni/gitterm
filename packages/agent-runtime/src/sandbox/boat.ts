@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { BoatApi, Configuration, ResponseError, waitUntilReady, type Sandbox } from "@boatdev/sdk";
-import { boat, getBoatUrl, readBoatFile, writeBoatFile } from "@computesdk/boat";
-import { directInstances } from "./computesdk";
+import {
+  BoatApi,
+  Configuration,
+  ResponseError,
+  waitUntilReady,
+  type Middleware,
+  type Sandbox,
+} from "@boatdev/sdk";
+import { getBoatUrl, readBoatFile, writeBoatFile } from "@computesdk/boat";
 import {
   accountHash,
   classifyFailure,
@@ -10,8 +16,10 @@ import {
   SandboxProviderError,
   shellQuote,
   terminated,
+  tokenReader,
   validateLifetime,
   validatePort,
+  type RefreshableSandboxAuth,
   type SandboxProviderInfo,
   type SandboxTransport,
 } from "./types";
@@ -19,7 +27,85 @@ import {
 const profile = SANDBOX_PROVIDER_PROFILES.boat;
 const BASE_URL = "https://boat.dev/api/v1";
 const NAME_PREFIX = "gitterm-sbx-";
-const failure = (error: unknown, action: string) => classifyFailure("Boat", error, action);
+const STOP_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_TIMEOUT_MS = 30 * 60_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type BoatErrorBody = {
+  code?: string;
+  message?: string;
+  billingUrl?: unknown;
+  error?: string | { code?: string; message?: string; details?: { billingUrl?: unknown } } | null;
+};
+
+/** Boat's JSON error body, read from a copy so the response stays readable. */
+async function errorBody(error: unknown): Promise<BoatErrorBody | null> {
+  if (!(error instanceof ResponseError)) return null;
+  try {
+    const body = await error.response.clone().json();
+    return body && typeof body === "object" ? (body as BoatErrorBody) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 403 codes that a plan or payment change fixes, not a different credential. */
+const BILLING_FORBIDDEN = new Set([
+  "plan_required",
+  "machine_class_plan_required",
+  "trial_machine_class_not_allowed",
+  "org_suspended",
+]);
+
+async function failure(error: unknown, action: string): Promise<SandboxProviderError> {
+  if (!(error instanceof ResponseError)) return classifyFailure("Boat", error, action);
+  const status = error.response.status;
+  const body = await errorBody(error);
+  const nested = body?.error && typeof body.error === "object" ? body.error : undefined;
+  const providerCode =
+    body?.code ?? nested?.code ?? (typeof body?.error === "string" ? body.error : undefined);
+  const url = body?.billingUrl ?? nested?.details?.billingUrl;
+  const billingUrl = typeof url === "string" ? url : undefined;
+  const detail = providerCode ? ` (${providerCode})` : "";
+  if (status === 402 || (status === 403 && providerCode && BILLING_FORBIDDEN.has(providerCode)))
+    return new SandboxProviderError(
+      "billing",
+      `Boat needs a plan or billing change on the account to ${action}${detail}.`,
+      { billingUrl, providerCode },
+    );
+  if (status === 403 && providerCode === "api_key_action_forbidden")
+    return new SandboxProviderError(
+      "scope",
+      `The Boat credential is not allowed to ${action}${detail}.`,
+      { providerCode },
+    );
+  if (status === 429)
+    return new SandboxProviderError(
+      "rate_limited",
+      `Boat refused the request to ${action}: a rate or usage limit was reached${detail}.`,
+      { providerCode },
+    );
+  if (status === 401)
+    return new SandboxProviderError(
+      "auth",
+      `Boat rejected the credential while trying to ${action}.`,
+      { providerCode },
+    );
+  if (status === 400 && providerCode === "org_required")
+    return new SandboxProviderError(
+      "provider",
+      `Boat needs an organization to ${action}: set org to the Boat organization id.`,
+      { providerCode },
+    );
+  if (status === 400 && providerCode === "environment_required")
+    return new SandboxProviderError(
+      "provider",
+      `Boat needs an environment to ${action}: set a default environment for the organization in Boat.`,
+      { providerCode },
+    );
+  const classified = classifyFailure("Boat", error, action);
+  return new SandboxProviderError(classified.code, classified.message, { providerCode });
+}
 
 function infoFrom(box: Sandbox): SandboxProviderInfo {
   const match = new RegExp(`^${NAME_PREFIX}([a-f0-9]{10})-`).exec(box.name ?? "");
@@ -45,22 +131,53 @@ function infoFrom(box: Sandbox): SandboxProviderInfo {
  * are not started and receive no credentials. At its `ttlSeconds` Boat stops and archives
  * the box rather than deleting it, so storage remains until `destroy`.
  */
-export function createBoatSandboxTransport(config: {
-  apiKey: string;
-  size?: "small" | "default" | "large" | "xlarge";
-  /** A named snapshot every box starts from, unless the create call names another. */
-  snapshot?: string;
-}): SandboxTransport {
-  if (!config.apiKey?.trim()) throw new SandboxProviderError("auth", "Boat apiKey is empty.");
-  const client = new BoatApi(new Configuration({ basePath: BASE_URL, accessToken: config.apiKey }));
-  const provider = boat({ apiKey: config.apiKey, baseURL: BASE_URL, snapshotTimeout: 30 * 60_000 });
-  const direct = directInstances("Boat", provider.instances);
+export function createBoatSandboxTransport(
+  config: RefreshableSandboxAuth & {
+    /** Boat organization id, sent as `X-Boat-Org` on every request. */
+    org?: string;
+    size?: "small" | "default" | "large" | "xlarge";
+    /** A named snapshot every box starts from, unless the create call names another. */
+    snapshot?: string;
+  },
+): SandboxTransport {
+  const tokens = tokenReader("Boat", config);
+  const org = config.org?.trim();
+  // Boat revokes an access token as soon as it is refreshed, so a 401 retries once with the
+  // replacement. The retry is marked so a second 401 is returned instead of refreshing again.
+  const retried = new WeakSet<RequestInit>();
+  const refreshOn401: Middleware = {
+    async post({ fetch, url, init, response }) {
+      if (response.status !== 401) return;
+      const headers = new Headers(init.headers);
+      const auth = headers.get("authorization");
+      const used = auth?.replace(/^Bearer\s+/i, "").trim();
+      if (retried.has(init)) {
+        // The replacement was refused too: the grant is gone.
+        if (used) await config.onAuthRevoked?.(used).catch(() => undefined);
+        return;
+      }
+      const next = used ? await tokens.refresh(used) : undefined;
+      if (!next) return;
+      headers.set("Authorization", `Bearer ${next}`);
+      const retry = { ...init, headers };
+      retried.add(retry);
+      return fetch(url, retry);
+    },
+  };
+  const client = new BoatApi(
+    new Configuration({
+      basePath: BASE_URL,
+      accessToken: () => tokens.current(),
+      headers: org ? { "X-Boat-Org": org } : undefined,
+      middleware: config.onAuthExpired ? [refreshOn401] : [],
+    }),
+  );
 
   const get = async (id: string) => {
     try {
       return (await client.get({ sandboxId: id })).sandbox;
     } catch (error) {
-      throw failure(error, "read the sandbox");
+      throw await failure(error, "read the sandbox");
     }
   };
   const running = async (id: string) => {
@@ -93,15 +210,16 @@ export function createBoatSandboxTransport(config: {
         stderr: result.stderr ?? "",
       };
     } catch (error) {
-      throw failure(error, "run a command");
+      throw await failure(error, "run a command");
     }
   }
 
   async function destroy(id: string) {
     try {
-      await provider.instances.destroy(id);
+      await client.deleteSandbox({ sandboxId: id, xAsciiConfirmDelete: id });
     } catch (error) {
-      throw failure(error, "delete the sandbox");
+      if (error instanceof ResponseError && error.response.status === 404) return;
+      throw await failure(error, "delete the sandbox");
     }
   }
 
@@ -129,14 +247,14 @@ export function createBoatSandboxTransport(config: {
           })
         ).sandbox.id;
       } catch (error) {
-        throw failure(error, "create a sandbox");
+        throw await failure(error, "create a sandbox");
       }
       try {
         await waitUntilReady(client, id);
         await client.update({ sandboxId: id, updateSandboxRequest: { name } });
         return infoFrom(await get(id));
       } catch (error) {
-        return discardFailedCreate(destroy, id, failure(error, "prepare the sandbox"));
+        return discardFailedCreate(destroy, id, await failure(error, "prepare the sandbox"));
       }
     },
 
@@ -144,7 +262,7 @@ export function createBoatSandboxTransport(config: {
       try {
         return infoFrom((await client.get({ sandboxId: id })).sandbox);
       } catch (error) {
-        const classified = failure(error, "read the sandbox");
+        const classified = await failure(error, "read the sandbox");
         if (classified.code === "not_found") return terminated(id);
         throw classified;
       }
@@ -166,30 +284,49 @@ export function createBoatSandboxTransport(config: {
           cursor = page.pageInfo?.nextCursor;
         } while (cursor && items.length < 500);
       } catch (error) {
-        throw failure(error, "list sandboxes");
+        throw await failure(error, "list sandboxes");
       }
       return items;
     },
 
     destroy,
 
-    pause: direct.pause,
+    // Boat's stop saves the whole disk and releases the machine; resume wakes the same id.
+    async pause(id) {
+      try {
+        await client.stop({ sandboxId: id });
+        const deadline = Date.now() + STOP_TIMEOUT_MS;
+        for (;;) {
+          const { state, stop } = (await client.get({ sandboxId: id })).sandbox;
+          if (state === "archived") return;
+          if (stop?.status === "failing" || stop?.status === "failed")
+            throw new Error(`Boat could not stop the sandbox: ${stop.error ?? "unknown error"}`);
+          if (state === "error" || state === "cancelled")
+            throw new Error(`The Boat sandbox entered state ${state}.`);
+          if (Date.now() >= deadline)
+            throw new Error("Timed out waiting for Boat to stop the sandbox.");
+          await sleep(500);
+        }
+      } catch (error) {
+        throw await failure(error, "stop the sandbox");
+      }
+    },
 
     async resume(id) {
       try {
         await client.resume({ sandboxId: id, resumeRequest: { noEnv: true } });
         await waitUntilReady(client, id);
       } catch (error) {
-        if (error instanceof ResponseError && error.response.status === 409) {
-          const body = await error.response.json().catch(() => null);
-          if (body?.code === "snapshot_data_expired") {
-            throw new SandboxProviderError(
-              "disk_unavailable",
-              "Boat's saved workspace disk has expired.",
-            );
-          }
-        }
-        throw failure(error, "resume the sandbox");
+        if (
+          error instanceof ResponseError &&
+          error.response.status === 409 &&
+          (await errorBody(error))?.code === "snapshot_data_expired"
+        )
+          throw new SandboxProviderError(
+            "disk_unavailable",
+            "Boat's saved workspace disk has expired.",
+          );
+        throw await failure(error, "resume the sandbox");
       }
     },
 
@@ -200,7 +337,7 @@ export function createBoatSandboxTransport(config: {
           updateSandboxRequest: { ttlSeconds: Math.ceil(timeoutMs / 1000) },
         });
       } catch (error) {
-        throw failure(error, "extend the sandbox lifetime");
+        throw await failure(error, "extend the sandbox lifetime");
       }
     },
 
@@ -215,7 +352,7 @@ export function createBoatSandboxTransport(config: {
       try {
         await writeBoatFile(sandbox, path, data);
       } catch (error) {
-        throw failure(error, "upload a file");
+        throw await failure(error, "upload a file");
       }
     },
 
@@ -224,7 +361,7 @@ export function createBoatSandboxTransport(config: {
       try {
         return await readBoatFile(sandbox, path);
       } catch (error) {
-        throw failure(error, "download a file");
+        throw await failure(error, "download a file");
       }
     },
 
@@ -238,7 +375,7 @@ export function createBoatSandboxTransport(config: {
         url.searchParams.delete("_token");
         return { url: url.toString(), headers: { cookie: `_port_auth=${token}` } };
       } catch (error) {
-        throw failure(error, "get a private preview");
+        throw await failure(error, "get a private preview");
       }
     },
 
@@ -246,16 +383,29 @@ export function createBoatSandboxTransport(config: {
       async create(id, name) {
         try {
           const key = name.length > 63 ? `${name.slice(0, 52)}-${accountHash(name)}` : name;
-          return (await provider.snapshot.create(id, { name: key })).id;
+          let snapshot = (
+            await client.saveNamedSnapshot({
+              namedSnapshotSaveRequest: { sandboxId: id, name: key },
+            })
+          ).snapshot;
+          const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
+          while (snapshot.status !== "ready") {
+            if (snapshot.status === "failed")
+              throw new Error(`Boat snapshot failed: ${snapshot.error ?? "unknown error"}`);
+            if (Date.now() >= deadline) throw new Error("Timed out waiting for the Boat snapshot.");
+            await sleep(2_000);
+            snapshot = (await client.getNamedSnapshot({ name: key })).snapshot;
+          }
+          return snapshot.name;
         } catch (error) {
-          throw failure(error, "snapshot the sandbox");
+          throw await failure(error, "snapshot the sandbox");
         }
       },
       async delete(snapshotId) {
         try {
-          await provider.snapshot.delete(snapshotId);
+          await client.deleteNamedSnapshot({ name: snapshotId });
         } catch (error) {
-          const classified = failure(error, "delete the snapshot");
+          const classified = await failure(error, "delete the snapshot");
           if (classified.code !== "not_found") throw classified;
         }
       },

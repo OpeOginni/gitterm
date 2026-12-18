@@ -28,6 +28,10 @@ process.on("SIGINT", () => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Only connections idle for two weeks are refreshed, so once an hour is plenty.
+const CONNECTION_REFRESH_INTERVAL_MS = 60 * 60_000;
+let lastConnectionRefreshAt = 0;
+
 async function runOnce() {
   let totalTransitions = 0;
 
@@ -233,6 +237,23 @@ async function runOnce() {
       }
     } catch (error) {
       console.error("[idle-reaper] AWS orphan cleanup failed:", error);
+    }
+
+    // ========================================================================
+    // 5. Refresh users' compute account sign-ins before their refresh tokens expire
+    // ========================================================================
+    if (Date.now() - lastConnectionRefreshAt >= CONNECTION_REFRESH_INTERVAL_MS) {
+      lastConnectionRefreshAt = Date.now();
+      try {
+        const { refreshed, failed } =
+          await internalClient.internal.refreshSandboxConnections.mutate();
+        if (refreshed || failed)
+          console.log(
+            `[idle-reaper] Compute account refresh: ${refreshed} refreshed, ${failed} failed`,
+          );
+      } catch (error) {
+        console.error("[idle-reaper] Compute account refresh failed:", error);
+      }
     }
 
     console.log(`[idle-reaper] Pass completed. Lifecycle transitions: ${totalTransitions}`);
