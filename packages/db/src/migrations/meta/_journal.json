@@ -393,6 +393,13 @@
       "when": 1797617119630,
       "tag": "0055_workspace_name_locked",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797669103023,
+      "tag": "0056_workspace_session_count",
+      "breakpoints": true
     }
   ]
 }

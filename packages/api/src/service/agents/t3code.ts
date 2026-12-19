@@ -11,12 +11,13 @@ import {
 } from "./opencode";
 import { opencodeCredentialFiles } from "@gitterm/agent-runtime/opencode-credentials";
 import {
-  OPENCODE_WORKSPACE_PLUGIN,
+  opencodeWorkspacePlugin,
   OPENCODE_WORKSPACE_PLUGIN_PATH,
 } from "@gitterm/agent-runtime/opencode-workspace";
 import { buildOpencodeCliConfig } from "@gitterm/agent-runtime/opencode-config";
 import type { AgentProvisioner, AgentProvisionerContext, UserProviderCredential } from "./types";
 import { buildT3OriginBridgeSource, T3_ORIGIN_BRIDGE_PATH } from "./t3-origin-bridge";
+import { T3_SESSIONS_PATH, T3_SESSIONS_SOURCE } from "./session-reporters";
 
 export const T3_SERVE_PORT = 4096;
 const CLAUDE_SETTINGS_PATH = "~/.claude/settings.json";
@@ -78,6 +79,7 @@ export const t3codeProvisioner: AgentProvisioner = {
       path: T3_ORIGIN_BRIDGE_PATH,
       contentBase64: toBase64(buildT3OriginBridgeSource(ctx.workspaceHostname)),
     });
+    files.push({ path: T3_SESSIONS_PATH, contentBase64: toBase64(T3_SESSIONS_SOURCE) });
 
     // Subscription sign-in is done by Claude Code itself in the workspace.
     const anthropic = findCredential(ctx.credentials, "anthropic");
@@ -104,7 +106,7 @@ export const t3codeProvisioner: AgentProvisioner = {
     files.push(...opencodeCredentialFiles(buildOpencodeCredentials(ctx.credentials)));
     files.push({
       path: OPENCODE_WORKSPACE_PLUGIN_PATH,
-      contentBase64: toBase64(OPENCODE_WORKSPACE_PLUGIN),
+      contentBase64: toBase64(opencodeWorkspacePlugin({ reportSessions: false })),
     });
     files.push({
       path: OPENCODE_CONFIG_PATH,

@@ -86,6 +86,7 @@ capability declaration as well. Unknown keys fail closed.
 | Central OAuth refresh integration | Yes               | OpenCode V2 only             | No: Pi refreshes its own `auth.json`  |
 | Native saved configs              | OpenCode          | OpenCode, Claude Code, Codex | None                                  |
 | Session moves                     | `/cloud` plugin   | `gitterm move` adapter       | Adapter plus `/cloud` extension       |
+| Dashboard session count           | Workspace plugin  | Origin bridge polls threads  | Serve command polls session files     |
 
 Pi has no server, so its workspace serves Pi in ttyd inside tmux (`packages/schema/src/pi.ts`).
 Its image is a plain Node 24 image with Pi installed by `setupCommands`; E2B has no Pi

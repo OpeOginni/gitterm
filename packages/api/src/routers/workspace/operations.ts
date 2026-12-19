@@ -222,6 +222,23 @@ export const workspaceOperationsRouter = router({
       return updated ? { name: updated.name, applied: true } : { name: row!.name, applied: false };
     }),
 
+  /** The workspace's agent reports how many sessions it has, for the dashboard. */
+  reportSessions: workspaceAuthProcedure
+    .input(z.object({ count: z.number().int().min(0).max(100_000) }))
+    .mutation(async ({ input, ctx }) => {
+      const { workspaceAuth } = ctx;
+      if (!workspaceJWT.hasScope(workspaceAuth, "workspace:sessions")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
+      }
+      // No updatedAt, as in setTitle.
+      const updated = await db
+        .update(workspace)
+        .set({ sessionCount: input.count })
+        .where(and(eq(workspace.id, workspaceAuth.workspaceId), ne(workspace.status, "terminated")))
+        .returning({ id: workspace.id });
+      return { applied: updated.length > 0 };
+    }),
+
   listPorts: workspaceAuthProcedure.query(async ({ ctx }) => {
     const { workspaceAuth } = ctx;
     if (!workspaceJWT.hasScope(workspaceAuth, "port:list")) {

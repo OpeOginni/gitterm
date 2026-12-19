@@ -9,7 +9,7 @@ import {
   type OpencodeCredentialEntry,
 } from "@gitterm/agent-runtime/opencode-credentials";
 import {
-  OPENCODE_WORKSPACE_PLUGIN,
+  opencodeWorkspacePlugin,
   OPENCODE_WORKSPACE_PLUGIN_PATH,
 } from "@gitterm/agent-runtime/opencode-workspace";
 import type { AgentProvisioner, AgentProvisionerContext, UserProviderCredential } from "./types";
@@ -177,7 +177,7 @@ export const opencodeProvisioner: AgentProvisioner = {
         ]),
         {
           path: OPENCODE_WORKSPACE_PLUGIN_PATH,
-          contentBase64: toBase64(OPENCODE_WORKSPACE_PLUGIN),
+          contentBase64: toBase64(opencodeWorkspacePlugin({ reportSessions: true })),
         },
         {
           path: OPENCODE_GITTERM_INSTRUCTIONS_PATH,
