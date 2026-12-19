@@ -622,6 +622,11 @@ function HandoffDetails() {
           Run <code>{INSTALL_SETUP}</code>, then use <code>/cloud</code> in OpenCode or Pi to move
           your conversation, commits, and uncommitted changes.
         </p>
+        <p className="mt-3 text-[15px] leading-[1.6]">
+          <Link href={"/docs/workspaces/move-a-session" as Route} className={linkText}>
+            Continue an OpenCode session from your phone
+          </Link>
+        </p>
       </div>
       <div>
         <h3 className={h3}>Bring it back</h3>
