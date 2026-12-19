@@ -53,7 +53,7 @@ import {
 import { getWorkspacePortUrl } from "../utils/routing";
 import type { ExposedPort } from "@gitterm/schema/workspace-ports";
 import { workspaceMetadataSchema, workspaceNameSchema } from "./workspace/managment";
-import { formatAgentActivityName } from "@gitterm/schema/sandbox-name";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 import { computeJobEvents, type SandboxJobFinished } from "../service/compute-events";
 
@@ -626,14 +626,13 @@ export const sandboxRouter = router({
       return present(await reconcile(row));
     }),
 
-  /** A literal `name` (locks the name), or `<repo>: <activity>` from an agent (respects lock). */
+  /** A literal `name` (locks the name), or a short `activity` from an agent (respects lock). */
   rename: accountProcedure("workspace:write")
     .input(
       sandboxIdSchema
         .extend({
           name: workspaceNameSchema.optional(),
           activity: z.string().trim().min(1).max(200).optional(),
-          repo: z.string().trim().max(120).optional(),
         })
         .refine(
           (value) => Boolean(value.name) !== Boolean(value.activity),
@@ -644,13 +643,7 @@ export const sandboxRouter = router({
       const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
       if (row.workspace.status === "terminated")
         throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
-      const name =
-        input.name ??
-        formatAgentActivityName({
-          repo: input.repo,
-          activity: input.activity,
-          requireActivity: true,
-        });
+      const name = input.name ?? formatAgentActivity(input.activity);
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
       const [updated] = await db
         .update(workspace)

@@ -11,7 +11,6 @@ import {
 } from "@gitterm/sdk";
 import {
   captureSource,
-  checkoutName,
   CLI_LOGIN_PROVIDERS,
   cliLogin,
   createSandboxBackend,
@@ -298,8 +297,9 @@ export async function runSandboxList(args: Common) {
         const age = record.createdAt
           ? Math.round((Date.now() - Date.parse(record.createdAt)) / 60_000)
           : null;
+        const repo = record.project ? `  ${chalk.dim(path.basename(record.project))}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },
@@ -570,9 +570,9 @@ export async function runSandboxPause(args: Common & { sandboxId: string }) {
   );
 }
 
-/** `--name` sets the name as given; an activity names it `<repo>: <activity>`. */
+/** `--name` sets the name as given; an activity names it after what it is for now. */
 export async function runSandboxRename(
-  args: Common & { sandboxId: string; activity?: string; name?: string; dir?: string },
+  args: Common & { sandboxId: string; activity?: string; name?: string },
 ) {
   await guarded(
     args,
@@ -581,9 +581,7 @@ export async function runSandboxRename(
       if (!args.name && !args.activity) throw new Error("Give an activity, or --name.");
       const { client } = await clientFor(args);
       const ref = refOf(client, args.sandboxId);
-      if (args.name) return client.rename(ref, args.name);
-      const repo = await checkoutName(await checkout(args.dir));
-      return client.rename(ref, { activity: args.activity, ...(repo ? { repo } : {}) });
+      return client.rename(ref, args.name ?? { activity: args.activity });
     },
     (record) =>
       success(

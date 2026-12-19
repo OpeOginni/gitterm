@@ -129,7 +129,8 @@ export function WorkspaceRow({
   const isPending = workspace.status === "pending";
   const status = STATUS[workspace.status] ?? { label: workspace.status, tone: "muted" as const };
   const workspaceUrl = workspace.subdomain ? getWorkspaceUrl(workspace.subdomain) : null;
-  const repo = repoName(workspace.repositoryUrl);
+  // Sandboxes have no repository URL; the SDK labels them with the checkout's repo.
+  const repo = repoName(workspace.repositoryUrl) ?? workspace.metadata.gitterm_repo ?? null;
   const stopReason = stopReasonOf(workspace);
 
   const isT3 = isT3Agent(agent.name, agent.provisionerKey);

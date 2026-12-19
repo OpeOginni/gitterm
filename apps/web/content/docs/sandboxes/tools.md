@@ -21,7 +21,7 @@ Sandbox output is wrapped in an `untrusted` block that tells the model to treat 
 | [`sandbox_artifact`](#sandbox_artifact) | Downloads a file to a staging directory                           | No                                     |
 | [`sandbox_apply`](#sandbox_apply)       | Copies a downloaded file into the checkout                        | Yes, every time                        |
 | [`sandbox_pause`](#sandbox_pause)       | Pauses a sandbox, keeping its files                               | No                                     |
-| [`sandbox_rename`](#sandbox_rename)     | Renames a sandbox `<repo>: <activity>` (GitTerm accounts)         | No                                     |
+| [`sandbox_rename`](#sandbox_rename)     | Renames a sandbox to what it is for now (GitTerm accounts)        | No                                     |
 | [`sandbox_destroy`](#sandbox_destroy)   | Deletes a sandbox                                                 | No                                     |
 | [`sandbox_snapshot`](#sandbox_snapshot) | Saves or deletes a setup snapshot (with the `snapshots` option)   | Yes                                    |
 
@@ -33,7 +33,7 @@ Creates a sandbox. Billing starts now. No coding agent runs in it.
 
 | Argument          | Type    | Required | Default                                   | What it does                                                                                                                                                                                                                                                                                          |
 | ----------------- | ------- | -------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | string  | No       | `<repo>: <purpose>`                       | Display name. The repo is the checkout's `origin` repository, else its folder name. Without a `purpose`, just the repo.                                                                                                                                                                               |
+| `name`            | string  | No       | The `purpose`                             | Display name. The repo is shown separately, from the checkout's `origin` repository, else its folder name.                                                                                                                                                                                            |
 | `purpose`         | string  | No       | None                                      | Why it exists, for example `run integration tests`.                                                                                                                                                                                                                                                   |
 | `lifetimeMinutes` | integer | No       | `defaultLifetimeMinutes` (30)             | When the sandbox ends. At most `maxLifetimeMinutes`.                                                                                                                                                                                                                                                  |
 | `publicPreviews`  | boolean | No       | The `publicPreviews` option, else `false` | Makes every preview reachable by anyone with the URL. Fixed for the sandbox's life. Needs a separate approval unless the plugin's `publicPreviews` option is on. Has no effect where previews are always private; see [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider). |
@@ -145,7 +145,7 @@ Pauses a sandbox so it stops billing, keeping its files and installs. The next t
 
 ## sandbox_rename
 
-Renames a sandbox `<repo>: <activity>`, for example `gitterm: run integration tests`, so you can tell what it is for. The agent uses it when it reuses a sandbox for a different task. The repo comes from this checkout. Offered on GitTerm accounts only; your own provider accounts can't rename.
+Renames a sandbox to a short activity, for example `run integration tests`, so you can tell what it is for. The agent uses it when it reuses a sandbox for a different task. Offered on GitTerm accounts only; your own provider accounts can't rename.
 
 | Argument    | Type   | Required | Default | What it does                                                                                    |
 | ----------- | ------ | -------- | ------- | ----------------------------------------------------------------------------------------------- |

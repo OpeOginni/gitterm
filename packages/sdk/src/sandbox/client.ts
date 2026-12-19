@@ -26,7 +26,7 @@ import {
   type SetupSnapshotStatus,
   type SetupSnapshotStore,
 } from "./setup-snapshots.js";
-import { formatAgentActivityName } from "@gitterm/schema/sandbox-name";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import { checkoutName, projectDir, uploadSource, type CapturedSource } from "./source.js";
 import {
   createFileSandboxStore,
@@ -54,7 +54,7 @@ export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
 export const DEFAULT_LOG_TAIL_BYTES = 8 * 1024;
 
 export type SandboxCreateOptions = {
-  /** Defaults to `<repo>: <purpose>`, the repo taken from `project`. */
+  /** Defaults to the purpose. */
   name?: string;
   purpose?: string;
   project?: string | null;
@@ -350,13 +350,8 @@ export function createSandboxClient(options: {
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
-      const name =
-        input.name ??
-        formatAgentActivityName({
-          repo: input.project ? await checkoutName(input.project) : null,
-          activity: input.purpose,
-        }) ??
-        undefined;
+      const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
+      const repo = input.project ? await checkoutName(input.project) : null;
       const info = await backend.create({
         machine: input.machine,
         name,
@@ -366,6 +361,7 @@ export function createSandboxClient(options: {
         labels: {
           ...(input.purpose ? { gitterm_purpose: input.purpose.slice(0, 120) } : {}),
           ...(input.sessionId ? { gitterm_session: input.sessionId.slice(0, 120) } : {}),
+          ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
       const record: SandboxRecord = {
@@ -695,8 +691,8 @@ export function createSandboxClient(options: {
     canRename: Boolean(backend.rename),
 
     /**
-     * A string sets the name as given; `activity` names it `<repo>: <activity>`. `applied` is
-     * false when the user named the sandbox, so an `activity` rename kept that name.
+     * A string sets the name as given; `activity` names it after the agent's activity. `applied`
+     * is false when the user named the sandbox, so an `activity` rename kept that name.
      */
     async rename(
       ref: SandboxRef,

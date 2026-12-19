@@ -225,14 +225,14 @@ How each integration works: [Connections](/docs/integrations/connections).
 
 Inside a workspace, `createGittermWorkspaceClient()` uses the identity Gitterm injects (`WORKSPACE_API_URL`, `WORKSPACE_AUTH_TOKEN`, `WORKSPACE_ID`). It can only see that workspace.
 
-| Method                                     | What it does                                                                                                                  |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `self.get()`                               | This workspace and its ports                                                                                                  |
-| `self.setTitle(activity)`                  | Title it `<repo>: <activity>`. Returns `{ name, applied }`; `applied` is `false` when the user named it, and their name stays |
-| `ports.list()`                             | Open ports                                                                                                                    |
-| `ports.open(port, { name?, visibility? })` | Open a port, `private` by default                                                                                             |
-| `ports.setVisibility(port, visibility)`    | `private` or `public`                                                                                                         |
-| `ports.close(port)`                        | Close a port                                                                                                                  |
+| Method                                     | What it does                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `self.get()`                               | This workspace and its ports                                                                                                   |
+| `self.setTitle(activity)`                  | Title it with a short activity. Returns `{ name, applied }`; `applied` is `false` when the user named it, and their name stays |
+| `ports.list()`                             | Open ports                                                                                                                     |
+| `ports.open(port, { name?, visibility? })` | Open a port, `private` by default                                                                                              |
+| `ports.setVisibility(port, visibility)`    | `private` or `public`                                                                                                          |
+| `ports.close(port)`                        | Close a port                                                                                                                   |
 
 See [Previews](/docs/workspaces/previews).
 
@@ -260,11 +260,11 @@ await sandboxes.destroy(sandbox);
 
 Methods: `create`, `list`, `get`, `sync`, `exec`, `job`, `wait`, `cancel`, `preview`, `fetchArtifact`, `applyArtifact`, `resume`, `rename`, `destroy`.
 
-`create` names the sandbox `<repo>: <purpose>`, with the repo from the `project` checkout, unless you pass `name`. `rename(sandbox, input)` takes a name as a string, or `{ activity, repo? }` for `<repo>: <activity>`. It works on Gitterm accounts only (`canRename`); your own provider accounts throw. `checkoutName(dir)` gives the repo name for a checkout.
+`create` names the sandbox after its `purpose` unless you pass `name`, and labels it `gitterm_repo` with the repo of the `project` checkout (`checkoutName(dir)`). `rename(sandbox, input)` takes a name as a string, or `{ activity }`. It works on Gitterm accounts only (`canRename`); your own provider accounts throw.
 
 `preview()` returns `url`, the URL to open, with `public`, `ready`, and `viaGitterm` (true when Gitterm serves `url`; a private one opens for the owner signed in to Gitterm). `access` holds the direct provider `url` and `headers` for a local proxy such as `startPreviewProxy`. The headers are secret: keep them away from models, logs, and storage.
 
-The Gitterm sandbox calls are also on the main client: `client.sandboxes.providers`, `create`, `list`, `get`, `rename`, `run`, `writeFile`, `readFile`, `preview`, `resume` and `terminate`. `client.sandboxes.rename(id, "name")` sets a name as given; `rename(id, { activity, repo? })` names it `<repo>: <activity>`, or just `<activity>` without `repo`.
+The Gitterm sandbox calls are also on the main client: `client.sandboxes.providers`, `create`, `list`, `get`, `rename`, `run`, `writeFile`, `readFile`, `preview`, `resume` and `terminate`. `client.sandboxes.rename(id, "name")` sets a name as given; `rename(id, { activity })` names it after the activity.
 
 ## Direct provider mode
 

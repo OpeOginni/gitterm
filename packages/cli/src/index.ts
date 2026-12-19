@@ -105,7 +105,7 @@ if (workspaceEnvironment) {
         )
         .command(
           "rename <activity..>",
-          "Title this workspace '<repo>: <activity>' unless you named it yourself",
+          "Title this workspace with a short activity unless you named it yourself",
           (builder) =>
             builder
               .positional("activity", {
@@ -571,7 +571,7 @@ if (workspaceEnvironment) {
         )
         .command(
           "rename <sandboxId> [activity..]",
-          "Rename a managed sandbox '<repo>: <activity>', or to --name",
+          "Rename a managed sandbox to a short activity, or to --name",
           (b) =>
             b
               .positional("sandboxId", { type: "string", demandOption: true })
@@ -582,7 +582,6 @@ if (workspaceEnvironment) {
               })
               .options({
                 name: { type: "string", description: "Use this name as given" },
-                ...checkoutOption,
               }),
           (argv) =>
             runSandboxRename({

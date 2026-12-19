@@ -4,7 +4,6 @@ import { parseEnv } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import {
   captureSource,
-  checkoutName,
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
@@ -433,7 +432,7 @@ export async function registerSandboxTools(
           description:
             "Managed machine key from sandbox_list. Omit for the configured default. A snapshot fixes the machine.",
         },
-        name: { type: "string", description: "Display name; defaults to '<repo>: <purpose>'" },
+        name: { type: "string", description: "Display name; defaults to the purpose" },
         purpose: { type: "string", description: "Why it exists, e.g. 'run integration tests'" },
         lifetimeMinutes: {
           type: "integer",
@@ -1067,7 +1066,7 @@ export async function registerSandboxTools(
         name: "sandbox_rename",
         options: LISTED,
         description:
-          "Rename a sandbox to '<repo>: <activity>' so the user can tell what it is for, e.g. when you reuse it for a different task.",
+          "Rename a sandbox to a short activity such as 'Fix login redirect' so the user can tell what it is for, e.g. when you reuse it for a different task.",
         input: object(
           {
             sandboxId,
@@ -1079,14 +1078,11 @@ export async function registerSandboxTools(
           },
           ["sandboxId", "activity"],
         ),
-        async execute(input, context) {
+        async execute(input) {
           const args = input as Record<string, unknown>;
           const ref = await refFor(str(args.sandboxId, "sandboxId"));
           const activity = str(args.activity, "activity");
-          const repo = await checkoutName(await sessionDirectory(context));
-          const record = await (
-            await sandbox()
-          ).rename(ref, { activity, ...(repo ? { repo } : {}) });
+          const record = await (await sandbox()).rename(ref, { activity });
           return {
             content: record.applied
               ? `Renamed sandbox ${ref.id} to "${record.name}".`

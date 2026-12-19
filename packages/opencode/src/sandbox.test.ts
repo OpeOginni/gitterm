@@ -92,11 +92,11 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     get canRename() {
       return canRename;
     },
-    rename: async (ref: { id: string }, input: { activity: string; repo?: string }) => {
+    rename: async (ref: { id: string }, input: { activity: string }) => {
       renamed.push({ id: ref.id, input });
       return renameLocked
         ? { id: ref.id, name: "My sandbox", applied: false }
-        : { id: ref.id, name: `${input.repo}: ${input.activity}`, applied: true };
+        : { id: ref.id, name: input.activity, applied: true };
     },
     pause: async (ref: { id: string }) => {
       events.push("pause");
@@ -329,7 +329,7 @@ test("sandbox_pause is offered only where the account can pause", async () => {
   canPause = false;
 });
 
-test("sandbox_rename is offered only where the account can rename, and adds the repo", async () => {
+test("sandbox_rename is offered only where the account can rename", async () => {
   canRename = false;
   const direct = await tools();
   expect(direct.names).not.toContain("sandbox_rename");
@@ -343,14 +343,9 @@ test("sandbox_rename is offered only where the account can rename, and adds the 
       sandboxId: "sbx",
       activity: "debug flaky e2e",
     });
-    const repo = await (await import("@gitterm/sdk/sandbox")).checkoutName(process.cwd());
-    expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e", repo } }]);
-    expect(result.content).toBe(`Renamed sandbox sbx to "${repo}: debug flaky e2e".`);
-    expect(result.metadata).toEqual({
-      sandbox: "sbx",
-      name: `${repo}: debug flaky e2e`,
-      applied: true,
-    });
+    expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e" } }]);
+    expect(result.content).toBe('Renamed sandbox sbx to "debug flaky e2e".');
+    expect(result.metadata).toEqual({ sandbox: "sbx", name: "debug flaky e2e", applied: true });
 
     renameLocked = true;
     const locked = await managed.call("sandbox_rename", { sandboxId: "sbx", activity: "other" });

@@ -74,7 +74,7 @@ function git(cwd: string, args: string[]): Promise<Buffer> {
 }
 
 /**
- * The repository name for a checkout, used in `<repo>: <activity>` sandbox names: from the
+ * The repository name for a checkout, sent as a sandbox's `gitterm_repo` label: from the
  * `origin` URL, else the main checkout's folder (so linked worktrees share it), else `dir`'s.
  */
 export async function checkoutName(dir: string): Promise<string | null> {

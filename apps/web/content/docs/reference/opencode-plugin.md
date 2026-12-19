@@ -198,7 +198,7 @@ With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `s
 | `sandbox_artifact` | Downloads a file a job produced                                   |
 | `sandbox_apply`    | Copies a downloaded file into the checkout                        |
 | `sandbox_pause`    | Pauses a sandbox, keeping its files                               |
-| `sandbox_rename`   | Renames a sandbox `<repo>: <activity>`                            |
+| `sandbox_rename`   | Renames a sandbox to what it is for now                           |
 | `sandbox_destroy`  | Deletes a sandbox                                                 |
 | `sandbox_snapshot` | Saves or deletes a setup snapshot (with `snapshots`)              |
 

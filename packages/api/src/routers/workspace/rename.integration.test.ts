@@ -110,21 +110,21 @@ integration("workspace.rename cleans the name and locks it", async () => {
   });
 });
 
-integration("workspaceOps.setTitle titles the workspace from its repository", async () => {
+integration("workspaceOps.setTitle titles the workspace with the activity", async () => {
   const id = await createWorkspace({
     repositoryUrl: "https://github.com/OpeOginni/gitterm.git",
   });
   expect(await agent(id).setTitle({ activity: "Fix login redirect." })).toEqual({
-    name: "gitterm: Fix login redirect",
+    name: "Fix login redirect",
     applied: true,
   });
-  expect((await read(id)).name).toBe("gitterm: Fix login redirect");
+  expect((await read(id)).name).toBe("Fix login redirect");
   expect((await read(id)).nameLocked).toBe(false);
 
-  // A repeated prefix is not doubled, and renaming leaves the lifecycle clock alone.
+  // Renaming leaves the lifecycle clock alone.
   const before = (await read(id)).updatedAt;
-  expect(await agent(id).setTitle({ activity: "gitterm: Ship docs" })).toEqual({
-    name: "gitterm: Ship docs",
+  expect(await agent(id).setTitle({ activity: "Ship docs" })).toEqual({
+    name: "Ship docs",
     applied: true,
   });
   expect((await read(id)).updatedAt).toEqual(before);
@@ -135,13 +135,6 @@ integration("workspaceOps.setTitle titles the workspace from its repository", as
   await expect(
     agent(id, ["workspace:read", "port:*"]).setTitle({ activity: "Anything" }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
-});
-
-integration("workspaceOps.setTitle uses the activity alone without a repository", async () => {
-  expect(await agent(await createWorkspace()).setTitle({ activity: "Ship docs" })).toEqual({
-    name: "Ship docs",
-    applied: true,
-  });
 });
 
 integration("workspaceOps.setTitle leaves a user-named workspace alone", async () => {
@@ -169,10 +162,9 @@ integration("sandbox.rename takes an agent activity or a literal name", async ()
   const renamed = await sandboxes().rename({
     sandboxId: id,
     activity: "Run integration tests in CI right now please",
-    repo: "git@github.com:OpeOginni/gitterm.git",
   });
   expect(renamed).toMatchObject({
-    name: "gitterm: Run integration tests in CI right now",
+    name: "Run integration tests in CI right now",
     applied: true,
   });
   expect((await read(id)).nameLocked).toBe(false);

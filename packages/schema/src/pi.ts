@@ -445,7 +445,7 @@ export default function (pi) {
       "After a slow setup succeeds in a sandbox, save it with sandbox_snapshot so later sandboxes start ready (when the account keeps setup snapshots).",
     ],
     parameters: Type.Object({
-      name: Type.Optional(Type.String({ description: "Display name; defaults to '<repo>: <purpose>'" })),
+      name: Type.Optional(Type.String({ description: "Display name; defaults to the purpose" })),
       machine: Type.Optional(Type.String({description:"Managed machine key from sandbox_list. Omit for the account default."})),
       purpose: Type.Optional(Type.String({ description: "Why it exists, e.g. 'run integration tests'" })),
       lifetimeMinutes: Type.Optional(Type.Integer({ minimum: 1, description: "Minutes the sandbox lives; what happens then depends on the provider" })),
@@ -703,13 +703,13 @@ export default function (pi) {
   pi.registerTool({
     name: "sandbox_rename",
     label: "Rename sandbox",
-    description: "Rename a sandbox to '<repo>: <activity>' so the user can tell what it is for, e.g. when you reuse it for a different task. GitTerm accounts only.",
+    description: "Rename a sandbox to a short activity such as 'Fix login redirect' so the user can tell what it is for, e.g. when you reuse it for a different task. GitTerm accounts only.",
     parameters: Type.Object({
       sandboxId,
       activity: Type.String({ description: "Short description of what you are using the sandbox for (under 40 chars, without the repo name), e.g. 'run integration tests'" }),
     }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
-      const record = await sandbox(["rename", params.sandboxId, params.activity, "--dir", ctx.cwd], signal);
+    async execute(_id, params, signal) {
+      const record = await sandbox(["rename", params.sandboxId, params.activity], signal);
       return reply(
         record.applied === false
           ? "The user named sandbox " + record.id + ' "' + record.name + '", so it keeps that name.'

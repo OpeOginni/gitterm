@@ -37,7 +37,7 @@ import {
   portVisibilitySchema,
   type ExposedPort,
 } from "@gitterm/schema/workspace-ports";
-import { formatAgentActivityName, repositoryName } from "@gitterm/schema/sandbox-name";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
 const workspacePortSchema = z.number().int().min(1).max(65535);
 const PORT_DOMAIN_TIMEOUT_MS = 15_000;
@@ -193,7 +193,7 @@ export const workspaceOperationsRouter = router({
     };
   }),
 
-  /** Titles the workspace `<repo>: <activity>` unless the user has named it. */
+  /** Titles the workspace with the agent's activity unless the user has named it. */
   setTitle: workspaceAuthProcedure
     .input(z.object({ activity: z.string().trim().min(1).max(200) }))
     .mutation(async ({ input, ctx }) => {
@@ -202,14 +202,10 @@ export const workspaceOperationsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
       }
       const [row] = await db
-        .select({ name: workspace.name, repositoryUrl: workspace.repositoryUrl })
+        .select({ name: workspace.name })
         .from(workspace)
         .where(eq(workspace.id, workspaceAuth.workspaceId));
-      const name = formatAgentActivityName({
-        repo: repositoryName(row!.repositoryUrl),
-        activity: input.activity,
-        requireActivity: true,
-      });
+      const name = formatAgentActivity(input.activity);
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
       // No updatedAt: lifecycle code reads it as the last operation's clock.
       const [updated] = await db

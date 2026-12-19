@@ -1,6 +1,6 @@
 /**
  * Keeps a cloud workspace's title in step with what its OpenCode agent works on:
- * session titles become `<repo>: <activity>` through `workspaceOps.setTitle`.
+ * session titles become the workspace name through `workspaceOps.setTitle`.
  */
 export const OPENCODE_WORKSPACE_PLUGIN_PATH = "~/.config/opencode/plugins/gitterm-workspace.js";
 

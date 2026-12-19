@@ -81,7 +81,7 @@ variables:
 ```bash
 gitterm sandbox account                     # selected account, provider, who is charged
 gitterm sandbox create --lifetime 30
-gitterm sandbox list                        # live sandboxes for the account
+gitterm sandbox list                        # live sandboxes for the account, with their repo
 gitterm sandbox sync <id>                   # current checkout, including uncommitted changes
 gitterm sandbox exec <id> "npm test" --wait 300
 gitterm sandbox job <id> <jobId> --offset 0 --limit 65536
@@ -90,7 +90,7 @@ gitterm sandbox preview <id> 3000 --command "npm run dev" --serve
 gitterm sandbox artifact <id> <jobId> dist/app.tar.gz
 gitterm sandbox apply <id> <localPath> dist/app.tar.gz  # checked against that job's snapshot
 gitterm sandbox resume <id>                # managed sandboxes paused for inactivity
-gitterm sandbox rename <id> "run e2e tests" # names it "<repo>: run e2e tests" (GitTerm accounts)
+gitterm sandbox rename <id> "run e2e tests" # GitTerm accounts only
 gitterm sandbox destroy <id>
 ```
 
@@ -188,7 +188,7 @@ images. When those credentials are present, the CLI switches to a restricted com
 
 ```bash
 gitterm workspace info
-gitterm workspace rename "fix login redirect"   # "<repo>: fix login redirect", unless you named it
+gitterm workspace rename "fix login redirect"   # unless you named it
 gitterm ports list
 gitterm ports open 3000 --name app
 gitterm ports open 8080 --name api --public

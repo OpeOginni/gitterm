@@ -211,13 +211,12 @@ export type GittermClient = {
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
     /**
-     * A string or `name` sets the name as given. `activity` names it `<repo>: <activity>`, or
-     * just `<activity>` without `repo`. `applied` is false when the user named the sandbox, so an
-     * `activity` rename kept that name.
+     * A string or `name` sets the name as given. `activity` names it after the agent's activity.
+     * `applied` is false when the user named the sandbox, so an `activity` rename kept that name.
      */
     rename(
       sandboxId: string,
-      input: string | { name?: string; activity?: string; repo?: string },
+      input: string | { name?: string; activity?: string },
     ): Promise<ManagedSandbox & { applied: boolean }>;
     /** A non-zero exit is returned, not thrown. At most two minutes; use jobs for longer work. */
     run(

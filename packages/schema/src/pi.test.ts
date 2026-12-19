@@ -151,9 +151,9 @@ test("sandbox_create passes the agent's choice of public previews, false too", a
   ]);
 });
 
-test("sandbox_rename hands the activity and checkout to the CLI", async () => {
+test("sandbox_rename hands the activity to the CLI", async () => {
   const { tools, calls } = await load("rename", "/nonexistent", () =>
-    ok({ ...record, name: "gitterm: run e2e" }),
+    ok({ ...record, name: "run e2e" }),
   );
   const result = (await tools.sandbox_rename!.execute(
     "1",
@@ -162,16 +162,8 @@ test("sandbox_rename hands the activity and checkout to the CLI", async () => {
     undefined,
     ctx(),
   )) as { content: Array<{ text: string }> };
-  expect(calls[0]!.slice(3)).toEqual([
-    "sandbox",
-    "rename",
-    "sbx",
-    "run e2e",
-    "--dir",
-    root,
-    "--json",
-  ]);
-  expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "gitterm: run e2e".');
+  expect(calls[0]!.slice(3)).toEqual(["sandbox", "rename", "sbx", "run e2e", "--json"]);
+  expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "run e2e".');
 });
 
 test("sandbox_rename reports a name the user set", async () => {

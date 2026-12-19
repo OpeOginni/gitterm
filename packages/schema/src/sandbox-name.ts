@@ -1,6 +1,6 @@
 /** Longest name a user or caller may give a workspace or sandbox. */
 export const WORKSPACE_NAME_MAX = 120;
-/** Longest activity an agent may put after `<repo>: `, so titles stay short in lists. */
+/** Longest name an agent may set from its activity, so titles stay short in lists. */
 const AGENT_ACTIVITY_MAX = 40;
 const REPO_SEGMENT_MAX = 48;
 
@@ -63,35 +63,8 @@ export function sanitizeWorkspaceName(value: string): string {
   return name;
 }
 
-/** A short agent activity such as `Fix login redirect`, or "" when nothing is left. */
-function sanitizeAgentActivity(value: string): string {
-  const text = clean(value).replace(TRAILING_PUNCTUATION, "");
-  return truncate(text, AGENT_ACTIVITY_MAX).replace(TRAILING_PUNCTUATION, "");
-}
-
-function repoSegment(value: string | null | undefined): string | null {
-  const text = value?.trim();
-  if (!text) return null;
-  const parsed = /[/:@]/.test(text) ? repositoryName(text) : null;
-  if (parsed) return parsed;
-  return truncate(clean(text).replace(TRAILING_PUNCTUATION, ""), REPO_SEGMENT_MAX) || null;
-}
-
-/** `<repo>: <activity>`, or whichever part is present, or null when both are empty. */
-export function formatAgentActivityName(input: {
-  repo?: string | null;
-  activity?: string | null;
-  /** When true, return null if `activity` is empty (including after stripping a repo prefix). */
-  requireActivity?: boolean;
-}): string | null {
-  const repo = repoSegment(input.repo);
-  let text = clean(input.activity ?? "");
-  // Agents often repeat the prefix they see in the current title.
-  while (repo && text.toLowerCase().startsWith(`${repo.toLowerCase()}:`)) {
-    text = text.slice(repo.length + 1).trimStart();
-  }
-  const activity = sanitizeAgentActivity(text);
-  if (input.requireActivity && !activity) return null;
-  const name = repo && activity ? `${repo}: ${activity}` : activity || repo;
-  return name ? truncate(name, WORKSPACE_NAME_MAX) : null;
+/** A short agent activity such as `Fix login redirect`, or null when nothing is left. */
+export function formatAgentActivity(value: string | null | undefined): string | null {
+  const text = clean(value ?? "").replace(TRAILING_PUNCTUATION, "");
+  return truncate(text, AGENT_ACTIVITY_MAX).replace(TRAILING_PUNCTUATION, "") || null;
 }

@@ -363,20 +363,12 @@ test("create with public previews asks one question that --always cannot answer"
   });
 });
 
-test("rename sends the activity with the checkout's repo, or a literal --name", async () => {
-  await inProject(async (checkout) => {
+test("rename sends the activity, or a literal --name", async () => {
+  await inProject(async () => {
     renames.length = 0;
-    await runSandboxRename({
-      sandboxId: "sbx",
-      activity: "debug flaky e2e",
-      dir: checkout,
-      json: true,
-    });
+    await runSandboxRename({ sandboxId: "sbx", activity: "debug flaky e2e", json: true });
     await runSandboxRename({ sandboxId: "sbx", name: "Release checks", json: true });
-    expect(renames).toEqual([
-      { activity: "debug flaky e2e", repo: path.basename(checkout) },
-      "Release checks",
-    ]);
+    expect(renames).toEqual([{ activity: "debug flaky e2e" }, "Release checks"]);
     await expect(runSandboxRename({ sandboxId: "sbx", json: true })).rejects.toThrow("exit");
   });
 });

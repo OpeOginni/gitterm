@@ -45,7 +45,7 @@ export type GittermWorkspaceClient = {
   self: {
     get(): Promise<WorkspaceSelf>;
     /**
-     * Titles the workspace `<repo>: <activity>`. `applied` is false when the user has named it,
+     * Titles the workspace with a short activity. `applied` is false when the user has named it,
      * and `name` is then the name they chose.
      */
     setTitle(activity: string): Promise<{ name: string | null; applied: boolean }>;

@@ -46,7 +46,7 @@ export type SandboxCreateRequest = {
   snapshot?: string;
 };
 
-export type SandboxRenameInput = { name?: string; activity?: string; repo?: string };
+export type SandboxRenameInput = { name?: string; activity?: string };
 
 /** Provider snapshots of a sandbox's disk. Stored in, and billed to, the provider account. */
 export type SandboxSnapshotSupport = {
@@ -73,7 +73,7 @@ export interface SandboxBackend {
   /** Managed sandboxes also pause when idle; direct ones only on request. */
   pause?(id: string): Promise<void>;
   resume?(id: string): Promise<void>;
-  /** Managed only. `activity` names it `<repo>: <activity>`; `name` is used as given. */
+  /** Managed only. `activity` names it after the agent's activity; `name` is used as given. */
   rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo & { applied?: boolean }>;
   run(
     id: string,

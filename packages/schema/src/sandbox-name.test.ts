@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   WORKSPACE_NAME_MAX,
-  formatAgentActivityName,
+  formatAgentActivity,
   repositoryName,
   sanitizeWorkspaceName,
 } from "./sandbox-name";
@@ -54,32 +54,10 @@ describe("sanitizeWorkspaceName", () => {
   });
 });
 
-describe("formatAgentActivityName", () => {
-  test("composes repo and activity", () => {
-    expect(
-      formatAgentActivityName({
-        repo: "https://github.com/OpeOginni/gitterm.git",
-        activity: "Add workspace rename",
-      }),
-    ).toBe("gitterm: Add workspace rename");
-    expect(formatAgentActivityName({ repo: "OpeOginni/gitterm", activity: "x" })).toBe(
-      "gitterm: x",
-    );
-    expect(formatAgentActivityName({ repo: "gitterm", activity: "Fix CI." })).toBe(
-      "gitterm: Fix CI",
-    );
-  });
-
-  test("does not double the repo prefix", () => {
-    expect(formatAgentActivityName({ repo: "gitterm", activity: "GitTerm: Fix CI" })).toBe(
-      "gitterm: Fix CI",
-    );
-    expect(formatAgentActivityName({ repo: "gitterm", activity: "gitterm:Fix CI" })).toBe(
-      "gitterm: Fix CI",
-    );
-    expect(formatAgentActivityName({ repo: "gitterm", activity: "GitTerm: gitterm: Fix CI" })).toBe(
-      "gitterm: Fix CI",
-    );
+describe("formatAgentActivity", () => {
+  test("cleans the activity and strips trailing punctuation", () => {
+    expect(formatAgentActivity("Fix CI.")).toBe("Fix CI");
+    expect(formatAgentActivity(' "Fix\u0000  login redirect" ')).toBe("Fix login redirect");
   });
 
   test("strips bidi overrides and zero-width characters", () => {
@@ -87,42 +65,20 @@ describe("formatAgentActivityName", () => {
     expect(() => sanitizeWorkspaceName("\u200B\uFEFF")).toThrow();
   });
 
-  test("requireActivity rejects activities that reduce to empty after prefix stripping", () => {
-    expect(
-      formatAgentActivityName({ repo: "gitterm", activity: "gitterm:", requireActivity: true }),
-    ).toBeNull();
-    expect(
-      formatAgentActivityName({ repo: "gitterm", activity: "...", requireActivity: true }),
-    ).toBeNull();
-  });
-
-  test("falls back to whichever part exists", () => {
-    expect(formatAgentActivityName({ activity: "Fix CI" })).toBe("Fix CI");
-    expect(formatAgentActivityName({ repo: "gitterm", activity: "..." })).toBe("gitterm");
-    expect(formatAgentActivityName({ repo: null, activity: "\u0000" })).toBeNull();
-    expect(formatAgentActivityName({})).toBeNull();
-  });
-
-  test("cleans a non-URL repo and caps its length", () => {
-    expect(formatAgentActivityName({ repo: " my\u0000 project: ", activity: "Ship" })).toBe(
-      "my project: Ship",
-    );
-    const long = formatAgentActivityName({ repo: "r".repeat(200), activity: "a" })!;
-    expect(long.startsWith(`${"r".repeat(48)}: `)).toBe(true);
+  test("returns null when nothing is left", () => {
+    expect(formatAgentActivity("...")).toBeNull();
+    expect(formatAgentActivity("\u0000")).toBeNull();
+    expect(formatAgentActivity(null)).toBeNull();
+    expect(formatAgentActivity(undefined)).toBeNull();
   });
 
   test("cuts the activity to 40 characters at a word, without trailing punctuation", () => {
-    expect(
-      formatAgentActivityName({
-        repo: "gitterm",
-        activity: "Investigate flaky websocket reconnect tests in CI pipeline",
-      }),
-    ).toBe("gitterm: Investigate flaky websocket reconnect");
-    expect(
-      formatAgentActivityName({ activity: "Investigate flaky websocket reconnect, then more" }),
-    ).toBe("Investigate flaky websocket reconnect");
-    expect(formatAgentActivityName({ activity: `ab ${"c".repeat(50)}` })).toBe(
-      `ab ${"c".repeat(37)}`,
+    expect(formatAgentActivity("Investigate flaky websocket reconnect tests in CI pipeline")).toBe(
+      "Investigate flaky websocket reconnect",
     );
+    expect(formatAgentActivity("Investigate flaky websocket reconnect, then more")).toBe(
+      "Investigate flaky websocket reconnect",
+    );
+    expect(formatAgentActivity(`ab ${"c".repeat(50)}`)).toBe(`ab ${"c".repeat(37)}`);
   });
 });

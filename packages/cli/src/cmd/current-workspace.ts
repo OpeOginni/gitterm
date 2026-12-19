@@ -19,7 +19,7 @@ export async function runCurrentWorkspaceInfo(args: JsonArgs) {
   }
 }
 
-/** Titles this workspace `<repo>: <activity>`, the repo taken from its repository URL. */
+/** Titles this workspace with a short activity. */
 export async function runCurrentWorkspaceRename(args: JsonArgs & { activity: string }) {
   const spin = startSpinner("Renaming workspace...", args.json);
   try {

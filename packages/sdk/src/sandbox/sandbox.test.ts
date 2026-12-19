@@ -1041,26 +1041,29 @@ describe("sandbox names", () => {
       provider: "e2b",
       status: "running",
       deleted: false,
-      name: "gitterm: run tests",
+      name: "Run tests",
       createdAt: null,
       expiresAt: null,
       metadata: {},
     };
     const renames: unknown[] = [];
+    const creates: { name?: string; metadata?: Record<string, string> }[] = [];
     const locked = { value: false };
     const gitterm = {
       sandboxes: {
         get: async () => sandbox,
         list: async () => [],
-        create: async (input: { name?: string }) =>
-          Object.assign(sandbox, {
+        create: async (input: { name?: string; metadata?: Record<string, string> }) => {
+          creates.push(input);
+          return Object.assign(sandbox, {
             name: (input.name ?? "Sandbox").replace(/[\n\t]+/g, " ").trim(),
-          }),
+          });
+        },
         run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
         rename: async (_id: string, input: { name?: string; activity?: string }) => {
           renames.push(input);
           if (locked.value && input.activity) return { ...sandbox, applied: false };
-          sandbox.name = input.name ?? `gitterm: ${input.activity}`;
+          sandbox.name = input.name ?? input.activity ?? "";
           return { ...sandbox, applied: true };
         },
       },
@@ -1073,7 +1076,7 @@ describe("sandbox names", () => {
     const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
     const client = createSandboxClient({ backend, store });
     const ref = { ...backend.identity, id: "sbx1" };
-    return { client, ref, sandbox, renames, store, locked };
+    return { client, ref, sandbox, renames, creates, store, locked };
   }
 
   test("create keeps the name the server stored", async () => {
@@ -1083,13 +1086,15 @@ describe("sandbox names", () => {
     expect((await store.get(ref))?.name).toBe("run tests");
   });
 
-  test("create names it '<repo>: <purpose>' unless given a name", async () => {
-    const { client } = await managedClient();
+  test("create names it after the purpose and labels the repo", async () => {
+    const { client, creates } = await managedClient();
     const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-name-")), "my-app");
     await mkdir(project);
-    expect((await client.create({ project, purpose: "run e2e" })).name).toBe("my-app: run e2e");
-    expect((await client.create({ project })).name).toBe("my-app");
+    expect((await client.create({ project, purpose: "run e2e." })).name).toBe("run e2e");
+    expect(creates[0]?.metadata).toMatchObject({ gitterm_repo: "my-app" });
+    expect((await client.create({ project })).name).toBe("Sandbox");
     expect((await client.create({})).name).toBe("Sandbox");
+    expect(creates[2]?.metadata?.gitterm_repo).toBeUndefined();
     await rm(path.dirname(project), { recursive: true, force: true });
   });
 
@@ -1097,16 +1102,16 @@ describe("sandbox names", () => {
     const { client, ref, store, locked } = await managedClient();
     await client.get(ref);
     expect(await client.rename(ref, { activity: "debug" })).toMatchObject({
-      name: "gitterm: debug",
+      name: "debug",
       applied: true,
     });
     locked.value = true;
     expect(await client.rename(ref, { activity: "other" })).toMatchObject({
-      name: "gitterm: debug",
+      name: "debug",
       applied: false,
     });
     const stored = await store.get(ref);
-    expect(stored?.name).toBe("gitterm: debug");
+    expect(stored?.name).toBe("debug");
     expect(stored && "applied" in stored).toBe(false);
   });
 
@@ -1114,13 +1119,10 @@ describe("sandbox names", () => {
     const { client, ref, renames, store } = await managedClient();
     expect(client.canRename).toBe(true);
     await client.get(ref);
-    const renamed = await client.rename(ref, { activity: "debug flaky e2e", repo: "gitterm" });
-    expect(renamed.name).toBe("gitterm: debug flaky e2e");
+    const renamed = await client.rename(ref, { activity: "debug flaky e2e" });
+    expect(renamed.name).toBe("debug flaky e2e");
     expect((await client.rename(ref, "Release checks")).name).toBe("Release checks");
-    expect(renames).toEqual([
-      { activity: "debug flaky e2e", repo: "gitterm" },
-      { name: "Release checks" },
-    ]);
+    expect(renames).toEqual([{ activity: "debug flaky e2e" }, { name: "Release checks" }]);
     expect((await store.get(ref))?.name).toBe("Release checks");
   });
 
