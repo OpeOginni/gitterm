@@ -175,6 +175,16 @@ export function ComputeProvidersSection() {
     });
   }
 
+  const managedItems = items
+    .filter((item) => item.account === null)
+    .toSorted((a, b) => {
+      const aGitterm = a.cloudProvider?.providerKey === "gitterm" ? 0 : 1;
+      const bGitterm = b.cloudProvider?.providerKey === "gitterm" ? 0 : 1;
+      if (aGitterm !== bGitterm) return aGitterm - bGitterm;
+      return a.name.localeCompare(b.name);
+    });
+  const accountItems = items.filter((item) => item.account !== null);
+
   const selectableCount = items.filter(
     (item) =>
       item.cloudProvider !== null &&
@@ -182,9 +192,8 @@ export function ComputeProvidersSection() {
       item.account?.connection?.status !== "needs_reauth",
   ).length;
 
-  const hasOAuthOptions = items.some((item) => item.account !== null);
-  const hasPrices = cloudProviders.some((provider) =>
-    provider.machineProfiles?.some((size) => size.priceMicrosPerHour != null),
+  const hasManagedPrices = managedItems.some((item) =>
+    item.cloudProvider?.machineProfiles?.some((size) => size.priceMicrosPerHour != null),
   );
 
   const pendingDefaultId = setDefaultMutation.isPending
@@ -198,70 +207,90 @@ export function ComputeProvidersSection() {
 
   const isLoading = isLoadingProviders || isLoadingDefault || isLoadingAccounts;
 
-  const headingDescription = hasOAuthOptions
-    ? "Pick a default or connect your own account."
-    : items.length > 1
-      ? "Any workspace can still pick another."
-      : items.length === 1 && hasPrices
-        ? "Hourly prices on your plan."
-        : undefined;
+  const renderRows = (rows: UnifiedProviderItem[]) => (
+    <Panel>
+      {rows.map((item) => (
+        <ProviderRow
+          key={item.key}
+          item={item}
+          isDefault={item.cloudProvider !== null && item.cloudProvider.id === selectedId}
+          canSetDefault={
+            item.cloudProvider !== null &&
+            selectableCount > 1 &&
+            item.cloudProvider.account?.status !== "needs_reauth" &&
+            item.account?.connection?.status !== "needs_reauth" &&
+            (item.account === null || item.account.available || item.account.gittermHosted)
+          }
+          settingDefault={item.cloudProvider !== null && item.cloudProvider.id === pendingDefaultId}
+          defaultDisabled={setDefaultMutation.isPending}
+          connecting={item.account !== null && signIn.pendingProvider === item.account.provider}
+          onSetDefault={() => item.cloudProvider && handleSelectDefault(item.cloudProvider.id)}
+          onConnect={() => item.account && signIn.start(item.account.provider)}
+          onDisconnect={() => item.account && setToDisconnect(item.account.provider)}
+        />
+      ))}
+    </Panel>
+  );
 
   return (
-    <section className="space-y-4">
-      <SectionHeading
-        title="Providers"
-        count={items.length > 1 ? items.length : undefined}
-        description={headingDescription}
-      />
-
+    <>
       {isLoading ? (
-        <Panel>
-          {[0, 1, 2].map((index) => (
-            <ProviderRowSkeleton key={index} />
-          ))}
-        </Panel>
+        <section className="space-y-4">
+          <SectionHeading title="Managed cloud" description="Billed through your GitTerm plan." />
+          <Panel>
+            {[0, 1, 2].map((index) => (
+              <ProviderRowSkeleton key={index} />
+            ))}
+          </Panel>
+        </section>
       ) : items.length === 0 ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <SettingsEmpty
-            icon={<Cloud />}
-            title="No cloud providers yet"
-            description="Your admin turns providers on. Until then, workspaces can't start in the cloud."
-          />
-          {session?.user.role === "admin" && (
-            <Link
-              href={"/admin/providers" as Route}
-              className="inline-flex shrink-0 items-center gap-1 text-[13.5px] font-medium text-primary hover:underline"
-            >
-              Manage providers
-              <ArrowRight className="size-3.5" />
-            </Link>
-          )}
-        </div>
-      ) : (
-        <Panel>
-          {items.map((item) => (
-            <ProviderRow
-              key={item.key}
-              item={item}
-              isDefault={item.cloudProvider !== null && item.cloudProvider.id === selectedId}
-              canSetDefault={
-                item.cloudProvider !== null &&
-                selectableCount > 1 &&
-                item.cloudProvider.account?.status !== "needs_reauth" &&
-                item.account?.connection?.status !== "needs_reauth" &&
-                (item.account === null || item.account.available || item.account.gittermHosted)
-              }
-              settingDefault={
-                item.cloudProvider !== null && item.cloudProvider.id === pendingDefaultId
-              }
-              defaultDisabled={setDefaultMutation.isPending}
-              connecting={item.account !== null && signIn.pendingProvider === item.account.provider}
-              onSetDefault={() => item.cloudProvider && handleSelectDefault(item.cloudProvider.id)}
-              onConnect={() => item.account && signIn.start(item.account.provider)}
-              onDisconnect={() => item.account && setToDisconnect(item.account.provider)}
+        <section className="space-y-4">
+          <SectionHeading title="Managed cloud" />
+          <div className="flex flex-col gap-3 rounded-xl border border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <SettingsEmpty
+              icon={<Cloud />}
+              title="No cloud providers yet"
+              description="Your admin turns providers on. Until then, workspaces can't start in the cloud."
             />
-          ))}
-        </Panel>
+            {session?.user.role === "admin" && (
+              <Link
+                href={"/admin/providers" as Route}
+                className="inline-flex shrink-0 items-center gap-1 text-[13.5px] font-medium text-primary hover:underline"
+              >
+                Manage providers
+                <ArrowRight className="size-3.5" />
+              </Link>
+            )}
+          </div>
+        </section>
+      ) : (
+        <>
+          {managedItems.length > 0 ? (
+            <section className="space-y-4">
+              <SectionHeading
+                title="Managed cloud"
+                count={managedItems.length > 1 ? managedItems.length : undefined}
+                description={
+                  hasManagedPrices
+                    ? "Billed through your GitTerm plan."
+                    : "Managed by this deployment."
+                }
+              />
+              {renderRows(managedItems)}
+            </section>
+          ) : null}
+
+          {accountItems.length > 0 ? (
+            <section className="space-y-4">
+              <SectionHeading
+                title="Your accounts"
+                count={accountItems.length > 1 ? accountItems.length : undefined}
+                description="Run on your own account, billed directly."
+              />
+              {renderRows(accountItems)}
+            </section>
+          ) : null}
+        </>
       )}
 
       <Dialog open={toDisconnect !== null} onOpenChange={(open) => !open && setToDisconnect(null)}>
@@ -293,7 +322,7 @@ export function ComputeProvidersSection() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </>
   );
 }
 
