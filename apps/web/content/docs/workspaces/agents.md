@@ -1,9 +1,10 @@
 ---
-title: Agents
+title: Cloud coding agents and their credentials
+nav: Agents
 description: The agents a cloud workspace can run, how they get your model credentials, and how to give them saved configuration.
 ---
 
-A cloud workspace runs one agent: OpenCode, or T3 Code (which drives Codex and Claude Code). Read this page to pick an agent, give it model credentials, and set config that every new workspace gets.
+A cloud workspace runs one agent: OpenCode, T3 Code (which drives Codex and Claude Code), or Pi. Read this page to pick an agent, give it model credentials, and set config that every new workspace gets.
 
 ## Pick an agent
 
@@ -31,7 +32,7 @@ Every workspace runs OpenCode 2 (the `@opencode/cli` package), including inside 
 
 Pi keeps running in the workspace when you close the browser tab: the terminal attaches to the same tmux session each time.
 
-T3 Code sessions don't move to the cloud. To use Codex or Claude Code in the cloud, create a T3 Code workspace and start a new thread there. See [Move a session to the cloud](/docs/workspaces/move-a-session).
+In T3 Code, you can move Claude Code threads to the cloud. Codex threads stay local. See [Move a session to the cloud](/docs/workspaces/move-a-session).
 
 > [!NOTE]
 > T3 Code workspaces need subdomain routing. A self-hosted deployment with `ROUTING_MODE=path` rejects them. See [Self-hosting](/docs/self-hosting/overview#routing).

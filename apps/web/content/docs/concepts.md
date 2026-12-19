@@ -7,16 +7,16 @@ This page defines the terms the rest of the docs use. Read it once before settin
 
 ## Sandbox, cloud workspace, and `/cloud`
 
-|                            | Sandbox                                 | Cloud workspace                           | `/cloud` handoff                              |
-| -------------------------- | --------------------------------------- | ----------------------------------------- | --------------------------------------------- |
-| Where the agent runs       | On your machine                         | In the cloud                              | In the cloud, after the move                  |
-| What runs remotely         | Only the commands your agent sends      | OpenCode or T3 Code, with your repository | OpenCode, with your conversation and checkout |
-| Model credentials remotely | None                                    | Yours, configured in Gitterm              | Yours, configured in Gitterm                  |
-| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                  | `/cloud`, or asking your agent                |
+|                            | Sandbox                                 | Cloud workspace                                | `/cloud` handoff                               |
+| -------------------------- | --------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| Where the agent runs       | On your machine                         | In the cloud                                   | In the cloud, after the move                   |
+| What runs remotely         | Only the commands your agent sends      | OpenCode, T3 Code, or Pi, with your repository | Your agent, with its conversation and checkout |
+| Model credentials remotely | None                                    | Yours, configured in Gitterm                   | Yours, configured in Gitterm                   |
+| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                       | `/cloud`, or asking your agent                 |
 
 - **Sandbox.** A plain remote machine your local agent uses for builds, tests, and preview servers. It runs no coding agent. See [Sandboxes overview](/docs/sandboxes/overview).
-- **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, or T3 Code (which drives Codex and Claude Code). You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
-- **`/cloud` handoff.** Moves one OpenCode session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code sessions do not move; start a new cloud agent instead. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
+- **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, T3 Code (which drives Codex and Claude Code), or Pi. You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
+- **`/cloud` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. In T3 Code, you can move Claude Code threads to the cloud with `gitterm move`; Codex threads stay local. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
 
 ## Managed and direct accounts
 
