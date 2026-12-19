@@ -74,7 +74,7 @@ export const hasMacLease = (
   provider.account?.status === "connected" &&
   profile?.os === "macos";
 
-export const MAC_LEASE_NOTE = "Billed by InstaBox · 24-hour minimum Mac lease applies.";
+export const MAC_LEASE_NOTE = "24h minimum Mac lease · billed by InstaBox.";
 
 /** "$0.120/h" from an hourly price in millionths of a dollar. */
 export function formatHourlyPrice(priceMicrosPerHour: number): string {

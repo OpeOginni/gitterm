@@ -314,6 +314,15 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   // The user's own account bills runs here, so GitTerm's prices and plan limits don't apply.
   const billedByAccount =
     selectedCloudProvider?.account?.status === "connected" ? selectedCloudProvider.name : null;
+  // The trigger stays compact because the Cloud picker beside it already says "Your account".
+  const triggerMachinePrice = (profile: MachineProfile) =>
+    billedByAccount
+      ? hasMacLease(selectedCloudProvider, profile)
+        ? "24h min lease"
+        : null
+      : profile.priceMicrosPerHour != null
+        ? formatHourlyPrice(profile.priceMicrosPerHour)
+        : null;
   const machinePrice = (profile: MachineProfile) =>
     billedByAccount
       ? `Billed by ${billedByAccount}${hasMacLease(selectedCloudProvider, profile) ? " · 24h min lease" : ""}`
@@ -804,9 +813,9 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                         <span className="font-mono text-[12.5px] whitespace-nowrap text-fg-4">
                           {formatMachineSize(selectedMachineProfile) ?? selectedMachineProfile.key}
                         </span>
-                        {machinePrice(selectedMachineProfile) && (
+                        {triggerMachinePrice(selectedMachineProfile) && (
                           <span className="truncate font-mono text-[12.5px] text-fg-4">
-                            {machinePrice(selectedMachineProfile)}
+                            {triggerMachinePrice(selectedMachineProfile)}
                           </span>
                         )}
                       </span>
@@ -847,12 +856,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                     ))}
                 </SelectContent>
               </Select>
-              {selectedMachineProfile?.description && (
-                <p className="text-[12.5px] text-fg-4">{selectedMachineProfile.description}</p>
-              )}
-              {hasMacLease(selectedCloudProvider, selectedMachineProfile) && (
+              {hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
                 <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
-              )}
+              ) : selectedMachineProfile?.description ? (
+                <p className="text-[12.5px] text-fg-4">{selectedMachineProfile.description}</p>
+              ) : null}
               {isBillingEnabled() &&
                 !billedByAccount &&
                 usableMachineProfiles.length < availableMachineProfiles.length && (
