@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OPENCODE_WORKSPACE_PLUGIN } from "./opencode-workspace";
+import { opencodeWorkspacePlugin } from "./opencode-workspace";
 
 type Event = { type: string; data?: unknown };
 
@@ -16,6 +16,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   cleanup?.();
   cleanup = undefined;
   globalThis.fetch = originalFetch;
@@ -25,11 +26,11 @@ afterEach(() => {
 });
 
 /** Loads the plugin from a file, as OpenCode does. */
-async function loadPlugin() {
+async function loadPlugin(reportSessions = false) {
   const dir = mkdtempSync(join(tmpdir(), "gitterm-opencode-workspace-"));
   dirs.push(dir);
   const file = join(dir, "gitterm-workspace.js");
-  writeFileSync(file, OPENCODE_WORKSPACE_PLUGIN);
+  writeFileSync(file, opencodeWorkspacePlugin({ reportSessions }));
   const mod = await import(`${file}?${Date.now()}${Math.random()}`);
   return mod.default as { id: string; setup(ctx: unknown): Promise<(() => void) | void> };
 }
@@ -50,7 +51,8 @@ function context(
       }
     },
   }));
-  return {
+  const harness = {
+    sessionCount: 0,
     subscribe,
     emit(event: Event) {
       queue.push(event);
@@ -64,11 +66,29 @@ function context(
           if (!session) throw new Error("not found");
           return { id: sessionID, ...session };
         }),
-        // The newest top-level session, read once when the plugin loads.
-        list: mock(async (_input: unknown) => ({ data: latest ? [latest] : [], cursor: {} })),
+        // Either the newest top-level session (read once when the plugin loads), or pages of
+        // top-level sessions for the count; the test sets how many exist.
+        list: mock(
+          async (input: {
+            cursor?: string;
+            parentID?: null;
+            archived?: boolean;
+            order?: string;
+            limit?: number;
+          }) =>
+            input.order === "desc"
+              ? { data: latest ? [latest] : [], cursor: {} }
+              : input.cursor
+                ? { data: listed(harness.sessionCount - 2), cursor: {} }
+                : {
+                    data: listed(Math.min(2, harness.sessionCount)),
+                    cursor: harness.sessionCount > 2 ? { next: "page-2" } : {},
+                  },
+        ),
       },
     },
   };
+  return harness;
 }
 
 function trpcFetch(response: () => Response) {
@@ -79,6 +99,14 @@ function trpcFetch(response: () => Response) {
 
 const ok = (name: string) => () =>
   Response.json({ result: { data: { json: { name, applied: true } } } });
+
+const listed = (count: number) => Array.from({ length: Math.max(0, count) }, () => ({}));
+
+/** Runs the plugin's 2 s count delay and lets the list and report settle. */
+async function settle() {
+  jest.advanceTimersByTime(2000);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
 
 /** Lets queued events reach the plugin and its requests settle. */
 const flush = () => Bun.sleep(5);
@@ -267,6 +295,56 @@ test("swallows network errors", async () => {
   await renamed(harness, "ses_root", "Fix CI");
   expect(String(warn.mock.calls[0]![0])).toContain("fetch failed");
   warn.mockRestore();
+});
+
+test("reports the session count after events settle, only when it changes", async () => {
+  jest.useFakeTimers();
+  const fetch = trpcFetch(() => Response.json({ result: { data: { json: { applied: true } } } }));
+  const harness = context();
+  harness.sessionCount = 3;
+  cleanup = await (await loadPlugin(true)).setup(harness.ctx);
+  const sent = () => fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+
+  await settle();
+  expect(harness.subscribe.mock.calls[0]![0].types).toEqual([
+    "session.renamed",
+    "session.created",
+    "session.deleted",
+    "session.archived",
+    "session.unarchived",
+  ]);
+  // The first list call reads the newest session's title; the second counts.
+  expect(harness.ctx.session.list.mock.calls[1]![0]).toEqual({
+    parentID: null,
+    archived: false,
+    limit: 200,
+  });
+  expect(fetch.mock.calls[0]![0]).toBe("https://api.gitterm.test/trpc/workspaceOps.reportSessions");
+  expect(sent()).toEqual([{ count: 3 }]);
+
+  harness.emit({ type: "session.created", data: {} });
+  await settle();
+  expect(sent()).toEqual([{ count: 3 }]);
+
+  harness.sessionCount = 1;
+  harness.emit({ type: "session.deleted", data: {} });
+  harness.emit({ type: "session.archived", data: {} });
+  await settle();
+  expect(sent()).toEqual([{ count: 3 }, { count: 1 }]);
+});
+
+test("leaves the session count alone unless asked to report it", async () => {
+  jest.useFakeTimers();
+  const fetch = trpcFetch(ok("x"));
+  const harness = context();
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  jest.advanceTimersByTime(2000);
+  await Promise.resolve();
+  // Only the newest session's title is read; nothing is counted.
+  expect(harness.ctx.session.list.mock.calls.map(([input]) => input)).toEqual([
+    { parentID: null, archived: false, order: "desc", limit: 1 },
+  ]);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("does nothing without a workspace identity", async () => {

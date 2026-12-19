@@ -981,7 +981,7 @@ async function startPausedWorkspace(
                 WORKSPACE_AUTH_TOKEN: workspaceJWT.generateToken(
                   record.id,
                   record.userId,
-                  ["workspace:read", "workspace:name", "port:*"],
+                  ["workspace:read", "workspace:name", "workspace:sessions", "port:*"],
                   "workspace",
                   record.authVersion,
                 ),
@@ -3020,7 +3020,7 @@ export const workspaceRouter = router({
         const workspaceAuthToken = workspaceJWT.generateToken(
           workspaceId,
           userId,
-          ["workspace:read", "workspace:name", "port:*"],
+          ["workspace:read", "workspace:name", "workspace:sessions", "port:*"],
           "workspace",
         );
         const workspaceAgentAuthToken = workspaceJWT.generateToken(

@@ -396,6 +396,11 @@ export function WorkspaceRow({
               <span className="shrink-0 text-fg-4">
                 {sandbox ? "Agent sandbox" : agent.name} on {providerName}
               </span>
+              {!sandbox && workspace.sessionCount != null && (
+                <span className="shrink-0 text-fg-4">
+                  {workspace.sessionCount} {workspace.sessionCount === 1 ? "session" : "sessions"}
+                </span>
+              )}
               {snapshotLabel && (
                 <span className="min-w-0 truncate text-fg-4">
                   from <span className="font-mono text-[12px] text-fg-3">{snapshotLabel}</span>
