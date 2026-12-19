@@ -1,7 +1,7 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PI_SESSIONS_SOURCE, T3_SESSIONS_SOURCE } from "./session-reporters";
 
@@ -59,4 +59,62 @@ test("Pi counts its session files in every project", () => {
     writeFileSync(join(sessions, dir, file), "{}\n");
   }
   expect(countSessions(sessions)).toBe(3);
+});
+
+type Pi = {
+  pollSessions(count: () => number): void;
+  sessionsDir(env: Record<string, string>): string;
+};
+
+test("Pi finds its session folder as Pi does", () => {
+  const { sessionsDir } = load<Pi>("pi-sessions.cjs", PI_SESSIONS_SOURCE);
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir, { recursive: true });
+  const env = { PI_CODING_AGENT_DIR: agentDir };
+  expect(sessionsDir({})).toBe(join(homedir(), ".pi", "agent", "sessions"));
+  expect(sessionsDir(env)).toBe(join(agentDir, "sessions"));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ sessionDir: "~/pi-sessions" }));
+  expect(sessionsDir(env)).toBe(join(homedir(), "pi-sessions"));
+  expect(sessionsDir({ ...env, PI_CODING_AGENT_SESSION_DIR: "/srv/sessions" })).toBe(
+    "/srv/sessions",
+  );
+});
+
+/** Lets the poll's awaits run, as fake timers stop Bun.sleep. */
+async function settle() {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+test("a poll waits for the last report to finish", async () => {
+  const { pollSessions } = load<Pi>("pi-sessions.cjs", PI_SESSIONS_SOURCE);
+  const sent: number[] = [];
+  const replies: Array<(response: Response) => void> = [];
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).count);
+    return new Promise<Response>((resolve) => replies.push(resolve));
+  }) as typeof fetch;
+  process.env.WORKSPACE_API_URL = "http://api.test";
+  process.env.WORKSPACE_AUTH_TOKEN = "token";
+  jest.useFakeTimers();
+  try {
+    let count = 1;
+    pollSessions(() => count);
+    await settle();
+    expect(sent).toEqual([1]);
+    count = 2;
+    jest.advanceTimersByTime(30000);
+    await settle();
+    expect(sent).toEqual([1]);
+    replies[0]!(new Response(null, { status: 200 }));
+    await settle();
+    jest.advanceTimersByTime(10000);
+    await settle();
+    expect(sent).toEqual([1, 2]);
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
 });

@@ -8,7 +8,8 @@
 export const T3_SESSIONS_PATH = "~/.gitterm/t3-sessions.cjs";
 export const PI_SESSIONS_PATH = "~/.gitterm/pi-sessions.cjs";
 
-// Polls `count` every 10 s and reports a changed count. A failure is logged once until it changes.
+// Polls `count` 10 s after the last poll finished and reports a changed count. Polls never
+// overlap, so an older count can't land after a newer one. A failure is logged once until it changes.
 const REPORTER = String.raw`
 function pollSessions(count) {
   const url = process.env.WORKSPACE_API_URL;
@@ -34,10 +35,11 @@ function pollSessions(count) {
       const message = String(error?.message ?? error);
       if (message !== failure) console.warn("[gitterm-sessions] could not report the session count: " + message);
       failure = message;
+    } finally {
+      setTimeout(tick, 10000);
     }
   };
   void tick();
-  return setInterval(tick, 10000);
 }
 `;
 
@@ -86,8 +88,8 @@ module.exports = { countThreads, start };
 `}`;
 
 /**
- * Counts Pi's session files, `~/.pi/agent/sessions/--<cwd>--/<time>_<id>.jsonl`. Pi has no
- * archive, and deleting a session in its picker removes the file. Started in the background by
+ * Counts Pi's session files, `~/.pi/agent/sessions/--<cwd>--/<time>_<id>.jsonl` by default. Pi has
+ * no archive, and deleting a session in its picker removes the file. Started in the background by
  * Pi's serve command, it exits when that command (ttyd) does.
  */
 export const PI_SESSIONS_SOURCE = `${REPORTER}${String.raw`
@@ -103,14 +105,28 @@ function countSessions(dir) {
   }
 }
 
-module.exports = { countSessions };
+// Pi's session folder, found as Pi finds it: PI_CODING_AGENT_SESSION_DIR, then sessionDir in its
+// settings.json, then sessions/ in its agent folder (PI_CODING_AGENT_DIR or ~/.pi/agent). Read on
+// every poll, as the setting can change. A project's own .pi/settings.json is not read.
+function sessionsDir(env = process.env) {
+  const home = require("node:os").homedir();
+  const expand = (dir) => (dir === "~" ? home : dir.startsWith("~/") ? path.join(home, dir.slice(2)) : dir);
+  if (env.PI_CODING_AGENT_SESSION_DIR) return expand(env.PI_CODING_AGENT_SESSION_DIR);
+  const agentDir = env.PI_CODING_AGENT_DIR ? expand(env.PI_CODING_AGENT_DIR) : path.join(home, ".pi", "agent");
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8").replace(/^\uFEFF/, ""));
+  } catch {}
+  return settings?.sessionDir ? expand(settings.sessionDir) : path.join(agentDir, "sessions");
+}
+
+module.exports = { countSessions, pollSessions, sessionsDir };
 
 if (require.main === module) {
   const parent = process.ppid;
-  const dir = path.join(require("node:os").homedir(), ".pi", "agent", "sessions");
   pollSessions(() => {
     if (process.ppid !== parent) process.exit(0);
-    return countSessions(dir);
+    return countSessions(sessionsDir());
   });
 }
 `}`;
