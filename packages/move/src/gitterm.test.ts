@@ -21,7 +21,7 @@ function client(providers: WorkspaceCatalog["providers"]) {
 }
 
 const create = (cloud: ReturnType<typeof gittermCloud>, agent: string) =>
-  cloud.create({ agent, name: "s", metadata: {}, idempotencyKey: "k" });
+  cloud.create({ agent, activity: "s", metadata: {}, idempotencyKey: "k" });
 
 test("a move picks a provider that runs the agent when the default doesn't", async () => {
   const { fake, created } = client([

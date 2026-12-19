@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
 /** Built from parts so this file is not itself synced as a private key. */
 const KEY_HEADER = (kind: string) => `-----BEGIN ${kind}PRIVATE ` + "KEY-----";
@@ -1047,17 +1048,17 @@ describe("sandbox names", () => {
       metadata: {},
     };
     const renames: unknown[] = [];
-    const creates: { name?: string; metadata?: Record<string, string> }[] = [];
+    type Create = { name?: string; activity?: string; metadata?: Record<string, string> };
+    const creates: Create[] = [];
     const locked = { value: false };
     const gitterm = {
       sandboxes: {
         get: async () => sandbox,
         list: async () => [],
-        create: async (input: { name?: string; metadata?: Record<string, string> }) => {
+        create: async (input: Create) => {
           creates.push(input);
-          return Object.assign(sandbox, {
-            name: (input.name ?? "Sandbox").replace(/[\n\t]+/g, " ").trim(),
-          });
+          const name = input.name ?? formatAgentActivity(input.activity) ?? "Sandbox";
+          return Object.assign(sandbox, { name: name.replace(/[\n\t]+/g, " ").trim() });
         },
         run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
         rename: async (_id: string, input: { name?: string; activity?: string }) => {
@@ -1090,7 +1091,10 @@ describe("sandbox names", () => {
     const { client, creates } = await managedClient();
     const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-name-")), "my-app");
     await mkdir(project);
-    expect((await client.create({ project, purpose: "run e2e." })).name).toBe("run e2e");
+    const created = await client.create({ project, purpose: "run e2e." });
+    expect(created).toMatchObject({ name: "run e2e", repo: "my-app" });
+    // Only a name the caller gave is sent as one, so the server locks only that.
+    expect(creates[0]).toMatchObject({ name: undefined, activity: "run e2e." });
     expect(creates[0]?.metadata).toMatchObject({ gitterm_repo: "my-app" });
     expect((await client.create({ project })).name).toBe("Sandbox");
     expect((await client.create({})).name).toBe("Sandbox");
@@ -1131,6 +1135,25 @@ describe("sandbox names", () => {
     await client.get(ref);
     sandbox.name = "Renamed in dashboard";
     expect((await client.get(ref)).name).toBe("Renamed in dashboard");
+  });
+
+  test("a given name is sent as the name, with the purpose as activity", async () => {
+    const { client, creates } = await managedClient();
+    await client.create({ name: "Mine", purpose: "run e2e" });
+    expect(creates[0]).toMatchObject({ name: "Mine", activity: "run e2e" });
+  });
+
+  test("a direct sandbox without a name or purpose is titled by its id", async () => {
+    const created = await (await clientFor("personal")).create({ lifetimeMinutes: 10 });
+    expect(created.name).toBe(created.id);
+  });
+
+  test("a sandbox on another provider is refused before it is renamed", async () => {
+    const { client, ref, renames, sandbox } = await managedClient();
+    await client.get(ref);
+    sandbox.provider = "daytona";
+    await expect(client.rename(ref, { activity: "x" })).rejects.toBeInstanceOf(SandboxAccountError);
+    expect(renames).toEqual([]);
   });
 
   test("direct accounts cannot rename", async () => {

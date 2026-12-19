@@ -171,7 +171,12 @@ import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { workspaceModelsSchema } from "@gitterm/schema/workspace-models";
 import { getModelProviderDefinition } from "@gitterm/schema/model-providers";
 import { getPortVisibility, portVisibilitySchema } from "@gitterm/schema/workspace-ports";
-import { WORKSPACE_NAME_MAX, sanitizeWorkspaceName } from "@gitterm/schema/sandbox-name";
+import {
+  WORKSPACE_NAME_MAX,
+  formatAgentActivity,
+  repositoryName,
+  sanitizeWorkspaceName,
+} from "@gitterm/schema/sandbox-name";
 import { getWorkspaceModelAccess } from "../../service/workspace-model-access";
 import {
   maskWorkspaceEnvironment,
@@ -409,7 +414,10 @@ export const workspaceMetadataSchema = z
   );
 
 const workspaceCreateBaseSchema = z.strictObject({
+  /** Locks the name, as `rename` does. Without one, `activity` or the repository names it. */
   name: z.string().optional(),
+  /** What an agent works on, e.g. a moved session's title; agents may rename it later. */
+  activity: z.string().trim().min(1).max(200).optional(),
   idempotencyKey: z.string().trim().min(1).max(255).optional(),
   /** Caller-owned tags, returned on the workspace and filterable in listWorkspaces. */
   metadata: workspaceMetadataSchema.optional(),
@@ -3394,6 +3402,7 @@ export const workspaceRouter = router({
             snapshotId: startSnapshot?.id ?? null,
             domain,
             subdomain,
+            ...(input.name ? { name: input.name, nameLocked: true } : {}),
             status: "pending",
             metadata:
               providerKey === "aws"
@@ -3533,7 +3542,11 @@ export const workspaceRouter = router({
           status: initialWorkspaceStatus,
           hostingType: isLocal ? "local" : "cloud",
           alwaysOn: !isLocal && !!input.alwaysOn,
-          name: input.name || subdomain,
+          name:
+            input.name ||
+            formatAgentActivity(input.activity) ||
+            repositoryName(input.repo) ||
+            subdomain,
           metadata: input.metadata ?? {},
           botId: ctx.botIdentity?.id ?? null,
           customImage,

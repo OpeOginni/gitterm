@@ -12,6 +12,7 @@ let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
 /** Client calls that start or resume compute, and pauses. */
 const woke: string[] = [];
 const renames: unknown[] = [];
+let listed: unknown[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
   state: {
@@ -55,6 +56,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     capabilities: { previews: "either" },
     create: async () => (woke.push("create"), { id: "sbx", account: "e2b", expiresAt: null }),
+    list: async () => listed,
     rename: async (ref: { id: string }, input: unknown) => (
       renames.push(input),
       { id: ref.id, name: typeof input === "string" ? input : "renamed" }
@@ -93,6 +95,7 @@ const {
   runSandboxCreate,
   runSandboxExec,
   runSandboxJob,
+  runSandboxList,
   runSandboxPause,
   runSandboxRename,
   runSandboxResume,
@@ -371,6 +374,25 @@ test("rename sends the activity, or a literal --name", async () => {
     expect(renames).toEqual([{ activity: "debug flaky e2e" }, "Release checks"]);
     await expect(runSandboxRename({ sandboxId: "sbx", json: true })).rejects.toThrow("exit");
   });
+});
+
+test("list shows the repository a sandbox was made for, else its folder", async () => {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const base = { state: "running", account: "e2b", name: "x", createdAt: null, expiresAt: null };
+  listed = [
+    { ...base, id: "a", project: "/work/feature-worktree", repo: "gitterm" },
+    { ...base, id: "b", project: "/work/older-record" },
+  ];
+  try {
+    await withSettings({}, () => runSandboxList({}));
+    const [first, second] = log.mock.calls.map(([line]) => String(line));
+    expect(first).toContain("gitterm");
+    expect(first).not.toContain("feature-worktree");
+    expect(second).toContain("older-record");
+  } finally {
+    log.mockRestore();
+    listed = [];
+  }
 });
 
 test("setup with a rejected key leaves the working account and writes no key", async () => {

@@ -88,7 +88,7 @@ test("posts a root-session title to workspaceOps.setTitle", async () => {
   const harness = context({ ses_root: {} });
   cleanup = await (await loadPlugin()).setup(harness.ctx);
   await flush();
-  expect(harness.subscribe.mock.calls[0]![0].types).toEqual(["session.renamed"]);
+  expect(harness.subscribe.mock.calls[0]![0].types).toEqual(["session.created", "session.renamed"]);
 
   await renamed(harness, "ses_root", "Fix login redirect");
 
@@ -111,10 +111,49 @@ test("skips subagent sessions, unknown sessions and placeholder titles", async (
   await renamed(harness, "ses_root", "New session - 2026-12-18T10:00:00Z");
   await renamed(harness, "ses_root", "Child session");
   await renamed(harness, "ses_root", "   ");
-  harness.emit({ type: "session.created", data: { sessionID: "ses_root", title: "Other" } });
+  harness.emit({ type: "session.created", data: { sessionID: "ses_child", title: "Other" } });
+  harness.emit({ type: "session.created", data: { sessionID: "ses_root" } });
   await flush();
 
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("posts the title a root session was created with", async () => {
+  const fetch = trpcFetch(ok("Fix CI"));
+  const harness = context({ ses_root: {} });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+
+  harness.emit({ type: "session.created", data: { sessionID: "ses_root", title: "Fix CI" } });
+  await flush();
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetch.mock.calls[0]![1].body as string)).toEqual({ activity: "Fix CI" });
+});
+
+test("sends one title at a time, then only the newest", async () => {
+  const release: Array<() => void> = [];
+  const fetch = mock(
+    (_url: string, _init: RequestInit) =>
+      new Promise<Response>((resolve) => release.push(() => resolve(ok("x")()))),
+  );
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+  const harness = context({ ses_root: {} });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+
+  await renamed(harness, "ses_root", "First");
+  await renamed(harness, "ses_root", "Second");
+  await renamed(harness, "ses_root", "Third");
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  release.shift()!();
+  await flush();
+  release.shift()!();
+  await flush();
+
+  const sent = fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string).activity);
+  expect(sent).toEqual(["First", "Third"]);
 });
 
 test("does not resend the title it last sent", async () => {

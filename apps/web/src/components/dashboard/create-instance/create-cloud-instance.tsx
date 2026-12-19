@@ -485,7 +485,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     track("workspace_create_started", properties);
     try {
       await createWorkspace({
-        name: normalizedRepoUrl.split("/").pop() || "new-workspace",
         repo: normalizedRepoUrl,
         branch: trimmedBranch || undefined,
         agentTypeId: selectedAgentTypeId,

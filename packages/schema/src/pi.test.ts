@@ -166,6 +166,29 @@ test("sandbox_rename hands the activity to the CLI", async () => {
   expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "run e2e".');
 });
 
+test("sandbox tools refuse text the CLI would read as a flag", async () => {
+  const { tools, calls } = await load("flags", "/nonexistent", () => ok(record));
+  await expect(
+    tools.sandbox_rename!.execute(
+      "1",
+      { sandboxId: "sbx", activity: "--name=Hijack" },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow('"--name=Hijack" can\'t start with a dash.');
+  await expect(
+    tools.sandbox_exec!.execute(
+      "1",
+      { sandboxId: "sbx", command: "ls", cwd: "--yes", secretEnv: ["TOKEN"] },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow("can't start with a dash");
+  expect(calls).toEqual([]);
+});
+
 test("sandbox_rename reports a name the user set", async () => {
   const { tools } = await load("rename-locked", "/nonexistent", () =>
     ok({ ...record, name: "My sandbox", applied: false }),

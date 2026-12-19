@@ -54,7 +54,7 @@ export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
 export const DEFAULT_LOG_TAIL_BYTES = 8 * 1024;
 
 export type SandboxCreateOptions = {
-  /** Defaults to the purpose. */
+  /** Defaults to the purpose. A given name is locked against agent renames (managed accounts). */
   name?: string;
   purpose?: string;
   project?: string | null;
@@ -354,7 +354,8 @@ export function createSandboxClient(options: {
       const repo = input.project ? await checkoutName(input.project) : null;
       const info = await backend.create({
         machine: input.machine,
-        name,
+        name: input.name,
+        activity: input.purpose,
         lifetimeMs: lifetimeMinutes * 60_000,
         publicPreviews: input.publicPreviews === true,
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
@@ -367,9 +368,10 @@ export function createSandboxClient(options: {
       const record: SandboxRecord = {
         ...recordFrom(info, null),
         // The server may have cleaned up the requested name, or picked one.
-        name: info.name || name || "",
+        name: info.name || name || info.id,
         purpose: input.purpose ?? "",
         project: input.project ?? null,
+        repo,
         sessionId: input.sessionId ?? null,
         publicPreviews: input.publicPreviews === true,
         createdAt: info.createdAt ?? new Date().toISOString(),

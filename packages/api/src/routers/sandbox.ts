@@ -342,7 +342,10 @@ export const sandboxRouter = router({
       z.object({
         /** Defaults to the deployment's default; see `providers`. */
         provider: z.enum(SANDBOX_PROVIDERS).optional(),
+        /** Locks the name, as `rename` with a name does. */
         name: workspaceNameSchema.optional(),
+        /** What an agent creates it for; names it until renamed, and never locks. */
+        activity: z.string().trim().min(1).max(200).optional(),
         lifetimeMinutes: z.number().int().min(1).max(MAX_LIFETIME_MINUTES),
         /** Machine profile key; defaults to the account's default size. */
         machine: z.string().trim().min(1).max(64).optional(),
@@ -502,7 +505,8 @@ export const sandboxRouter = router({
           domain: "",
           status: "pending",
           serverOnly: true,
-          name: input.name ?? "Sandbox",
+          name: input.name ?? formatAgentActivity(input.activity) ?? "Sandbox",
+          nameLocked: Boolean(input.name),
           metadata: input.metadata ?? {},
           idempotencyKey: input.idempotencyKey ?? null,
           autoTerminateAt: new Date(now.getTime() + lifetimeMs),

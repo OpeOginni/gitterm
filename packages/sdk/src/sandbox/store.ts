@@ -46,6 +46,8 @@ export type SandboxRecord = SandboxRef & {
   purpose: string;
   /** Local checkout the sandbox serves, when known. */
   project: string | null;
+  /** The checkout's repository name, as labelled `gitterm_repo`. Absent on older records. */
+  repo?: string | null;
   sessionId: string | null;
   state: SandboxState;
   publicPreviews: boolean;

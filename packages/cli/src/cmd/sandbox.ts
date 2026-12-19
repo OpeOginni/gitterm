@@ -297,7 +297,8 @@ export async function runSandboxList(args: Common) {
         const age = record.createdAt
           ? Math.round((Date.now() - Date.parse(record.createdAt)) / 60_000)
           : null;
-        const repo = record.project ? `  ${chalk.dim(path.basename(record.project))}` : "";
+        const label = record.repo ?? (record.project && path.basename(record.project));
+        const repo = label ? `  ${chalk.dim(label)}` : "";
         console.log(
           `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );

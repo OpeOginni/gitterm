@@ -8,6 +8,7 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
 import type {
   SandboxCapabilities,
@@ -38,7 +39,10 @@ export type SandboxInfo = SandboxRef & {
 
 export type SandboxCreateRequest = {
   machine?: string;
+  /** A name given by the caller. Managed accounts lock it against agent renames. */
   name?: string;
+  /** What it is created for; names it when `name` is absent, without locking. */
+  activity?: string;
   lifetimeMs: number;
   labels: Record<string, string>;
   publicPreviews: boolean;
@@ -199,13 +203,14 @@ export function createDirectSandboxBackend(options: {
         throw new Error(
           `${transport.provider} never deletes an abandoned sandbox, so a crashed caller would leave it running and billing. Set "allowUnboundedLifetime": true on account ${account} to accept that and clean up with destroy, or use a managed account (the Gitterm worker enforces lifetimes).`,
         );
+      const name = input.name ?? formatAgentActivity(input.activity);
       return toInfo(
         await transport.create({
           labels: {
             ...input.labels,
             [ACCOUNT_LABEL]: account,
             [WORKLOAD_LABEL]: "sandbox",
-            ...(input.name ? { [NAME_LABEL]: input.name.slice(0, 120) } : {}),
+            ...(name ? { [NAME_LABEL]: name.slice(0, 120) } : {}),
           },
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
@@ -326,6 +331,7 @@ export function createManagedSandboxBackend(options: {
         await client.sandboxes.create({
           provider,
           name: input.name?.slice(0, 120),
+          activity: input.activity?.slice(0, 200),
           machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,
@@ -363,6 +369,8 @@ export function createManagedSandboxBackend(options: {
     pause: (id) => client.sandboxes.pause(id),
     resume: (id) => client.sandboxes.resume(id),
     rename: async (id, input) => {
+      // Refuse another provider's sandbox before changing it.
+      toInfo(await client.sandboxes.get(id));
       const renamed = await client.sandboxes.rename(id, input);
       return { ...toInfo(renamed), applied: renamed.applied };
     },

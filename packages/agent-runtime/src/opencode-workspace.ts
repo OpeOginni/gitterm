@@ -5,7 +5,8 @@
 export const OPENCODE_WORKSPACE_PLUGIN_PATH = "~/.config/opencode/plugins/gitterm-workspace.js";
 
 // Plain ESM loaded in-process by OpenCode, so it imports nothing. OpenCode 2.x
-// emits `session.renamed` ({ sessionID, title }) when it titles a session.
+// emits `session.renamed` ({ sessionID, title }) when it titles a session, and
+// `session.created` (with the title it was created with, if any).
 export const OPENCODE_WORKSPACE_PLUGIN = String.raw`
 const RESUBSCRIBE_MS = 5000;
 // OpenCode shows these when a session has no title yet.
@@ -31,26 +32,41 @@ export default {
   id: "gitterm-workspace",
   async setup(ctx) {
     if (!process.env.WORKSPACE_API_URL || !process.env.WORKSPACE_AUTH_TOKEN) return;
-    let lastSent;
-    const onRenamed = async (data) => {
+    // One request at a time, so an older title never lands last; the newest waits its turn.
+    let sent;
+    let pending;
+    let sending = false;
+    const send = async (title) => {
+      pending = title;
+      if (sending) return;
+      sending = true;
+      while (pending !== undefined) {
+        const next = pending;
+        pending = undefined;
+        if (next === sent) continue;
+        await setTitle(next).then(
+          () => (sent = next),
+          (error) => warn("could not update the workspace title", error),
+        );
+      }
+      sending = false;
+    };
+    const onTitled = async (data) => {
       const title = typeof data?.title === "string" ? data.title.trim() : "";
       if (!title || PLACEHOLDER.test(title) || typeof data.sessionID !== "string") return;
       // Subagent sessions describe a slice of the work, not the workspace.
       const session = await ctx.session.get({ sessionID: data.sessionID }).catch(() => undefined);
-      if (!session || session.parentID || title === lastSent) return;
-      lastSent = title;
-      await setTitle(title).catch((error) => {
-        lastSent = undefined;
-        warn("could not update the workspace title", error);
-      });
+      if (session && !session.parentID) void send(title);
     };
 
     const controller = new AbortController();
     void (async () => {
       while (!controller.signal.aborted) {
         try {
-          for await (const event of ctx.event.subscribe({ types: ["session.renamed"], signal: controller.signal })) {
-            if (event.type === "session.renamed") void onRenamed(event.data);
+          const types = ["session.created", "session.renamed"];
+          // Awaited, so titles are queued in the order OpenCode set them.
+          for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {
+            if (types.includes(event.type)) await onTitled(event.data);
           }
         } catch (error) {
           if (!controller.signal.aborted) warn("session events stopped", error);
