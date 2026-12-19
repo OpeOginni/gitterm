@@ -16,7 +16,6 @@ import {
   formatMachineSize,
   getIcon,
   hasMacLease,
-  MAC_LEASE_NOTE,
   type CloudProvider,
 } from "@/components/dashboard/create-instance/types";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -298,9 +297,6 @@ function ProviderCell({
               );
             })}
           </ul>
-        ) : null}
-        {sizes.some((size) => hasMacLease(provider, size)) ? (
-          <span className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</span>
         ) : null}
       </button>
     </LineCell>
