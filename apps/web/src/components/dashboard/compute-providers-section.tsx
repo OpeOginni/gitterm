@@ -236,7 +236,7 @@ export function ComputeProvidersSection() {
     <>
       {isLoading ? (
         <section className="space-y-4">
-          <SectionHeading title="Managed cloud" description="Billed through your GitTerm plan." />
+          <SectionHeading title="Managed" description="Billed through your GitTerm plan." />
           <Panel>
             {[0, 1, 2].map((index) => (
               <ProviderRowSkeleton key={index} />
@@ -245,7 +245,7 @@ export function ComputeProvidersSection() {
         </section>
       ) : items.length === 0 ? (
         <section className="space-y-4">
-          <SectionHeading title="Managed cloud" />
+          <SectionHeading title="Managed" />
           <div className="flex flex-col gap-3 rounded-xl border border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <SettingsEmpty
               icon={<Cloud />}
@@ -268,7 +268,7 @@ export function ComputeProvidersSection() {
           {managedItems.length > 0 ? (
             <section className="space-y-4">
               <SectionHeading
-                title="Managed cloud"
+                title="Managed"
                 count={managedItems.length > 1 ? managedItems.length : undefined}
                 description={
                   hasManagedPrices
