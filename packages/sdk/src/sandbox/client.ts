@@ -26,7 +26,8 @@ import {
   type SetupSnapshotStatus,
   type SetupSnapshotStore,
 } from "./setup-snapshots.js";
-import { projectDir, uploadSource, type CapturedSource } from "./source.js";
+import { formatAgentActivityName } from "@gitterm/schema/sandbox-name";
+import { checkoutName, projectDir, uploadSource, type CapturedSource } from "./source.js";
 import {
   createFileSandboxStore,
   type JobRecord,
@@ -53,7 +54,8 @@ export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
 export const DEFAULT_LOG_TAIL_BYTES = 8 * 1024;
 
 export type SandboxCreateOptions = {
-  name: string;
+  /** Defaults to `<repo>: <purpose>`, the repo taken from `project`. */
+  name?: string;
   purpose?: string;
   project?: string | null;
   sessionId?: string | null;
@@ -348,9 +350,16 @@ export function createSandboxClient(options: {
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
+      const name =
+        input.name ??
+        formatAgentActivityName({
+          repo: input.project ? await checkoutName(input.project) : null,
+          activity: input.purpose,
+        }) ??
+        undefined;
       const info = await backend.create({
         machine: input.machine,
-        name: input.name,
+        name,
         lifetimeMs: lifetimeMinutes * 60_000,
         publicPreviews: input.publicPreviews === true,
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
@@ -361,8 +370,8 @@ export function createSandboxClient(options: {
       });
       const record: SandboxRecord = {
         ...recordFrom(info, null),
-        // The server may have cleaned up the requested name.
-        name: info.name || input.name,
+        // The server may have cleaned up the requested name, or picked one.
+        name: info.name || name || "",
         purpose: input.purpose ?? "",
         project: input.project ?? null,
         sessionId: input.sessionId ?? null,

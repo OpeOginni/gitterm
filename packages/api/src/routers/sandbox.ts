@@ -53,7 +53,7 @@ import {
 import { getWorkspacePortUrl } from "../utils/routing";
 import type { ExposedPort } from "@gitterm/schema/workspace-ports";
 import { workspaceMetadataSchema, workspaceNameSchema } from "./workspace/managment";
-import { formatAgentActivityName, repositoryName } from "@gitterm/schema/sandbox-name";
+import { formatAgentActivityName } from "@gitterm/schema/sandbox-name";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 import { computeJobEvents, type SandboxJobFinished } from "../service/compute-events";
 
@@ -644,40 +644,26 @@ export const sandboxRouter = router({
       const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
       if (row.workspace.status === "terminated")
         throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
-      if (input.activity) {
-        const formatted = formatAgentActivityName({
-          repo: repositoryName(row.workspace.repositoryUrl) ?? input.repo,
+      const name =
+        input.name ??
+        formatAgentActivityName({
+          repo: input.repo,
           activity: input.activity,
           requireActivity: true,
         });
-        if (!formatted) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
-        if (row.workspace.nameLocked) return { ...present(row), applied: false };
-        const [updated] = await db
-          .update(workspace)
-          .set({ name: formatted, updatedAt: new Date() })
-          .where(
-            and(
-              eq(workspace.id, row.workspace.id),
-              eq(workspace.nameLocked, false),
-              ne(workspace.status, "terminated"),
-            ),
-          )
-          .returning();
-        if (!updated) {
-          const current = await loadSandbox(ctx.session.user.id, input.sandboxId);
-          if (current.workspace.status === "terminated")
-            throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
-          return { ...present(current), applied: false };
-        }
-        return { ...present({ ...row, workspace: updated }), applied: true };
-      }
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
       const [updated] = await db
         .update(workspace)
-        .set({ name: input.name!, nameLocked: true, updatedAt: new Date() })
-        .where(and(eq(workspace.id, row.workspace.id), ne(workspace.status, "terminated")))
+        .set(input.name ? { name, nameLocked: true } : { name })
+        .where(
+          and(
+            eq(workspace.id, row.workspace.id),
+            ne(workspace.status, "terminated"),
+            input.name ? undefined : eq(workspace.nameLocked, false),
+          ),
+        )
         .returning();
-      if (!updated)
-        throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
+      if (!updated) return { ...present(row), applied: false };
       return { ...present({ ...row, workspace: updated }), applied: true };
     }),
 

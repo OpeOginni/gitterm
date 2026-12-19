@@ -1,7 +1,7 @@
 /** Longest name a user or caller may give a workspace or sandbox. */
 export const WORKSPACE_NAME_MAX = 120;
 /** Longest activity an agent may put after `<repo>: `, so titles stay short in lists. */
-export const AGENT_ACTIVITY_MAX = 40;
+const AGENT_ACTIVITY_MAX = 40;
 const REPO_SEGMENT_MAX = 48;
 
 // eslint-disable-next-line no-control-regex
@@ -57,16 +57,16 @@ export function repositoryName(url: string | null | undefined): string | null {
 }
 
 /** A display name safe to store and show. Throws when nothing printable is left. */
-export function sanitizeWorkspaceName(value: string, maxLength = WORKSPACE_NAME_MAX): string {
-  const name = truncate(clean(value), maxLength);
+export function sanitizeWorkspaceName(value: string): string {
+  const name = truncate(clean(value), WORKSPACE_NAME_MAX);
   if (!name) throw new Error("Name is empty");
   return name;
 }
 
 /** A short agent activity such as `Fix login redirect`, or "" when nothing is left. */
-export function sanitizeAgentActivity(value: string, maxLength = AGENT_ACTIVITY_MAX): string {
+function sanitizeAgentActivity(value: string): string {
   const text = clean(value).replace(TRAILING_PUNCTUATION, "");
-  return truncate(text, maxLength).replace(TRAILING_PUNCTUATION, "");
+  return truncate(text, AGENT_ACTIVITY_MAX).replace(TRAILING_PUNCTUATION, "");
 }
 
 function repoSegment(value: string | null | undefined): string | null {
@@ -81,7 +81,6 @@ function repoSegment(value: string | null | undefined): string | null {
 export function formatAgentActivityName(input: {
   repo?: string | null;
   activity?: string | null;
-  maxActivityLength?: number;
   /** When true, return null if `activity` is empty (including after stripping a repo prefix). */
   requireActivity?: boolean;
 }): string | null {
@@ -91,7 +90,7 @@ export function formatAgentActivityName(input: {
   while (repo && text.toLowerCase().startsWith(`${repo.toLowerCase()}:`)) {
     text = text.slice(repo.length + 1).trimStart();
   }
-  const activity = sanitizeAgentActivity(text, input.maxActivityLength);
+  const activity = sanitizeAgentActivity(text);
   if (input.requireActivity && !activity) return null;
   const name = repo && activity ? `${repo}: ${activity}` : activity || repo;
   return name ? truncate(name, WORKSPACE_NAME_MAX) : null;

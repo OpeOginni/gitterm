@@ -2,10 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
-import {
-  formatAgentActivityName as formatName,
-  repositoryName,
-} from "@gitterm/schema/sandbox-name";
+import { repositoryName } from "@gitterm/schema/sandbox-name";
 import type { SandboxBackend } from "./backend.js";
 import { createTarGz, type TarEntry } from "./tar.js";
 
@@ -75,14 +72,6 @@ function git(cwd: string, args: string[]): Promise<Buffer> {
     );
   });
 }
-
-/** `<repo>: <activity>`, or whichever part is present, or null when both are empty. */
-// Typed here so the published declarations don't point at the private schema package.
-export const formatAgentActivityName: (input: {
-  repo?: string | null;
-  activity?: string | null;
-  maxActivityLength?: number;
-}) => string | null = formatName;
 
 /**
  * The repository name for a checkout, used in `<repo>: <activity>` sandbox names: from the

@@ -48,10 +48,7 @@ export type GittermWorkspaceClient = {
      * Titles the workspace `<repo>: <activity>`. `applied` is false when the user has named it,
      * and `name` is then the name they chose.
      */
-    setTitle(
-      activity: string,
-      options?: { repo?: string },
-    ): Promise<{ name: string | null; applied: boolean }>;
+    setTitle(activity: string): Promise<{ name: string | null; applied: boolean }>;
   };
   ports: {
     list(): Promise<WorkspacePort[]>;
@@ -132,8 +129,7 @@ export function createGittermWorkspaceClient(
     serverUrl,
     self: {
       get: () => run(() => trpc.workspaceOps.getSelf.query()),
-      setTitle: (activity, titleOptions) =>
-        run(() => trpc.workspaceOps.setTitle.mutate({ activity, repo: titleOptions?.repo })),
+      setTitle: (activity) => run(() => trpc.workspaceOps.setTitle.mutate({ activity })),
     },
     ports: {
       list: () => run(() => trpc.workspaceOps.listPorts.query()),

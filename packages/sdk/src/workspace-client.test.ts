@@ -136,10 +136,10 @@ describe("getWorkspaceEnvironment", () => {
       }) as typeof fetch,
     });
 
-    const result = await client.self.setTitle("fix login", { repo: "gitterm" });
+    const result = await client.self.setTitle("fix login");
 
     expect(requestedUrl).toContain("workspaceOps.setTitle");
-    expect(JSON.parse(requestBody)).toEqual({ "0": { activity: "fix login", repo: "gitterm" } });
+    expect(JSON.parse(requestBody)).toEqual({ "0": { activity: "fix login" } });
     expect(result).toEqual({ name: "gitterm: fix login", applied: true });
   });
 });

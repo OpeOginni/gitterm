@@ -121,10 +121,10 @@ integration("workspaceOps.setTitle titles the workspace from its repository", as
   expect((await read(id)).name).toBe("gitterm: Fix login redirect");
   expect((await read(id)).nameLocked).toBe(false);
 
-  // The repository URL wins over the agent's guess; a repeated prefix is not doubled.
+  // A repeated prefix is not doubled, and renaming leaves the lifecycle clock alone.
   const before = (await read(id)).updatedAt;
-  expect(await agent(id).setTitle({ activity: "gitterm: Fix login redirect", repo: "x" })).toEqual({
-    name: "gitterm: Fix login redirect",
+  expect(await agent(id).setTitle({ activity: "gitterm: Ship docs" })).toEqual({
+    name: "gitterm: Ship docs",
     applied: true,
   });
   expect((await read(id)).updatedAt).toEqual(before);
@@ -137,12 +137,7 @@ integration("workspaceOps.setTitle titles the workspace from its repository", as
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
 
-integration("workspaceOps.setTitle uses the agent's repo when the workspace has none", async () => {
-  const id = await createWorkspace();
-  expect(await agent(id).setTitle({ activity: "Ship docs", repo: "owner/site" })).toEqual({
-    name: "site: Ship docs",
-    applied: true,
-  });
+integration("workspaceOps.setTitle uses the activity alone without a repository", async () => {
   expect(await agent(await createWorkspace()).setTitle({ activity: "Ship docs" })).toEqual({
     name: "Ship docs",
     applied: true,
@@ -157,10 +152,20 @@ integration("workspaceOps.setTitle leaves a user-named workspace alone", async (
     applied: false,
   });
   expect((await read(id)).name).toBe("Release prep");
+  // Validated before the lock is consulted.
+  await expect(agent(id).setTitle({ activity: "--" })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+
+  await db.update(workspace).set({ status: "terminated" }).where(eq(workspace.id, id));
+  await expect(agent(id).setTitle({ activity: "Late" })).rejects.toMatchObject({
+    code: "UNAUTHORIZED",
+  });
 });
 
 integration("sandbox.rename takes an agent activity or a literal name", async () => {
   const id = await createWorkspace({ agent: "sandbox", name: "Sandbox" });
+  const created = (await read(id)).updatedAt;
   const renamed = await sandboxes().rename({
     sandboxId: id,
     activity: "Run integration tests in CI right now please",
@@ -171,6 +176,7 @@ integration("sandbox.rename takes an agent activity or a literal name", async ()
     applied: true,
   });
   expect((await read(id)).nameLocked).toBe(false);
+  expect((await read(id)).updatedAt).toEqual(created);
 
   expect(await sandboxes().rename({ sandboxId: id, name: " 'Build box' " })).toMatchObject({
     name: "Build box",

@@ -195,67 +195,35 @@ export const workspaceOperationsRouter = router({
 
   /** Titles the workspace `<repo>: <activity>` unless the user has named it. */
   setTitle: workspaceAuthProcedure
-    .input(
-      z.object({
-        activity: z.string().trim().min(1).max(200),
-        repo: z.string().trim().max(120).optional(),
-      }),
-    )
+    .input(z.object({ activity: z.string().trim().min(1).max(200) }))
     .mutation(async ({ input, ctx }) => {
       const { workspaceAuth } = ctx;
       if (!workspaceJWT.hasScope(workspaceAuth, "workspace:name")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
       }
       const [row] = await db
-        .select({
-          id: workspace.id,
-          name: workspace.name,
-          nameLocked: workspace.nameLocked,
-          status: workspace.status,
-          repositoryUrl: workspace.repositoryUrl,
-        })
+        .select({ name: workspace.name, repositoryUrl: workspace.repositoryUrl })
         .from(workspace)
-        .where(
-          and(
-            eq(workspace.id, workspaceAuth.workspaceId),
-            eq(workspace.userId, workspaceAuth.userId),
-          ),
-        );
-      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
-      if (row.status === "terminated") {
-        throw new TRPCError({ code: "CONFLICT", message: "Workspace is terminated" });
-      }
-      if (row.nameLocked) return { name: row.name, applied: false };
-
-      const repo = repositoryName(row.repositoryUrl) ?? input.repo ?? null;
+        .where(eq(workspace.id, workspaceAuth.workspaceId));
       const name = formatAgentActivityName({
-        repo,
+        repo: repositoryName(row!.repositoryUrl),
         activity: input.activity,
         requireActivity: true,
       });
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
-      if (row.name === name) return { name, applied: true };
-
+      // No updatedAt: lifecycle code reads it as the last operation's clock.
       const [updated] = await db
         .update(workspace)
-        .set({ name, updatedAt: new Date() })
+        .set({ name })
         .where(
           and(
-            eq(workspace.id, row.id),
+            eq(workspace.id, workspaceAuth.workspaceId),
             eq(workspace.nameLocked, false),
             ne(workspace.status, "terminated"),
           ),
         )
         .returning({ name: workspace.name });
-      if (!updated) {
-        // The user named it (or it ended) while this ran.
-        const [current] = await db
-          .select({ name: workspace.name })
-          .from(workspace)
-          .where(eq(workspace.id, row.id));
-        return { name: current?.name ?? row.name, applied: false };
-      }
-      return { name: updated.name, applied: true };
+      return updated ? { name: updated.name, applied: true } : { name: row!.name, applied: false };
     }),
 
   listPorts: workspaceAuthProcedure.query(async ({ ctx }) => {

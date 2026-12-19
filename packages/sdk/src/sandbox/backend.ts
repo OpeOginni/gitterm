@@ -38,7 +38,7 @@ export type SandboxInfo = SandboxRef & {
 
 export type SandboxCreateRequest = {
   machine?: string;
-  name: string;
+  name?: string;
   lifetimeMs: number;
   labels: Record<string, string>;
   publicPreviews: boolean;
@@ -205,7 +205,7 @@ export function createDirectSandboxBackend(options: {
             ...input.labels,
             [ACCOUNT_LABEL]: account,
             [WORKLOAD_LABEL]: "sandbox",
-            [NAME_LABEL]: input.name.slice(0, 120),
+            ...(input.name ? { [NAME_LABEL]: input.name.slice(0, 120) } : {}),
           },
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
@@ -325,7 +325,7 @@ export function createManagedSandboxBackend(options: {
       return toInfo(
         await client.sandboxes.create({
           provider,
-          name: input.name.slice(0, 120),
+          name: input.name?.slice(0, 120),
           machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,

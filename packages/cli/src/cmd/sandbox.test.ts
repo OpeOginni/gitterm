@@ -11,7 +11,6 @@ let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
 };
 /** Client calls that start or resume compute, and pauses. */
 const woke: string[] = [];
-const created: string[] = [];
 const renames: unknown[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
@@ -55,11 +54,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     capabilities: { previews: "either" },
-    create: async (input: { name: string }) => (
-      woke.push("create"),
-      created.push(input.name),
-      { id: "sbx", account: "e2b", expiresAt: null }
-    ),
+    create: async () => (woke.push("create"), { id: "sbx", account: "e2b", expiresAt: null }),
     rename: async (ref: { id: string }, input: unknown) => (
       renames.push(input),
       { id: ref.id, name: typeof input === "string" ? input : "renamed" }
@@ -365,17 +360,6 @@ test("create with public previews asks one question that --always cannot answer"
     expect(woke).toEqual([]);
     await runSandboxCreate({ ...args, yes: true });
     expect(woke).toEqual(["create"]);
-  });
-});
-
-test("create names the sandbox '<repo>: <purpose>', and just the repo without --purpose", async () => {
-  await inProject(async (checkout) => {
-    const repo = path.basename(checkout);
-    created.length = 0;
-    await runSandboxCreate({ dir: checkout, json: true, yes: true, purpose: "run e2e" });
-    await runSandboxCreate({ dir: checkout, json: true, yes: true });
-    await runSandboxCreate({ dir: checkout, json: true, yes: true, name: "Mine" });
-    expect(created).toEqual([`${repo}: run e2e`, repo, "Mine"]);
   });
 });
 

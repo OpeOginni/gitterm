@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-const created: { name?: string; publicPreviews?: boolean; snapshot?: string }[] = [];
+const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
 let jobStatus = "running";
 let jobExitCode: number | null | undefined;
@@ -140,7 +140,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
       if (failRead) throw Object.assign(new Error(failRead.message), { code: failRead.code });
       return jobView(jobStatus);
     },
-    create: async (input: { name?: string; publicPreviews?: boolean; snapshot?: string }) => {
+    create: async (input: { publicPreviews?: boolean; snapshot?: string }) => {
       created.push(input);
       return {
         id: "sbx",
@@ -327,16 +327,6 @@ test("sandbox_pause is offered only where the account can pause", async () => {
   expect(managed.names).toContain("sandbox_pause");
   await managed.unload();
   canPause = false;
-});
-
-test("sandbox_create names the sandbox '<repo>: <purpose>' unless given a name", async () => {
-  const repo = await (await import("@gitterm/sdk/sandbox")).checkoutName(process.cwd());
-  await createSandbox({}, { purpose: "run integration tests" });
-  expect(created[0]?.name).toBe(`${repo}: run integration tests`);
-  await createSandbox({}, { name: "Mine", purpose: "run integration tests" });
-  expect(created[0]?.name).toBe("Mine");
-  await createSandbox({}, {});
-  expect(created[0]?.name).toBe(repo!);
 });
 
 test("sandbox_rename is offered only where the account can rename, and adds the repo", async () => {

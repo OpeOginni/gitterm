@@ -8,7 +8,6 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
-  formatAgentActivityName,
   listSandboxMachines,
   projectDir,
   resolveSandboxAccount,
@@ -230,19 +229,13 @@ export async function registerSandboxTools(
       () => true,
     ));
   const snapshotsNow = async () => (snapshotsOn ? snapshotEffect() : null);
-  // Keep the tool available during account-resolution failures; calls recheck support.
-  const pauseOn =
-    !!settings &&
-    (await sandbox().then(
-      (current) => current.canPause,
-      () => true,
-    ));
-  const renameOn =
-    !!settings &&
-    (await sandbox().then(
-      (current) => current.canRename,
-      () => true,
-    ));
+  // Keep the tools available during account-resolution failures; calls recheck support.
+  const { pauseOn, renameOn } = settings
+    ? await sandbox().then(
+        (current) => ({ pauseOn: current.canPause, renameOn: current.canRename }),
+        () => ({ pauseOn: true, renameOn: true }),
+      )
+    : { pauseOn: false, renameOn: false };
 
   function snapshotAdvice(
     effect: "pauses" | "stops",
@@ -512,19 +505,11 @@ export async function registerSandboxTools(
             : (wanted ??
               snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
               null);
-        const purpose = typeof args.purpose === "string" ? args.purpose : "";
-        const name =
-          typeof args.name === "string" && args.name
-            ? args.name
-            : (formatAgentActivityName({
-                repo: await checkoutName(directory),
-                activity: purpose,
-              }) ?? "OpenCode sandbox");
         const record = await current
           .create({
-            name,
+            name: typeof args.name === "string" && args.name ? args.name : undefined,
             ...(machine ? { machine } : {}),
-            purpose,
+            purpose: typeof args.purpose === "string" ? args.purpose : "",
             project: directory,
             sessionId: context.sessionID,
             lifetimeMinutes,
@@ -1102,12 +1087,11 @@ export async function registerSandboxTools(
           const record = await (
             await sandbox()
           ).rename(ref, { activity, ...(repo ? { repo } : {}) });
-          const applied = record.applied !== false;
           return {
-            content: applied
+            content: record.applied
               ? `Renamed sandbox ${ref.id} to "${record.name}".`
               : `The user named sandbox ${ref.id} "${record.name}", so it keeps that name.`,
-            metadata: { sandbox: ref.id, name: record.name, applied },
+            metadata: { sandbox: ref.id, name: record.name, applied: record.applied },
           };
         },
       });

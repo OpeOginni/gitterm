@@ -114,17 +114,10 @@ if (workspaceEnvironment) {
                 demandOption: true,
                 description: "What the agent is doing, e.g. 'fix login redirect'",
               })
-              .options({
-                repo: {
-                  type: "string",
-                  description: "Repo name, for a workspace without a repository",
-                },
-                ...jsonOption,
-              }),
+              .options(jsonOption),
           (argv) =>
             runCurrentWorkspaceRename({
               activity: (argv.activity as string[]).join(" "),
-              repo: argv.repo,
               json: argv.json,
             }),
         )

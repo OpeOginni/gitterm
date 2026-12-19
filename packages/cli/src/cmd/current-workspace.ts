@@ -19,18 +19,11 @@ export async function runCurrentWorkspaceInfo(args: JsonArgs) {
   }
 }
 
-/**
- * Titles this workspace `<repo>: <activity>`. The server takes the repo from the workspace's
- * repository URL first; `--repo` only helps a workspace without one.
- */
-export async function runCurrentWorkspaceRename(
-  args: JsonArgs & { activity: string; repo?: string },
-) {
+/** Titles this workspace `<repo>: <activity>`, the repo taken from its repository URL. */
+export async function runCurrentWorkspaceRename(args: JsonArgs & { activity: string }) {
   const spin = startSpinner("Renaming workspace...", args.json);
   try {
-    const result = await createGittermWorkspaceClient().self.setTitle(args.activity, {
-      repo: args.repo,
-    });
+    const result = await createGittermWorkspaceClient().self.setTitle(args.activity);
     spin?.stop();
     if (args.json) return printJson(result);
     if (result.applied) success(`Renamed workspace to ${result.name}`);

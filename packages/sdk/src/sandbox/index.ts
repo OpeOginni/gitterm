@@ -58,7 +58,6 @@ export {
 export {
   captureSource,
   checkoutName,
-  formatAgentActivityName,
   MAX_SOURCE_BYTES,
   projectDir,
   sensitivePath,

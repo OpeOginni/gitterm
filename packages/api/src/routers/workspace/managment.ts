@@ -4191,7 +4191,7 @@ export const workspaceRouter = router({
       if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
       const [updated] = await db
         .update(workspace)
-        .set({ name: input.name, nameLocked: true, updatedAt: new Date() })
+        .set({ name: input.name, nameLocked: true })
         .where(and(where, ne(workspace.status, "terminated")))
         .returning({ id: workspace.id, name: workspace.name, nameLocked: workspace.nameLocked });
       if (!updated) throw new TRPCError({ code: "CONFLICT", message: "Workspace is terminated" });

@@ -211,9 +211,9 @@ export type GittermClient = {
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
     /**
-     * A string or `name` sets the name as given. `activity` names it `<repo>: <activity>`, with
-     * `repo` defaulting to the sandbox's repository. `applied` is false when the user named the
-     * sandbox, so an `activity` rename kept that name.
+     * A string or `name` sets the name as given. `activity` names it `<repo>: <activity>`, or
+     * just `<activity>` without `repo`. `applied` is false when the user named the sandbox, so an
+     * `activity` rename kept that name.
      */
     rename(
       sandboxId: string,

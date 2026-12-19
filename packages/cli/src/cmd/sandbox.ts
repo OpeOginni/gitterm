@@ -17,7 +17,6 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
-  formatAgentActivityName,
   listSandboxMachines,
   isOwnKey,
   loadSandboxSettingsFile,
@@ -255,16 +254,11 @@ export async function runSandboxCreate(
       args,
       "Creating sandbox...",
       async () => {
-        // Only a purpose the caller gave goes in the name, not the "cli" default.
-        const name =
-          args.name ??
-          formatAgentActivityName({ repo: await checkoutName(project), activity: args.purpose }) ??
-          "CLI sandbox";
         const record = await client
           .create({
-            name,
+            name: args.name,
             ...(args.machine ? { machine: args.machine } : {}),
-            purpose: args.purpose ?? "cli",
+            purpose: args.purpose,
             project,
             sessionId: args.session ?? null,
             lifetimeMinutes: args.lifetime,

@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  AGENT_ACTIVITY_MAX,
   WORKSPACE_NAME_MAX,
   formatAgentActivityName,
   repositoryName,
-  sanitizeAgentActivity,
   sanitizeWorkspaceName,
 } from "./sandbox-name";
 
@@ -44,16 +42,6 @@ describe("sanitizeWorkspaceName", () => {
     expect(sanitizeWorkspaceName(`it's "fine"`)).toBe(`it's "fine"`);
   });
 
-  test("truncates at a word boundary past 60% of the limit", () => {
-    expect(sanitizeWorkspaceName("alpha beta gamma delta", 15)).toBe("alpha beta");
-    expect(sanitizeWorkspaceName("alpha beta gamma", 16)).toBe("alpha beta gamma");
-    expect(sanitizeWorkspaceName("alpha beta gamma delta", 16)).toBe("alpha beta gamma");
-  });
-
-  test("hard-cuts when the last space is too early", () => {
-    expect(sanitizeWorkspaceName("ab cdefghijklmnop", 10)).toBe("ab cdefghi");
-  });
-
   test("never splits a code point", () => {
     const name = sanitizeWorkspaceName("🚀".repeat(WORKSPACE_NAME_MAX + 5));
     expect(Array.from(name)).toHaveLength(WORKSPACE_NAME_MAX);
@@ -63,29 +51,6 @@ describe("sanitizeWorkspaceName", () => {
   test("throws when nothing is left", () => {
     expect(() => sanitizeWorkspaceName("\u0001\u0002  ")).toThrow();
     expect(() => sanitizeWorkspaceName('""')).toThrow();
-  });
-});
-
-describe("sanitizeAgentActivity", () => {
-  test("strips trailing punctuation", () => {
-    expect(sanitizeAgentActivity("Fixing login redirect.")).toBe("Fixing login redirect");
-    expect(sanitizeAgentActivity("Refactor auth -- ;:")).toBe("Refactor auth");
-  });
-
-  test("keeps activity within the limit on a word boundary", () => {
-    const activity = sanitizeAgentActivity(
-      "Investigate flaky websocket reconnect tests in CI pipeline",
-    );
-    expect(activity).toBe("Investigate flaky websocket reconnect");
-    expect(activity.length).toBeLessThanOrEqual(AGENT_ACTIVITY_MAX);
-  });
-
-  test("does not leave punctuation after cutting", () => {
-    expect(sanitizeAgentActivity("Fix auth, then add more tests please", 10)).toBe("Fix auth");
-  });
-
-  test("returns empty for nothing printable", () => {
-    expect(sanitizeAgentActivity(" ...\u0000 ")).toBe("");
   });
 });
 
@@ -146,19 +111,18 @@ describe("formatAgentActivityName", () => {
     expect(long.startsWith(`${"r".repeat(48)}: `)).toBe(true);
   });
 
-  test("respects maxActivityLength and the overall limit", () => {
+  test("cuts the activity to 40 characters at a word, without trailing punctuation", () => {
     expect(
       formatAgentActivityName({
         repo: "gitterm",
-        activity: "Investigate flaky websocket reconnect tests",
-        maxActivityLength: 20,
+        activity: "Investigate flaky websocket reconnect tests in CI pipeline",
       }),
-    ).toBe("gitterm: Investigate flaky");
-    const name = formatAgentActivityName({
-      repo: "gitterm",
-      activity: "word ".repeat(60),
-      maxActivityLength: 500,
-    })!;
-    expect(name.length).toBeLessThanOrEqual(WORKSPACE_NAME_MAX);
+    ).toBe("gitterm: Investigate flaky websocket reconnect");
+    expect(
+      formatAgentActivityName({ activity: "Investigate flaky websocket reconnect, then more" }),
+    ).toBe("Investigate flaky websocket reconnect");
+    expect(formatAgentActivityName({ activity: `ab ${"c".repeat(50)}` })).toBe(
+      `ab ${"c".repeat(37)}`,
+    );
   });
 });

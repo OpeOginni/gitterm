@@ -1052,8 +1052,10 @@ describe("sandbox names", () => {
       sandboxes: {
         get: async () => sandbox,
         list: async () => [],
-        create: async (input: { name: string }) =>
-          Object.assign(sandbox, { name: input.name.replace(/[\n\t]+/g, " ").trim() }),
+        create: async (input: { name?: string }) =>
+          Object.assign(sandbox, {
+            name: (input.name ?? "Sandbox").replace(/[\n\t]+/g, " ").trim(),
+          }),
         run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
         rename: async (_id: string, input: { name?: string; activity?: string }) => {
           renames.push(input);
@@ -1079,6 +1081,16 @@ describe("sandbox names", () => {
     const created = await client.create({ name: "  run\ttests\n" });
     expect(created.name).toBe("run tests");
     expect((await store.get(ref))?.name).toBe("run tests");
+  });
+
+  test("create names it '<repo>: <purpose>' unless given a name", async () => {
+    const { client } = await managedClient();
+    const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-name-")), "my-app");
+    await mkdir(project);
+    expect((await client.create({ project, purpose: "run e2e" })).name).toBe("my-app: run e2e");
+    expect((await client.create({ project })).name).toBe("my-app");
+    expect((await client.create({})).name).toBe("Sandbox");
+    await rm(path.dirname(project), { recursive: true, force: true });
   });
 
   test("rename reports whether the name changed and stores only the record", async () => {
