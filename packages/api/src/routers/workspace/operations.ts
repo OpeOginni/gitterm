@@ -10,7 +10,7 @@ import {
   workspaceSetupAuthProcedure,
   router,
 } from "../../index";
-import { db, eq, and, inArray } from "@gitterm/db";
+import { db, eq, and, inArray, ne } from "@gitterm/db";
 import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceSetup } from "@gitterm/db/schema/workspace-setup";
@@ -37,6 +37,7 @@ import {
   portVisibilitySchema,
   type ExposedPort,
 } from "@gitterm/schema/workspace-ports";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
 const workspacePortSchema = z.number().int().min(1).max(65535);
 const PORT_DOMAIN_TIMEOUT_MS = 15_000;
@@ -191,6 +192,35 @@ export const workspaceOperationsRouter = router({
       ),
     };
   }),
+
+  /** Titles the workspace with the agent's activity unless the user has named it. */
+  setTitle: workspaceAuthProcedure
+    .input(z.object({ activity: z.string().trim().min(1).max(200) }))
+    .mutation(async ({ input, ctx }) => {
+      const { workspaceAuth } = ctx;
+      if (!workspaceJWT.hasScope(workspaceAuth, "workspace:name")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
+      }
+      const [row] = await db
+        .select({ name: workspace.name })
+        .from(workspace)
+        .where(eq(workspace.id, workspaceAuth.workspaceId));
+      const name = formatAgentActivity(input.activity);
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+      // No updatedAt: lifecycle code reads it as the last operation's clock.
+      const [updated] = await db
+        .update(workspace)
+        .set({ name })
+        .where(
+          and(
+            eq(workspace.id, workspaceAuth.workspaceId),
+            eq(workspace.nameLocked, false),
+            ne(workspace.status, "terminated"),
+          ),
+        )
+        .returning({ name: workspace.name });
+      return updated ? { name: updated.name, applied: true } : { name: row!.name, applied: false };
+    }),
 
   listPorts: workspaceAuthProcedure.query(async ({ ctx }) => {
     const { workspaceAuth } = ctx;

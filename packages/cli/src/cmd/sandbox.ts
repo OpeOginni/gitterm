@@ -255,9 +255,9 @@ export async function runSandboxCreate(
       async () => {
         const record = await client
           .create({
-            name: args.name ?? "CLI sandbox",
+            name: args.name,
             ...(args.machine ? { machine: args.machine } : {}),
-            purpose: args.purpose ?? "cli",
+            purpose: args.purpose,
             project,
             sessionId: args.session ?? null,
             lifetimeMinutes: args.lifetime,
@@ -297,8 +297,9 @@ export async function runSandboxList(args: Common) {
         const age = record.createdAt
           ? Math.round((Date.now() - Date.parse(record.createdAt)) / 60_000)
           : null;
+        const repo = record.project ? `  ${chalk.dim(path.basename(record.project))}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },
@@ -566,6 +567,28 @@ export async function runSandboxPause(args: Common & { sandboxId: string }) {
     },
     (record) =>
       success(`Sandbox ${record.id} is ${record.state}. Its files are kept; using it resumes it.`),
+  );
+}
+
+/** `--name` sets the name as given; an activity names it after what it is for now. */
+export async function runSandboxRename(
+  args: Common & { sandboxId: string; activity?: string; name?: string },
+) {
+  await guarded(
+    args,
+    "Renaming...",
+    async () => {
+      if (!args.name && !args.activity) throw new Error("Give an activity, or --name.");
+      const { client } = await clientFor(args);
+      const ref = refOf(client, args.sandboxId);
+      return client.rename(ref, args.name ?? { activity: args.activity });
+    },
+    (record) =>
+      success(
+        record.applied
+          ? `Sandbox ${record.id} is now "${record.name}".`
+          : `The user named sandbox ${record.id} "${record.name}", so it keeps that name.`,
+      ),
   );
 }
 

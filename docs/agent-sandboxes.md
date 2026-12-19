@@ -89,6 +89,10 @@ Shared code lives in `@gitterm/sdk/sandbox` and is used by both the CLI and the 
 plugin:
 
 - Create, list (reconciled with the provider), and destroy, with the provider confirming deletion.
+- Names: a new sandbox is named after its purpose unless given a name. Its repo goes in the
+  `gitterm_repo` label, which the dashboard and `gitterm sandbox list` show next to the name.
+  Managed sandboxes can be renamed (`rename`, `sandbox_rename`, `gitterm sandbox rename`); a rename
+  made elsewhere reaches the local record on the next `get` or `list`. Direct accounts can't rename.
 - Source sync: upload a snapshot of the checkout and verify it in the sandbox.
 - Durable jobs: status, bounded logs paged by byte offset, and cancellation.
 - Previews with a readiness check. Private previews also get an optional loopback proxy.

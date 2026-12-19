@@ -185,7 +185,7 @@ Set variables before OpenCode starts. This includes variables you reference with
 
 ## Tools
 
-With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `snapshots`, and `sandbox_pause` a provider that can pause. You ask in plain words and the agent picks them; their arguments are in [Tools](/docs/sandboxes/tools).
+With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `snapshots`, `sandbox_pause` a provider that can pause, and `sandbox_rename` a Gitterm account. You ask in plain words and the agent picks them; their arguments are in [Tools](/docs/sandboxes/tools).
 
 | Tool               | What it does                                                      |
 | ------------------ | ----------------------------------------------------------------- |
@@ -198,6 +198,7 @@ With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `s
 | `sandbox_artifact` | Downloads a file a job produced                                   |
 | `sandbox_apply`    | Copies a downloaded file into the checkout                        |
 | `sandbox_pause`    | Pauses a sandbox, keeping its files                               |
+| `sandbox_rename`   | Renames a sandbox to what it is for now                           |
 | `sandbox_destroy`  | Deletes a sandbox                                                 |
 | `sandbox_snapshot` | Saves or deletes a setup snapshot (with `snapshots`)              |
 

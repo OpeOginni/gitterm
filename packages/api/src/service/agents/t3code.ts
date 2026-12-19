@@ -10,6 +10,10 @@ import {
   OPENCODE_GITTERM_INSTRUCTIONS_PATH,
 } from "./opencode";
 import { opencodeCredentialFiles } from "@gitterm/agent-runtime/opencode-credentials";
+import {
+  OPENCODE_WORKSPACE_PLUGIN,
+  OPENCODE_WORKSPACE_PLUGIN_PATH,
+} from "@gitterm/agent-runtime/opencode-workspace";
 import { buildOpencodeCliConfig } from "@gitterm/agent-runtime/opencode-config";
 import type { AgentProvisioner, AgentProvisionerContext, UserProviderCredential } from "./types";
 import { buildT3OriginBridgeSource, T3_ORIGIN_BRIDGE_PATH } from "./t3-origin-bridge";
@@ -98,6 +102,10 @@ export const t3codeProvisioner: AgentProvisioner = {
 
     const opencodeConfig = { ...ctx.agentConfigs?.opencode, ...ctx.opencode?.config };
     files.push(...opencodeCredentialFiles(buildOpencodeCredentials(ctx.credentials)));
+    files.push({
+      path: OPENCODE_WORKSPACE_PLUGIN_PATH,
+      contentBase64: toBase64(OPENCODE_WORKSPACE_PLUGIN),
+    });
     files.push({
       path: OPENCODE_CONFIG_PATH,
       contentBase64: toBase64(

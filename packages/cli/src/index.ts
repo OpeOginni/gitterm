@@ -24,6 +24,7 @@ import {
   runSandboxList,
   runSandboxPause,
   runSandboxPreview,
+  runSandboxRename,
   runSandboxResume,
   runSandboxSetup,
   runSandboxSnapshotDelete,
@@ -43,6 +44,7 @@ import {
 import { runProjectReset, runProjectSet, runProjectStatus } from "./cmd/project.js";
 import {
   runCurrentWorkspaceInfo,
+  runCurrentWorkspaceRename,
   runPortClose,
   runPortList,
   runPortOpen,
@@ -100,6 +102,24 @@ if (workspaceEnvironment) {
           "Show this workspace",
           (builder) => builder.options(jsonOption),
           (argv) => runCurrentWorkspaceInfo({ json: argv.json }),
+        )
+        .command(
+          "rename <activity..>",
+          "Title this workspace with a short activity unless you named it yourself",
+          (builder) =>
+            builder
+              .positional("activity", {
+                type: "string",
+                array: true,
+                demandOption: true,
+                description: "What the agent is doing, e.g. 'fix login redirect'",
+              })
+              .options(jsonOption),
+          (argv) =>
+            runCurrentWorkspaceRename({
+              activity: (argv.activity as string[]).join(" "),
+              json: argv.json,
+            }),
         )
         .demandCommand(1, "Please specify a workspace command")
         .strict(),
@@ -548,6 +568,29 @@ if (workspaceEnvironment) {
           "Pause a sandbox to stop billing; its files are kept and using it resumes it",
           (b) => b.positional("sandboxId", { type: "string", demandOption: true }),
           (argv) => runSandboxPause(argv),
+        )
+        .command(
+          "rename <sandboxId> [activity..]",
+          "Rename a managed sandbox to a short activity, or to --name",
+          (b) =>
+            b
+              .positional("sandboxId", { type: "string", demandOption: true })
+              .positional("activity", {
+                type: "string",
+                array: true,
+                description: "What it is for now, e.g. 'run integration tests'",
+              })
+              .options({
+                name: { type: "string", description: "Use this name as given" },
+              }),
+          (argv) =>
+            runSandboxRename({
+              ...argv,
+              activity:
+                Array.isArray(argv.activity) && argv.activity.length > 0
+                  ? argv.activity.join(" ")
+                  : undefined,
+            }),
         )
         .command("snapshot", "Setup snapshots new sandboxes can start from", (snapshot) =>
           snapshot

@@ -73,6 +73,7 @@ A `workspace` argument is a workspace id, or any object with an `id`.
 | `workspaces.getRuntimeAccess(workspace)`        | `WorkspaceRuntimeAccess`                       | URL, headers and password. Never resumes compute                                                                                                                                                                                               |
 | `workspaces.ensureRunning(workspace, options?)` | `{ workspace, runtime }`                       | Resume if paused, and wait until running                                                                                                                                                                                                       |
 | `workspaces.pause(workspace)`                   | `{ durationMinutes }`                          | Pause. Returns the length of the usage session it ended                                                                                                                                                                                        |
+| `workspaces.rename(workspace, name)`            | `{ id, name, nameLocked }`                     | Set a name. Agents no longer retitle the workspace after that                                                                                                                                                                                  |
 | `workspaces.restart(workspace)`                 | `{ status }`                                   | Resume a paused workspace                                                                                                                                                                                                                      |
 | `workspaces.terminate(workspace, options?)`     | `{ workspace, cleanupInBackground, snapshot }` | Terminate for good. With `{ saveSnapshot: true }`, first keep it as its repository's [project snapshot](/docs/workspaces/move-a-session#start-from-a-project-snapshot), replacing the older one. If saving fails, the workspace is not deleted |
 | `workspaces.projectSnapshot(workspace)`         | `{ available, reason?, existing }`             | Whether the workspace can be kept as a project snapshot, and the one it would replace                                                                                                                                                          |
@@ -224,13 +225,14 @@ How each integration works: [Connections](/docs/integrations/connections).
 
 Inside a workspace, `createGittermWorkspaceClient()` uses the identity Gitterm injects (`WORKSPACE_API_URL`, `WORKSPACE_AUTH_TOKEN`, `WORKSPACE_ID`). It can only see that workspace.
 
-| Method                                     | What it does                      |
-| ------------------------------------------ | --------------------------------- |
-| `self.get()`                               | This workspace and its ports      |
-| `ports.list()`                             | Open ports                        |
-| `ports.open(port, { name?, visibility? })` | Open a port, `private` by default |
-| `ports.setVisibility(port, visibility)`    | `private` or `public`             |
-| `ports.close(port)`                        | Close a port                      |
+| Method                                     | What it does                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `self.get()`                               | This workspace and its ports                                                                                                   |
+| `self.setTitle(activity)`                  | Title it with a short activity. Returns `{ name, applied }`; `applied` is `false` when the user named it, and their name stays |
+| `ports.list()`                             | Open ports                                                                                                                     |
+| `ports.open(port, { name?, visibility? })` | Open a port, `private` by default                                                                                              |
+| `ports.setVisibility(port, visibility)`    | `private` or `public`                                                                                                          |
+| `ports.close(port)`                        | Close a port                                                                                                                   |
 
 See [Previews](/docs/workspaces/previews).
 
@@ -256,11 +258,13 @@ console.log(job.state.status, job.log.text);
 await sandboxes.destroy(sandbox);
 ```
 
-Methods: `create`, `list`, `get`, `sync`, `exec`, `job`, `wait`, `cancel`, `preview`, `fetchArtifact`, `applyArtifact`, `resume`, `destroy`.
+Methods: `create`, `list`, `get`, `sync`, `exec`, `job`, `wait`, `cancel`, `preview`, `fetchArtifact`, `applyArtifact`, `resume`, `rename`, `destroy`.
+
+`create` names the sandbox after its `purpose` unless you pass `name`, and labels it `gitterm_repo` with the repo of the `project` checkout (`checkoutName(dir)`). `rename(sandbox, input)` takes a name as a string, or `{ activity }`. It works on Gitterm accounts only (`canRename`); your own provider accounts throw.
 
 `preview()` returns `url`, the URL to open, with `public`, `ready`, and `viaGitterm` (true when Gitterm serves `url`; a private one opens for the owner signed in to Gitterm). `access` holds the direct provider `url` and `headers` for a local proxy such as `startPreviewProxy`. The headers are secret: keep them away from models, logs, and storage.
 
-The Gitterm sandbox calls are also on the main client: `client.sandboxes.providers`, `create`, `list`, `get`, `run`, `writeFile`, `readFile`, `preview`, `resume` and `terminate`.
+The Gitterm sandbox calls are also on the main client: `client.sandboxes.providers`, `create`, `list`, `get`, `rename`, `run`, `writeFile`, `readFile`, `preview`, `resume` and `terminate`. `client.sandboxes.rename(id, "name")` sets a name as given; `rename(id, { activity })` names it after the activity.
 
 ## Direct provider mode
 

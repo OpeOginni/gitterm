@@ -152,6 +152,11 @@ export type GittermClient = {
       options?: WaitOptions,
     ): Promise<WorkspaceEnsureRunningResult>;
     pause(workspace: WorkspaceRef): Promise<WorkspacePauseResult>;
+    /** Sets a name you chose. Agent activity titles no longer replace it. */
+    rename(
+      workspace: WorkspaceRef,
+      name: string,
+    ): Promise<{ id: string; name: string | null; nameLocked: boolean }>;
     restart(
       workspace: WorkspaceRef,
       options?: WorkspaceRestartOptions,
@@ -205,6 +210,14 @@ export type GittermClient = {
     create(input: ManagedSandboxCreateInput): Promise<ManagedSandbox>;
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
+    /**
+     * A string or `name` sets the name as given. `activity` names it after the agent's activity.
+     * `applied` is false when the user named the sandbox, so an `activity` rename kept that name.
+     */
+    rename(
+      sandboxId: string,
+      input: string | { name?: string; activity?: string },
+    ): Promise<ManagedSandbox & { applied: boolean }>;
     /** A non-zero exit is returned, not thrown. At most two minutes; use jobs for longer work. */
     run(
       sandboxId: string,
@@ -781,6 +794,14 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
           });
           return { durationMinutes: result.durationMinutes };
         }),
+      rename: (ref: WorkspaceRef, name: string) =>
+        run(async () => {
+          const result = await trpc.workspace.rename.mutate({
+            workspaceId: workspaceIdOf(ref),
+            name,
+          });
+          return result.workspace;
+        }),
       restart: (ref: WorkspaceRef, restartOptions?: WorkspaceRestartOptions) =>
         run(async (): Promise<WorkspaceRestartResult> => {
           const result = await trpc.workspace.restartWorkspace.mutate({
@@ -822,6 +843,13 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
       create: (input) => run(() => trpc.sandbox.create.mutate(input)),
       list: (input) => run(() => trpc.sandbox.list.query(input)),
       get: (sandboxId) => run(() => trpc.sandbox.get.query({ sandboxId })),
+      rename: (sandboxId, input) =>
+        run(() =>
+          trpc.sandbox.rename.mutate({
+            sandboxId,
+            ...(typeof input === "string" ? { name: input } : input),
+          }),
+        ),
       run: (sandboxId, command, options) =>
         run(async () => {
           const result = await trpc.sandbox.run.mutate({ sandboxId, command, ...options });

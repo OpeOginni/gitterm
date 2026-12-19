@@ -68,6 +68,7 @@ export function searchText(workspace: Workspace): string {
     workspace.name,
     workspace.subdomain,
     workspace.repositoryUrl,
+    workspace.metadata.gitterm_repo,
     workspace.repositoryBranch,
     workspace.image.agentType.name,
     workspace.cloudProvider?.name,

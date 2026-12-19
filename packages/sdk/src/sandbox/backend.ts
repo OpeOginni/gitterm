@@ -38,13 +38,15 @@ export type SandboxInfo = SandboxRef & {
 
 export type SandboxCreateRequest = {
   machine?: string;
-  name: string;
+  name?: string;
   lifetimeMs: number;
   labels: Record<string, string>;
   publicPreviews: boolean;
   /** Start from this snapshot instead of the account's image. */
   snapshot?: string;
 };
+
+export type SandboxRenameInput = { name?: string; activity?: string };
 
 /** Provider snapshots of a sandbox's disk. Stored in, and billed to, the provider account. */
 export type SandboxSnapshotSupport = {
@@ -71,6 +73,8 @@ export interface SandboxBackend {
   /** Managed sandboxes also pause when idle; direct ones only on request. */
   pause?(id: string): Promise<void>;
   resume?(id: string): Promise<void>;
+  /** Managed only. `activity` names it after the agent's activity; `name` is used as given. */
+  rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo & { applied?: boolean }>;
   run(
     id: string,
     command: string,
@@ -201,7 +205,7 @@ export function createDirectSandboxBackend(options: {
             ...input.labels,
             [ACCOUNT_LABEL]: account,
             [WORKLOAD_LABEL]: "sandbox",
-            [NAME_LABEL]: input.name.slice(0, 120),
+            ...(input.name ? { [NAME_LABEL]: input.name.slice(0, 120) } : {}),
           },
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
@@ -321,7 +325,7 @@ export function createManagedSandboxBackend(options: {
       return toInfo(
         await client.sandboxes.create({
           provider,
-          name: input.name.slice(0, 120),
+          name: input.name?.slice(0, 120),
           machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,
@@ -358,6 +362,10 @@ export function createManagedSandboxBackend(options: {
     destroy: (id) => client.sandboxes.terminate(id),
     pause: (id) => client.sandboxes.pause(id),
     resume: (id) => client.sandboxes.resume(id),
+    rename: async (id, input) => {
+      const renamed = await client.sandboxes.rename(id, input);
+      return { ...toInfo(renamed), applied: renamed.applied };
+    },
     // Only Gitterm's own sandboxes report finished jobs.
     ...(provider === "gitterm"
       ? { onJobFinished: (listener) => client.sandboxes.onJobFinished(listener) }

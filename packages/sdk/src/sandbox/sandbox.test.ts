@@ -118,7 +118,7 @@ const { SandboxAccountError } = backendModule;
 const { accountHash } = await import("@gitterm/agent-runtime/sandbox/types");
 const { SandboxProviderError } = await import("@gitterm/agent-runtime/sandbox/types");
 const { createFileSandboxStore } = await import("./store");
-const { captureSource, globToRegExp, sourceLimitBytes } = await import("./source");
+const { captureSource, checkoutName, globToRegExp, sourceLimitBytes } = await import("./source");
 const { createTarGz } = await import("./tar");
 
 const settings = {
@@ -1029,4 +1029,131 @@ test("readJobState flags OOM-killed jobs (exit 137 or cgroup oom marker) without
   const succeeded = await readJobState(mockBackend({ exit: "0", oom: "1" }), "sbx", newJobId());
   expect(succeeded).toMatchObject({ status: "succeeded", exitCode: 0 });
   expect(succeeded?.oomKilled).toBeUndefined();
+});
+
+const gitAt = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+
+describe("sandbox names", () => {
+  async function managedClient() {
+    const sandbox = {
+      id: "sbx1",
+      provider: "e2b",
+      status: "running",
+      deleted: false,
+      name: "Run tests",
+      createdAt: null,
+      expiresAt: null,
+      metadata: {},
+    };
+    const renames: unknown[] = [];
+    const creates: { name?: string; metadata?: Record<string, string> }[] = [];
+    const locked = { value: false };
+    const gitterm = {
+      sandboxes: {
+        get: async () => sandbox,
+        list: async () => [],
+        create: async (input: { name?: string; metadata?: Record<string, string> }) => {
+          creates.push(input);
+          return Object.assign(sandbox, {
+            name: (input.name ?? "Sandbox").replace(/[\n\t]+/g, " ").trim(),
+          });
+        },
+        run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+        rename: async (_id: string, input: { name?: string; activity?: string }) => {
+          renames.push(input);
+          if (locked.value && input.activity) return { ...sandbox, applied: false };
+          sandbox.name = input.name ?? input.activity ?? "";
+          return { ...sandbox, applied: true };
+        },
+      },
+    } as unknown as Parameters<typeof backendModule.createManagedSandboxBackend>[0]["client"];
+    const backend = backendModule.createManagedSandboxBackend({
+      account: "hosted",
+      provider: "e2b",
+      client: gitterm,
+    });
+    const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
+    const client = createSandboxClient({ backend, store });
+    const ref = { ...backend.identity, id: "sbx1" };
+    return { client, ref, sandbox, renames, creates, store, locked };
+  }
+
+  test("create keeps the name the server stored", async () => {
+    const { client, ref, store } = await managedClient();
+    const created = await client.create({ name: "  run\ttests\n" });
+    expect(created.name).toBe("run tests");
+    expect((await store.get(ref))?.name).toBe("run tests");
+  });
+
+  test("create names it after the purpose and labels the repo", async () => {
+    const { client, creates } = await managedClient();
+    const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-name-")), "my-app");
+    await mkdir(project);
+    expect((await client.create({ project, purpose: "run e2e." })).name).toBe("run e2e");
+    expect(creates[0]?.metadata).toMatchObject({ gitterm_repo: "my-app" });
+    expect((await client.create({ project })).name).toBe("Sandbox");
+    expect((await client.create({})).name).toBe("Sandbox");
+    expect(creates[2]?.metadata?.gitterm_repo).toBeUndefined();
+    await rm(path.dirname(project), { recursive: true, force: true });
+  });
+
+  test("rename reports whether the name changed and stores only the record", async () => {
+    const { client, ref, store, locked } = await managedClient();
+    await client.get(ref);
+    expect(await client.rename(ref, { activity: "debug" })).toMatchObject({
+      name: "debug",
+      applied: true,
+    });
+    locked.value = true;
+    expect(await client.rename(ref, { activity: "other" })).toMatchObject({
+      name: "debug",
+      applied: false,
+    });
+    const stored = await store.get(ref);
+    expect(stored?.name).toBe("debug");
+    expect(stored && "applied" in stored).toBe(false);
+  });
+
+  test("managed sandboxes rename by activity or literal name", async () => {
+    const { client, ref, renames, store } = await managedClient();
+    expect(client.canRename).toBe(true);
+    await client.get(ref);
+    const renamed = await client.rename(ref, { activity: "debug flaky e2e" });
+    expect(renamed.name).toBe("debug flaky e2e");
+    expect((await client.rename(ref, "Release checks")).name).toBe("Release checks");
+    expect(renames).toEqual([{ activity: "debug flaky e2e" }, { name: "Release checks" }]);
+    expect((await store.get(ref))?.name).toBe("Release checks");
+  });
+
+  test("a rename from another client reaches the local record", async () => {
+    const { client, ref, sandbox } = await managedClient();
+    await client.get(ref);
+    sandbox.name = "Renamed in dashboard";
+    expect((await client.get(ref)).name).toBe("Renamed in dashboard");
+  });
+
+  test("direct accounts cannot rename", async () => {
+    const client = await clientFor("personal");
+    expect(client.canRename).toBe(false);
+    await expect(
+      client.rename({ ...client.identity, id: "sbx1" }, { activity: "x" }),
+    ).rejects.toThrow("Renaming sandboxes needs a managed GitTerm account.");
+  });
+
+  test("checkoutName prefers origin, then the main checkout's folder", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "gitterm-name-"));
+    const main = path.join(root, "my-app");
+    await mkdir(main);
+    gitAt(main, "init", "-q");
+    gitAt(main, "commit", "-q", "--allow-empty", "-m", "init");
+    gitAt(main, "worktree", "add", "-q", path.join(root, "feature-x"));
+    expect(await checkoutName(path.join(root, "feature-x"))).toBe("my-app");
+    gitAt(main, "remote", "add", "origin", "git@github.com:owner/gitterm.git");
+    expect(await checkoutName(path.join(root, "feature-x"))).toBe("gitterm");
+    const plain = path.join(root, "plain-dir");
+    await mkdir(plain);
+    expect(await checkoutName(plain)).toBe("plain-dir");
+    await rm(root, { recursive: true, force: true });
+  });
 });

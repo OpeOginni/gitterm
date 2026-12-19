@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { on } from "node:events";
 import z from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, db, desc, eq, gt, inArray, isNotNull, or, sql } from "@gitterm/db";
+import { and, asc, db, desc, eq, gt, inArray, isNotNull, ne, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace, workspaceTermination } from "@gitterm/db/schema/workspace";
 import {
@@ -52,7 +52,8 @@ import {
 } from "../service/workspace-route-access";
 import { getWorkspacePortUrl } from "../utils/routing";
 import type { ExposedPort } from "@gitterm/schema/workspace-ports";
-import { workspaceMetadataSchema } from "./workspace/managment";
+import { workspaceMetadataSchema, workspaceNameSchema } from "./workspace/managment";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 import { computeJobEvents, type SandboxJobFinished } from "../service/compute-events";
 
@@ -341,7 +342,7 @@ export const sandboxRouter = router({
       z.object({
         /** Defaults to the deployment's default; see `providers`. */
         provider: z.enum(SANDBOX_PROVIDERS).optional(),
-        name: z.string().trim().min(1).max(120).optional(),
+        name: workspaceNameSchema.optional(),
         lifetimeMinutes: z.number().int().min(1).max(MAX_LIFETIME_MINUTES),
         /** Machine profile key; defaults to the account's default size. */
         machine: z.string().trim().min(1).max(64).optional(),
@@ -623,6 +624,40 @@ export const sandboxRouter = router({
     .query(async ({ input, ctx }) => {
       const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
       return present(await reconcile(row));
+    }),
+
+  /** A literal `name` (locks the name), or a short `activity` from an agent (respects lock). */
+  rename: accountProcedure("workspace:write")
+    .input(
+      sandboxIdSchema
+        .extend({
+          name: workspaceNameSchema.optional(),
+          activity: z.string().trim().min(1).max(200).optional(),
+        })
+        .refine(
+          (value) => Boolean(value.name) !== Boolean(value.activity),
+          "Provide either activity or name, not both.",
+        ),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const row = await loadSandbox(ctx.session.user.id, input.sandboxId);
+      if (row.workspace.status === "terminated")
+        throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
+      const name = input.name ?? formatAgentActivity(input.activity);
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+      const [updated] = await db
+        .update(workspace)
+        .set(input.name ? { name, nameLocked: true } : { name })
+        .where(
+          and(
+            eq(workspace.id, row.workspace.id),
+            ne(workspace.status, "terminated"),
+            input.name ? undefined : eq(workspace.nameLocked, false),
+          ),
+        )
+        .returning();
+      if (!updated) return { ...present(row), applied: false };
+      return { ...present({ ...row, workspace: updated }), applied: true };
     }),
 
   run: accountProcedure("workspace:access")

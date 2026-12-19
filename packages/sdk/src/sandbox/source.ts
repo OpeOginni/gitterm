@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
+import { repositoryName } from "@gitterm/schema/sandbox-name";
 import type { SandboxBackend } from "./backend.js";
 import { createTarGz, type TarEntry } from "./tar.js";
 
@@ -70,6 +71,23 @@ function git(cwd: string, args: string[]): Promise<Buffer> {
         error ? reject(new Error(`git ${args[0]} failed in the source checkout`)) : resolve(stdout),
     );
   });
+}
+
+/**
+ * The repository name for a checkout, sent as a sandbox's `gitterm_repo` label: from the
+ * `origin` URL, else the main checkout's folder (so linked worktrees share it), else `dir`'s.
+ */
+export async function checkoutName(dir: string): Promise<string | null> {
+  const output = async (args: string[]) =>
+    (await git(dir, args).catch(() => Buffer.alloc(0))).toString("utf8").trim();
+  const remote = repositoryName(await output(["remote", "get-url", "origin"]));
+  if (remote) return remote;
+  const common = await output(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common)
+    return path.basename(
+      path.basename(common) === ".git" ? path.dirname(common) : common.replace(/\.git$/, ""),
+    );
+  return path.basename(path.resolve(dir)) || null;
 }
 
 const nulList = (buffer: Buffer) => buffer.toString("utf8").split("\0").filter(Boolean);
