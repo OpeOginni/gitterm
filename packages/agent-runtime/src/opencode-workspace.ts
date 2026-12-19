@@ -32,6 +32,7 @@ export default {
   id: "gitterm-workspace",
   async setup(ctx) {
     if (!process.env.WORKSPACE_API_URL || !process.env.WORKSPACE_AUTH_TOKEN) return;
+    const controller = new AbortController();
     // One request at a time, so an older title never lands last; the newest waits its turn.
     let sent;
     let pending;
@@ -40,13 +41,18 @@ export default {
       pending = title;
       if (sending) return;
       sending = true;
-      while (pending !== undefined) {
+      // Stops once the plugin is unloaded, so a reloaded copy's newer titles win.
+      while (pending !== undefined && !controller.signal.aborted) {
         const next = pending;
         pending = undefined;
         if (next === sent) continue;
         await setTitle(next).then(
           () => (sent = next),
-          (error) => warn("could not update the workspace title", error),
+          (error) => {
+            // The request may still have landed, so don't assume the stored title.
+            sent = undefined;
+            warn("could not update the workspace title", error);
+          },
         );
       }
       sending = false;
@@ -59,7 +65,11 @@ export default {
       if (session && !session.parentID) void send(title);
     };
 
-    const controller = new AbortController();
+    // OpenCode may load this after the first session was created and titled.
+    void Promise.resolve()
+      .then(() => ctx.session.list({ parentID: null, archived: false, order: "desc", limit: 1 }))
+      .then((page) => page.data[0] && onTitled({ sessionID: page.data[0].id, title: page.data[0].title }))
+      .catch((error) => warn("could not read the latest session", error));
     void (async () => {
       while (!controller.signal.aborted) {
         try {

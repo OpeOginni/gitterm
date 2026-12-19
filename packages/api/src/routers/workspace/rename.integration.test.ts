@@ -199,7 +199,7 @@ integration("sandbox.create rejects a name with nothing printable", async () => 
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
 
-integration("settling a pending workspace keeps a name the user gave it meanwhile", async () => {
+integration("settling a pending workspace keeps a name given to it meanwhile", async () => {
   const settle = (id: string) =>
     settleWorkspaceProvisioning(
       {
@@ -220,9 +220,19 @@ integration("settling a pending workspace keeps a name the user gave it meanwhil
     status: "running",
   });
 
+  // Agents can title the workspace before provisioning finishes.
+  const titled = await createWorkspace({ status: "pending", name: "demo-repo" });
+  await agent(titled).setTitle({ activity: "Triage flaky tests" });
+  expect((await settle(titled)).workspace).toMatchObject({
+    name: "Triage flaky tests",
+    nameLocked: false,
+    status: "running",
+  });
+
+  // The name is set when the workspace is reserved; settling never changes it.
   const untouched = await createWorkspace({ status: "pending", name: "pending" });
   expect((await settle(untouched)).workspace).toMatchObject({
-    name: "sub-domain",
+    name: "pending",
     nameLocked: false,
     status: "running",
   });

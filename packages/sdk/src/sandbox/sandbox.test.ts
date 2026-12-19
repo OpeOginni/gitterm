@@ -1099,6 +1099,9 @@ describe("sandbox names", () => {
     expect((await client.create({ project })).name).toBe("Sandbox");
     expect((await client.create({})).name).toBe("Sandbox");
     expect(creates[2]?.metadata?.gitterm_repo).toBeUndefined();
+    // Blank text would fail the server's validation, so it is left out.
+    await client.create({ name: "My box", purpose: "" });
+    expect(creates[3]).toMatchObject({ name: "My box", activity: undefined });
     await rm(path.dirname(project), { recursive: true, force: true });
   });
 

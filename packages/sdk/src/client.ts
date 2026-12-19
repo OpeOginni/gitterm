@@ -846,8 +846,9 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
       rename: (sandboxId, input) =>
         run(() =>
           trpc.sandbox.rename.mutate({
-            sandboxId,
             ...(typeof input === "string" ? { name: input } : input),
+            // Last, so a sandboxId inside the input can't redirect the rename.
+            sandboxId,
           }),
         ),
       run: (sandboxId, command, options) =>

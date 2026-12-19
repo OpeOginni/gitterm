@@ -330,8 +330,9 @@ export function createManagedSandboxBackend(options: {
       return toInfo(
         await client.sandboxes.create({
           provider,
-          name: input.name?.slice(0, 120),
-          activity: input.activity?.slice(0, 200),
+          // Blank text would fail validation; leave it out.
+          name: input.name?.trim().slice(0, 120) || undefined,
+          activity: input.activity?.trim().slice(0, 200) || undefined,
           machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,

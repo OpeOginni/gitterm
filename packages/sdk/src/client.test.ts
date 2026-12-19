@@ -615,3 +615,18 @@ test("waits reject with ABORTED when the signal is already aborted", async () =>
   expect(error).toBeInstanceOf(GittermError);
   expect((error as GittermError).code).toBe("ABORTED");
 });
+
+test("sandboxes.rename always targets the sandbox it was called with", async () => {
+  let body = "";
+  const client = createGittermClient({
+    serverUrl: "https://gitterm.example.com",
+    token: "gt_test",
+    fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      body = String(init?.body ?? "");
+      return new Response("upstream unavailable", { status: 502 });
+    }) as typeof fetch,
+  });
+  const input = { activity: "debug", sandboxId: "two" } as { activity: string };
+  await client.sandboxes.rename("one", input).catch(() => undefined);
+  expect(JSON.parse(body)["0"]).toMatchObject({ sandboxId: "one", activity: "debug" });
+});

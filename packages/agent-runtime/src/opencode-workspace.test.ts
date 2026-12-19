@@ -35,7 +35,10 @@ async function loadPlugin() {
 }
 
 /** A plugin context whose event stream the test pushes into. */
-function context(sessions: Record<string, { parentID?: string }> = {}) {
+function context(
+  sessions: Record<string, { parentID?: string }> = {},
+  latest?: { id: string; title: string },
+) {
   const queue: Event[] = [];
   let wake: (() => void) | undefined;
   const subscribe = mock((options: { types?: string[]; signal: AbortSignal }) => ({
@@ -61,6 +64,8 @@ function context(sessions: Record<string, { parentID?: string }> = {}) {
           if (!session) throw new Error("not found");
           return { id: sessionID, ...session };
         }),
+        // The newest top-level session, read once when the plugin loads.
+        list: mock(async (_input: unknown) => ({ data: latest ? [latest] : [], cursor: {} })),
       },
     },
   };
@@ -116,6 +121,61 @@ test("skips subagent sessions, unknown sessions and placeholder titles", async (
   await flush();
 
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("sends the newest session's title when it loads after that session was titled", async () => {
+  const fetch = trpcFetch(ok("Fix CI"));
+  const harness = context({ ses_root: {} }, { id: "ses_root", title: "Fix CI" });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+  expect(harness.ctx.session.list.mock.calls[0]).toEqual([
+    { parentID: null, archived: false, order: "desc", limit: 1 },
+  ]);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { activity: "Fix CI" },
+  ]);
+});
+
+test("resends a title after a failure, even when it is the one sent before", async () => {
+  let fail = false;
+  const fetch = trpcFetch(() => {
+    if (fail) throw new Error("connection reset");
+    return ok("x")();
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const harness = context({ ses_root: {} });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+  await renamed(harness, "ses_root", "Fix CI");
+  // This one may have reached the server even though the reply was lost.
+  fail = true;
+  await renamed(harness, "ses_root", "Ship docs");
+  fail = false;
+  await renamed(harness, "ses_root", "Fix CI");
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string).activity)).toEqual([
+    "Fix CI",
+    "Ship docs",
+    "Fix CI",
+  ]);
+  warn.mockRestore();
+});
+
+test("stops sending queued titles once unloaded", async () => {
+  const releases: Array<() => void> = [];
+  const fetch = mock(
+    (_url: string, _init: RequestInit) =>
+      new Promise<Response>((resolve) => releases.push(() => resolve(ok("x")()))),
+  );
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+  const harness = context({ ses_root: {} });
+  const dispose = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+  await renamed(harness, "ses_root", "Old A");
+  await renamed(harness, "ses_root", "Old B");
+  dispose?.();
+  releases.shift()!();
+  await flush();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("posts the title a root session was created with", async () => {

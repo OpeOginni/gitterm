@@ -3402,7 +3402,12 @@ export const workspaceRouter = router({
             snapshotId: startSnapshot?.id ?? null,
             domain,
             subdomain,
-            ...(input.name ? { name: input.name, nameLocked: true } : {}),
+            name:
+              input.name ||
+              formatAgentActivity(input.activity) ||
+              repositoryName(input.repo) ||
+              subdomain,
+            nameLocked: Boolean(input.name),
             status: "pending",
             metadata:
               providerKey === "aws"
@@ -3542,11 +3547,6 @@ export const workspaceRouter = router({
           status: initialWorkspaceStatus,
           hostingType: isLocal ? "local" : "cloud",
           alwaysOn: !isLocal && !!input.alwaysOn,
-          name:
-            input.name ||
-            formatAgentActivity(input.activity) ||
-            repositoryName(input.repo) ||
-            subdomain,
           metadata: input.metadata ?? {},
           botId: ctx.botIdentity?.id ?? null,
           customImage,

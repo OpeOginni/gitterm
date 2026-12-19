@@ -167,6 +167,7 @@ export function createSandboxClient(options: {
       ...(existing ?? {
         name: info.name ?? info.id,
         purpose: info.labels.gitterm_purpose ?? "",
+        repo: info.labels.gitterm_repo ?? null,
         project: null,
         sessionId: null,
         publicPreviews: false,
@@ -189,6 +190,7 @@ export function createSandboxClient(options: {
     record.expiresAt = info.expiresAt ?? record.expiresAt;
     // Picks up renames made from another client.
     if (info.name) record.name = info.name;
+    record.repo ??= info.labels.gitterm_repo ?? null;
   };
 
   async function load(ref: SandboxRef): Promise<SandboxRecord> {
