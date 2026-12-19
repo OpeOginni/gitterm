@@ -66,7 +66,7 @@ export function ComputeAccountsSection() {
     <section className="space-y-4">
       <SectionHeading
         title="Your accounts"
-        description="Run on your own provider account. The provider bills you directly."
+        description="Run on your own account, billed directly."
       />
       <Panel>
         {shown.map((account) => {
