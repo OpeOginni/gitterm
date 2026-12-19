@@ -307,8 +307,9 @@ test("reports the session count after events settle, only when it changes", asyn
 
   await settle();
   expect(harness.subscribe.mock.calls[0]![0].types).toEqual([
-    "session.renamed",
     "session.created",
+    "session.renamed",
+    "session.forked",
     "session.deleted",
     "session.archived",
     "session.unarchived",
@@ -331,6 +332,57 @@ test("reports the session count after events settle, only when it changes", asyn
   harness.emit({ type: "session.archived", data: {} });
   await settle();
   expect(sent()).toEqual([{ count: 3 }, { count: 1 }]);
+});
+
+test("recounts after a fork, which emits no session.created", async () => {
+  jest.useFakeTimers();
+  const fetch = trpcFetch(() => Response.json({ result: { data: { json: { applied: true } } } }));
+  const harness = context();
+  harness.sessionCount = 1;
+  cleanup = await (await loadPlugin(true)).setup(harness.ctx);
+  await settle();
+  harness.sessionCount = 2;
+  harness.emit({ type: "session.forked", data: {} });
+  // The first settle lets the event reach the plugin, the second runs its count delay.
+  await settle();
+  await settle();
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { count: 1 },
+    { count: 2 },
+  ]);
+});
+
+test("sends one count at a time, then the newest", async () => {
+  jest.useFakeTimers();
+  const releases: Array<() => void> = [];
+  const fetch = mock(
+    (_url: string, _init: RequestInit) =>
+      new Promise<Response>((resolve) =>
+        releases.push(() => resolve(Response.json({ result: { data: { json: {} } } }))),
+      ),
+  );
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+  const harness = context();
+  harness.sessionCount = 1;
+  cleanup = await (await loadPlugin(true)).setup(harness.ctx);
+  await settle();
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  // The first report is still in flight when the next counts come due.
+  harness.sessionCount = 2;
+  harness.emit({ type: "session.created", data: {} });
+  await settle();
+  harness.sessionCount = 0;
+  harness.emit({ type: "session.deleted", data: {} });
+  await settle();
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  releases.shift()!();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  releases.shift()?.();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  const sent = fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+  expect(sent).toEqual([{ count: 1 }, { count: 0 }]);
 });
 
 test("leaves the session count alone unless asked to report it", async () => {
