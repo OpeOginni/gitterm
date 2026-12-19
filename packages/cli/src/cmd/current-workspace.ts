@@ -21,7 +21,7 @@ export async function runCurrentWorkspaceInfo(args: JsonArgs) {
 
 /**
  * Titles this workspace `<repo>: <activity>`. The server takes the repo from the workspace's
- * repository URL first; `--repo` or the checkout name only help a workspace without one.
+ * repository URL first; `--repo` only helps a workspace without one.
  */
 export async function runCurrentWorkspaceRename(
   args: JsonArgs & { activity: string; repo?: string },

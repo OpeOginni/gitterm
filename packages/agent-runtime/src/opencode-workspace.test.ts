@@ -228,6 +228,59 @@ test("workspace_rename tool sets the title and reports a user lock", async () =>
   await expect(tool.execute({ activity: "  " })).rejects.toThrow("activity is required");
 });
 
+test("an explicit workspace_rename is never overwritten by session titles", async () => {
+  const fetch = trpcFetch(ok("gitterm: Fix CI"));
+  const harness = context({ ses_root: {} });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+  const tool = harness.tools.find((entry) => entry.name === "workspace_rename")!;
+
+  // A title already debounced, and one whose session lookup resolves after the rename.
+  await renamed(harness, "ses_root", "Debounced title");
+  let resolveLookup!: (session: { id: string }) => void;
+  harness.ctx.session.get.mockImplementationOnce(
+    () => new Promise((resolve) => (resolveLookup = resolve)),
+  );
+  await renamed(harness, "ses_root", "Late title");
+
+  const result = tool.execute({ activity: "Fix CI" });
+  resolveLookup({ id: "ses_root" });
+  await flush();
+  await settle();
+  expect((await result).content).toBe("Workspace renamed to gitterm: Fix CI");
+  await renamed(harness, "ses_root", "Even later title");
+  await settle();
+
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { activity: "Fix CI" },
+  ]);
+});
+
+test("an explicit rename waits for an automatic title already being sent", async () => {
+  const bodies: string[] = [];
+  let finishAuto!: () => void;
+  globalThis.fetch = mock(async (_url: string, init: RequestInit) => {
+    const { activity } = JSON.parse(init.body as string);
+    if (activity === "Auto title") await new Promise<void>((resolve) => (finishAuto = resolve));
+    bodies.push(activity);
+    return ok(`gitterm: ${activity}`)();
+  }) as unknown as typeof globalThis.fetch;
+  const harness = context({ ses_root: {} });
+  cleanup = await (await loadPlugin()).setup(harness.ctx);
+  await flush();
+  const tool = harness.tools.find((entry) => entry.name === "workspace_rename")!;
+
+  await renamed(harness, "ses_root", "Auto title");
+  await settle();
+  const result = tool.execute({ activity: "Fix CI" });
+  await flush();
+  expect(bodies).toEqual([]);
+  finishAuto();
+  await result;
+
+  expect(bodies).toEqual(["Auto title", "Fix CI"]);
+});
+
 test("does nothing without a workspace identity", async () => {
   delete process.env.WORKSPACE_AUTH_TOKEN;
   const harness = context({ ses_root: {} });

@@ -119,14 +119,14 @@ The switches are saved in `~/.config/gitterm/projects.json`, never in the reposi
 
 Gitterm installs the CLI in supported workspace images and gives it the workspace's own identity. When that identity is present, the CLI offers only these commands and never uses a saved user login. It can see only its own workspace.
 
-| Command                                             | Flags                                 | What it does                                                                                                                                            |
-| --------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitterm workspace info`                            | `--json`                              | Show this workspace and its open ports                                                                                                                  |
-| `gitterm workspace rename <activity>`               | `--repo <name>`, `--json`             | Title this workspace `<repo>: <activity>`. Keeps a name you set yourself. The repo comes from the workspace's repository, else `--repo` or the checkout |
-| `gitterm ports list`                                | `--json`                              | List open ports                                                                                                                                         |
-| `gitterm ports open <port>`                         | `--name <name>`, `--public`, `--json` | Open a port. Private unless you pass `--public`                                                                                                         |
-| `gitterm ports visibility <port> <private\|public>` | `--json`                              | Change who can reach a port                                                                                                                             |
-| `gitterm ports close <port>`                        | `--json`                              | Close a port                                                                                                                                            |
+| Command                                             | Flags                                 | What it does                                                                                                                            |
+| --------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitterm workspace info`                            | `--json`                              | Show this workspace and its open ports                                                                                                  |
+| `gitterm workspace rename <activity>`               | `--repo <name>`, `--json`             | Title this workspace `<repo>: <activity>`. Keeps a name you set yourself. The repo comes from the workspace's repository, else `--repo` |
+| `gitterm ports list`                                | `--json`                              | List open ports                                                                                                                         |
+| `gitterm ports open <port>`                         | `--name <name>`, `--public`, `--json` | Open a port. Private unless you pass `--public`                                                                                         |
+| `gitterm ports visibility <port> <private\|public>` | `--json`                              | Change who can reach a port                                                                                                             |
+| `gitterm ports close <port>`                        | `--json`                              | Close a port                                                                                                                            |
 
 `port` is an alias for `ports`. See [Previews](/docs/workspaces/previews).
 

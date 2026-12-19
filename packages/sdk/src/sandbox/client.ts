@@ -361,7 +361,8 @@ export function createSandboxClient(options: {
       });
       const record: SandboxRecord = {
         ...recordFrom(info, null),
-        name: input.name,
+        // The server may have cleaned up the requested name.
+        name: info.name || input.name,
         purpose: input.purpose ?? "",
         project: input.project ?? null,
         sessionId: input.sessionId ?? null,
@@ -684,15 +685,22 @@ export function createSandboxClient(options: {
     /** Whether this account can rename sandboxes (managed accounts only). */
     canRename: Boolean(backend.rename),
 
-    /** A string sets the name as given; `activity` names it `<repo>: <activity>`. */
-    async rename(ref: SandboxRef, input: string | SandboxRenameInput): Promise<SandboxRecord> {
+    /**
+     * A string sets the name as given; `activity` names it `<repo>: <activity>`. `applied` is
+     * false when the user named the sandbox, so an `activity` rename kept that name.
+     */
+    async rename(
+      ref: SandboxRef,
+      input: string | SandboxRenameInput,
+    ): Promise<SandboxRecord & { applied: boolean }> {
       assertRef(ref);
       if (!backend.rename) throw new Error("Renaming sandboxes needs a managed GitTerm account.");
-      const info = await backend.rename(
+      const { applied, ...info } = await backend.rename(
         ref.id,
         typeof input === "string" ? { name: input } : input,
       );
-      return (await store.update(ref, applyInfo(info))) ?? recordFrom(info, null);
+      const record = (await store.update(ref, applyInfo(info))) ?? recordFrom(info, null);
+      return { ...record, applied: applied !== false };
     },
 
     /** How saving a snapshot affects the sandbox, or null where this account cannot snapshot. */

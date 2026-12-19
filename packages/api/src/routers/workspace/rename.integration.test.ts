@@ -6,6 +6,7 @@ import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import type { Context } from "../../context";
 import { workspaceJWT } from "../../service/auth/workspace-jwt";
+import { settleWorkspaceProvisioning } from "../../service/workspace-provisioning";
 import { workspaceRouter } from "./managment";
 import { workspaceOperationsRouter } from "./operations";
 import { sandboxRouter } from "../sandbox";
@@ -165,15 +166,25 @@ integration("sandbox.rename takes an agent activity or a literal name", async ()
     activity: "Run integration tests in CI right now please",
     repo: "git@github.com:OpeOginni/gitterm.git",
   });
-  expect(renamed.name).toBe("gitterm: Run integration tests in CI right now");
+  expect(renamed).toMatchObject({
+    name: "gitterm: Run integration tests in CI right now",
+    applied: true,
+  });
   expect((await read(id)).nameLocked).toBe(false);
 
-  expect((await sandboxes().rename({ sandboxId: id, name: " 'Build box' " })).name).toBe(
-    "Build box",
-  );
+  expect(await sandboxes().rename({ sandboxId: id, name: " 'Build box' " })).toMatchObject({
+    name: "Build box",
+    applied: true,
+  });
+  expect(await sandboxes().rename({ sandboxId: id, activity: "Refactor auth" })).toMatchObject({
+    name: "Build box",
+    applied: false,
+  });
+  expect((await read(id)).name).toBe("Build box");
   await expect(sandboxes().rename({ sandboxId: id })).rejects.toMatchObject({
     code: "BAD_REQUEST",
   });
+  // Validated before the lock is consulted.
   await expect(sandboxes().rename({ sandboxId: id, activity: "--" })).rejects.toMatchObject({
     code: "BAD_REQUEST",
   });
@@ -188,4 +199,33 @@ integration("sandbox.create rejects a name with nothing printable", async () => 
   await expect(
     sandboxes().create({ name: "\u0000\u0007", lifetimeMinutes: 5 }),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});
+
+integration("settling a pending workspace keeps a name the user gave it meanwhile", async () => {
+  const settle = (id: string) =>
+    settleWorkspaceProvisioning(
+      {
+        id,
+        userId,
+        externalInstanceId: `sandbox:e2b:sbx-${id}`,
+        name: "sub-domain",
+        status: "running",
+      },
+      null,
+      null,
+    );
+  const renamed = await createWorkspace({ status: "pending", name: "sub-domain" });
+  await owner().rename({ workspaceId: renamed, name: "Release prep" });
+  expect((await settle(renamed)).workspace).toMatchObject({
+    name: "Release prep",
+    nameLocked: true,
+    status: "running",
+  });
+
+  const untouched = await createWorkspace({ status: "pending", name: "pending" });
+  expect((await settle(untouched)).workspace).toMatchObject({
+    name: "sub-domain",
+    nameLocked: false,
+    status: "running",
+  });
 });

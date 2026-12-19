@@ -105,7 +105,7 @@ export const GITTERM_INSTRUCTIONS = `You are running inside a GitTerm workspace.
 
 The gitterm CLI can inspect and operate only this workspace:
 - gitterm workspace info
-- gitterm workspace rename "<short activity>" — update the workspace title as <repo>: <activity> when your task becomes clear or shifts (keep activity under 40 chars).
+- gitterm workspace rename "<short activity>" — update the workspace title as <repo>: <activity> when your task becomes clear or shifts (keep activity under 40 chars). Use the workspace_rename tool instead when you have it.
 - gitterm ports list
 - gitterm ports open <port> [--name <name>] [--public]
 - gitterm ports visibility <port> <private|public>

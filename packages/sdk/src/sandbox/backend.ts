@@ -74,7 +74,7 @@ export interface SandboxBackend {
   pause?(id: string): Promise<void>;
   resume?(id: string): Promise<void>;
   /** Managed only. `activity` names it `<repo>: <activity>`; `name` is used as given. */
-  rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo>;
+  rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo & { applied?: boolean }>;
   run(
     id: string,
     command: string,
@@ -362,7 +362,10 @@ export function createManagedSandboxBackend(options: {
     destroy: (id) => client.sandboxes.terminate(id),
     pause: (id) => client.sandboxes.pause(id),
     resume: (id) => client.sandboxes.resume(id),
-    rename: async (id, input) => toInfo(await client.sandboxes.rename(id, input)),
+    rename: async (id, input) => {
+      const renamed = await client.sandboxes.rename(id, input);
+      return { ...toInfo(renamed), applied: renamed.applied };
+    },
     // Only Gitterm's own sandboxes report finished jobs.
     ...(provider === "gitterm"
       ? { onJobFinished: (listener) => client.sandboxes.onJobFinished(listener) }

@@ -710,7 +710,11 @@ export default function (pi) {
     }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       const record = await sandbox(["rename", params.sandboxId, params.activity, "--dir", ctx.cwd], signal);
-      return reply("Renamed sandbox " + record.id + ' to "' + record.name + '".');
+      return reply(
+        record.applied === false
+          ? "The user named sandbox " + record.id + ' "' + record.name + '", so it keeps that name.'
+          : "Renamed sandbox " + record.id + ' to "' + record.name + '".',
+      );
     },
   });
 

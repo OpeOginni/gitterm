@@ -173,3 +173,19 @@ test("sandbox_rename hands the activity and checkout to the CLI", async () => {
   ]);
   expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "gitterm: run e2e".');
 });
+
+test("sandbox_rename reports a name the user set", async () => {
+  const { tools } = await load("rename-locked", "/nonexistent", () =>
+    ok({ ...record, name: "My sandbox", applied: false }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(result.content[0]!.text).toBe(
+    'The user named sandbox sbx "My sandbox", so it keeps that name.',
+  );
+});

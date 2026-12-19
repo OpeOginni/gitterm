@@ -1102,9 +1102,12 @@ export async function registerSandboxTools(
           const record = await (
             await sandbox()
           ).rename(ref, { activity, ...(repo ? { repo } : {}) });
+          const applied = record.applied !== false;
           return {
-            content: `Renamed sandbox ${ref.id} to "${record.name}".`,
-            metadata: { sandbox: ref.id, name: record.name },
+            content: applied
+              ? `Renamed sandbox ${ref.id} to "${record.name}".`
+              : `The user named sandbox ${ref.id} "${record.name}", so it keeps that name.`,
+            metadata: { sandbox: ref.id, name: record.name, applied },
           };
         },
       });

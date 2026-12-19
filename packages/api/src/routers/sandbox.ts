@@ -645,13 +645,13 @@ export const sandboxRouter = router({
       if (row.workspace.status === "terminated")
         throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
       if (input.activity) {
-        if (row.workspace.nameLocked) return present(row);
         const formatted = formatAgentActivityName({
           repo: repositoryName(row.workspace.repositoryUrl) ?? input.repo,
           activity: input.activity,
           requireActivity: true,
         });
         if (!formatted) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+        if (row.workspace.nameLocked) return { ...present(row), applied: false };
         const [updated] = await db
           .update(workspace)
           .set({ name: formatted, updatedAt: new Date() })
@@ -667,9 +667,9 @@ export const sandboxRouter = router({
           const current = await loadSandbox(ctx.session.user.id, input.sandboxId);
           if (current.workspace.status === "terminated")
             throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
-          return present(current);
+          return { ...present(current), applied: false };
         }
-        return present({ ...row, workspace: updated });
+        return { ...present({ ...row, workspace: updated }), applied: true };
       }
       const [updated] = await db
         .update(workspace)
@@ -678,7 +678,7 @@ export const sandboxRouter = router({
         .returning();
       if (!updated)
         throw new TRPCError({ code: "CONFLICT", message: "Sandbox has been terminated" });
-      return present({ ...row, workspace: updated });
+      return { ...present({ ...row, workspace: updated }), applied: true };
     }),
 
   run: accountProcedure("workspace:access")

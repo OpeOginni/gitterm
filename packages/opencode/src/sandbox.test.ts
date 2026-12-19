@@ -15,6 +15,7 @@ let failRead: { code: string; message: string } | undefined;
 let canPause = false;
 let canRename = false;
 const renamed: Array<{ id: string; input: unknown }> = [];
+let renameLocked = false;
 let jobReads = 0;
 /** While set, job reads wait for it, like a slow read still under way when a pause starts. */
 let heldRead: Promise<void> | undefined;
@@ -93,7 +94,9 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     },
     rename: async (ref: { id: string }, input: { activity: string; repo?: string }) => {
       renamed.push({ id: ref.id, input });
-      return { id: ref.id, name: `${input.repo}: ${input.activity}` };
+      return renameLocked
+        ? { id: ref.id, name: "My sandbox", applied: false }
+        : { id: ref.id, name: `${input.repo}: ${input.activity}`, applied: true };
     },
     pause: async (ref: { id: string }) => {
       events.push("pause");
@@ -353,9 +356,20 @@ test("sandbox_rename is offered only where the account can rename, and adds the 
     const repo = await (await import("@gitterm/sdk/sandbox")).checkoutName(process.cwd());
     expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e", repo } }]);
     expect(result.content).toBe(`Renamed sandbox sbx to "${repo}: debug flaky e2e".`);
+    expect(result.metadata).toEqual({
+      sandbox: "sbx",
+      name: `${repo}: debug flaky e2e`,
+      applied: true,
+    });
+
+    renameLocked = true;
+    const locked = await managed.call("sandbox_rename", { sandboxId: "sbx", activity: "other" });
+    expect(locked.content).toBe('The user named sandbox sbx "My sandbox", so it keeps that name.');
+    expect(locked.metadata).toEqual({ sandbox: "sbx", name: "My sandbox", applied: false });
     await managed.unload();
   } finally {
     canRename = false;
+    renameLocked = false;
   }
 });
 

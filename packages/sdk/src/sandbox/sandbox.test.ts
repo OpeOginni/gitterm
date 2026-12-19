@@ -1047,13 +1047,19 @@ describe("sandbox names", () => {
       metadata: {},
     };
     const renames: unknown[] = [];
+    const locked = { value: false };
     const gitterm = {
       sandboxes: {
         get: async () => sandbox,
+        list: async () => [],
+        create: async (input: { name: string }) =>
+          Object.assign(sandbox, { name: input.name.replace(/[\n\t]+/g, " ").trim() }),
+        run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
         rename: async (_id: string, input: { name?: string; activity?: string }) => {
           renames.push(input);
+          if (locked.value && input.activity) return { ...sandbox, applied: false };
           sandbox.name = input.name ?? `gitterm: ${input.activity}`;
-          return sandbox;
+          return { ...sandbox, applied: true };
         },
       },
     } as unknown as Parameters<typeof backendModule.createManagedSandboxBackend>[0]["client"];
@@ -1065,8 +1071,32 @@ describe("sandbox names", () => {
     const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
     const client = createSandboxClient({ backend, store });
     const ref = { ...backend.identity, id: "sbx1" };
-    return { client, ref, sandbox, renames, store };
+    return { client, ref, sandbox, renames, store, locked };
   }
+
+  test("create keeps the name the server stored", async () => {
+    const { client, ref, store } = await managedClient();
+    const created = await client.create({ name: "  run\ttests\n" });
+    expect(created.name).toBe("run tests");
+    expect((await store.get(ref))?.name).toBe("run tests");
+  });
+
+  test("rename reports whether the name changed and stores only the record", async () => {
+    const { client, ref, store, locked } = await managedClient();
+    await client.get(ref);
+    expect(await client.rename(ref, { activity: "debug" })).toMatchObject({
+      name: "gitterm: debug",
+      applied: true,
+    });
+    locked.value = true;
+    expect(await client.rename(ref, { activity: "other" })).toMatchObject({
+      name: "gitterm: debug",
+      applied: false,
+    });
+    const stored = await store.get(ref);
+    expect(stored?.name).toBe("gitterm: debug");
+    expect(stored && "applied" in stored).toBe(false);
+  });
 
   test("managed sandboxes rename by activity or literal name", async () => {
     const { client, ref, renames, store } = await managedClient();

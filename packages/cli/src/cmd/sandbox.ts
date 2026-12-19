@@ -591,7 +591,12 @@ export async function runSandboxRename(
       const repo = await checkoutName(await checkout(args.dir));
       return client.rename(ref, { activity: args.activity, ...(repo ? { repo } : {}) });
     },
-    (record) => success(`Sandbox ${record.id} is now "${record.name}".`),
+    (record) =>
+      success(
+        record.applied
+          ? `Sandbox ${record.id} is now "${record.name}".`
+          : `The user named sandbox ${record.id} "${record.name}", so it keeps that name.`,
+      ),
   );
 }
 

@@ -45,15 +45,19 @@ export default {
     let lastSent;
     let timer;
     let explicitlyNamed = false;
-    const send = async (title) => {
-      if (title === lastSent) return;
+    // The automatic title request in flight, so an explicit rename lands after it.
+    let sending = Promise.resolve();
+    const send = (title) => {
+      // An explicit workspace_rename wins over session titles still in flight.
+      if (explicitlyNamed || title === lastSent) return;
       lastSent = title;
-      try {
-        await setTitle(title);
-      } catch (error) {
-        lastSent = undefined;
-        warn("could not update the workspace title", error);
-      }
+      sending = setTitle(title).then(
+        () => {},
+        (error) => {
+          lastSent = undefined;
+          warn("could not update the workspace title", error);
+        },
+      );
     };
     const onRenamed = async (data) => {
       if (explicitlyNamed) return;
@@ -61,9 +65,9 @@ export default {
       if (!title || PLACEHOLDER.test(title) || typeof data.sessionID !== "string") return;
       // Subagent sessions describe a slice of the work, not the workspace.
       const session = await ctx.session.get({ sessionID: data.sessionID }).catch(() => undefined);
-      if (!session || session.parentID) return;
+      if (!session || session.parentID || explicitlyNamed) return;
       clearTimeout(timer);
-      timer = setTimeout(() => void send(title), DEBOUNCE_MS);
+      timer = setTimeout(() => send(title), DEBOUNCE_MS);
     };
 
     if (typeof ctx.tool?.transform === "function") {
@@ -71,7 +75,7 @@ export default {
         editor.add({
           name: "workspace_rename",
           description:
-            "Rename this GitTerm workspace to '<repo>: <activity>' when your task becomes clear or shifts. Keep the activity under 40 characters, e.g. 'Fix login redirect'.",
+            "Rename this GitTerm workspace to '<repo>: <activity>' when your task becomes clear or shifts. Keep the activity under 40 characters, e.g. 'Fix login redirect'. Use this instead of the gitterm workspace rename command, so session titles stop overriding your choice.",
           input: {
             type: "object",
             properties: { activity: { type: "string", description: "What you are working on, without the repo name" } },
@@ -82,11 +86,17 @@ export default {
             const activity = typeof input?.activity === "string" ? input.activity.trim() : "";
             if (!activity) throw new Error("activity is required");
             clearTimeout(timer);
-            const result = await setTitle(activity);
-            if (result.applied) {
-              explicitlyNamed = true;
-              lastSent = activity;
-            }
+            // Set before awaiting, so session titles arriving meanwhile are dropped.
+            const named = explicitlyNamed;
+            explicitlyNamed = true;
+            const result = await sending
+              .then(() => setTitle(activity))
+              .catch((error) => {
+                explicitlyNamed = named;
+                throw error;
+              });
+            if (result.applied) lastSent = activity;
+            else explicitlyNamed = named;
             return {
               content: result.applied
                 ? "Workspace renamed to " + result.name

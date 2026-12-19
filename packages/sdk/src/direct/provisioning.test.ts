@@ -110,6 +110,21 @@ describe("direct provisioning plan", () => {
     });
   });
 
+  test("keeps long repository names whole so checkouts stay distinct", () => {
+    const base = "acme-platform-monorepo-with-a-very-long-name-shared-services";
+    const names = ["web", "cli"].map((suffix) => {
+      const plan = buildDirectProvisioningPlan({
+        id: "workspace-1",
+        lifecycle: "ephemeral",
+        password: "password",
+        repo: `https://github.com/acme/${base}-${suffix}.git`,
+      });
+      return railwayContainerEnvironment(plan).REPO_NAME;
+    });
+
+    expect(names).toEqual([`${base}-web`, `${base}-cli`]);
+  });
+
   test("workspaces receive the credentials file and importer plugin", () => {
     const plan = buildDirectProvisioningPlan({
       id: "workspace-1",
