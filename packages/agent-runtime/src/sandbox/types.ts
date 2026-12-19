@@ -35,18 +35,81 @@ export type SandboxFailureCode =
   | "timeout"
   | "disk_resume_required"
   | "disk_unavailable"
+  /** The provider account needs a plan, payment method, or credit. */
+  | "billing"
+  /** The credential works but lacks the permission (scope) for this action. */
+  | "scope"
   | "provider";
 
 /** The provider or its API failed. Distinct from a command that ran and exited non-zero. */
 export class SandboxProviderError extends Error {
   readonly code: SandboxFailureCode;
+  /** Where the account owner fixes a `billing` failure, when the provider says. */
+  readonly billingUrl?: string;
+  /** The provider's own error code, such as Boat's `plan_required`. */
+  readonly providerCode?: string;
   /** A sandbox the failed call created but could not delete. The caller must delete it. */
   leftoverId?: string;
-  constructor(code: SandboxFailureCode, message: string) {
+  constructor(
+    code: SandboxFailureCode,
+    message: string,
+    options: { billingUrl?: string; providerCode?: string } = {},
+  ) {
     super(message);
     this.name = "SandboxProviderError";
     this.code = code;
+    this.billingUrl = options.billingUrl;
+    this.providerCode = options.providerCode;
   }
+}
+
+/**
+ * A provider credential: a fixed value, or a function returning the current one. OAuth access
+ * tokens rotate, and some providers revoke the old token as soon as it is refreshed, so the
+ * function is called before every request.
+ */
+export type TokenSource = string | (() => Promise<string>);
+
+/**
+ * An API key or an OAuth access token; at least one is required. On a 401 the transport calls
+ * `onAuthExpired` with the token that failed and retries once with the token it returns;
+ * `null` gives up. `onAuthRevoked` hears of a token the provider rejected for good: revoked, or
+ * still refused after a refresh. Its errors are ignored so the 401 itself surfaces.
+ */
+export type RefreshableSandboxAuth = {
+  apiKey?: TokenSource;
+  accessToken?: TokenSource;
+  onAuthExpired?: (failedToken: string) => Promise<string | null>;
+  onAuthRevoked?: (failedToken: string) => Promise<void>;
+};
+
+/**
+ * Reads the current token from `auth`, preferring `accessToken`. A token returned by
+ * `onAuthExpired` replaces a fixed one; a function source is trusted to return it itself.
+ */
+export function tokenReader(provider: string, auth: RefreshableSandboxAuth) {
+  const source = auth.accessToken ?? auth.apiKey;
+  if (typeof source === "string" ? !source.trim() : typeof source !== "function")
+    throw new SandboxProviderError("auth", `${provider} needs an accessToken or apiKey.`);
+  let refreshed: string | undefined;
+  return {
+    oauth: auth.accessToken !== undefined,
+    async current() {
+      if (typeof source === "function") {
+        const token = (await source())?.trim();
+        if (!token) throw new SandboxProviderError("auth", `${provider} token is empty.`);
+        return token;
+      }
+      return refreshed ?? source!.trim();
+    },
+    /** The replacement for `failed`, or undefined when there is none. */
+    async refresh(failed: string) {
+      const next = (await auth.onAuthExpired?.(failed))?.trim();
+      if (!next) return undefined;
+      refreshed = next;
+      return next;
+    },
+  };
 }
 
 /**
@@ -502,6 +565,11 @@ export function classifyFailure(
     (error as { statusCode?: number })?.statusCode ??
     (error as { response?: { status?: number } })?.response?.status;
   const message = error instanceof Error ? error.message : String(error);
+  if (status === 402)
+    return new SandboxProviderError(
+      "billing",
+      `${provider} needs billing set up on the account to ${action}.`,
+    );
   if (
     hints.auth?.(error) ||
     status === 401 ||

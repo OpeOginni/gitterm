@@ -37,6 +37,7 @@ import {
   SANDBOX_AGENT_KEY,
   settleWorkspaceProvisioning,
 } from "../service/workspace-provisioning";
+import { userAccountMetadata } from "../providers/transport-workspace";
 import { createUsageSession } from "../utils/metering";
 import { recordWorkspaceActivity } from "../service/workspace-activity";
 import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
@@ -55,6 +56,15 @@ import type { ExposedPort } from "@gitterm/schema/workspace-ports";
 import { workspaceMetadataSchema } from "./workspace/managment";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 import { computeJobEvents, type SandboxJobFinished } from "../service/compute-events";
+import { ComputeAccountTRPCError } from "../utils/compute-account-error";
+import {
+  canUseGittermCreditsFor,
+  getComputeAccountProviderAvailability,
+  resolveComputeAccountPayer,
+  translateComputeAccountError,
+} from "../service/compute-accounts";
+import { isOAuthSandboxProvider } from "@gitterm/schema/provider-registry";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
 
 /**
  * Managed sandboxes: plain provider sandboxes billed as Gitterm workspaces. Each is a
@@ -91,16 +101,42 @@ async function transportFor(row: SandboxRow) {
   const handle = parseSandboxHandle(row.workspace.externalInstanceId);
   if (!handle) throw new TRPCError({ code: "CONFLICT", message: "Sandbox is not provisioned" });
   return {
-    transport: await managedSandboxTransport(handle.provider, row.workspace.cloudProviderId),
+    transport: await managedSandboxTransport(
+      handle.provider,
+      row.workspace.cloudProviderId,
+      row.workspace.providerConnectionId,
+    ),
     id: handle.id,
   };
 }
 
-function toTRPCError(error: unknown): never {
-  if (error instanceof TRPCError) throw error;
+/** The user's own compute account a sandbox runs on, for explaining its failures. */
+type SandboxAccount = {
+  provider: SandboxProviderKey;
+  providerConnectionId: string | null;
+  /** Only a create may offer GitTerm credits instead. */
+  canUseGittermCredits?: () => Promise<boolean>;
+};
+
+const accountOf = (row: SandboxRow): SandboxAccount => ({
+  provider: row.provider,
+  providerConnectionId: row.workspace.providerConnectionId,
+});
+
+/** The error to throw for a failed provider call. */
+async function toTRPCError(error: unknown, account?: SandboxAccount): Promise<unknown> {
+  // The user's own account refused: they fix it there, not an admin.
+  if (account?.providerConnectionId && isOAuthSandboxProvider(account.provider)) {
+    const translated = await translateComputeAccountError(error, {
+      provider: account.provider,
+      canUseGittermCredits: account.canUseGittermCredits ?? false,
+    });
+    if (translated instanceof ComputeAccountTRPCError) return translated;
+  }
+  if (error instanceof TRPCError) return error;
   if (error instanceof SandboxProviderError) {
     // Provider auth failures are the deployment's problem, not the caller's credentials.
-    throw new TRPCError({
+    return new TRPCError({
       code:
         error.code === "not_found"
           ? "NOT_FOUND"
@@ -116,7 +152,7 @@ function toTRPCError(error: unknown): never {
           : error.message,
     });
   }
-  throw error;
+  return error;
 }
 
 /** A snapshot still being saved after this long was abandoned; it stops counting. */
@@ -183,7 +219,11 @@ async function reconcile(row: SandboxRow): Promise<SandboxRow> {
   if (!handle) return row;
   let state: string;
   try {
-    const transport = await managedSandboxTransport(handle.provider, row.workspace.cloudProviderId);
+    const transport = await managedSandboxTransport(
+      handle.provider,
+      row.workspace.cloudProviderId,
+      row.workspace.providerConnectionId,
+    );
     state = (await transport.info(handle.id)).state;
   } catch {
     return row; // Provider unreachable: report what Gitterm knows.
@@ -259,7 +299,7 @@ function loadSandboxImage() {
  * sandboxes where the deployment runs them, else the deployment's preferred provider, else the
  * only one. With several and no preferred one there is no default.
  */
-async function sandboxProviders(entitlements: Entitlements) {
+async function sandboxProviders(userId: string, entitlements: Entitlements) {
   const rows = (await loadSandboxImage())
     ? await db.query.cloudProvider.findMany({
         where: and(
@@ -271,9 +311,14 @@ async function sandboxProviders(entitlements: Entitlements) {
         orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
       })
     : [];
+  const accounts = await connectedComputeAccounts(userId, rows);
   const usable = rows.filter(
     (row) =>
-      supportsWorkload(row.providerKey, "sandbox") && canUseProvider(entitlements, row.providerKey),
+      supportsWorkload(row.providerKey, "sandbox") &&
+      // The user's own account bills them directly, so their plan doesn't limit it; an account
+      // GitTerm doesn't host is offered only once connected.
+      (accounts.connected.has(row.providerKey) ||
+        (!accounts.hidden.has(row.providerKey) && canUseProvider(entitlements, row.providerKey))),
   );
   const providers = [...new Set(usable.map((row) => row.providerKey as SandboxProviderKey))];
   const preferred = usable.find((row) => row.preferredDefault)?.providerKey as
@@ -288,13 +333,79 @@ async function sandboxProviders(entitlements: Entitlements) {
   };
 }
 
+const noGittermCredits = async () => false;
+
+/**
+ * Boat and InstaBox providers the user connected their own account to, and those to hide
+ * because only users' own accounts run there and the user has none.
+ */
+async function connectedComputeAccounts(userId: string, rows: Array<{ providerKey: string }>) {
+  const keys = [...new Set(rows.map((row) => row.providerKey).filter(isOAuthSandboxProvider))];
+  const connected = new Set<string>();
+  const hidden = new Set<string>();
+  if (!keys.length) return { connected, hidden };
+  const connections = await db
+    .select({
+      providerKey: sandboxProviderConnection.providerKey,
+      status: sandboxProviderConnection.status,
+    })
+    .from(sandboxProviderConnection)
+    .where(eq(sandboxProviderConnection.userId, userId));
+  await Promise.all(
+    keys.map(async (key) => {
+      const status = connections.find((row) => row.providerKey === key)?.status;
+      if (status === "connected") connected.add(key);
+      // A connection needing a new sign-in stays listed, so a create explains how to fix it.
+      else if (
+        status !== "needs_reauth" &&
+        (await getComputeAccountProviderAvailability(key)).oauthOnly
+      )
+        hidden.add(key);
+    }),
+  );
+  return { connected, hidden };
+}
+
+/**
+ * The machine a sandbox would get on the deployment's own account under the user's plan: the
+ * one asked for, else the default. Null when the plan can't use it, undefined when the provider
+ * has no sizes.
+ */
+async function planSandboxMachine(
+  provider: typeof cloudProvider.$inferSelect,
+  entitlements: Entitlements,
+  wanted: string | undefined,
+) {
+  const instaboxMacs = provider.providerKey === "instabox" && (await instaboxMacsAllowed());
+  const profiles = (
+    await db.query.machineProfile.findMany({
+      orderBy: [asc(machineProfile.vcpus), asc(machineProfile.memoryGb), asc(machineProfile.name)],
+      where: and(
+        eq(machineProfile.cloudProviderId, provider.id),
+        eq(machineProfile.isEnabled, true),
+      ),
+    })
+  ).filter((p) => instaboxMacs || !isInstaboxMacProfile(provider.providerKey, p));
+  if (!profiles.length) return undefined;
+  const selectable = getSelectableMachineProfiles(
+    profiles,
+    provider.machineSelectionPolicy.mode,
+    entitlements.machineAccess,
+  );
+  return (
+    (wanted
+      ? selectable.find((candidate) => candidate.key === wanted)
+      : getDefaultMachineProfile(selectable)) ?? null
+  );
+}
+
 export const sandboxRouter = router({
   machines: accountProcedure("workspace:read")
     .input(z.object({ provider: z.enum(SANDBOX_PROVIDERS) }))
     .query(async ({ ctx, input }) => {
       const billing = await getBilling();
       const entitlements = await billing.getEntitlements(ctx.session.user.id);
-      const offered = await sandboxProviders(entitlements);
+      const offered = await sandboxProviders(ctx.session.user.id, entitlements);
       if (!offered.providers.includes(input.provider))
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -319,21 +430,34 @@ export const sandboxRouter = router({
         },
       });
       if (!provider) return [];
+      // On the user's own account they pay the provider: any size, no GitTerm price, and
+      // choosing a Mac accepts its lease.
+      const userAccount =
+        isOAuthSandboxProvider(input.provider) &&
+        (await connectedComputeAccounts(ctx.session.user.id, [provider])).connected.has(
+          input.provider,
+        );
       // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease.
-      const instaboxMacs = input.provider === "instabox" && (await instaboxMacsAllowed());
+      const instaboxMacs =
+        input.provider === "instabox" && (userAccount || (await instaboxMacsAllowed()));
       const profiles = provider.machineProfiles.filter(
         (p) => instaboxMacs || !isInstaboxMacProfile(input.provider, p),
       );
       return describeMachines(
         profiles,
         provider.machineSelectionPolicy.mode,
-        entitlements.machineAccess,
-        billing.enabled ? await billing.getMachinePrices(profiles.map((p) => p.id)) : null,
+        userAccount ? "any" : entitlements.machineAccess,
+        billing.enabled && !userAccount
+          ? await billing.getMachinePrices(profiles.map((p) => p.id))
+          : null,
       ).filter((p) => p.available);
     }),
   /** Sandbox providers you can use here, and the one used when you don't name one. */
   providers: accountProcedure("workspace:read").query(async ({ ctx }) =>
-    sandboxProviders(await (await getBilling()).getEntitlements(ctx.session.user.id)),
+    sandboxProviders(
+      ctx.session.user.id,
+      await (await getBilling()).getEntitlements(ctx.session.user.id),
+    ),
   ),
 
   create: accountProcedure("workspace:write")
@@ -350,6 +474,10 @@ export const sandboxRouter = router({
         idempotencyKey: z.string().trim().min(1).max(255).optional(),
         /** Start from one of your snapshots, saved from a sandbox on the same provider. */
         snapshotId: z.uuid().optional(),
+        /**
+         * Run Boat or InstaBox on GitTerm credits even when you connected your own account.
+         */
+        useGittermCredits: z.literal(true).optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -365,7 +493,7 @@ export const sandboxRouter = router({
       }
       const billing = await getBilling();
       const entitlements = await billing.getEntitlements(userId);
-      const providerKey = input.provider ?? (await sandboxProviders(entitlements)).default;
+      const providerKey = input.provider ?? (await sandboxProviders(userId, entitlements)).default;
       if (!providerKey)
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -395,7 +523,38 @@ export const sandboxRouter = router({
           message: `This deployment has not enabled managed ${providerKey} sandboxes.`,
         });
 
-      if (!canUseProvider(entitlements, provider.providerKey))
+      // Whether a create the user's own account refused could run on GitTerm credits instead.
+      let canUseGittermCredits = noGittermCredits;
+      // The user's own Boat or InstaBox account the sandbox runs on; null for GitTerm's.
+      let providerConnectionId: string | null = null;
+      if (isOAuthSandboxProvider(providerKey)) {
+        canUseGittermCredits = async () => {
+          const machine = await planSandboxMachine(provider, entitlements, input.machine);
+          return canUseGittermCreditsFor({
+            userId,
+            provider: providerKey,
+            kind: "sandbox",
+            entitlements,
+            machineAllowed: machine !== null,
+            machineProfileId: machine?.id,
+          });
+        };
+        providerConnectionId = await resolveComputeAccountPayer({
+          userId,
+          providerKey,
+          useGittermCredits: input.useGittermCredits,
+          canUseGittermCredits,
+        });
+      }
+      // The user's own compute account bills them directly: no plan, credit or running limit.
+      const userAccount = providerConnectionId !== null;
+      const createAccount: SandboxAccount = {
+        provider: providerKey,
+        providerConnectionId,
+        canUseGittermCredits,
+      };
+
+      if (!userAccount && !canUseProvider(entitlements, provider.providerKey))
         throw new TRPCError({
           code: "FORBIDDEN",
           message: `Your plan cannot use ${providerKey} compute.`,
@@ -408,6 +567,13 @@ export const sandboxRouter = router({
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: `Snapshot ${snapshot.id} was saved on another provider; create the sandbox there.`,
+        });
+      if (snapshot && (snapshot.providerConnectionId ?? null) !== providerConnectionId)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: snapshot.providerConnectionId
+            ? `Snapshot ${snapshot.id} is stored in your own ${providerKey} account; create the sandbox there.`
+            : `Snapshot ${snapshot.id} is stored in GitTerm's ${providerKey} account; create the sandbox with GitTerm credits.`,
         });
       // A project snapshot is a whole agent workspace, not a sandbox.
       if (snapshot?.repositoryUrl)
@@ -428,8 +594,10 @@ export const sandboxRouter = router({
           eq(machineProfile.isEnabled, true),
         ),
       });
-      // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease.
-      const instaboxMacs = providerKey === "instabox" && (await instaboxMacsAllowed());
+      // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease. On the
+      // user's own account, choosing a Mac accepts it.
+      const instaboxMacs =
+        providerKey === "instabox" && (userAccount || (await instaboxMacsAllowed()));
       const profiles = allProfiles.filter(
         (p) => instaboxMacs || !isInstaboxMacProfile(providerKey, p),
       );
@@ -445,7 +613,7 @@ export const sandboxRouter = router({
       const selectable = getSelectableMachineProfiles(
         profiles,
         provider.machineSelectionPolicy.mode,
-        entitlements.machineAccess,
+        userAccount ? "any" : entitlements.machineAccess,
       );
       // A snapshot keeps the size it was saved at, so the sandbox is billed at that size.
       const snapshotProfile = snapshot?.machineProfileId
@@ -478,15 +646,24 @@ export const sandboxRouter = router({
           message: `Machine "${input.machine}" isn't available for ${provider.name} sandboxes on your plan. Choose one of: ${selectable.map((candidate) => candidate.key).join(", ")}.`,
         });
 
-      const allowance = await billing.checkRunAllowance(userId, {
-        action: "create",
-        machineProfileId: profile?.id,
-      });
-      if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
-      const limit = runningLimit(entitlements, "sandbox");
-      await assertUnderRunningLimit(userId, limit);
+      let limit: ReturnType<typeof runningLimit> | undefined;
+      if (!userAccount) {
+        const allowance = await billing.checkRunAllowance(userId, {
+          action: "create",
+          machineProfileId: profile?.id,
+        });
+        if (!allowance.allowed)
+          throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+        limit = runningLimit(entitlements, "sandbox");
+        await assertUnderRunningLimit(userId, limit);
+      }
 
-      const transport = await managedSandboxTransport(providerKey, provider.id);
+      let transport;
+      try {
+        transport = await managedSandboxTransport(providerKey, provider.id, providerConnectionId);
+      } catch (error) {
+        throw await toTRPCError(error, createAccount);
+      }
       const id = randomUUID();
       const now = new Date();
       const lifetimeMs = input.lifetimeMinutes * 60_000;
@@ -506,6 +683,7 @@ export const sandboxRouter = router({
           idempotencyKey: input.idempotencyKey ?? null,
           autoTerminateAt: new Date(now.getTime() + lifetimeMs),
           snapshotId: snapshot?.id ?? null,
+          providerConnectionId,
           startedAt: now,
           updatedAt: now,
         },
@@ -539,7 +717,11 @@ export const sandboxRouter = router({
             providerKey === "e2b"
               ? sandboxImage.image.providerMetadata?.e2b?.templateId
               : undefined,
-          machine: profile?.providerOptions,
+          // An admin's template or snapshot lives in GitTerm's account, not the user's.
+          machine:
+            profile && providerConnectionId
+              ? userAccountMetadata(profile.providerOptions)
+              : profile?.providerOptions,
           ...(snapshot?.externalSnapshotId ? { snapshot: snapshot.externalSnapshotId } : {}),
         });
         externalId = sandboxHandle(providerKey, created.id);
@@ -548,11 +730,13 @@ export const sandboxRouter = router({
           status: "terminated" as const,
           terminatedAt: new Date(),
           updatedAt: new Date(),
+          // A retry with the same key, say on GitTerm credits, makes a new sandbox.
+          idempotencyKey: null,
         };
         const leftover = error instanceof SandboxProviderError ? error.leftoverId : undefined;
         if (!leftover) {
           await updateWorkspaceByIdAndInvalidate(id, failed);
-          toTRPCError(error);
+          throw await toTRPCError(error, createAccount);
         }
         // The provider made a sandbox it then couldn't delete. Publish it with a new cleanup
         // generation, in one transaction: a cleanup already running saw no handle, and must not
@@ -570,7 +754,7 @@ export const sandboxRouter = router({
               set: { generation: randomUUID(), createdAt: new Date() },
             });
         });
-        toTRPCError(error);
+        throw await toTRPCError(error, createAccount);
       }
 
       const settled = await settleWorkspaceProvisioning(
@@ -585,7 +769,7 @@ export const sandboxRouter = router({
         null,
         null,
         async (tx) => {
-          await createUsageSession(id, userId, tx);
+          if (!userAccount) await createUsageSession(id, userId, tx);
         },
       );
       if (settled.cancelled) {
@@ -637,7 +821,7 @@ export const sandboxRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { transport, id } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
+      const { transport, id, row } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
       try {
         return await transport.run(id, input.command, {
           cwd: input.cwd,
@@ -646,7 +830,7 @@ export const sandboxRouter = router({
           env: input.env,
         });
       } catch (error) {
-        toTRPCError(error);
+        throw await toTRPCError(error, accountOf(row));
       }
     }),
 
@@ -661,19 +845,19 @@ export const sandboxRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { transport, id } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
+      const { transport, id, row } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
       try {
         await transport.writeFile(id, input.path, Buffer.from(input.contentBase64, "base64"));
         return { success: true as const };
       } catch (error) {
-        toTRPCError(error);
+        throw await toTRPCError(error, accountOf(row));
       }
     }),
 
   readFile: accountProcedure("workspace:access")
     .input(sandboxIdSchema.extend({ path: sandboxPathSchema }))
     .mutation(async ({ input, ctx }) => {
-      const { transport, id } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
+      const { transport, id, row } = await loadRunningSandbox(ctx.session.user.id, input.sandboxId);
       try {
         // Checked before reading so an oversized file is never buffered in the API.
         const size = await transport.run(id, `wc -c < '${input.path.replaceAll("'", `'"'"'`)}'`, {
@@ -694,7 +878,7 @@ export const sandboxRouter = router({
           });
         return { contentBase64: Buffer.from(bytes).toString("base64") };
       } catch (error) {
-        toTRPCError(error);
+        throw await toTRPCError(error, accountOf(row));
       }
     }),
 
@@ -725,7 +909,7 @@ export const sandboxRouter = router({
       try {
         access = reused ?? (await transport.preview(id, input.port));
       } catch (error) {
-        toTRPCError(error);
+        throw await toTRPCError(error, accountOf(row));
       }
       if (!GITTERM_PREVIEW_PROVIDERS.includes(row.provider))
         return { ...access, gittermUrl: undefined };
@@ -841,6 +1025,7 @@ export const sandboxRouter = router({
             cloudProviderId: row.workspace.cloudProviderId!,
             machineProfileId: row.workspace.machineProfileId,
             label: input.label,
+            providerConnectionId: row.workspace.providerConnectionId,
           })
           .returning();
         return created!;
@@ -851,7 +1036,7 @@ export const sandboxRouter = router({
         external = await transport.snapshots.create(id, `gitterm-${pending.id}`);
       } catch (error) {
         await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, pending.id));
-        toTRPCError(error);
+        throw await toTRPCError(error, accountOf(row));
       }
       const [saved] = await db
         .update(sandboxSnapshot)
@@ -883,10 +1068,17 @@ export const sandboxRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { snapshot, provider } = await loadSnapshot(ctx.session.user.id, input.snapshotId);
       try {
-        const transport = await managedSandboxTransport(provider, snapshot.cloudProviderId);
+        const transport = await managedSandboxTransport(
+          provider,
+          snapshot.cloudProviderId,
+          snapshot.providerConnectionId,
+        );
         await transport.snapshots?.delete(snapshot.externalSnapshotId!);
       } catch (error) {
-        toTRPCError(error);
+        throw await toTRPCError(error, {
+          provider,
+          providerConnectionId: snapshot.providerConnectionId,
+        });
       }
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, snapshot.id));
       return { success: true as const };

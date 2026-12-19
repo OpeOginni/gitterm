@@ -386,6 +386,13 @@
       "when": 1797516726833,
       "tag": "0054_workspace_stop_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797611617848,
+      "tag": "0055_sandbox_provider_connection",
+      "breakpoints": true
     }
   ]
 }

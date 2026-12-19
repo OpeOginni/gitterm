@@ -47,6 +47,7 @@ import { cn } from "@/lib/utils";
 import { awsRoleSelectionSchema, awsAccessProfileSchema } from "@gitterm/schema";
 import { AwsSetupGuide } from "../_components/aws-setup-guide";
 import { ProviderWebhookGuide } from "../_components/provider-webhook-guide";
+import { ProviderOAuthGuide } from "../_components/provider-oauth-guide";
 import { formatMachineSize } from "@/components/dashboard/create-instance/types";
 import {
   AwsAccessProfiles,
@@ -740,6 +741,44 @@ export default function ProviderSettingsPage() {
       String(encryptedFieldPreview).trim().length > 0 &&
       String(value ?? "").trim().length === 0 &&
       !readOnly;
+    // null clears an optional secret on save, say the API key of a provider that now runs only
+    // users' own accounts; a blank field keeps it.
+    const clearing = configForm[field.fieldName] === null;
+    const savedValue = hasSavedEncryptedValue && (
+      <div className="flex items-center gap-2">
+        <div
+          className={cn(
+            "min-w-0 flex-1 truncate rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3",
+            clearing && "text-fg-4 line-through",
+          )}
+        >
+          {encryptedFieldPreview}
+        </div>
+        {!field.isRequired && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              markSettingsDirty();
+              setConfigForm((current) => ({
+                ...current,
+                [field.fieldName]: clearing ? undefined : null,
+              }));
+            }}
+          >
+            {clearing ? "Keep" : "Clear"}
+          </Button>
+        )}
+      </div>
+    );
+    const savedValueHint = hasSavedEncryptedValue && (
+      <p className="text-[13px] text-fg-3">
+        {clearing
+          ? "The saved value is removed when you save."
+          : "Current value is masked above. Leave this blank to keep it, or enter a new one to replace it."}
+      </p>
+    );
 
     if (field.fieldType === "password") {
       return (
@@ -751,11 +790,7 @@ export default function ProviderSettingsPage() {
             </Label>
             {field.isEncrypted && <Lock className="size-3.5 text-fg-4" />}
           </div>
-          {hasSavedEncryptedValue && (
-            <div className="rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3">
-              {encryptedFieldPreview}
-            </div>
-          )}
+          {savedValue}
           <Input
             id={field.fieldName}
             type="password"
@@ -772,12 +807,7 @@ export default function ProviderSettingsPage() {
             readOnly={readOnly}
             className={cn(readOnly && "cursor-default")}
           />
-          {hasSavedEncryptedValue && (
-            <p className="text-[13px] text-fg-3">
-              Current value is masked above. Leave this blank to keep it, or enter a new one to
-              replace it.
-            </p>
-          )}
+          {savedValueHint}
         </div>
       );
     }
@@ -887,11 +917,7 @@ export default function ProviderSettingsPage() {
           </Label>
           {field.isEncrypted && <Lock className="size-3.5 text-fg-4" />}
         </div>
-        {hasSavedEncryptedValue && (
-          <div className="rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3">
-            {encryptedFieldPreview}
-          </div>
-        )}
+        {savedValue}
         <Input
           id={field.fieldName}
           type={field.fieldType === "number" ? "number" : field.fieldType}
@@ -908,12 +934,7 @@ export default function ProviderSettingsPage() {
           readOnly={readOnly}
           className={cn(readOnly && "cursor-default")}
         />
-        {hasSavedEncryptedValue && (
-          <p className="text-[13px] text-fg-3">
-            Current value is masked above. Leave this blank to keep it, or enter a new one to
-            replace it.
-          </p>
-        )}
+        {savedValueHint}
       </div>
     );
   };
@@ -1039,11 +1060,15 @@ export default function ProviderSettingsPage() {
   const statusText = !provider
     ? ""
     : status?.state === "ready"
-      ? "Users can start workspaces here."
+      ? status.label === "User accounts only"
+        ? "Users can start workspaces here once they connect their own account."
+        : "Users can start workspaces here."
       : status?.state === "setup"
-        ? provider.providerConfig
-          ? "Its credentials are turned off. Turn them on below and save."
-          : "Save working credentials below so workspaces can start."
+        ? !provider.providerConfig
+          ? "Save working credentials below so workspaces can start."
+          : provider.providerConfig.isEnabled
+            ? "Add an API key or an OAuth client below and save."
+            : "Its credentials are turned off. Turn them on below and save."
         : provider.providerConfig?.isEnabled
           ? "Hidden from users. Turn it on when you're ready."
           : "Hidden from users. Save working credentials before turning it on.";
@@ -1436,6 +1461,14 @@ export default function ProviderSettingsPage() {
             providerKey={providerKey || selectedProviderType?.name || ""}
             providerName={selectedProviderType?.displayName ?? provider?.name ?? "this provider"}
           />
+
+          {provider?.oauthCallbackUrl ? (
+            <ProviderOAuthGuide
+              callbackUrl={provider.oauthCallbackUrl}
+              connectedUserCount={provider.connectedUserCount}
+              providerName={selectedProviderType?.displayName ?? provider.name}
+            />
+          ) : null}
 
           {isAwsProvider && provider?.providerConfig && providerId && (
             <AwsAccessProfiles

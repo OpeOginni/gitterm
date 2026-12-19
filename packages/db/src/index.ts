@@ -25,6 +25,7 @@ import * as mcpSchema from "./schema/mcp";
 import * as botSchema from "./schema/bot";
 import * as billingSchema from "./schema/billing";
 import * as billingAnalyticsSchema from "./schema/billing-analytics";
+import * as sandboxConnectionSchema from "./schema/sandbox-connection";
 
 export const db = drizzle(process.env.DATABASE_URL || "", {
   schema: {
@@ -42,6 +43,7 @@ export const db = drizzle(process.env.DATABASE_URL || "", {
     ...botSchema,
     ...billingSchema,
     ...billingAnalyticsSchema,
+    ...sandboxConnectionSchema,
   },
 });
 

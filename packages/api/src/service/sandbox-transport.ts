@@ -15,6 +15,19 @@ import env, { isComputeEnabled } from "@gitterm/env/server";
 import { GoogleAuth } from "google-auth-library";
 import { validateProviderConfig } from "@gitterm/schema";
 import { createGcpSandboxTransport } from "../providers/gcp/sandbox";
+import {
+  isOAuthSandboxProvider,
+  type OAuthSandboxProviderKey,
+} from "@gitterm/schema/provider-registry";
+import {
+  getComputeAccountAccessToken,
+  getComputeAccountProviderAvailability,
+  markComputeAccountNeedsReauth,
+} from "./compute-accounts";
+import {
+  ComputeAccountTRPCError,
+  computeAccountProviderName,
+} from "../utils/compute-account-error";
 
 const googleAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/compute"] });
 
@@ -48,6 +61,35 @@ export function parseSandboxHandle(
 }
 
 /**
+ * The user's compute account a `sandbox:<provider>:<id>` workspace runs on, or null for the
+ * deployment's account. Only Boat and InstaBox sandboxes can run on a user's account.
+ */
+export async function providerConnectionIdForHandle(handle: string): Promise<string | null> {
+  const parsed = parseSandboxHandle(handle);
+  if (!parsed || !isOAuthSandboxProvider(parsed.provider)) return null;
+  const [row] = await db
+    .select({ providerConnectionId: workspace.providerConnectionId })
+    .from(workspace)
+    .where(eq(workspace.externalInstanceId, handle))
+    .limit(1);
+  return row?.providerConnectionId ?? null;
+}
+
+/** The transport serving a `sandbox:<provider>:<id>` handle, on whichever account it lives. */
+export async function transportForSandboxHandle(handle: string, cloudProviderId?: string) {
+  const parsed = parseSandboxHandle(handle);
+  if (!parsed) return null;
+  return {
+    transport: await managedSandboxTransport(
+      parsed.provider,
+      cloudProviderId,
+      await providerConnectionIdForHandle(handle),
+    ),
+    id: parsed.id,
+  };
+}
+
+/**
  * Whether a provider config accepts InstaBox's 24-hour minimum Mac lease: the boolean `true`, or
  * the string "true" a form may have saved. Anything else, including "false", does not.
  */
@@ -69,11 +111,78 @@ export const isInstaboxMacProfile = (providerKey: string | null, profile: Profil
 export const INSTABOX_MAC_LEASE_MESSAGE =
   "InstaBox macOS is off: an admin must accept the 24-hour minimum Mac lease in the InstaBox provider settings.";
 
-/** The deployment's provider account, configured by an admin. Credentials never leave the server. */
+/**
+ * A sandbox transport on the user's own Boat or InstaBox account. The token is read before every
+ * request, and a rejected one is refreshed once under the connection's lock.
+ *
+ * Works even after an admin turns the provider off: the user's sandboxes must still pause,
+ * terminate and report status. Creates check the provider is on before they get here.
+ */
+async function connectedAccountTransport(
+  provider: OAuthSandboxProviderKey,
+  providerConnectionId: string,
+): Promise<SandboxTransport> {
+  const availability = await getComputeAccountProviderAvailability(provider);
+  // Fails fast with a reconnect error when the grant is gone.
+  const initial = await getComputeAccountAccessToken(providerConnectionId);
+  const accessToken = () =>
+    getComputeAccountAccessToken(providerConnectionId).then((access) => access.accessToken);
+  const onAuthExpired = async (failedToken: string) => {
+    try {
+      return (await getComputeAccountAccessToken(providerConnectionId, { failedToken }))
+        .accessToken;
+    } catch (error) {
+      // A dead grant, already marked for a new sign-in: give up and let the 401 through. Any
+      // other failure (a timeout, the provider down) says nothing about the grant, so it must
+      // not surface as a 401 that reads as a revoked one.
+      if (
+        error instanceof ComputeAccountTRPCError &&
+        error.computeAccountError.code === "COMPUTE_ACCOUNT_NEEDS_REAUTH"
+      )
+        return null;
+      throw error;
+    }
+  };
+  const onAuthRevoked = async (failedToken: string) => {
+    await markComputeAccountNeedsReauth(providerConnectionId, { failedToken }).catch(
+      (error: unknown) =>
+        console.warn(
+          `[compute-accounts] Could not mark ${providerConnectionId} for a new sign-in:`,
+          error,
+        ),
+    );
+  };
+  if (provider === "boat")
+    return createSandboxTransport({
+      provider,
+      accessToken,
+      ...(initial.orgId ? { org: initial.orgId } : {}),
+      onAuthExpired,
+      onAuthRevoked,
+    });
+  // The token is scoped to one InstaBox workspace, so the admin's orgId never applies. Picking a
+  // Mac profile on their own account is the user's acceptance of the 24-hour lease.
+  return createSandboxTransport({
+    provider,
+    accessToken,
+    ...(availability.baseURL ? { baseURL: availability.baseURL } : {}),
+    acceptMinimumLease: true,
+    onAuthExpired,
+    onAuthRevoked,
+  });
+}
+
+/**
+ * The deployment's provider account, configured by an admin, or the user's own Boat or InstaBox
+ * account when `providerConnectionId` is set. Credentials never leave the server.
+ */
 export async function managedSandboxTransport(
   provider: SandboxProviderKey,
   cloudProviderId?: string,
+  providerConnectionId?: string | null,
 ): Promise<SandboxTransport> {
+  if (providerConnectionId && isOAuthSandboxProvider(provider))
+    return connectedAccountTransport(provider, providerConnectionId);
   if (provider === "gitterm") {
     if (!isComputeEnabled())
       throw new TRPCError({
@@ -138,6 +247,14 @@ export async function managedSandboxTransport(
       message: `Managed ${provider} sandboxes need the ${provider} provider to be configured by an admin.`,
     });
   if (!config) throw missing();
+  // An OAuth-only deployment runs these on the user's own account, never its own.
+  if (isOAuthSandboxProvider(provider) && !config.apiKey && config.oauthClientId) {
+    const name = computeAccountProviderName(provider);
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `Connect your ${name} account in Compute settings to use ${name}.`,
+    });
+  }
   switch (provider) {
     case "e2b":
       if (!config.apiKey) throw missing();

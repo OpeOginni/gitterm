@@ -146,6 +146,11 @@ export type WorkspaceCreateInput = {
   idempotencyKey?: string;
   name?: string;
   /**
+   * Run Boat or InstaBox on GitTerm credits even when you connected your own account there,
+   * for example after a `ComputeAccountError` with `canUseGittermCredits`.
+   */
+  useGittermCredits?: true;
+  /**
    * Caller-owned tags (e.g. tenant or channel ids). Up to 20 keys of letters,
    * digits, `_ . : -`; values up to 500 chars. Returned on the workspace and
    * filterable with `workspaces.list({ metadata })`.
@@ -847,6 +852,11 @@ export type ManagedSandboxCreateInput = {
   idempotencyKey?: string;
   /** Start from one of your snapshots (same provider). It keeps the size it was saved at. */
   snapshotId?: string;
+  /**
+   * Run Boat or InstaBox on GitTerm credits even when you connected your own account there,
+   * for example after a `ComputeAccountError` with `canUseGittermCredits`.
+   */
+  useGittermCredits?: true;
 };
 
 /** A managed sandbox saved as a snapshot, counted against your plan's snapshot limit. */

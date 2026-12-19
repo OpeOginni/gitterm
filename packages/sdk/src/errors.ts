@@ -16,7 +16,20 @@ export type GittermErrorCode =
   | "RUN_FAILED"
   | "RUN_CANCELLED"
   | CredentialErrorCode
-  | WorkspaceLifecycleErrorCode;
+  | WorkspaceLifecycleErrorCode
+  | ComputeAccountErrorCode;
+
+/** The user's own Boat or InstaBox account refused the request. */
+export type ComputeAccountErrorCode =
+  | "COMPUTE_ACCOUNT_BILLING"
+  | "COMPUTE_ACCOUNT_NEEDS_REAUTH"
+  | "COMPUTE_ACCOUNT_SCOPE";
+
+export const COMPUTE_ACCOUNT_ERROR_CODES: readonly ComputeAccountErrorCode[] = [
+  "COMPUTE_ACCOUNT_BILLING",
+  "COMPUTE_ACCOUNT_NEEDS_REAUTH",
+  "COMPUTE_ACCOUNT_SCOPE",
+];
 
 export type CredentialErrorCode =
   | "MODEL_CREDENTIAL_UNAVAILABLE"
@@ -68,6 +81,40 @@ export class WorkspaceLifecycleError extends GittermError {
   ) {
     super(code, message, options);
     this.name = "WorkspaceLifecycleError";
+  }
+}
+
+/**
+ * The user's own Boat or InstaBox compute account refused the request: it needs billing
+ * (`billingUrl`), a new sign-in, or a permission. When `canUseGittermCredits` is true, the same
+ * create can run on GitTerm credits instead: retry it with `useGittermCredits: true`.
+ */
+export class ComputeAccountError extends GittermError {
+  declare readonly code: ComputeAccountErrorCode;
+  readonly computeAccountCode: ComputeAccountErrorCode;
+  readonly provider: "boat" | "instabox";
+  readonly providerName: string;
+  readonly billingUrl: string | null;
+  readonly canUseGittermCredits: boolean;
+
+  constructor(
+    data: {
+      code: ComputeAccountErrorCode;
+      provider: "boat" | "instabox";
+      providerName: string;
+      billingUrl: string | null;
+      canUseGittermCredits: boolean;
+    },
+    message: string,
+    options: { cause?: unknown; status?: number } = {},
+  ) {
+    super(data.code, message, options);
+    this.name = "ComputeAccountError";
+    this.computeAccountCode = data.code;
+    this.provider = data.provider;
+    this.providerName = data.providerName;
+    this.billingUrl = data.billingUrl;
+    this.canUseGittermCredits = data.canUseGittermCredits;
   }
 }
 

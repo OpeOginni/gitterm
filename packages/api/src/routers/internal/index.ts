@@ -1,6 +1,6 @@
 import z from "zod";
 import { internalProcedure, router } from "../../index";
-import { db, eq, and, sql, lt, or, inArray } from "@gitterm/db";
+import { db, eq, and, sql, lt, or, inArray, isNull } from "@gitterm/db";
 import {
   workspace,
   type SessionStopSource,
@@ -48,6 +48,7 @@ import {
 import type { ComputeProvider } from "../../providers/compute";
 import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
 import { SANDBOX_AGENT_KEY } from "../../service/workspace-provisioning";
+import { refreshStaleComputeAccountConnections } from "../../service/compute-accounts";
 
 /** Running workspaces the status sweep checks per pass, picked at random so all are reached. */
 const PROVIDER_SWEEP_BATCH = 50;
@@ -159,7 +160,12 @@ async function settleSandboxWebhook(
     if (ids.length > 0) match = or(match, inArray(workspace.id, ids))!;
   }
 
-  const where = and(eq(workspace.cloudProviderId, providerRow.id), match)!;
+  // The deployment's webhooks only speak for its own account; a user's account is polled.
+  const where = and(
+    eq(workspace.cloudProviderId, providerRow.id),
+    isNull(workspace.providerConnectionId),
+    match,
+  )!;
   if (event.verifyTermination) {
     // The event can't say whether the sandbox survived: only a provider that reports it gone
     // drops it, otherwise it pauses with its handle and files kept for a restart. A sandbox
@@ -200,6 +206,7 @@ const runningCloudWorkspaceColumns = {
   externalInstanceId: workspace.externalInstanceId,
   cloudProviderId: workspace.cloudProviderId,
   providerKey: cloudProvider.providerKey,
+  providerConnectionId: workspace.providerConnectionId,
   domain: workspace.domain,
 };
 
@@ -330,7 +337,10 @@ export const internalRouter = router({
           try {
             const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
             // Gitterm Compute and webhook providers report their own stops, but not their timeouts.
-            const reportsStops = ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS;
+            // A user's own account sends no webhooks to GitTerm, so it is polled.
+            const reportsStops =
+              ws.providerConnectionId == null &&
+              (ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS);
             if (!reportsStops || provider.keepAliveWorkspace) {
               const live = await provider.getStatus(ws.externalInstanceId);
               // Only a confirmed or explained stop is settled: some providers report a failed
@@ -438,7 +448,14 @@ export const internalRouter = router({
         domain: workspace.domain,
       })
       .from(workspace)
-      .where(and(eq(workspace.status, "running"), eq(workspace.hostingType, "cloud")));
+      .where(
+        and(
+          eq(workspace.status, "running"),
+          eq(workspace.hostingType, "cloud"),
+          // The user's own compute account bills them, not GitTerm credits.
+          isNull(workspace.providerConnectionId),
+        ),
+      );
     const overAllowance = await billing.getUsersOverAllowance([
       ...new Set(runningWorkspaces.map((ws) => ws.userId)),
     ]);
@@ -699,6 +716,11 @@ export const internalRouter = router({
     }),
 
   retryWorkspaceTerminations: internalProcedure.mutation(() => retryWorkspaceTerminations()),
+
+  /** Refreshes compute account sign-ins before their refresh tokens expire (for worker). */
+  refreshSandboxConnections: internalProcedure.mutation(() =>
+    refreshStaleComputeAccountConnections(),
+  ),
 
   sweepAwsResourcesInternal: internalProcedure.mutation(async () => {
     const sweepResult = await runAwsCleanupSweep();

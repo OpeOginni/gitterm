@@ -23,6 +23,7 @@ import {
 } from "./cloud";
 import { relations, sql } from "drizzle-orm";
 import { gitIntegration, googleCloudIntegration } from "./integrations";
+import { sandboxProviderConnection } from "./sandbox-connection";
 
 /** Legacy marker; see `workspace.opencodeApi`. */
 export const opencodeApiEnum = pgEnum("opencode_api", ["v1", "v2"] as const);
@@ -155,6 +156,11 @@ export const workspace = pgTable(
     snapshotId: uuid("snapshot_id").references((): AnyPgColumn => sandboxSnapshot.id, {
       onDelete: "set null",
     }),
+    /** The user's own compute account this sandbox runs on; null for the deployment's account. */
+    providerConnectionId: uuid("provider_connection_id").references(
+      () => sandboxProviderConnection.id,
+      { onDelete: "set null" },
+    ),
     /**
      * Held by the create or restart working on a `pending` workspace, renewed while it runs.
      * Reconciling with the provider leaves the workspace to it until this passes.
@@ -184,6 +190,8 @@ export const workspace = pgTable(
     index("workspace_live_status_idx")
       .on(table.status)
       .where(sql`${table.status} <> 'terminated'`),
+    // Disconnecting a compute account checks for sandboxes still on it.
+    index("workspace_provider_connection_idx").on(table.providerConnectionId),
   ],
 );
 
@@ -239,6 +247,11 @@ export const sandboxSnapshot = pgTable(
      * a snapshot of the image it would otherwise use, so an image update retires old ones.
      */
     imageId: uuid("image_id").references(() => image.id, { onDelete: "set null" }),
+    /** The user's own compute account the snapshot is stored in; null for the deployment's. */
+    providerConnectionId: uuid("provider_connection_id").references(
+      () => sandboxProviderConnection.id,
+      { onDelete: "set null" },
+    ),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
@@ -340,6 +353,10 @@ export const workspaceRelations = relations(workspace, ({ one, many }) => ({
   launchProfile: one(providerLaunchProfile, {
     fields: [workspace.launchProfileId],
     references: [providerLaunchProfile.id],
+  }),
+  providerConnection: one(sandboxProviderConnection, {
+    fields: [workspace.providerConnectionId],
+    references: [sandboxProviderConnection.id],
   }),
 }));
 

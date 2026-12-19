@@ -9,7 +9,7 @@ import { createInstaboxSandboxTransport } from "./instabox";
 import { createModalSandboxTransport } from "./modal";
 import { createNamespaceSandboxTransport } from "./namespace";
 import { createRailwaySandboxTransport } from "./railway";
-import type { SandboxTransport } from "./types";
+import type { RefreshableSandboxAuth, SandboxTransport } from "./types";
 import { createVercelSandboxTransport } from "./vercel";
 
 export * from "./oom";
@@ -39,12 +39,13 @@ export type SandboxTransportConfig =
       vcpus?: number;
       snapshot?: string;
     }
-  | {
+  | (RefreshableSandboxAuth & {
       provider: "boat";
-      apiKey: string;
+      /** Boat organization id, sent as `X-Boat-Org`. */
+      org?: string;
       size?: "small" | "default" | "large" | "xlarge";
       snapshot?: string;
-    }
+    })
   | {
       provider: "exedev";
       apiKey: string;
@@ -102,9 +103,8 @@ export type SandboxTransportConfig =
       vcpu?: number;
       memory?: string;
     }
-  | {
+  | (RefreshableSandboxAuth & {
       provider: "instabox";
-      apiKey: string;
       orgId?: string;
       baseURL?: string;
       template?: string;
@@ -115,7 +115,7 @@ export type SandboxTransportConfig =
       windows?: boolean;
       macOS?: boolean;
       acceptMinimumLease?: boolean;
-    }
+    })
   | {
       provider: "computesdk";
       apiKey: string;

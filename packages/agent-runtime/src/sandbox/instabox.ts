@@ -9,8 +9,10 @@ import {
   SandboxProviderError,
   shellQuote,
   terminated,
+  tokenReader,
   validateLifetime,
   validatePort,
+  type RefreshableSandboxAuth,
   type SandboxProviderInfo,
   type SandboxTransport,
 } from "./types";
@@ -90,6 +92,7 @@ type InstaboxErrorBody = {
     message?: string;
     reason?: string;
     hint?: string;
+    requiredScopes?: string[];
     retryable?: boolean;
     retryAfterSeconds?: number;
     operationId?: string | null;
@@ -136,9 +139,11 @@ type InstaboxSnapshot = {
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-export type InstaboxSandboxConfig = {
-  apiKey: string;
-  /** Organization ID; defaults to the API key's workspace / personal org. */
+export type InstaboxSandboxConfig = RefreshableSandboxAuth & {
+  /**
+   * Organization ID; defaults to the API key's workspace / personal org. Not sent with an
+   * `accessToken`, which is already scoped to one workspace.
+   */
   orgId?: string;
   /** API base URL (defaults to `https://api.instabox.sh`). */
   baseURL?: string;
@@ -170,11 +175,23 @@ class InstaboxHttpError extends Error {
   readonly retryAfterSeconds?: number;
   /** For `operation_conflict`, the operation in the way. */
   readonly operationId?: string;
+  /** A finer cause than `code`, such as `expired_key`. */
+  readonly reason?: string;
+  readonly hint?: string;
+  /** For `missing_scope`, the scopes the request needs. */
+  readonly requiredScopes?: string[];
   constructor(
     status: number,
     message: string,
     code?: string,
-    extra: { retryable?: boolean; retryAfterSeconds?: number; operationId?: string } = {},
+    extra: {
+      retryable?: boolean;
+      retryAfterSeconds?: number;
+      operationId?: string;
+      reason?: string;
+      hint?: string;
+      requiredScopes?: string[];
+    } = {},
   ) {
     super(message);
     this.name = "InstaboxHttpError";
@@ -183,6 +200,9 @@ class InstaboxHttpError extends Error {
     this.retryable = extra.retryable ?? false;
     this.retryAfterSeconds = extra.retryAfterSeconds;
     this.operationId = extra.operationId;
+    this.reason = extra.reason;
+    this.hint = extra.hint;
+    this.requiredScopes = extra.requiredScopes;
   }
 }
 
@@ -194,6 +214,8 @@ const FILE_ERRORS: Record<string, string> = {
   no_space: "the sandbox disk is full",
   too_large: "the file is over 5 GiB",
 };
+
+const INSTABOX_BILLING_URL = "https://dashboard.instabox.sh/billing";
 
 function failure(error: unknown, action: string): SandboxProviderError {
   if (error instanceof SandboxProviderError) return error;
@@ -208,11 +230,34 @@ function failure(error: unknown, action: string): SandboxProviderError {
         "provider",
         `InstaBox currently has no capacity to ${action}.`,
       );
-    if (error.code === "spec_not_allowed")
+    if (error.code === "spec_not_allowed" || error.code === "template_not_allowed")
       return new SandboxProviderError(
         "provider",
-        `InstaBox rejected the requested machine size while trying to ${action}: ${error.message}`,
+        `InstaBox rejected the requested machine size or template while trying to ${action}: ${error.message}`,
       );
+    const providerCode = error.code;
+    const cause = error.reason ?? providerCode;
+    const detail = cause ? ` (${cause})` : "";
+    const hint = error.hint ? ` ${error.hint}` : "";
+    if (error.status === 402)
+      return new SandboxProviderError(
+        "billing",
+        `InstaBox needs billing attention on the account to ${action}${detail}.${hint}`,
+        { billingUrl: INSTABOX_BILLING_URL, providerCode },
+      );
+    if (
+      error.status === 403 &&
+      (error.code === "missing_scope" || error.reason === "missing_scope")
+    ) {
+      const scopes = error.requiredScopes?.length
+        ? `: needs ${error.requiredScopes.join(", ")}`
+        : "";
+      return new SandboxProviderError(
+        "scope",
+        `The InstaBox credential is missing a scope to ${action}${scopes}.${hint}`,
+        { providerCode },
+      );
+    }
     if (error.code === "quota_exceeded" || error.status === 429)
       return new SandboxProviderError(
         "rate_limited",
@@ -226,7 +271,8 @@ function failure(error: unknown, action: string): SandboxProviderError {
     if (error.status === 401 || error.status === 403)
       return new SandboxProviderError(
         "auth",
-        `InstaBox rejected the credential while trying to ${action}.`,
+        `InstaBox rejected the credential while trying to ${action}${detail}.${hint}`,
+        { providerCode },
       );
     if (error.status === 404 || error.code === "not_found")
       return new SandboxProviderError(
@@ -343,10 +389,9 @@ export function createInstaboxSandboxTransport(
   config: InstaboxSandboxConfig,
   fetchOverride?: FetchLike,
 ): SandboxTransport {
-  if (!config.apiKey?.trim()) throw new SandboxProviderError("auth", "InstaBox apiKey is empty.");
-  const apiKey = config.apiKey.trim();
+  const tokens = tokenReader("InstaBox", config);
   const baseURL = (config.baseURL?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const orgId = config.orgId?.trim() || undefined;
+  const orgId = tokens.oauth ? undefined : config.orgId?.trim() || undefined;
   const fetchFn: FetchLike = fetchOverride ?? fetch;
   if (
     config.macOS === true &&
@@ -395,8 +440,8 @@ export function createInstaboxSandboxTransport(
       extraHeaders?: Record<string, string>;
     } = {},
   ): Promise<Response> {
+    // Both `ibk_` API keys and `iboa_` OAuth tokens go in a bearer header; `X-API-Key` takes keys only.
     const headers: Record<string, string> = {
-      "X-API-Key": apiKey,
       ...(options.idempotent ? { "Idempotency-Key": randomUUID() } : {}),
       ...options.extraHeaders,
     };
@@ -408,7 +453,30 @@ export function createInstaboxSandboxTransport(
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(options.body);
     }
-    const response = await fetchFn(`${baseURL}${path}`, { method, headers, body });
+    const send = (token: string) =>
+      fetchFn(`${baseURL}${path}`, {
+        method,
+        headers: { ...headers, Authorization: `Bearer ${token}` },
+        body,
+      });
+    const used = await tokens.current();
+    let response = await send(used);
+    // An expired OAuth token is refreshed once; the first request did nothing, so resending is safe.
+    if (response.status === 401 && (config.onAuthExpired || config.onAuthRevoked)) {
+      const parsed = await response
+        .clone()
+        .json()
+        .then((json: InstaboxErrorBody) => json?.error)
+        .catch(() => undefined);
+      const is = (code: string) => parsed?.code === code || parsed?.reason === code;
+      let rejected = is("revoked_key") || is("invalid_key") ? used : undefined;
+      const next = is("expired_key") ? await tokens.refresh(used) : undefined;
+      if (next) {
+        response = await send(next);
+        if (response.status === 401) rejected = next;
+      }
+      if (rejected) await config.onAuthRevoked?.(rejected).catch(() => undefined);
+    }
     if (!response.ok) {
       let parsed: InstaboxErrorBody["error"];
       try {
@@ -427,6 +495,9 @@ export function createInstaboxSandboxTransport(
           retryAfterSeconds:
             parsed?.retryAfterSeconds ?? (Number.isFinite(retryAfter) ? retryAfter : undefined),
           operationId: parsed?.operationId ?? undefined,
+          reason: parsed?.reason,
+          hint: parsed?.hint,
+          requiredScopes: Array.isArray(parsed?.requiredScopes) ? parsed.requiredScopes : undefined,
         },
       );
     }

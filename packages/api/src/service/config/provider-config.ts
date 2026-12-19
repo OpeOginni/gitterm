@@ -321,6 +321,7 @@ class ProviderConfigService {
       }
 
       const incomingValue = incomingConfig[field.fieldName];
+      // A blank secret keeps the saved one, since forms never show it; only null clears it.
       if (
         incomingValue === undefined ||
         (typeof incomingValue === "string" && incomingValue.trim() === "")
@@ -328,6 +329,9 @@ class ProviderConfigService {
         mergedConfig[field.fieldName] = existingConfig[field.fieldName];
       }
     }
+    // null means no value: drop it before the provider schema validates the config.
+    for (const [fieldName, value] of Object.entries(mergedConfig))
+      if (value === null || value === undefined) delete mergedConfig[fieldName];
 
     return mergedConfig;
   }

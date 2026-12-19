@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
-import { and, db, desc, eq, gt, isNotNull, ne, or, sql } from "@gitterm/db";
+import { and, db, desc, eq, gt, isNotNull, isNull, ne, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace } from "@gitterm/db/schema/workspace";
 import { PROJECT_SNAPSHOT_PROVIDERS, type ProjectSnapshotProvider } from "../providers/compute";
@@ -55,11 +55,23 @@ async function agentIsScrubbed(row: WorkspaceRow): Promise<boolean> {
   return agent?.provisionerKey === "opencode";
 }
 
-const sameProject = (userId: string, repositoryUrl: string, cloudProviderId: string) =>
+/** Snapshots in the user's own compute account and in the deployment's never mix. */
+const sameAccount = (providerConnectionId: string | null | undefined) =>
+  providerConnectionId
+    ? eq(sandboxSnapshot.providerConnectionId, providerConnectionId)
+    : isNull(sandboxSnapshot.providerConnectionId);
+
+const sameProject = (
+  userId: string,
+  repositoryUrl: string,
+  cloudProviderId: string,
+  providerConnectionId: string | null | undefined,
+) =>
   and(
     eq(sandboxSnapshot.userId, userId),
     eq(sandboxSnapshot.repositoryUrl, repositoryUrl),
     eq(sandboxSnapshot.cloudProviderId, cloudProviderId),
+    sameAccount(providerConnectionId),
   );
 
 /**
@@ -70,6 +82,8 @@ export async function findProjectSnapshot(input: {
   userId: string;
   repositoryUrl: string;
   cloudProviderId: string;
+  /** The user's compute account the workspace runs on; unset for the deployment's. */
+  providerConnectionId?: string | null;
   imageId?: string;
 }): Promise<SnapshotRow | undefined> {
   const [row] = await db
@@ -77,7 +91,12 @@ export async function findProjectSnapshot(input: {
     .from(sandboxSnapshot)
     .where(
       and(
-        sameProject(input.userId, input.repositoryUrl, input.cloudProviderId),
+        sameProject(
+          input.userId,
+          input.repositoryUrl,
+          input.cloudProviderId,
+          input.providerConnectionId,
+        ),
         isNotNull(sandboxSnapshot.externalSnapshotId),
         input.imageId ? eq(sandboxSnapshot.imageId, input.imageId) : undefined,
       ),
@@ -108,6 +127,7 @@ export async function projectSnapshotStatus(
           userId: row.userId,
           repositoryUrl: row.repositoryUrl,
           cloudProviderId: row.cloudProviderId,
+          providerConnectionId: row.providerConnectionId,
         })
       : undefined;
   const reason = !projectSnapshotProvider(providerKey)
@@ -152,8 +172,8 @@ export async function saveProjectSnapshot(
       code: "FORBIDDEN",
       message: "Your plan doesn't include snapshots. Upgrade to save them.",
     });
-  const { userId, repositoryUrl, cloudProviderId } = row;
-  const project = sameProject(userId, repositoryUrl, cloudProviderId);
+  const { userId, repositoryUrl, cloudProviderId, providerConnectionId } = row;
+  const project = sameProject(userId, repositoryUrl, cloudProviderId, providerConnectionId);
 
   const pending = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
@@ -169,7 +189,7 @@ export async function saveProjectSnapshot(
               isNotNull(sandboxSnapshot.externalSnapshotId),
               gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
             ),
-            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`,
+            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId} and ${sandboxSnapshot.providerConnectionId} is not distinct from ${providerConnectionId})`,
           ),
         )) as [{ count: number }];
       if (count >= maxSnapshots)
@@ -187,6 +207,7 @@ export async function saveProjectSnapshot(
         label: repositoryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, ""),
         repositoryUrl,
         imageId: row.imageId,
+        providerConnectionId,
       })
       .returning();
     return created!;
@@ -208,7 +229,11 @@ export async function saveProjectSnapshot(
         message:
           "The workspace's credentials and conversations could not be removed, so no snapshot was saved.",
       });
-    const transport = await managedSandboxTransport(provider, cloudProviderId);
+    const transport = await managedSandboxTransport(
+      provider,
+      cloudProviderId,
+      providerConnectionId,
+    );
     if (!transport.snapshots) throw refuse(`${providerKey} workspaces can't be saved.`);
     external = await transport.snapshots.create(
       workspaceMachineId(row.externalInstanceId),
@@ -235,7 +260,11 @@ export async function saveProjectSnapshot(
   for (const stale of older) {
     try {
       if (stale.externalSnapshotId) {
-        const transport = await managedSandboxTransport(provider, cloudProviderId);
+        const transport = await managedSandboxTransport(
+          provider,
+          cloudProviderId,
+          providerConnectionId,
+        );
         await transport.snapshots?.delete(stale.externalSnapshotId);
       }
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, stale.id));
