@@ -32,6 +32,8 @@ function pollSessions(count) {
       sent = value;
       failure = undefined;
     } catch (error) {
+      // The report may still have landed, so send the next count even if it matches.
+      sent = undefined;
       const message = String(error?.message ?? error);
       if (message !== failure) console.warn("[gitterm-sessions] could not report the session count: " + message);
       failure = message;
@@ -105,19 +107,23 @@ function countSessions(dir) {
   }
 }
 
-// Pi's session folder, found as Pi finds it: PI_CODING_AGENT_SESSION_DIR, then sessionDir in its
-// settings.json, then sessions/ in its agent folder (PI_CODING_AGENT_DIR or ~/.pi/agent). Read on
-// every poll, as the setting can change. A project's own .pi/settings.json is not read.
-function sessionsDir(env = process.env) {
+// Pi's session folder, found as Pi finds it: PI_CODING_AGENT_SESSION_DIR, then sessionDir in the
+// project's .pi/settings.json, then in the global settings.json, then sessions/ in its agent folder
+// (PI_CODING_AGENT_DIR or ~/.pi/agent). Read on every poll, as the settings can change.
+function sessionsDir(env = process.env, cwd = process.cwd()) {
   const home = require("node:os").homedir();
-  const expand = (dir) => (dir === "~" ? home : dir.startsWith("~/") ? path.join(home, dir.slice(2)) : dir);
+  const expand = (dir) =>
+    path.resolve(cwd, dir === "~" ? home : dir.startsWith("~/") ? path.join(home, dir.slice(2)) : dir);
   if (env.PI_CODING_AGENT_SESSION_DIR) return expand(env.PI_CODING_AGENT_SESSION_DIR);
   const agentDir = env.PI_CODING_AGENT_DIR ? expand(env.PI_CODING_AGENT_DIR) : path.join(home, ".pi", "agent");
-  let settings;
-  try {
-    settings = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8").replace(/^\uFEFF/, ""));
-  } catch {}
-  return settings?.sessionDir ? expand(settings.sessionDir) : path.join(agentDir, "sessions");
+  const setting = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")).sessionDir;
+    } catch {}
+  };
+  // Pi runs in this process's directory, and its project settings win over the global ones.
+  const dir = setting(path.join(cwd, ".pi", "settings.json")) ?? setting(path.join(agentDir, "settings.json"));
+  return dir ? expand(dir) : path.join(agentDir, "sessions");
 }
 
 module.exports = { countSessions, pollSessions, sessionsDir };

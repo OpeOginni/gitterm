@@ -1,4 +1,4 @@
-import { afterAll, expect, jest, test } from "bun:test";
+import { afterAll, expect, jest, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -63,19 +63,24 @@ test("Pi counts its session files in every project", () => {
 
 type Pi = {
   pollSessions(count: () => number): void;
-  sessionsDir(env: Record<string, string>): string;
+  sessionsDir(env: Record<string, string>, cwd: string): string;
 };
 
 test("Pi finds its session folder as Pi does", () => {
   const { sessionsDir } = load<Pi>("pi-sessions.cjs", PI_SESSIONS_SOURCE);
   const agentDir = join(root, "agent");
   mkdirSync(agentDir, { recursive: true });
+  const project = join(root, "project");
+  mkdirSync(join(project, ".pi"), { recursive: true });
   const env = { PI_CODING_AGENT_DIR: agentDir };
-  expect(sessionsDir({})).toBe(join(homedir(), ".pi", "agent", "sessions"));
-  expect(sessionsDir(env)).toBe(join(agentDir, "sessions"));
+  expect(sessionsDir({}, project)).toBe(join(homedir(), ".pi", "agent", "sessions"));
+  expect(sessionsDir(env, project)).toBe(join(agentDir, "sessions"));
   writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ sessionDir: "~/pi-sessions" }));
-  expect(sessionsDir(env)).toBe(join(homedir(), "pi-sessions"));
-  expect(sessionsDir({ ...env, PI_CODING_AGENT_SESSION_DIR: "/srv/sessions" })).toBe(
+  expect(sessionsDir(env, project)).toBe(join(homedir(), "pi-sessions"));
+  // The project's own settings win, with relative paths from the project.
+  writeFileSync(join(project, ".pi", "settings.json"), JSON.stringify({ sessionDir: "logs/pi" }));
+  expect(sessionsDir(env, project)).toBe(join(project, "logs", "pi"));
+  expect(sessionsDir({ ...env, PI_CODING_AGENT_SESSION_DIR: "/srv/sessions" }, project)).toBe(
     "/srv/sessions",
   );
 });
@@ -116,5 +121,41 @@ test("a poll waits for the last report to finish", async () => {
     jest.useRealTimers();
     globalThis.fetch = realFetch;
     process.env = env;
+  }
+});
+
+test("after a failed report, the next count is sent even if it matches the last one sent", async () => {
+  const { pollSessions } = load<Pi>("pi-sessions.cjs", PI_SESSIONS_SOURCE);
+  const sent: number[] = [];
+  let status = 200;
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).count);
+    return new Response(null, { status });
+  }) as typeof fetch;
+  process.env.WORKSPACE_API_URL = "http://api.test";
+  process.env.WORKSPACE_AUTH_TOKEN = "token";
+  jest.useFakeTimers();
+  try {
+    let count = 1;
+    pollSessions(() => count);
+    await settle();
+    // The server may have stored 2 even though the reply failed.
+    count = 2;
+    status = 502;
+    jest.advanceTimersByTime(10000);
+    await settle();
+    count = 1;
+    status = 200;
+    jest.advanceTimersByTime(10000);
+    await settle();
+    expect(sent).toEqual([1, 2, 1]);
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    process.env = env;
+    warn.mockRestore();
   }
 });
