@@ -148,6 +148,8 @@ export const workspace = pgTable(
     name: text("name"), // Display name for the workspace
     /** Set when the user names the workspace, so agent activity titles stop renaming it. */
     nameLocked: boolean("name_locked").notNull().default(false),
+    /** Top-level agent sessions, as the workspace last reported; null when unknown. */
+    sessionCount: integer("session_count"),
     idempotencyKey: text("idempotency_key"),
     /** Caller-owned key/value tags (e.g. tenant or channel ids), filterable in list. */
     metadata: jsonb("metadata").$type<Record<string, string>>().notNull().default({}),

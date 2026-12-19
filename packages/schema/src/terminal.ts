@@ -38,16 +38,22 @@ export const TERMINAL_INSTALL_COMMAND = [
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
- * Serves the agent in the browser terminal on `port`, password protected.
+ * Serves the agent in the browser terminal on `port`, password protected. `reporter`, a Node
+ * script under `~/`, runs in the background beside it (Pi's session counter).
  * ttyd hands `-t` options to the page as JSON, so the page learns the agent from `gitterm`; it
  * splits an option at every `=`, so the JSON spells `=` as `\u003d`. `-a` lets the page pass
  * URL arguments to `session.sh`, which its uploads use.
  */
-export function terminalServeCommand(port: number, { name, command, keys }: TerminalAgent): string {
+export function terminalServeCommand(
+  port: number,
+  { name, command, keys }: TerminalAgent,
+  reporter?: `~/${string}`,
+): string {
   const options = JSON.stringify({ name, keys }).replaceAll("=", "\\u003d");
   const dir = "$HOME/.gitterm/terminal";
+  const serve = `exec ttyd --port ${port} --credential "opencode:$${TERMINAL_PASSWORD_ENV}" --writable --index "${dir}/index.html" -a -t ${quote(`gitterm=${options}`)} sh "${dir}/session.sh" ${quote(command)}`;
   return [
     'export PATH="$HOME/.local/bin:$PATH"',
-    `exec ttyd --port ${port} --credential "opencode:$${TERMINAL_PASSWORD_ENV}" --writable --index "${dir}/index.html" -a -t ${quote(`gitterm=${options}`)} sh "${dir}/session.sh" ${quote(command)}`,
+    reporter ? `node "$HOME/${reporter.slice(2)}" & ${serve}` : serve,
   ].join("; ");
 }

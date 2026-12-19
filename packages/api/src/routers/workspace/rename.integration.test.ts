@@ -25,7 +25,10 @@ const otherId = `rename-other-${randomUUID()}`;
 const session = (id: string) => ({ session: { user: { id } } }) as unknown as Context;
 const owner = () => workspaceRouter.createCaller(session(userId));
 const sandboxes = () => sandboxRouter.createCaller(session(userId));
-const agent = (workspaceId: string, scopes = ["workspace:read", "workspace:name", "port:*"]) =>
+const agent = (
+  workspaceId: string,
+  scopes = ["workspace:read", "workspace:name", "workspace:sessions", "port:*"],
+) =>
   workspaceOperationsRouter.createCaller({
     session: null,
     bearerToken: workspaceJWT.generateToken(workspaceId, userId, scopes, "workspace"),
@@ -154,6 +157,30 @@ integration("workspaceOps.setTitle leaves a user-named workspace alone", async (
   await expect(agent(id).setTitle({ activity: "Late" })).rejects.toMatchObject({
     code: "UNAUTHORIZED",
   });
+});
+
+integration("workspaceOps.reportSessions stores the count without touching updatedAt", async () => {
+  const id = await createWorkspace();
+  const before = await read(id);
+  expect(before.sessionCount).toBeNull();
+  expect(await agent(id).reportSessions({ count: 3 })).toEqual({ applied: true });
+  expect(await agent(id).reportSessions({ count: 0 })).toEqual({ applied: true });
+  const after = await read(id);
+  expect(after.sessionCount).toBe(0);
+  expect(after.updatedAt).toEqual(before.updatedAt);
+
+  await expect(agent(id).reportSessions({ count: -1 })).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+  await expect(
+    agent(id, ["workspace:read", "workspace:name", "port:*"]).reportSessions({ count: 1 }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  await db.update(workspace).set({ status: "terminated" }).where(eq(workspace.id, id));
+  await expect(agent(id).reportSessions({ count: 5 })).rejects.toMatchObject({
+    code: "UNAUTHORIZED",
+  });
+  expect((await read(id)).sessionCount).toBe(0);
 });
 
 integration("sandbox.rename takes an agent activity or a literal name", async () => {
