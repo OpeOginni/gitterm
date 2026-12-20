@@ -3,7 +3,9 @@ export const T3_ORIGIN_BRIDGE_PATH = "~/.gitterm/t3-origin-bridge.cjs";
 /**
  * Provider ingresses route by Host, but T3 verifies DPoP against Host (not
  * X-Forwarded-Host). Restore the provisioned public origin at the last hop.
- * This transport does not mint, inspect, or bypass any authentication tokens.
+ * The transport does not mint, inspect, or bypass any authentication tokens. In a
+ * workspace, the bridge also starts the session counter (`T3_SESSIONS_PATH`), which
+ * issues itself a read-only T3 session to list threads.
  * Keep the runtime self-contained: workspaces only need their existing Node.
  */
 export function buildT3OriginBridgeSource(hostname: string): string {
@@ -123,4 +125,9 @@ child.on("error", (error) => { console.error("T3 launch failed:", error.message)
 child.on("exit", (code) => stop("SIGTERM", code ?? 1));
 server.on("error", (error) => { console.error("T3 origin bridge failed:", error.message); stop("SIGTERM", 1); });
 server.listen(port, "0.0.0.0");
+if (process.env.WORKSPACE_API_URL && process.env.WORKSPACE_AUTH_TOKEN) {
+  // The session count is a nicety: it must never take T3 down with it.
+  try { require(require("node:path").join(__dirname, "t3-sessions.cjs")).start(binary, upstreamPort); }
+  catch (error) { console.warn("[gitterm-sessions] counter not started:", error.message); }
+}
 `;
