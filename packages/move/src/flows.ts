@@ -30,7 +30,10 @@ export interface Cloud {
    */
   create(input: {
     agent: string;
-    name: string;
+    /** Locks the name against agent renames. */
+    name?: string;
+    /** What the agent works on; names the workspace until an agent renames it. */
+    activity?: string;
     repo?: string;
     branch?: string;
     metadata: Record<string, string>;
@@ -158,7 +161,7 @@ export async function moveToCloud(
     fromSession: boolean;
     /** Stop a working session first (where the agent can), instead of refusing. */
     stopIfBusy?: boolean;
-    /** The workspace's name; the session's title by default. */
+    /** The workspace's name, locked against agent renames; the session's title by default. */
     name?: string;
     /** Called once the workspace exists, before anything else happens in it. */
     created?(workspaceId: string): Promise<void>;
@@ -239,7 +242,8 @@ async function move(
     options.changes,
     {
       agent: agent.key,
-      name: options.name ?? (exported.title.slice(0, 80) || `${agent.label} session`),
+      name: options.name,
+      activity: exported.title.slice(0, 200) || `${agent.label} session`,
       metadata: { "move.agent": agent.key, "move.session": exported.ref.slice(0, 500) },
     },
     attempt,

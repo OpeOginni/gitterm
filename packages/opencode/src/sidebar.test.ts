@@ -22,7 +22,7 @@ const record = (overrides: Partial<SandboxRecord>): SandboxRecord => ({
   ...overrides,
 });
 
-test("lists this checkout's live sandboxes, newest first, with what they are doing", () => {
+test("lists this checkout's live sandboxes, newest first, with how they are doing", () => {
   const now = Date.parse("2026-11-03T12:00:00.000Z");
   const rows = sidebarRows(
     [
@@ -52,7 +52,7 @@ test("lists this checkout's live sandboxes, newest first, with what they are doi
   expect(rows[0]).toEqual({
     id: "tests",
     title: "Integration tests",
-    detail: "1 running · :3000 · run integration tests",
+    detail: "1 running · :3000 · e2b",
     state: "running",
   });
   expect(rows[1]!.detail).toBe("paused · e2b");

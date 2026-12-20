@@ -13,6 +13,9 @@ let pushes = false;
 let pushed: ((event: { sandboxId: string; jobId: string }) => void) | undefined;
 let failRead: { code: string; message: string } | undefined;
 let canPause = false;
+let canRename = false;
+const renamed: Array<{ id: string; input: unknown }> = [];
+let renameLocked = false;
 let jobReads = 0;
 /** While set, job reads wait for it, like a slow read still under way when a pause starts. */
 let heldRead: Promise<void> | undefined;
@@ -85,6 +88,15 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     snapshotEffect: "pauses",
     get canPause() {
       return canPause;
+    },
+    get canRename() {
+      return canRename;
+    },
+    rename: async (ref: { id: string }, input: { activity: string }) => {
+      renamed.push({ id: ref.id, input });
+      return renameLocked
+        ? { id: ref.id, name: "My sandbox", applied: false }
+        : { id: ref.id, name: input.activity, applied: true };
     },
     pause: async (ref: { id: string }) => {
       events.push("pause");
@@ -315,6 +327,35 @@ test("sandbox_pause is offered only where the account can pause", async () => {
   expect(managed.names).toContain("sandbox_pause");
   await managed.unload();
   canPause = false;
+});
+
+test("sandbox_rename is offered only where the account can rename", async () => {
+  canRename = false;
+  const direct = await tools();
+  expect(direct.names).not.toContain("sandbox_rename");
+  await direct.unload();
+  canRename = true;
+  try {
+    const managed = await tools();
+    expect(managed.names).toContain("sandbox_rename");
+    renamed.length = 0;
+    const result = await managed.call("sandbox_rename", {
+      sandboxId: "sbx",
+      activity: "debug flaky e2e",
+    });
+    expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e" } }]);
+    expect(result.content).toBe('Renamed sandbox sbx to "debug flaky e2e".');
+    expect(result.metadata).toEqual({ sandbox: "sbx", name: "debug flaky e2e", applied: true });
+
+    renameLocked = true;
+    const locked = await managed.call("sandbox_rename", { sandboxId: "sbx", activity: "other" });
+    expect(locked.content).toBe('The user named sandbox sbx "My sandbox", so it keeps that name.');
+    expect(locked.metadata).toEqual({ sandbox: "sbx", name: "My sandbox", applied: false });
+    await managed.unload();
+  } finally {
+    canRename = false;
+    renameLocked = false;
+  }
 });
 
 test("pausing stops the job watch, which would otherwise resume the sandbox", async () => {

@@ -428,9 +428,24 @@ export default function (pi) {
 
   if (!sandboxesOn) return;
 
+  /**
+   * Tool arguments reach the CLI as argv, where text starting with "-" would be read as a flag
+   * (--yes, --name), so such text is refused.
+   */
+  const registerTool = (tool) =>
+    pi.registerTool({
+      ...tool,
+      async execute(id, params, ...rest) {
+        for (const value of Object.values(params ?? {}).flat())
+          if (typeof value === "string" && value.startsWith("-"))
+            throw new Error(JSON.stringify(value) + " can't start with a dash.");
+        return tool.execute(id, params, ...rest);
+      },
+    });
+
   const sandboxId = Type.String({ description: "Sandbox id from sandbox_list or sandbox_create" });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_create",
     label: "Create sandbox",
     description:
@@ -441,10 +456,11 @@ export default function (pi) {
       "In sandbox_exec, chain dependent steps in one command (bun install && bun run build), not one call per step.",
       "Run long sandbox_exec jobs with background: true, then carry on or end your turn: a message arrives when each job finishes, so never poll with sandbox_job.",
       "A sandbox you leave alone keeps its files and installs. Use sandbox_destroy only when the user is done with it; sandbox_pause stops billing and keeps it.",
+      "When you reuse a sandbox for a different task, rename it with sandbox_rename so the user can tell what it is for.",
       "After a slow setup succeeds in a sandbox, save it with sandbox_snapshot so later sandboxes start ready (when the account keeps setup snapshots).",
     ],
     parameters: Type.Object({
-      name: Type.Optional(Type.String()),
+      name: Type.Optional(Type.String({ description: "Display name; defaults to the purpose" })),
       machine: Type.Optional(Type.String({description:"Managed machine key from sandbox_list. Omit for the account default."})),
       purpose: Type.Optional(Type.String({ description: "Why it exists, e.g. 'run integration tests'" })),
       lifetimeMinutes: Type.Optional(Type.Integer({ minimum: 1, description: "Minutes the sandbox lives; what happens then depends on the provider" })),
@@ -455,7 +471,7 @@ export default function (pi) {
       const record = await sandbox(
         [
           "create", "--dir", ctx.cwd, "--session", ctx.sessionManager.getSessionId(),
-          "--name", params.name || "Pi sandbox",
+          ...(params.name ? ["--name", params.name] : []),
           ...(params.machine ? ["--machine", params.machine] : []),
           ...(params.purpose ? ["--purpose", params.purpose] : []),
           ...(params.lifetimeMinutes ? ["--lifetime", String(params.lifetimeMinutes)] : []),
@@ -477,7 +493,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_list",
     label: "List sandboxes",
     description: "Show the sandbox account (provider, who is charged; never credentials), its live sandboxes, and the setup snapshots for this checkout.",
@@ -503,7 +519,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_sync",
     label: "Sync to sandbox",
     description:
@@ -515,7 +531,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_exec",
     label: "Run in sandbox",
     description:
@@ -552,7 +568,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_job",
     label: "Sandbox job",
     description: "Read a sandbox job's status and output, page long logs with offset/limit, or cancel it. Not needed to wait: a message arrives when a job finishes.",
@@ -582,7 +598,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_preview",
     label: "Sandbox preview",
     description:
@@ -615,7 +631,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_artifact",
     label: "Fetch artifact",
     description: "Download one file a sandbox job produced into a local staging directory outside the checkout, and verify its hash. Use sandbox_apply to copy it into the checkout.",
@@ -630,7 +646,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_apply",
     label: "Apply artifact",
     description: "Copy a fetched artifact into the local checkout. Refuses if the target changed locally since the snapshot its job ran on.",
@@ -645,7 +661,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_snapshot",
     label: "Setup snapshot",
     description:
@@ -686,7 +702,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_pause",
     label: "Pause sandbox",
     description: "Pause a sandbox to stop billing while keeping its files and installs. The next call that uses it resumes it. Running jobs are frozen until then.",
@@ -699,7 +715,25 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
+    name: "sandbox_rename",
+    label: "Rename sandbox",
+    description: "Rename a sandbox to a short activity such as 'Fix login redirect' so the user can tell what it is for, e.g. when you reuse it for a different task. GitTerm accounts only.",
+    parameters: Type.Object({
+      sandboxId,
+      activity: Type.String({ description: "Short description of what you are using the sandbox for (under 40 chars, without the repo name), e.g. 'run integration tests'" }),
+    }),
+    async execute(_id, params, signal) {
+      const record = await sandbox(["rename", params.sandboxId, params.activity], signal);
+      return reply(
+        record.applied === false
+          ? "The user named sandbox " + record.id + ' "' + record.name + '", so it keeps that name.'
+          : "Renamed sandbox " + record.id + ' to "' + record.name + '".',
+      );
+    },
+  });
+
+  registerTool({
     name: "sandbox_destroy",
     label: "Destroy sandbox",
     description: "Delete a sandbox and everything in it, and confirm with the provider that it is gone. Only when the user is done with it.",

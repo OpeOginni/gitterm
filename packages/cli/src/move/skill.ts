@@ -112,9 +112,11 @@ gitterm sandbox apply <id> <downloaded path> dist/report.html   # copies it into
 
 ## When you are done
 
-A sandbox you leave alone keeps its files and installs for the next command. \`gitterm sandbox
-pause <id>\` stops billing and keeps it. \`gitterm sandbox destroy <id>\` deletes it: only when the
-user is done with it. \`gitterm sandbox list\` shows what is running.
+A sandbox you leave alone keeps its files and installs for the next command. If you reuse it
+for a different task, run \`gitterm sandbox rename <id> "<short activity>"\` so the user can
+tell what it is for (GitTerm accounts only). \`gitterm sandbox pause <id>\` stops billing and
+keeps it. \`gitterm sandbox destroy <id>\` deletes it: only when the user is done with it.
+\`gitterm sandbox list\` shows what is running.
 `;
 
 const SKILLS = { "gitterm-cloud": SKILL, "gitterm-sandbox": SANDBOX_SKILL };

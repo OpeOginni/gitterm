@@ -356,6 +356,8 @@ const GITTERM_CLI = `'@gitterm/cli@<${cliMajor === 0 ? `0.${cliMinor + 1}` : cli
 /** Blaxel's Node image may not have git, which the checkout needs. */
 const BLAXEL_GIT = "command -v git >/dev/null || (apt-get update && apt-get install -y git)";
 const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
+/** Pi's instructions name gitterm commands (workspace rename, ports), so it gets the CLI too. */
+const INSTALL_PI = [PI_INSTALL_COMMAND, npmInstallCommand([GITTERM_CLI])].join("\n");
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
   "@anthropic-ai/claude-code",
@@ -398,7 +400,7 @@ export function keepPrebuilt(
 /** E2B-only 4 vCPU template, superseded by the `-sm`/`-lg` size templates. */
 const RETIRED_IMAGE_NAMES = ["gitterm-opencode-server-lg"];
 
-const seedImages = [
+export const seedImages = [
   {
     name: "gitterm-opencode",
     imageId: `opeoginni/gitterm-opencode:${RUNTIME_IMAGE_MAJOR}`,
@@ -501,18 +503,18 @@ const seedImages = [
       daytona: {
         image: "node:24-bookworm",
         resources: { cpu: 2, memory: 4 },
-        setupCommands: [PI_INSTALL_COMMAND],
+        setupCommands: [INSTALL_PI],
       },
-      vercel: { runtime: "node24" as const, setupCommands: [PI_INSTALL_COMMAND], vcpus: 2 },
-      boat: { setupCommands: [PI_INSTALL_COMMAND] },
-      exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
-      blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
-      boxd: { setupCommands: [PI_INSTALL_COMMAND] },
-      instabox: { setupCommands: [PI_INSTALL_COMMAND] },
+      vercel: { runtime: "node24" as const, setupCommands: [INSTALL_PI], vcpus: 2 },
+      boat: { setupCommands: [INSTALL_PI] },
+      exedev: { image: "node:24-bookworm", setupCommands: [INSTALL_PI] },
+      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_PI] },
+      boxd: { setupCommands: [INSTALL_PI] },
+      instabox: { setupCommands: [INSTALL_PI] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
-        setupCommands: [PI_INSTALL_COMMAND],
+        setupCommands: [INSTALL_PI],
       },
     },
   },

@@ -136,6 +136,8 @@ export async function settleWorkspaceProvisioning(
     // that webhook (pending) must not undo it.
     const status =
       values.status === "pending" && reserved.status === "running" ? "running" : values.status;
+    // The name is set when the workspace is reserved; the user or an agent may have renamed it since.
+    const { name: _name, ...unnamed } = values;
     let [updated] = await tx
       .update(workspace)
       .set(
@@ -146,7 +148,7 @@ export async function settleWorkspaceProvisioning(
               status: "terminated",
               updatedAt: new Date(),
             }
-          : { ...values, status },
+          : { ...unnamed, status },
       )
       .where(eq(workspace.id, values.id))
       .returning();

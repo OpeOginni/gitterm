@@ -805,6 +805,22 @@ integration("a sandbox is provisioned at the machine profile it is billed at", a
   }
 });
 
+integration("a name given at create is locked; an activity is not", async () => {
+  await terminateAll(userId);
+  const named = await caller(userId).create({ name: "My box", lifetimeMinutes: 5 });
+  const agentNamed = await caller(userId).create({ activity: "run e2e.", lifetimeMinutes: 5 });
+  expect(agentNamed.name).toBe("run e2e");
+  expect(await caller(userId).rename({ sandboxId: named.id, activity: "x" })).toMatchObject({
+    name: "My box",
+    applied: false,
+  });
+  expect(await caller(userId).rename({ sandboxId: agentNamed.id, activity: "y" })).toMatchObject({
+    name: "y",
+    applied: true,
+  });
+  await terminateAll(userId);
+});
+
 integration("only the owner can open the primary Pi terminal without its password", async () => {
   const { image } = await import("@gitterm/db/schema/cloud");
   const [pi] = await db.select({ id: image.id }).from(image).where(eq(image.name, "gitterm-pi"));

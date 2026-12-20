@@ -23,12 +23,12 @@ export function sidebarRows(
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((record) => {
       const running = Object.values(record.jobs).filter((job) => job.status === "running").length;
-      // Status first: when the line is cut to the sidebar width, only the description shortens.
+      // The name says what the sandbox is for; the line says how it is doing, then where.
       const detail = [
         record.state === "running" ? "" : record.state,
         running && record.state === "running" ? `${running} running` : "",
         ...Object.values(record.previews).map((preview) => `:${preview.port}`),
-        record.purpose || record.provider,
+        record.provider,
       ]
         .filter(Boolean)
         .join(" · ");

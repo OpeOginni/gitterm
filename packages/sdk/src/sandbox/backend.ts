@@ -8,6 +8,7 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
 import type {
   SandboxCapabilities,
@@ -38,13 +39,18 @@ export type SandboxInfo = SandboxRef & {
 
 export type SandboxCreateRequest = {
   machine?: string;
-  name: string;
+  /** A name given by the caller. Managed accounts lock it against agent renames. */
+  name?: string;
+  /** What it is created for; names it when `name` is absent, without locking. */
+  activity?: string;
   lifetimeMs: number;
   labels: Record<string, string>;
   publicPreviews: boolean;
   /** Start from this snapshot instead of the account's image. */
   snapshot?: string;
 };
+
+export type SandboxRenameInput = { name?: string; activity?: string };
 
 /** Provider snapshots of a sandbox's disk. Stored in, and billed to, the provider account. */
 export type SandboxSnapshotSupport = {
@@ -71,6 +77,8 @@ export interface SandboxBackend {
   /** Managed sandboxes also pause when idle; direct ones only on request. */
   pause?(id: string): Promise<void>;
   resume?(id: string): Promise<void>;
+  /** Managed only. `activity` names it after the agent's activity; `name` is used as given. */
+  rename?(id: string, input: SandboxRenameInput): Promise<SandboxInfo & { applied?: boolean }>;
   run(
     id: string,
     command: string,
@@ -195,13 +203,14 @@ export function createDirectSandboxBackend(options: {
         throw new Error(
           `${transport.provider} never deletes an abandoned sandbox, so a crashed caller would leave it running and billing. Set "allowUnboundedLifetime": true on account ${account} to accept that and clean up with destroy, or use a managed account (the Gitterm worker enforces lifetimes).`,
         );
+      const name = input.name ?? formatAgentActivity(input.activity);
       return toInfo(
         await transport.create({
           labels: {
             ...input.labels,
             [ACCOUNT_LABEL]: account,
             [WORKLOAD_LABEL]: "sandbox",
-            [NAME_LABEL]: input.name.slice(0, 120),
+            ...(name ? { [NAME_LABEL]: name.slice(0, 120) } : {}),
           },
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
@@ -321,7 +330,9 @@ export function createManagedSandboxBackend(options: {
       return toInfo(
         await client.sandboxes.create({
           provider,
-          name: input.name.slice(0, 120),
+          // Blank text would fail validation; leave it out.
+          name: input.name?.trim().slice(0, 120) || undefined,
+          activity: input.activity?.trim().slice(0, 200) || undefined,
           machine: input.machine ?? options.machine,
           lifetimeMinutes: Math.ceil(input.lifetimeMs / 60_000),
           publicPreviews: input.publicPreviews,
@@ -358,6 +369,12 @@ export function createManagedSandboxBackend(options: {
     destroy: (id) => client.sandboxes.terminate(id),
     pause: (id) => client.sandboxes.pause(id),
     resume: (id) => client.sandboxes.resume(id),
+    rename: async (id, input) => {
+      // Refuse another provider's sandbox before changing it.
+      toInfo(await client.sandboxes.get(id));
+      const renamed = await client.sandboxes.rename(id, input);
+      return { ...toInfo(renamed), applied: renamed.applied };
+    },
     // Only Gitterm's own sandboxes report finished jobs.
     ...(provider === "gitterm"
       ? { onJobFinished: (listener) => client.sandboxes.onJobFinished(listener) }

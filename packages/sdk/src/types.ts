@@ -144,7 +144,10 @@ export type AgentKey = BuiltInAgentKey | (string & {});
 export type WorkspaceCreateInput = {
   provisioningProfile?: "personal" | "bot";
   idempotencyKey?: string;
+  /** Locks the name: agents working in the workspace no longer rename it. */
   name?: string;
+  /** What an agent works on, e.g. "Fix login redirect"; names the workspace without locking it. */
+  activity?: string;
   /**
    * Caller-owned tags (e.g. tenant or channel ids). Up to 20 keys of letters,
    * digits, `_ . : -`; values up to 500 chars. Returned on the workspace and
@@ -837,7 +840,10 @@ export type SandboxJobFinished = {
 export type ManagedSandboxCreateInput = {
   /** Defaults to the server's default (see `sandboxes.providers()`). */
   provider?: SandboxProviderKey;
+  /** Locks the name: an `activity` rename no longer replaces it. */
   name?: string;
+  /** What an agent creates it for; names it when `name` is absent, without locking. */
+  activity?: string;
   lifetimeMinutes: number;
   /** Machine profile key, e.g. `small` or `large`. Defaults to the account's default size. */
   machine?: string;

@@ -1,5 +1,5 @@
 import { createGittermWorkspaceClient, type WorkspacePortVisibility } from "@gitterm/sdk";
-import { handleError, printJson, startSpinner, success } from "../ui.js";
+import { handleError, printJson, startSpinner, success, warn } from "../ui.js";
 
 type JsonArgs = { json?: boolean };
 
@@ -13,6 +13,21 @@ export async function runCurrentWorkspaceInfo(args: JsonArgs) {
     console.log(`Status: ${result.status}`);
     if (result.repositoryUrl) console.log(`Repository: ${result.repositoryUrl}`);
     if (result.url) console.log(`URL: ${result.url}`);
+  } catch (error) {
+    spin?.stop();
+    handleError(error, args.json);
+  }
+}
+
+/** Titles this workspace with a short activity. */
+export async function runCurrentWorkspaceRename(args: JsonArgs & { activity: string }) {
+  const spin = startSpinner("Renaming workspace...", args.json);
+  try {
+    const result = await createGittermWorkspaceClient().self.setTitle(args.activity);
+    spin?.stop();
+    if (args.json) return printJson(result);
+    if (result.applied) success(`Renamed workspace to ${result.name}`);
+    else warn(`Workspace name is locked by the user (${result.name}); kept existing name.`);
   } catch (error) {
     spin?.stop();
     handleError(error, args.json);

@@ -5,6 +5,7 @@ import {
   type SandboxBackend,
   type SandboxInfo,
   type SandboxRef,
+  type SandboxRenameInput,
 } from "./backend.js";
 import { applyArtifact, fetchArtifact, type FetchedArtifact } from "./artifacts.js";
 import {
@@ -25,7 +26,8 @@ import {
   type SetupSnapshotStatus,
   type SetupSnapshotStore,
 } from "./setup-snapshots.js";
-import { projectDir, uploadSource, type CapturedSource } from "./source.js";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
+import { checkoutName, projectDir, uploadSource, type CapturedSource } from "./source.js";
 import {
   createFileSandboxStore,
   type JobRecord,
@@ -52,7 +54,8 @@ export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
 export const DEFAULT_LOG_TAIL_BYTES = 8 * 1024;
 
 export type SandboxCreateOptions = {
-  name: string;
+  /** Defaults to the purpose. A given name is locked against agent renames (managed accounts). */
+  name?: string;
   purpose?: string;
   project?: string | null;
   sessionId?: string | null;
@@ -164,6 +167,7 @@ export function createSandboxClient(options: {
       ...(existing ?? {
         name: info.name ?? info.id,
         purpose: info.labels.gitterm_purpose ?? "",
+        repo: info.labels.gitterm_repo ?? null,
         project: null,
         sessionId: null,
         publicPreviews: false,
@@ -184,6 +188,9 @@ export function createSandboxClient(options: {
     record.state = info.state;
     record.macOS = info.macOS;
     record.expiresAt = info.expiresAt ?? record.expiresAt;
+    // Picks up renames made from another client.
+    if (info.name) record.name = info.name;
+    record.repo ??= info.labels.gitterm_repo ?? null;
   };
 
   async function load(ref: SandboxRef): Promise<SandboxRecord> {
@@ -345,22 +352,28 @@ export function createSandboxClient(options: {
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
+      const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
+      const repo = input.project ? await checkoutName(input.project) : null;
       const info = await backend.create({
         machine: input.machine,
         name: input.name,
+        activity: input.purpose,
         lifetimeMs: lifetimeMinutes * 60_000,
         publicPreviews: input.publicPreviews === true,
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         labels: {
           ...(input.purpose ? { gitterm_purpose: input.purpose.slice(0, 120) } : {}),
           ...(input.sessionId ? { gitterm_session: input.sessionId.slice(0, 120) } : {}),
+          ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
       const record: SandboxRecord = {
         ...recordFrom(info, null),
-        name: input.name,
+        // The server may have cleaned up the requested name, or picked one.
+        name: info.name || name || info.id,
         purpose: input.purpose ?? "",
         project: input.project ?? null,
+        repo,
         sessionId: input.sessionId ?? null,
         publicPreviews: input.publicPreviews === true,
         createdAt: info.createdAt ?? new Date().toISOString(),
@@ -676,6 +689,27 @@ export function createSandboxClient(options: {
       if (!backend.resume)
         throw new Error(`${ref.provider} sandboxes on this account cannot be resumed.`);
       return (await resumeSandbox(ref, backend.resume)).record;
+    },
+
+    /** Whether this account can rename sandboxes (managed accounts only). */
+    canRename: Boolean(backend.rename),
+
+    /**
+     * A string sets the name as given; `activity` names it after the agent's activity. `applied`
+     * is false when the user named the sandbox, so an `activity` rename kept that name.
+     */
+    async rename(
+      ref: SandboxRef,
+      input: string | SandboxRenameInput,
+    ): Promise<SandboxRecord & { applied: boolean }> {
+      assertRef(ref);
+      if (!backend.rename) throw new Error("Renaming sandboxes needs a managed GitTerm account.");
+      const { applied, ...info } = await backend.rename(
+        ref.id,
+        typeof input === "string" ? { name: input } : input,
+      );
+      const record = (await store.update(ref, applyInfo(info))) ?? recordFrom(info, null);
+      return { ...record, applied: applied !== false };
     },
 
     /** How saving a snapshot affects the sandbox, or null where this account cannot snapshot. */

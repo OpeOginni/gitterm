@@ -104,8 +104,8 @@ test("Pi asks the CLI's question and runs again with the answer", async () => {
   expect(
     calls.map((call) => call.filter((arg) => arg.startsWith("--") && arg !== "--json")),
   ).toEqual([
-    ["--dir", "--session", "--name"],
-    ["--dir", "--session", "--name", "--always"],
+    ["--dir", "--session"],
+    ["--dir", "--session", "--always"],
   ]);
   // "No" runs nothing more.
   await expect(
@@ -149,4 +149,58 @@ test("sandbox_create passes the agent's choice of public previews, false too", a
     ["--public"],
     [],
   ]);
+});
+
+test("sandbox_rename hands the activity to the CLI", async () => {
+  const { tools, calls } = await load("rename", "/nonexistent", () =>
+    ok({ ...record, name: "run e2e" }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(calls[0]!.slice(3)).toEqual(["sandbox", "rename", "sbx", "run e2e", "--json"]);
+  expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "run e2e".');
+});
+
+test("sandbox tools refuse text the CLI would read as a flag", async () => {
+  const { tools, calls } = await load("flags", "/nonexistent", () => ok(record));
+  await expect(
+    tools.sandbox_rename!.execute(
+      "1",
+      { sandboxId: "sbx", activity: "--name=Hijack" },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow('"--name=Hijack" can\'t start with a dash.');
+  await expect(
+    tools.sandbox_exec!.execute(
+      "1",
+      { sandboxId: "sbx", command: "ls", cwd: "--yes", secretEnv: ["TOKEN"] },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow("can't start with a dash");
+  expect(calls).toEqual([]);
+});
+
+test("sandbox_rename reports a name the user set", async () => {
+  const { tools } = await load("rename-locked", "/nonexistent", () =>
+    ok({ ...record, name: "My sandbox", applied: false }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(result.content[0]!.text).toBe(
+    'The user named sandbox sbx "My sandbox", so it keeps that name.',
+  );
 });

@@ -8,6 +8,10 @@ import {
   type OpencodeAuthEntry,
   type OpencodeCredentialEntry,
 } from "@gitterm/agent-runtime/opencode-credentials";
+import {
+  OPENCODE_WORKSPACE_PLUGIN,
+  OPENCODE_WORKSPACE_PLUGIN_PATH,
+} from "@gitterm/agent-runtime/opencode-workspace";
 import type { AgentProvisioner, AgentProvisionerContext, UserProviderCredential } from "./types";
 import {
   buildOpencodeConfig,
@@ -101,6 +105,7 @@ export const GITTERM_INSTRUCTIONS = `You are running inside a GitTerm workspace.
 
 The gitterm CLI can inspect and operate only this workspace:
 - gitterm workspace info
+- gitterm workspace rename "<short activity>" — update the workspace title to a short activity such as "Fix login redirect" when your task becomes clear or shifts (under 40 chars).
 - gitterm ports list
 - gitterm ports open <port> [--name <name>] [--public]
 - gitterm ports visibility <port> <private|public>
@@ -170,6 +175,10 @@ export const opencodeProvisioner: AgentProvisioner = {
           ...buildOpencodeCredentials(ctx.credentials),
           ...mcp.credentials,
         ]),
+        {
+          path: OPENCODE_WORKSPACE_PLUGIN_PATH,
+          contentBase64: toBase64(OPENCODE_WORKSPACE_PLUGIN),
+        },
         {
           path: OPENCODE_GITTERM_INSTRUCTIONS_PATH,
           contentBase64: toBase64(buildGittermInstructions(ctx.additionalAgentInstructions)),
