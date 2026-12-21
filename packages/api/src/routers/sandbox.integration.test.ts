@@ -20,7 +20,7 @@ const integration = testUrl ? test : test.skip;
 const env = process.env as Record<string, string | undefined>;
 env.ENABLE_USAGE_METERING = "true";
 env.INTERNAL_API_KEY ||= "sandbox-integration-test";
-const { and, db, eq, inArray } = await import("@gitterm/db");
+const { and, db, eq, inArray, isNull } = await import("@gitterm/db");
 const { user } = await import("@gitterm/db/schema/auth");
 const { cloudProvider, machineProfile } = await import("@gitterm/db/schema/cloud");
 const { sandboxSnapshot, usageSession, workspace, workspaceTermination } =
@@ -34,6 +34,7 @@ const proxyCache = await import("../service/proxy-cache");
 const providerConfig = await import("../service/config/provider-config");
 const { internalRouter } = await import("./internal");
 const { workspaceRouter } = await import("./workspace/managment");
+const { userRouter } = await import("./user/user");
 const { proxyResolverRouter } = await import("./proxy");
 const { getWorkspacePortUrl } = await import("../utils/routing");
 const { Hono } = await import("hono");
@@ -43,6 +44,8 @@ const { workspaceRouteAccess } = await import("@gitterm/db/schema/workspace-rout
 const { holdWorkspaceOperation } = await import("../service/workspace-operation");
 const { encryptWorkspacePassword } = await import("../utils/workspace-password");
 const { createInstaboxSandboxTransport } = await import("@gitterm/agent-runtime/sandbox/instabox");
+const { sandboxProviderConnection } = await import("@gitterm/db/schema/sandbox-connection");
+const { ComputeAccountTRPCError } = await import("../utils/compute-account-error");
 /** Providers this suite enabled, disabled again afterwards. */
 let enabledForTest: string[] = [];
 /** The deployment's preferred providers before the suite made E2B preferred. */
@@ -58,6 +61,12 @@ const destroyed: string[] = [];
 const allowanceChecks: unknown[] = [];
 let workspaceLimit = 2;
 let snapshotLimit: number | null = null;
+/** The plan's paused-workspace retention, in days; null keeps them. */
+let retentionDays: number | null = null;
+/** The providers the plan may use; null for any. */
+let providerKeys: string[] | null = null;
+/** Whether the plan lets workspaces stay on while idle. */
+let planAlwaysOn = true;
 /** Provider snapshots saved and deleted; a save fails while `failSnapshots` is set. */
 const savedSnapshots: string[] = [];
 const deletedSnapshots: string[] = [];
@@ -196,7 +205,16 @@ beforeAll(async () => {
         maxRunningSandboxes: workspaceLimit,
         maxSnapshots: snapshotLimit,
         machineAccess,
+        providerKeys,
+        alwaysOn: planAlwaysOn,
       }),
+      getEntitlementsForUsers: async (ids: string[]) =>
+        new Map(
+          ids.map((id) => [
+            id,
+            { ...UNLIMITED_ENTITLEMENTS, retentionDays, alwaysOn: planAlwaysOn },
+          ]),
+        ),
       getMachinePrices: async (ids: string[]) => new Map(priceAll ? ids.map((id) => [id, 1]) : []),
       checkRunAllowance: async (id: string, input: unknown) => {
         allowanceChecks.push({ id, input });
@@ -308,6 +326,363 @@ integration("a create without a provider uses the deployment's default", async (
       .where(eq(cloudProvider.providerKey, "e2b"));
   }
 });
+
+integration(
+  "a sandbox on the user's own Boat account skips GitTerm billing and limits",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected", accountLabel: "Acme" })
+      .returning();
+    const transportCalls = (
+      transportModule.managedSandboxTransport as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls;
+    const checksBefore = allowanceChecks.length;
+    const ids: string[] = [];
+    try {
+      expect((await caller(userId).providers()).providers).toContain("boat");
+      // More than the plan's two running sandboxes: the user's account has no GitTerm limit.
+      for (const name of ["one", "two", "three"]) {
+        const sandbox = await caller(userId).create({
+          name,
+          provider: "boat",
+          lifetimeMinutes: 30,
+        });
+        ids.push(sandbox.id);
+        expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+      }
+      const rows = await db.select().from(workspace).where(inArray(workspace.id, ids));
+      expect(rows.map((row) => row.providerConnectionId)).toEqual(ids.map(() => connection!.id));
+      expect(
+        await db.select().from(usageSession).where(inArray(usageSession.workspaceId, ids)),
+      ).toEqual([]);
+      expect(allowanceChecks).toHaveLength(checksBefore);
+
+      // A connection needing a new sign-in is explained; Boat isn't hosted here, so no credits.
+      await db
+        .update(sandboxProviderConnection)
+        .set({ status: "needs_reauth" })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const error = await caller(userId)
+        .create({ provider: "boat", lifetimeMinutes: 30 })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ComputeAccountTRPCError);
+      expect((error as InstanceType<typeof ComputeAccountTRPCError>).computeAccountError).toEqual({
+        code: "COMPUTE_ACCOUNT_NEEDS_REAUTH",
+        provider: "boat",
+        providerName: "Boat",
+        billingUrl: null,
+        canUseGittermCredits: false,
+      });
+    } finally {
+      for (const sandboxId of ids) await caller(userId).terminate({ sandboxId });
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+    // Teardown reached the sandboxes through the user's account too.
+    expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+  },
+);
+
+integration(
+  "a paused workspace on the user's own account outlives the plan's retention",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const [boat] = await db
+      .select()
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const { image } = await import("@gitterm/db/schema/cloud");
+    const [anyImage] = await db.select({ id: image.id }).from(image).limit(1);
+    const pausedAt = new Date(Date.now() - 3 * 86_400_000);
+    const paused = (providerConnectionId: string | null) => ({
+      id: randomUUID(),
+      userId,
+      externalInstanceId: `sandbox:boat:retention-${randomUUID()}`,
+      imageId: anyImage!.id,
+      cloudProviderId: boat!.id,
+      domain: "",
+      status: "paused" as const,
+      hostingType: "cloud" as const,
+      providerConnectionId,
+      pausedAt,
+      lastActiveAt: pausedAt,
+      startedAt: pausedAt,
+      updatedAt: pausedAt,
+    });
+    const own = paused(connection!.id);
+    const hosted = paused(null);
+    await db.insert(workspace).values([own, hosted]);
+    retentionDays = 2;
+    try {
+      const due = (await internal().getLongTermInactiveWorkspaces()).map((row) => row.id);
+      // GitTerm stores the hosted one, so its plan's retention applies; the user pays for theirs.
+      expect(due).toContain(hosted.id);
+      expect(due).not.toContain(own.id);
+    } finally {
+      retentionDays = null;
+      await db.delete(workspace).where(inArray(workspace.id, [own.id, hosted.id]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+/** A running Boat workspace idle for a day, on the user's own account or with null GitTerm's. */
+async function idleBoatWorkspace(providerConnectionId: string | null, alwaysOn = false) {
+  const [boat] = await db.select().from(cloudProvider).where(eq(cloudProvider.providerKey, "boat"));
+  const { image } = await import("@gitterm/db/schema/cloud");
+  const [anyImage] = await db.select({ id: image.id }).from(image).limit(1);
+  const idleSince = new Date(Date.now() - 86_400_000);
+  const id = randomUUID();
+  await db.insert(workspace).values({
+    id,
+    userId,
+    externalInstanceId: `sandbox:boat:idle-${id}`,
+    imageId: anyImage!.id,
+    cloudProviderId: boat!.id,
+    domain: "",
+    status: "running",
+    hostingType: "cloud",
+    providerConnectionId,
+    alwaysOn,
+    lastActiveAt: idleSince,
+    startedAt: idleSince,
+    updatedAt: idleSince,
+  });
+  return id;
+}
+
+integration(
+  "the idle sweep pauses workspaces on the user's own account unless its setting is off",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    expect(connection!.pauseWhenIdle).toBe(true);
+    const own = await idleBoatWorkspace(connection!.id);
+    const hosted = await idleBoatWorkspace(null);
+    const idle = async () => (await internal().getIdleWorkspaces()).map((row) => row.id);
+    try {
+      expect(await idle()).toEqual(expect.arrayContaining([own, hosted]));
+
+      await db
+        .update(sandboxProviderConnection)
+        .set({ pauseWhenIdle: false })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const afterOff = await idle();
+      expect(afterOff).toContain(hosted);
+      expect(afterOff).not.toContain(own);
+    } finally {
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a workspace on the user's own account can stay on while idle without the plan allowing it",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const own = await idleBoatWorkspace(connection!.id, true);
+    const hosted = await idleBoatWorkspace(null, true);
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    planAlwaysOn = false;
+    try {
+      const idle = (await internal().getIdleWorkspaces()).map((row) => row.id);
+      expect(idle).toContain(hosted);
+      expect(idle).not.toContain(own);
+
+      await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: false });
+      expect(await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: true })).toEqual({
+        alwaysOn: true,
+      });
+      await expect(workspaces.setAlwaysOn({ workspaceId: hosted, alwaysOn: true })).rejects.toThrow(
+        "Always-on workspaces require a paid plan.",
+      );
+    } finally {
+      planAlwaysOn = true;
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a workspace create by provider type asks to reconnect an account needing a new sign-in",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "needs_reauth" })
+      .returning();
+    // The plan itself can't use Boat: only the user's own account could run it.
+    providerKeys = ["gitterm"];
+    try {
+      const error = await workspaceRouter
+        .createCaller({ session: { user: { id: userId } } } as unknown as Context)
+        .createWorkspace({ provider: { type: "boat" } })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ComputeAccountTRPCError);
+      expect(
+        (error as InstanceType<typeof ComputeAccountTRPCError>).computeAccountError,
+      ).toMatchObject({ code: "COMPUTE_ACCOUNT_NEEDS_REAUTH", provider: "boat" });
+    } finally {
+      providerKeys = null;
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a provider the plan can't use can be the default once the user connects their own account",
+  async () => {
+    const [boat] = await db
+      .select({ id: cloudProvider.id })
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const users = userRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    providerKeys = ["gitterm"];
+    let connectionId: string | undefined;
+    try {
+      await expect(users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).rejects.toThrow(
+        "Your plan can't use this provider",
+      );
+      const [connection] = await db
+        .insert(sandboxProviderConnection)
+        .values({ userId, providerKey: "boat", status: "connected" })
+        .returning();
+      connectionId = connection!.id;
+      expect(await users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).toMatchObject({
+        cloudProviderId: boat!.id,
+      });
+    } finally {
+      providerKeys = null;
+      await users.setDefaultCloudProvider({ cloudProviderId: null });
+      if (connectionId)
+        await db
+          .delete(sandboxProviderConnection)
+          .where(eq(sandboxProviderConnection.id, connectionId));
+    }
+  },
+);
+
+integration(
+  "snapshots in the user's own account skip the plan's limits and stay in that account",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const ids: string[] = [];
+    // Creates on GitTerm credits check the allowance; later tests count those checks.
+    const checksBefore = allowanceChecks.length;
+    const create = async (input: Parameters<ReturnType<typeof caller>["create"]>[0]) => {
+      const sandbox = await caller(userId).create(input);
+      ids.push(sandbox.id);
+      return sandbox;
+    };
+    try {
+      // A plan without snapshots still saves, and lists, one in the user's own account.
+      snapshotLimit = 0;
+      const own = await create({ provider: "boat", lifetimeMinutes: 30 });
+      const ownSnapshot = await caller(userId).saveSnapshot({ sandboxId: own.id, label: "own" });
+      const [ownRow] = await db
+        .select()
+        .from(sandboxSnapshot)
+        .where(eq(sandboxSnapshot.id, ownSnapshot.id));
+      expect(ownRow!.providerConnectionId).toBe(connection!.id);
+      expect((await caller(userId).snapshots()).map((row) => row.id)).toContain(ownSnapshot.id);
+
+      // On GitTerm's account the plan still decides, and the user's own snapshots don't count.
+      const hosted = await create({
+        provider: "boat",
+        lifetimeMinutes: 30,
+        useGittermCredits: true,
+      });
+      await expect(
+        caller(userId).saveSnapshot({ sandboxId: hosted.id, label: "hosted" }),
+      ).rejects.toThrow("doesn't include sandbox snapshots");
+      const hostedBefore = await db
+        .select({ id: sandboxSnapshot.id })
+        .from(sandboxSnapshot)
+        .where(
+          and(eq(sandboxSnapshot.userId, userId), isNull(sandboxSnapshot.providerConnectionId)),
+        );
+      snapshotLimit = hostedBefore.length + 1;
+      const hostedSnapshot = await caller(userId).saveSnapshot({
+        sandboxId: hosted.id,
+        label: "hosted",
+      });
+      await expect(
+        caller(userId).saveSnapshot({ sandboxId: hosted.id, label: "over" }),
+      ).rejects.toThrow("plan limit");
+
+      // Each snapshot starts sandboxes only in the account it is stored in.
+      await expect(
+        create({
+          provider: "boat",
+          lifetimeMinutes: 30,
+          snapshotId: ownSnapshot.id,
+          useGittermCredits: true,
+        }),
+      ).rejects.toThrow("stored in your own boat account");
+      await expect(
+        create({ provider: "boat", lifetimeMinutes: 30, snapshotId: hostedSnapshot.id }),
+      ).rejects.toThrow("stored in GitTerm's boat account");
+      const restored = await create({
+        provider: "boat",
+        lifetimeMinutes: 30,
+        snapshotId: ownSnapshot.id,
+      });
+      const [restoredRow] = await db.select().from(workspace).where(eq(workspace.id, restored.id));
+      expect(restoredRow!.providerConnectionId).toBe(connection!.id);
+      expect(
+        (
+          await create({
+            provider: "boat",
+            lifetimeMinutes: 30,
+            snapshotId: hostedSnapshot.id,
+            useGittermCredits: true,
+          })
+        ).id,
+      ).toBeString();
+    } finally {
+      snapshotLimit = null;
+      allowanceChecks.length = checksBefore;
+      for (const sandboxId of ids) await caller(userId).terminate({ sandboxId });
+      await db
+        .delete(sandboxSnapshot)
+        .where(
+          and(
+            eq(sandboxSnapshot.userId, userId),
+            inArray(sandboxSnapshot.label, ["own", "hosted", "over"]),
+          ),
+        );
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
 
 integration(
   "managed sandboxes are billed workspaces with usage sessions and plan limits",
@@ -1831,6 +2206,71 @@ integration(
       failSnapshots = false;
       snapshotLimit = null;
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+    }
+  },
+);
+
+integration(
+  "a workspace on the user's own account keeps its project snapshot there, outside the plan",
+  async () => {
+    const { image, agentType } = await import("@gitterm/db/schema/cloud");
+    const { findProjectSnapshot } = await import("../service/project-snapshot");
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const [boat] = await db
+      .select()
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const [opencode] = await db
+      .select({ id: image.id })
+      .from(image)
+      .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
+      .where(eq(agentType.key, "opencode"));
+    const repositoryUrl = `https://github.com/acme/own-${randomUUID().slice(0, 8)}`;
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    const id = randomUUID();
+    await db.insert(workspace).values({
+      id,
+      userId,
+      externalInstanceId: `sandbox:boat:own-machine-${id}`,
+      imageId: opencode!.id,
+      cloudProviderId: boat!.id,
+      repositoryUrl,
+      providerConnectionId: connection!.id,
+      domain: "",
+      status: "running",
+      startedAt: new Date(),
+      updatedAt: new Date(),
+    });
+    try {
+      // A plan without snapshots doesn't stop a snapshot kept in the user's own account.
+      snapshotLimit = 0;
+      expect(await workspaces.projectSnapshot({ workspaceId: id })).toMatchObject({
+        available: true,
+      });
+      const deleted = await workspaces.deleteWorkspace({ workspaceId: id, saveSnapshot: true });
+      const [saved] = await db
+        .select()
+        .from(sandboxSnapshot)
+        .where(eq(sandboxSnapshot.id, deleted.snapshot!.id));
+      expect(saved!.providerConnectionId).toBe(connection!.id);
+
+      // Only a workspace on the same account starts from it.
+      const lookup = { userId, repositoryUrl, cloudProviderId: boat!.id, imageId: opencode!.id };
+      expect(
+        (await findProjectSnapshot({ ...lookup, providerConnectionId: connection!.id }))?.id,
+      ).toBe(saved!.id);
+      expect(await findProjectSnapshot({ ...lookup, providerConnectionId: null })).toBeUndefined();
+    } finally {
+      snapshotLimit = null;
+      await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
     }
   },
 );

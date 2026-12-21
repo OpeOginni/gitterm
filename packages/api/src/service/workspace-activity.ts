@@ -22,6 +22,7 @@ async function keepProviderWorkspaceAlive(workspaceId: string): Promise<void> {
         externalInstanceId: workspace.externalInstanceId,
         userId: workspace.userId,
         alwaysOn: workspace.alwaysOn,
+        providerConnectionId: workspace.providerConnectionId,
         providerKey: cloudProvider.providerKey,
       })
       .from(workspace)
@@ -36,7 +37,7 @@ async function keepProviderWorkspaceAlive(workspaceId: string): Promise<void> {
 
     await provider.keepAliveWorkspace(
       ws.externalInstanceId,
-      await getWorkspaceIdleTimeoutMs(ws.userId, ws.alwaysOn),
+      await getWorkspaceIdleTimeoutMs(ws.userId, ws),
     );
   } catch (error) {
     logActivityCacheError("provider keep-alive", error);

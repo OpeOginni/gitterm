@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
+import { usePathname } from "next/navigation";
 import { isBillingEnabled } from "@gitterm/env/web";
 import { useMutation } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
@@ -51,6 +52,14 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { CopyField } from "@/components/dashboard/copy-field";
 import { StatusDot } from "@/components/dashboard/kit";
+import {
+  computeAccountBillingUrl,
+  computeAccountErrorText,
+} from "@/components/dashboard/compute-account-error-notice";
+import {
+  computeAccountProviderName,
+  useComputeAccountSignIn,
+} from "@/components/dashboard/use-compute-account-sign-in";
 import {
   formatHourlyPrice,
   formatMachineSize,
@@ -132,6 +141,9 @@ export function WorkspaceRow({
   // Sandboxes have no repository URL; the SDK labels them with the checkout's repo.
   const repo = repoName(workspace.repositoryUrl) ?? workspace.metadata.gitterm_repo ?? null;
   const stopReason = stopReasonOf(workspace);
+  const pathname = usePathname();
+  const signIn = useComputeAccountSignIn();
+  const startReconnect = (account: "boat" | "instabox") => signIn.start(account, pathname);
 
   const isT3 = isT3Agent(agent.name, agent.provisionerKey);
   const isOpencode = isOpencodeAgent(agent.name, agent.provisionerKey);
@@ -189,6 +201,27 @@ export function WorkspaceRow({
       onError: (error) => {
         if (error.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED") {
           setDialog("restart-from-disk");
+          return;
+        }
+        const accountError = error.data?.computeAccountError;
+        if (accountError) {
+          // A resume stays on the user's account: never offer GitTerm credits here.
+          const name = accountError.providerName;
+          const billingUrl = computeAccountBillingUrl(accountError);
+          toast.error(computeAccountErrorText(error.message), {
+            action:
+              accountError.code === "COMPUTE_ACCOUNT_BILLING"
+                ? billingUrl
+                  ? {
+                      label: `Fix billing on ${name}`,
+                      onClick: () => window.open(billingUrl, "_blank", "noopener,noreferrer"),
+                    }
+                  : undefined
+                : {
+                    label: `Reconnect ${name}`,
+                    onClick: () => startReconnect(accountError.provider),
+                  },
+          });
           return;
         }
         toast.error(error.message.replace(/^WORKSPACE_NON_RECOVERABLE: /, ""));
@@ -315,6 +348,24 @@ export function WorkspaceRow({
         </>
       );
     }
+  } else if (isPaused && workspace.computeAccount?.status === "needs_reauth") {
+    const account = workspace.computeAccount.provider;
+    primary = (
+      <Button
+        size="sm"
+        variant="secondary"
+        className="w-full"
+        disabled={signIn.pendingProvider != null}
+        onClick={() => startReconnect(account)}
+      >
+        {signIn.pendingProvider ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <RefreshCw className="size-3.5" />
+        )}
+        Reconnect {computeAccountProviderName(account)}
+      </Button>
+    );
   } else if (isPaused) {
     const diskRequired =
       restart.error?.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED";
@@ -345,6 +396,10 @@ export function WorkspaceRow({
   }
 
   const lastSeen = workspace.lastActiveAt ?? workspace.startedAt;
+  const providerBadgeLogo =
+    providerKey && providerKey !== "gitterm" && providerKey !== "local"
+      ? PROVIDER_LOGOS[providerKey]
+      : undefined;
 
   return (
     <li>
@@ -355,7 +410,7 @@ export function WorkspaceRow({
           aria-expanded={open}
           className="group flex min-w-0 flex-1 items-center gap-3.5 rounded-md text-left focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:outline-none"
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
+          <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
             {sandbox ? (
               <Box className="size-4 text-fg-3" />
             ) : (
@@ -367,6 +422,20 @@ export function WorkspaceRow({
                 className="size-[18px] object-contain"
               />
             )}
+            {providerBadgeLogo ? (
+              <span
+                title={providerName}
+                className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-[5px] border border-line-2 bg-fill-2 ring-2 ring-card"
+              >
+                <Image
+                  src={providerBadgeLogo}
+                  alt=""
+                  width={11}
+                  height={11}
+                  className="size-[11px] object-contain"
+                />
+              </span>
+            ) : null}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
@@ -546,6 +615,7 @@ function WorkspaceDetails({
   const hasLockedLargerLinux =
     isBillingEnabled() &&
     workspace.hostingType === "cloud" &&
+    !workspace.computeAccount &&
     profile != null &&
     profile.os === "linux" &&
     !profile.gpu &&
@@ -859,12 +929,29 @@ function WorkspaceDetails({
               {(size || profile) && (
                 <Fact label="Size">
                   {size ?? profile?.name}
-                  {profile?.priceMicrosPerHour != null && (
+                  {!workspace.computeAccount && profile?.priceMicrosPerHour != null && (
                     <span className="text-fg-3">
                       {" "}
                       {formatHourlyPrice(profile.priceMicrosPerHour)}
                     </span>
                   )}
+                </Fact>
+              )}
+              {workspace.computeAccount && (
+                <Fact label="Billing">
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <span className="truncate">
+                      Your {computeAccountProviderName(workspace.computeAccount.provider)} account
+                      {workspace.computeAccount.label && (
+                        <span className="text-fg-3"> · {workspace.computeAccount.label}</span>
+                      )}
+                    </span>
+                    {workspace.computeAccount.status === "needs_reauth" && (
+                      <StatusDot tone="warn" className="shrink-0">
+                        Sign in again
+                      </StatusDot>
+                    )}
+                  </span>
                 </Fact>
               )}
               <Fact label="Started">{ago(workspace.startedAt)}</Fact>

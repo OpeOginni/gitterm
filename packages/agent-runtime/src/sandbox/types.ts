@@ -35,18 +35,72 @@ export type SandboxFailureCode =
   | "timeout"
   | "disk_resume_required"
   | "disk_unavailable"
+  /** The provider account needs a plan, payment method, or credit. */
+  | "billing"
+  /** The credential works but lacks the permission (scope) for this action. */
+  | "scope"
   | "provider";
 
 /** The provider or its API failed. Distinct from a command that ran and exited non-zero. */
 export class SandboxProviderError extends Error {
   readonly code: SandboxFailureCode;
+  /** Where the account owner fixes a `billing` failure, when the provider says. */
+  readonly billingUrl?: string;
+  /** The provider's own error code, such as Boat's `plan_required`. */
+  readonly providerCode?: string;
   /** A sandbox the failed call created but could not delete. The caller must delete it. */
   leftoverId?: string;
-  constructor(code: SandboxFailureCode, message: string) {
+  constructor(
+    code: SandboxFailureCode,
+    message: string,
+    options: { billingUrl?: string; providerCode?: string } = {},
+  ) {
     super(message);
     this.name = "SandboxProviderError";
     this.code = code;
+    this.billingUrl = options.billingUrl;
+    this.providerCode = options.providerCode;
   }
+}
+
+/**
+ * A fixed credential, or a function called before every request: OAuth tokens rotate, and some
+ * providers revoke the old token as soon as it is refreshed.
+ */
+export type TokenSource = string | (() => Promise<string>);
+
+/**
+ * An API key or an OAuth access token; at least one is required. On a 401 the transport retries
+ * once with the token `onAuthExpired` returns (`null` gives up). `onAuthRevoked` hears of a token
+ * rejected for good; its errors are ignored so the 401 itself surfaces.
+ */
+export type RefreshableSandboxAuth = {
+  apiKey?: TokenSource;
+  accessToken?: TokenSource;
+  onAuthExpired?: (failedToken: string) => Promise<string | null>;
+  onAuthRevoked?: (failedToken: string) => Promise<void>;
+};
+
+/** Reads the current token from `auth`, preferring `accessToken`. */
+export function tokenReader(provider: string, auth: RefreshableSandboxAuth) {
+  const source = auth.accessToken ?? auth.apiKey;
+  if (typeof source === "string" ? !source.trim() : typeof source !== "function")
+    throw new SandboxProviderError("auth", `${provider} needs an accessToken or apiKey.`);
+  return {
+    oauth: auth.accessToken !== undefined,
+    async current() {
+      if (typeof source === "function") {
+        const token = (await source())?.trim();
+        if (!token) throw new SandboxProviderError("auth", `${provider} token is empty.`);
+        return token;
+      }
+      return source!.trim();
+    },
+    /** The replacement for `failed`, or undefined when there is none. */
+    async refresh(failed: string) {
+      return (await auth.onAuthExpired?.(failed))?.trim() || undefined;
+    },
+  };
 }
 
 /**
@@ -502,6 +556,11 @@ export function classifyFailure(
     (error as { statusCode?: number })?.statusCode ??
     (error as { response?: { status?: number } })?.response?.status;
   const message = error instanceof Error ? error.message : String(error);
+  if (status === 402)
+    return new SandboxProviderError(
+      "billing",
+      `${provider} needs billing set up on the account to ${action}.`,
+    );
   if (
     hints.auth?.(error) ||
     status === 401 ||

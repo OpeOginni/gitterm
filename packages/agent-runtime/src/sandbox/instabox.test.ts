@@ -171,7 +171,8 @@ describe("createInstaboxSandboxTransport", () => {
     expect(opPolls).toBe(1);
 
     const createReq = requests[0]!;
-    expect(createReq.headers["x-api-key"]).toBe("ibk_test");
+    expect(createReq.headers.authorization).toBe("Bearer ibk_test");
+    expect(createReq.headers["x-api-key"]).toBeUndefined();
     expect(createReq.headers["idempotency-key"]).toBeTruthy();
     expect(createReq.body).toMatchObject({
       vcpus: 4,
@@ -594,8 +595,22 @@ describe("InstaBox edge cases", () => {
       [apiError(429, "quota_exceeded"), "rate_limited"],
       [apiError(429, "rate_limited"), "rate_limited"],
       [apiError(400, "spec_not_allowed"), "provider", /machine size/],
+      [apiError(403, "template_not_allowed"), "provider", /template/],
       [apiError(401, "invalid_key"), "auth"],
-      [apiError(403, "missing_scope"), "auth"],
+      [apiError(401, "revoked_key"), "auth", /revoked_key/],
+      [apiError(403, "forbidden"), "provider", /forbidden/],
+      [
+        apiError(403, "missing_scope", { requiredScopes: ["machines:write"] }),
+        "scope",
+        /machines:write/,
+      ],
+      [apiError(402, "credit_exhausted"), "billing", /credit_exhausted/],
+      [
+        apiError(402, "payment_method_required", { hint: "Add a card." }),
+        "billing",
+        /Add a card\./,
+      ],
+      [apiError(402, "something_new"), "billing"],
       [new Response("<html>bad gateway</html>", { status: 502 }), "provider", /HTTP 502/],
     ];
     for (const [response, code, message] of cases) {
@@ -1035,5 +1050,148 @@ describe("InstaBox edge cases", () => {
     expect(script).toContain(
       '__gitterm0="$API_TOKEN"; [ -f /data/home/.gitterm-env ] && . /data/home/.gitterm-env; export API_TOKEN="$__gitterm0"',
     );
+  });
+});
+
+describe("InstaBox credentials", () => {
+  const machine = { id: "m_1", state: "running", metadata: {} };
+  const created = (req: RecordedRequest) =>
+    req.method === "POST" ? json({ machine, operation: null }, 201) : json(machine);
+
+  test("sends API keys and OAuth tokens as a bearer header, and drops orgId for OAuth", async () => {
+    const byKey = mockFetch(created);
+    await createInstaboxSandboxTransport({ apiKey: "ibk_key", orgId: "org_1" }, byKey.fetch).create(
+      { labels: {}, timeoutMs: 600_000 },
+    );
+    expect(byKey.requests[0]!.headers.authorization).toBe("Bearer ibk_key");
+    expect(byKey.requests[0]!.headers["x-api-key"]).toBeUndefined();
+    expect(byKey.requests[0]!.body).toMatchObject({ orgId: "org_1" });
+
+    const byToken = mockFetch(created);
+    let calls = 0;
+    await createInstaboxSandboxTransport(
+      {
+        accessToken: async () => `iboa_${++calls}`,
+        orgId: "org_1",
+      },
+      byToken.fetch,
+    ).create({ labels: {}, timeoutMs: 600_000 });
+    expect(byToken.requests[0]!.headers.authorization).toBe("Bearer iboa_1");
+    expect(byToken.requests[0]!.body).not.toHaveProperty("orgId");
+    // The token getter runs before every request.
+    expect(byToken.requests.at(-1)!.headers.authorization).toBe(`Bearer iboa_${calls}`);
+    expect(calls).toBe(byToken.requests.length);
+  });
+
+  test("requires an accessToken or apiKey", () => {
+    expect(() => createInstaboxSandboxTransport({})).toThrow(SandboxProviderError);
+  });
+
+  test("refreshes an expired token once and resends the request", async () => {
+    const failed: string[] = [];
+    const { fetch: fetchMock, requests } = mockFetch((req) =>
+      req.headers.authorization === "Bearer iboa_old"
+        ? apiError(401, "expired_key")
+        : json(machine),
+    );
+    const transport = createInstaboxSandboxTransport(
+      {
+        accessToken: "iboa_old",
+        onAuthExpired: async (token) => {
+          failed.push(token);
+          return "iboa_new";
+        },
+      },
+      fetchMock,
+    );
+    expect((await transport.info("m_1")).state).toBe("running");
+    expect(failed).toEqual(["iboa_old"]);
+    expect(requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer iboa_old",
+      "Bearer iboa_new",
+    ]);
+  });
+
+  test("does not refresh other 401s, or when the refresh gives up", async () => {
+    let refreshes = 0;
+    const reported: string[] = [];
+    const onAuthExpired = async () => {
+      refreshes++;
+      return null;
+    };
+    const onAuthRevoked = async (token: string) => void reported.push(token);
+    const revoked = mockFetch(() => apiError(401, "revoked_key"));
+    const error = await failureOf(
+      createInstaboxSandboxTransport(
+        { accessToken: "t", onAuthExpired, onAuthRevoked },
+        revoked.fetch,
+      ).destroy("m_1"),
+    );
+    expect(error).toMatchObject({ code: "auth", providerCode: "revoked_key" });
+    expect(refreshes).toBe(0);
+    expect(reported).toEqual(["t"]);
+
+    const expired = mockFetch(() => apiError(401, "expired_key"));
+    const again = await failureOf(
+      createInstaboxSandboxTransport(
+        { accessToken: "t", onAuthExpired, onAuthRevoked },
+        expired.fetch,
+      ).destroy("m_1"),
+    );
+    expect(again.code).toBe("auth");
+    expect(refreshes).toBe(1);
+    expect(expired.requests).toHaveLength(1);
+    // An expired token is not a revoked grant.
+    expect(reported).toEqual(["t"]);
+  });
+
+  test("a refreshed token that is refused too is reported as revoked", async () => {
+    const reported: string[] = [];
+    const expired = mockFetch(() => apiError(401, "expired_key"));
+    const error = await failureOf(
+      createInstaboxSandboxTransport(
+        {
+          accessToken: "t",
+          onAuthExpired: async () => "t2",
+          onAuthRevoked: async (token) => {
+            reported.push(token);
+            throw new Error("database down");
+          },
+        },
+        expired.fetch,
+      ).destroy("m_1"),
+    );
+    expect(error.code).toBe("auth");
+    expect(expired.requests).toHaveLength(2);
+    expect(reported).toEqual(["t2"]);
+  });
+
+  test("billing failures carry the dashboard link and InstaBox's code", async () => {
+    const { fetch: fetchMock } = mockFetch(() => apiError(402, "credit_exhausted"));
+    const error = await failureOf(
+      createInstaboxSandboxTransport({ apiKey: "k" }, fetchMock).create({
+        labels: {},
+        timeoutMs: 600_000,
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "billing",
+      billingUrl: "https://dashboard.instabox.sh/billing",
+      providerCode: "credit_exhausted",
+    });
+  });
+
+  test("a missing scope names the scopes the request needs", async () => {
+    const { fetch: fetchMock } = mockFetch(() =>
+      apiError(403, "missing_scope", { requiredScopes: ["machines:write", "ports:write"] }),
+    );
+    const error = await failureOf(
+      createInstaboxSandboxTransport({ accessToken: "iboa_t" }, fetchMock).create({
+        labels: {},
+        timeoutMs: 600_000,
+      }),
+    );
+    expect(error).toMatchObject({ code: "scope", providerCode: "missing_scope" });
+    expect(error.message).toContain("machines:write, ports:write");
   });
 });

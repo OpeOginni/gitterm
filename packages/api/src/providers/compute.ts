@@ -305,6 +305,8 @@ export interface WorkspaceConfig {
    * skips installing the agent and refreshes the existing clone instead of cloning.
    */
   snapshot?: string;
+  /** The user's own Boat or InstaBox account to run on; null for the deployment's account. */
+  providerConnectionId?: string | null;
 }
 
 /** Providers whose workspaces can be saved as, and started from, a project snapshot. */

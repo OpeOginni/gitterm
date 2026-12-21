@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { adminProcedure, router } from "../..";
 import { TRPCError } from "@trpc/server";
-import { db, and, eq, sql } from "@gitterm/db";
+import { db, and, eq, ne, sql } from "@gitterm/db";
 import {
   cloudProvider,
   region,
@@ -34,6 +34,9 @@ import { workspaceSetupCommandDefault } from "@gitterm/db/schema/workspace-setup
 import { workspaceSetupCommandsSchema } from "@gitterm/schema";
 import { getSupportedImageProviders } from "../../providers/image-compat";
 import { getBilling } from "../../billing";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
+import { isOAuthSandboxProvider } from "@gitterm/schema/provider-registry";
+import { computeAccountCallbackUrl } from "../../service/compute-accounts";
 
 // ============================================================================
 // Input Schemas
@@ -253,12 +256,29 @@ export const infrastructureRouter = router({
     }
 
     const service = getProviderConfigService();
+    const oauth = isOAuthSandboxProvider(provider.providerKey) ? provider.providerKey : null;
 
     return {
       ...provider,
       providerConfig: provider.providerConfigId
         ? await service.getProviderConfigByIdForDisplay(provider.providerConfigId)
         : null,
+      /** Redirect URI to register on the provider's OAuth app, for Boat and InstaBox. */
+      oauthCallbackUrl: oauth ? computeAccountCallbackUrl(oauth) : null,
+      /** Users who connected their own account here, including any needing a new sign-in. */
+      connectedUserCount: oauth
+        ? ((
+            await db
+              .select({ n: sql<number>`count(*)::int` })
+              .from(sandboxProviderConnection)
+              .where(
+                and(
+                  eq(sandboxProviderConnection.providerKey, oauth),
+                  ne(sandboxProviderConnection.status, "pending"),
+                ),
+              )
+          )[0]?.n ?? 0)
+        : 0,
     };
   }),
 

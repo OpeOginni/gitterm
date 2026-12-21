@@ -162,13 +162,21 @@ export async function getWorkspaceRouteAccess(
   )
     return headers;
   const [row] = await db
-    .select({ handle: workspace.externalInstanceId, providerId: workspace.cloudProviderId })
+    .select({
+      handle: workspace.externalInstanceId,
+      providerId: workspace.cloudProviderId,
+      providerConnectionId: workspace.providerConnectionId,
+    })
     .from(workspace)
     .where(eq(workspace.id, workspaceId))
     .limit(1);
   const handle = row && parseSandboxHandle(row.handle);
   if (!handle || !row) return null;
-  const transport = await managedSandboxTransport(handle.provider, row.providerId ?? undefined);
+  const transport = await managedSandboxTransport(
+    handle.provider,
+    row.providerId ?? undefined,
+    row.providerConnectionId,
+  );
   const target = port ?? Number((await transport.info(handle.id)).labels[AGENT_PORT_LABEL]);
   const refreshed = proxyRouteHeaders((await transport.preview(handle.id, target)).headers);
   await upsertWorkspaceRouteAccess(workspaceId, port ?? null, refreshed);

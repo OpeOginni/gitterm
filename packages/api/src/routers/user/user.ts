@@ -15,7 +15,8 @@ import { closeUsageSession } from "../../utils/metering";
 import { getProviderByCloudProviderId } from "../../providers";
 import { agentConfigKindSchema, supportsWorkload, validateAgentConfig } from "@gitterm/schema";
 import { getBilling } from "../../billing";
-import { canRunOnProvider, pickDefaultProvider } from "../workspace/managment";
+import { canRunWorkspaceOn, pickDefaultProvider } from "../workspace/managment";
+import { userComputeAccounts } from "../../service/compute-accounts";
 import { deleteAllWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import { updateWorkspaceByIdAndInvalidate } from "../../service/workspace-mutations";
 import { isValidSshPublicKey, normalizeSshPublicKey } from "../../utils/ssh-public-key";
@@ -32,8 +33,9 @@ async function resolveDefaultCloudProviderId(
       orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
     }),
   ]);
+  const accounts = await userComputeAccounts(userId, providers);
   const eligible = providers.filter((provider) =>
-    canRunOnProvider(entitlements, provider.providerKey, "workspace"),
+    canRunWorkspaceOn(entitlements, accounts, provider.providerKey),
   );
   return pickDefaultProvider(eligible, storedId)?.id ?? null;
 }
@@ -168,7 +170,8 @@ export const userRouter = router({
           });
         }
         const entitlements = await (await getBilling()).getEntitlements(userId);
-        if (!canRunOnProvider(entitlements, provider.providerKey, "workspace")) {
+        const accounts = await userComputeAccounts(userId, [provider]);
+        if (!canRunWorkspaceOn(entitlements, accounts, provider.providerKey)) {
           const isLocal = provider.providerKey.toLowerCase() === "local";
           if (!isLocal && !supportsWorkload(provider.providerKey, "workspace")) {
             throw new TRPCError({

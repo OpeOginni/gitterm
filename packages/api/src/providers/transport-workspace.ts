@@ -1,6 +1,11 @@
 import env from "@gitterm/env/server";
 import { npmInstallCommand } from "@gitterm/schema/agent-install";
-import type { SandboxProviderKey, SandboxTransport } from "@gitterm/agent-runtime/sandbox/types";
+import { TRPCError } from "@trpc/server";
+import {
+  SandboxProviderError,
+  type SandboxProviderKey,
+  type SandboxTransport,
+} from "@gitterm/agent-runtime/sandbox/types";
 import {
   provisionWorkspace,
   WorkspaceSetupError,
@@ -28,6 +33,7 @@ import type {
 import {
   managedSandboxTransport,
   parseSandboxHandle,
+  providerConnectionIdForHandle,
   sandboxHandle,
 } from "../service/sandbox-transport";
 import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
@@ -107,8 +113,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     private readonly options: TransportWorkspaceOptions,
   ) {}
 
-  private transport(): Promise<SandboxTransport> {
-    return managedSandboxTransport(this.name, this.options.cloudProviderId);
+  private transport(providerConnectionId?: string | null): Promise<SandboxTransport> {
+    return managedSandboxTransport(this.name, this.options.cloudProviderId, providerConnectionId);
   }
 
   private getDomain(subdomain: string): string {
@@ -150,7 +156,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       sshTemplateId: _ssh,
       editorResources: _editor,
       ...profile
-    } = metadata;
+    } = config.providerConnectionId ? userAccountMetadata(metadata) : metadata;
     const machine = Object.keys(profile).length ? profile : defaultMachine;
     if (
       this.name === "instabox" &&
@@ -164,12 +170,14 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       );
     const repo = spec?.repo;
     const ref = repo?.checkoutRef || repo?.branch;
-    const transport = await this.transport();
+    const transport = await this.transport(config.providerConnectionId);
 
     const plan: WorkspacePlan = {
       create: {
         labels: { gitterm_workspace: config.workspaceId },
-        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
+        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId, {
+          providerConnectionId: config.providerConnectionId,
+        }),
         onTimeout: "pause",
         // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
         // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.
@@ -209,7 +217,14 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         config.onProvisioned?.({ externalServiceId: sandboxHandle(this.name, id) }) ??
         Promise.resolve(),
     }).catch((error: unknown) => {
-      throw userFacing(error, { label, machine, repoUrl: repo?.url, ref, port: plan.serve.port });
+      throw userFacing(error, {
+        label,
+        machine,
+        repoUrl: repo?.url,
+        ref,
+        port: plan.serve.port,
+        userAccount: Boolean(config.providerConnectionId),
+      });
     });
     return {
       externalServiceId: sandboxHandle(this.name, workspace.id),
@@ -258,7 +273,9 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     const handle = parseSandboxHandle(externalId);
     if (handle?.provider !== this.name)
       throw new Error(`Not a ${this.options.label} workspace: ${externalId}`);
-    const preview = await (await this.transport()).preview(handle.id, port);
+    const preview = await (
+      await this.transport(await providerConnectionIdForHandle(externalId))
+    ).preview(handle.id, port);
     return {
       domain: preview.url,
       externalPortDomainId: `${handle.id}:${port}`,
@@ -274,6 +291,23 @@ export class TransportWorkspaceProvider implements ComputeProvider {
   }
 
   async revokeWorkspaceSSHAccess(_config: WorkspaceSSHAccessCleanupConfig): Promise<void> {}
+}
+
+/** InstaBox's own templates, which every account has; the machine profiles pick them. */
+const INSTABOX_PUBLIC_TEMPLATES = new Set(["gpu", "gpu-metal", "macos", "windows"]);
+
+/**
+ * Image metadata for a sandbox on the user's own account. Admin-chosen snapshots, images and
+ * templates live in the deployment's account, so setup commands install the agent instead.
+ */
+export function userAccountMetadata<T extends Record<string, unknown>>(metadata: T): T {
+  const kept: Record<string, unknown> = { ...metadata };
+  delete kept.snapshot;
+  delete kept.templateId;
+  delete kept.image;
+  if (typeof kept.template !== "string" || !INSTABOX_PUBLIC_TEMPLATES.has(kept.template))
+    delete kept.template;
+  return kept as T;
 }
 
 /** Gitterm's own sandboxes (gitterm.dev only), which restart the agent on resume themselves. */
@@ -301,6 +335,9 @@ function checkout(
   };
 }
 
+/** Failures the user fixes on their own compute account; the router explains them. */
+const ACCOUNT_FAILURES = new Set(["billing", "scope", "auth"]);
+
 /** A failed step as a message the user can act on. */
 function userFacing(
   error: unknown,
@@ -310,12 +347,21 @@ function userFacing(
     repoUrl?: string;
     ref?: string;
     port: number;
+    /** On the user's own account, billing and sign-in failures go up as they are. */
+    userAccount?: boolean;
   },
 ): unknown {
   if (!(error instanceof WorkspaceSetupError)) return error;
   const { label, machine, repoUrl, ref, port } = context;
   switch (error.stage) {
     case "create": {
+      const cause = error.cause;
+      if (
+        context.userAccount &&
+        (cause instanceof TRPCError ||
+          (cause instanceof SandboxProviderError && ACCOUNT_FAILURES.has(cause.code)))
+      )
+        return cause;
       const size = typeof machine?.size === "string" ? `a ${machine.size}` : "a";
       return new WorkspaceProvisionError(
         "SERVICE_UNAVAILABLE",

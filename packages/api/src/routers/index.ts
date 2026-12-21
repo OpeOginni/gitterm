@@ -16,6 +16,7 @@ import { integrationsRouter } from "./integrations";
 import { botsRouter } from "./bots";
 import { billingRouter } from "./billing";
 import { sandboxRouter } from "./sandbox";
+import { computeAccountsRouter } from "./compute-accounts";
 
 export const appRouter = router({
   healthCheck: publicProcedure.query(() => {
@@ -37,6 +38,7 @@ export const appRouter = router({
   bots: botsRouter,
   billing: billingRouter,
   sandbox: sandboxRouter,
+  computeAccounts: computeAccountsRouter,
 });
 export type AppRouter = typeof appRouter;
 

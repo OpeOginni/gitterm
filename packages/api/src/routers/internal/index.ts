@@ -1,6 +1,6 @@
 import z from "zod";
 import { internalProcedure, router } from "../../index";
-import { db, eq, and, sql, lt, or, inArray } from "@gitterm/db";
+import { db, eq, and, sql, lt, or, inArray, isNull } from "@gitterm/db";
 import {
   workspace,
   type SessionStopSource,
@@ -20,7 +20,8 @@ import {
   getConfiguredIdleTimeout,
 } from "../../utils/metering";
 import { getBilling } from "../../billing";
-import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
+import { ALWAYS_ON_LEASE_MS, keepsRunningWhenIdle } from "../../service/workspace-timeouts";
 import { renderEmail } from "../../service/email/render";
 import { sendEmail } from "../../service/email/mailer";
 import { BillingNoticeEmail } from "../../service/email/templates/billing-notice";
@@ -48,6 +49,7 @@ import {
 import type { ComputeProvider } from "../../providers/compute";
 import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
 import { SANDBOX_AGENT_KEY } from "../../service/workspace-provisioning";
+import { refreshStaleComputeAccountConnections } from "../../service/compute-accounts";
 
 /** Running workspaces the status sweep checks per pass, picked at random so all are reached. */
 const PROVIDER_SWEEP_BATCH = 50;
@@ -159,7 +161,12 @@ async function settleSandboxWebhook(
     if (ids.length > 0) match = or(match, inArray(workspace.id, ids))!;
   }
 
-  const where = and(eq(workspace.cloudProviderId, providerRow.id), match)!;
+  // The deployment's webhooks only speak for its own account; a user's account is polled.
+  const where = and(
+    eq(workspace.cloudProviderId, providerRow.id),
+    isNull(workspace.providerConnectionId),
+    match,
+  )!;
   if (event.verifyTermination) {
     // The event can't say whether the sandbox survived: only a provider that reports it gone
     // drops it, otherwise it pauses with its handle and files kept for a restart. A sandbox
@@ -200,6 +207,7 @@ const runningCloudWorkspaceColumns = {
   externalInstanceId: workspace.externalInstanceId,
   cloudProviderId: workspace.cloudProviderId,
   providerKey: cloudProvider.providerKey,
+  providerConnectionId: workspace.providerConnectionId,
   domain: workspace.domain,
 };
 
@@ -224,15 +232,20 @@ export const internalRouter = router({
         domain: workspace.domain,
         lastActiveAt: workspace.lastActiveAt,
         alwaysOn: workspace.alwaysOn,
+        providerConnectionId: workspace.providerConnectionId,
+        pauseWhenIdle: sandboxProviderConnection.pauseWhenIdle,
       })
       .from(workspace)
+      .leftJoin(
+        sandboxProviderConnection,
+        eq(workspace.providerConnectionId, sandboxProviderConnection.id),
+      )
       .where(eq(workspace.status, "running"));
     const entitlements = await (
       await getBilling()
     ).getEntitlementsForUsers([...new Set(runningWorkspaces.map((ws) => ws.userId))]);
-    // Always-on workspaces skip idle pausing while their owner's plan allows it.
     const candidates = runningWorkspaces.filter(
-      (ws) => !(ws.alwaysOn && entitlements.get(ws.userId)?.alwaysOn),
+      (ws) => !keepsRunningWhenIdle(ws, entitlements.get(ws.userId)?.alwaysOn),
     );
     const thresholdFor = (ws: { userId: string }): Date => {
       const timeoutMinutes =
@@ -246,21 +259,35 @@ export const internalRouter = router({
     );
 
     return idleWorkspaces.map(
-      ({ lastActiveAt: _lastActiveAt, alwaysOn: _alwaysOn, ...idleWorkspace }) => idleWorkspace,
+      ({
+        lastActiveAt: _lastActiveAt,
+        alwaysOn: _alwaysOn,
+        providerConnectionId: _providerConnectionId,
+        pauseWhenIdle: _pauseWhenIdle,
+        ...idleWorkspace
+      }) => idleWorkspace,
     );
   }),
 
-  /** Renew provider leases of running always-on workspaces (for worker). */
+  /** Renew provider leases of running workspaces that stay up while idle (for worker). */
   keepAlwaysOnWorkspacesAlive: internalProcedure.mutation(async () => {
     const workspaces = await db
-      .select(runningCloudWorkspaceColumns)
+      .select({
+        ...runningCloudWorkspaceColumns,
+        alwaysOn: workspace.alwaysOn,
+        pauseWhenIdle: sandboxProviderConnection.pauseWhenIdle,
+      })
       .from(workspace)
       .innerJoin(cloudProvider, eq(workspace.cloudProviderId, cloudProvider.id))
+      .leftJoin(
+        sandboxProviderConnection,
+        eq(workspace.providerConnectionId, sandboxProviderConnection.id),
+      )
       .where(
         and(
           eq(workspace.status, "running"),
           eq(workspace.hostingType, "cloud"),
-          eq(workspace.alwaysOn, true),
+          or(eq(workspace.alwaysOn, true), eq(sandboxProviderConnection.pauseWhenIdle, false)),
         ),
       );
     const entitlements = await (
@@ -269,7 +296,7 @@ export const internalRouter = router({
 
     let renewed = 0;
     for (const ws of workspaces) {
-      if (!entitlements.get(ws.userId)?.alwaysOn) continue;
+      if (!keepsRunningWhenIdle(ws, entitlements.get(ws.userId)?.alwaysOn)) continue;
       try {
         const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
         if (!provider.keepAliveWorkspace) continue;
@@ -330,7 +357,10 @@ export const internalRouter = router({
           try {
             const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
             // Gitterm Compute and webhook providers report their own stops, but not their timeouts.
-            const reportsStops = ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS;
+            // A user's own account sends no webhooks to GitTerm, so it is polled.
+            const reportsStops =
+              ws.providerConnectionId == null &&
+              (ws.providerKey === "gitterm" || ws.providerKey in SANDBOX_WEBHOOKS);
             if (!reportsStops || provider.keepAliveWorkspace) {
               const live = await provider.getStatus(ws.externalInstanceId);
               // Only a confirmed or explained stop is settled: some providers report a failed
@@ -438,7 +468,14 @@ export const internalRouter = router({
         domain: workspace.domain,
       })
       .from(workspace)
-      .where(and(eq(workspace.status, "running"), eq(workspace.hostingType, "cloud")));
+      .where(
+        and(
+          eq(workspace.status, "running"),
+          eq(workspace.hostingType, "cloud"),
+          // The user's own compute account bills them, not GitTerm credits.
+          isNull(workspace.providerConnectionId),
+        ),
+      );
     const overAllowance = await billing.getUsersOverAllowance([
       ...new Set(runningWorkspaces.map((ws) => ws.userId)),
     ]);
@@ -700,6 +737,11 @@ export const internalRouter = router({
 
   retryWorkspaceTerminations: internalProcedure.mutation(() => retryWorkspaceTerminations()),
 
+  /** Refreshes compute account sign-ins before their refresh tokens expire (for worker). */
+  refreshSandboxConnections: internalProcedure.mutation(() =>
+    refreshStaleComputeAccountConnections(),
+  ),
+
   sweepAwsResourcesInternal: internalProcedure.mutation(async () => {
     const sweepResult = await runAwsCleanupSweep();
     return {
@@ -741,7 +783,14 @@ export const internalRouter = router({
         pausedAt: workspace.pausedAt,
       })
       .from(workspace)
-      .where(and(eq(workspace.status, "paused"), eq(workspace.hostingType, "cloud")));
+      .where(
+        and(
+          eq(workspace.status, "paused"),
+          eq(workspace.hostingType, "cloud"),
+          // The user's own compute account keeps its storage on their bill, not GitTerm's.
+          isNull(workspace.providerConnectionId),
+        ),
+      );
 
     // Apply each owner's retention window. A null retention keeps the workspace.
     const entitlements = await billing.getEntitlementsForUsers([
