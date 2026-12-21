@@ -7,6 +7,10 @@ export const AGENTS: AgentAdapter[] = [piAgent, opencodeAgent];
 
 export function agentByKey(key: string): AgentAdapter {
   const agent = AGENTS.find((item) => item.key === key);
+  if (key === "t3code")
+    throw new Error(
+      "T3 Code threads now move with T3 Code's own Continue on another machine. Use it in the cloud thread to bring this one back.",
+    );
   if (!agent)
     throw new Error(
       `Sessions of ${key} can't move yet. Supported: ${AGENTS.map((item) => item.key).join(", ")}.`,

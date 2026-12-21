@@ -243,7 +243,8 @@ function sessionToMove(args: { agent?: string; session?: string }) {
     const agent = agentByKey(args.agent ?? current?.agent.key ?? "");
     return { agent, ref: args.session, fromSession: current?.ref === args.session };
   }
-  if (!current && process.env.T3CODE_THREAD_ID)
+  // T3 Code also runs Pi and OpenCode, whose own session ids are then set too.
+  if (process.env.T3CODE_THREAD_ID)
     throw new Error(
       "T3 Code moves threads itself. Run `gitterm t3 link` for a cloud workspace, then choose Continue on another machine.",
     );
