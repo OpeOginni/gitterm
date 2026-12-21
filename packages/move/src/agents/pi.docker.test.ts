@@ -13,6 +13,7 @@ import {
   PI_EXTENSION,
   PI_EXTENSION_PATH,
   PI_INSTALL_COMMAND,
+  PI_PACKAGE,
   PI_TERMINAL,
 } from "@gitterm/schema/pi";
 import {
@@ -33,6 +34,7 @@ import { piAgent } from "./pi.js";
  * credentials, so the notice's turn fails after Pi receives it.
  *
  * Opt in: GITTERM_SANDBOX_DOCKER_TESTS=1 bun test src/move/agents/pi.docker.test.ts
+ * PI_SMOKE_PACKAGE installs another Pi, such as `@earendil-works/pi-coding-agent@latest`.
  */
 const RUN = `pi-workspace-${randomBytes(4).toString("hex")}`;
 const enabled = await dockerTestsEnabled();
@@ -57,7 +59,9 @@ test.skipIf(!enabled)(
         template: "node:24-bookworm",
         env: { [TERMINAL_PASSWORD_ENV]: password, PI_TELEMETRY: "0", PI_SKIP_VERSION_CHECK: "1" },
       },
-      setupCommands: [PI_INSTALL_COMMAND],
+      setupCommands: [
+        PI_INSTALL_COMMAND.replace(PI_PACKAGE, process.env.PI_SMOKE_PACKAGE || PI_PACKAGE),
+      ],
       name: "repo",
       files: [
         {
