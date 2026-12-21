@@ -10,6 +10,8 @@ A connection gives a cloud workspace access to something outside it: your GitHub
 - The deployment's admin turns integrations on under **Admin → Integrations**. You only see the ones they turned on.
 - A connection is **personal** (you create it under **Integrations** in the dashboard) or **shared** (the admin provides it for everyone). You attach both the same way.
 - You attach connections when you create a workspace. Changing a connection affects new workspaces only.
+- A workspace with a GitHub repository gets the GitHub connection that covers it, even if you don't name one.
+- Connections you mark **Always add** under **Integrations** are added to every workspace you create. See [Default connections](#default-connections).
 - GitHub and Google credentials are issued inside the workspace. They are never returned to the dashboard, the SDK, or your code.
 
 | Integration  | Key        | Per workspace |
@@ -101,6 +103,22 @@ await client.workspaces.create({
 const resolved = await client.integrations.connections.resolve(["github", "Linear"], {
   repo: "https://github.com/acme/product",
 });
+```
+
+## Default connections
+
+Turn on **Always add** for a Google Cloud, MCP or Executor connection under **Integrations**, and every workspace you create gets it:
+
+- The create dialog starts with your defaults ticked. Untick one to leave it off that workspace.
+- The SDK adds them unless you pass `defaultConnections: false`. The CLI's `--no-default-connections` does the same.
+- A default never replaces a Google connection you name.
+- An MCP default is skipped on agents without MCP support, such as T3 Code.
+- Bots attach only the connections in their own settings.
+
+GitHub has no switch. It follows the repository, as described above.
+
+```ts
+await client.integrations.connections.setDefault(connectionId, true);
 ```
 
 `client.integrations.connections.list()` lists what you can attach. Creating connections from the SDK needs a token with the `integrations:write` scope. See the [SDK reference](/docs/reference/sdk#integrations).

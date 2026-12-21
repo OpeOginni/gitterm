@@ -140,6 +140,26 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const mcpConnections = connections.filter(
     (connection) => connection.integration === "mcp" || connection.integration === "executor",
   );
+  // Your default connections start ticked; what's ticked is exactly what the workspace gets.
+  const appliedDefaults = useRef(false);
+  useEffect(() => {
+    if (appliedDefaults.current || !connections.length) return;
+    appliedDefaults.current = true;
+    const defaults = connections.filter(
+      (connection) => connection.isDefault && connection.status === "connected",
+    );
+    if (!defaults.length) return;
+    const google = defaults.find((connection) => connection.integration === "google");
+    if (google) setGoogleCloudIntegrationId(google.id);
+    setMcpConnectionIds(
+      defaults
+        .filter(
+          (connection) => connection.integration === "mcp" || connection.integration === "executor",
+        )
+        .map((connection) => connection.id),
+    );
+    setShowIntegrations(true);
+  }, [connections]);
   const hasPickableIntegrations = isGoogleCloudAvailable || mcpConnections.length > 0;
   const hasConnection = (key: string) =>
     connections.some((connection) => connection.integration === key);
@@ -532,6 +552,8 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
         machineProfileId: selectedMachineProfileId,
         awsAccessProfileId: isAwsGroup ? selectedAwsProfileId : undefined,
         connections: workspaceConnections,
+        // Defaults were ticked above, so the selection already says what to attach.
+        defaultConnections: false,
         persistent: effectivePersistent,
         alwaysOn: canKeepAlwaysOn && alwaysOn,
         subdomain: subdomain || undefined,

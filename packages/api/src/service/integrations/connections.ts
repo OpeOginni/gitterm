@@ -12,6 +12,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, db, eq } from "@gitterm/db";
 import {
+  defaultConnection,
   gitIntegration,
   githubAppInstallation,
   googleCloudIntegration,
@@ -280,6 +281,8 @@ export async function getConnection(userId: string, id: string): Promise<Connect
 // ---------------------------------------------------------------------------
 
 export type ResolvedWorkspaceConnections = {
+  /** Ids of connections the request didn't name: your defaults and the repo's GitHub connection. */
+  addedAutomatically: Set<string>;
   github?:
     | { kind: "personal"; connectionId: string; gitIntegration: typeof gitIntegration.$inferSelect }
     | { kind: "shared"; connectionId: string; pat: string };
@@ -337,14 +340,99 @@ export async function resolveConnectionReferences(
   return [...connections.values()];
 }
 
-/** Resolve a workspace's requested connections and load what the workspace needs from each. */
+/** GitHub always follows the repository, so it is never a default. */
+const canBeDefault = (connection: Connection) =>
+  connection.integration !== "github" && connection.status === "connected";
+
+/** The connection ids a user adds to every new workspace. */
+export async function defaultConnectionIds(userId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ connectionId: defaultConnection.connectionId })
+    .from(defaultConnection)
+    .where(eq(defaultConnection.userId, userId));
+  return new Set(rows.map((row) => row.connectionId));
+}
+
+export async function setDefaultConnection(
+  userId: string,
+  connectionId: string,
+  enabled: boolean,
+): Promise<void> {
+  if (!enabled) {
+    await db
+      .delete(defaultConnection)
+      .where(
+        and(eq(defaultConnection.userId, userId), eq(defaultConnection.connectionId, connectionId)),
+      );
+    return;
+  }
+  const connection = await requireConnection(userId, connectionId);
+  if (connection.integration === "github")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "GitHub is added to every workspace with a repository its connection covers.",
+    });
+  await db.insert(defaultConnection).values({ userId, connectionId }).onConflictDoNothing();
+}
+
+/** What a workspace attaches beyond the connections it names. */
+export type AutomaticConnections = {
+  /** The user's default connections. */
+  defaults: boolean;
+  /** With a repository and no GitHub connection named, the one `github` would pick for it. */
+  github: boolean;
+};
+
+/**
+ * What a new workspace attaches: the connections it names, then what `automatic` allows. A
+ * default never replaces a named connection of a single-valued integration.
+ */
+async function workspaceConnections(
+  userId: string,
+  references: readonly string[],
+  options: { repo?: string; automatic?: AutomaticConnections },
+): Promise<{ connections: Connection[]; added: Set<string> }> {
+  const connections = await resolveConnectionReferences(userId, references, options);
+  const added = new Set<string>();
+  const automatic = options.automatic;
+  if (!automatic?.defaults && !automatic?.github) return { connections, added };
+  const named = new Set(connections.map((connection) => connection.integration));
+  const listed = await listConnections(userId);
+  const add = (connection: Connection) => {
+    if (connections.some((existing) => existing.id === connection.id)) return;
+    connections.push(connection);
+    added.add(connection.id);
+  };
+  const defaults = automatic.defaults ? await defaultConnectionIds(userId) : new Set<string>();
+  for (const connection of listed) {
+    if (!defaults.has(connection.id) || !canBeDefault(connection)) continue;
+    const multiple = connection.integration === "mcp" || connection.integration === "executor";
+    if (!multiple && named.has(connection.integration)) continue;
+    named.add(connection.integration);
+    add(connection);
+  }
+  if (automatic.github && options.repo && !named.has("github")) {
+    try {
+      add(matchConnectionReference("github", listed, options.repo));
+    } catch {
+      // No connection covers the repository: a public one still clones without it.
+    }
+  }
+  return { connections, added };
+}
+
+/**
+ * Resolve a workspace's connections and load what the workspace needs from each. `automatic`
+ * also attaches the user's defaults and the repository's GitHub connection (see above).
+ */
 export async function resolveWorkspaceConnections(
   userId: string,
   references: readonly string[],
-  options: { repo?: string } = {},
+  options: { repo?: string; automatic?: AutomaticConnections } = {},
 ): Promise<ResolvedWorkspaceConnections> {
-  const resolved: ResolvedWorkspaceConnections = { mcp: [] };
-  for (const connection of await resolveConnectionReferences(userId, references, options)) {
+  const { connections, added } = await workspaceConnections(userId, references, options);
+  const resolved: ResolvedWorkspaceConnections = { mcp: [], addedAutomatically: added };
+  for (const connection of connections) {
     if (connection.integration === "mcp" || connection.integration === "executor") {
       resolved.mcp.push(await resolveMcpWorkspaceConnection(userId, connection.id));
     } else if (connection.integration === "github") {
@@ -513,6 +601,7 @@ export async function removeConnection(userId: string, id: string): Promise<void
   }
   const connection = await getConnection(userId, id);
   if (!connection) throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
+  await setDefaultConnection(userId, id, false);
 
   if (connection.integration === "mcp" || connection.integration === "executor") {
     await db

@@ -1,7 +1,21 @@
-import { and, db, desc, inArray, lte } from "@gitterm/db";
+import { and, db, desc, eq, inArray, lte } from "@gitterm/db";
 import { billingMachineRate } from "@gitterm/db/schema/billing";
+import { cloudProvider, machineProfile } from "@gitterm/db/schema/cloud";
 
-/** Current hourly price of each priced machine profile, in millionths of a dollar. */
+/** Whether a size is Gitterm's own, the only provider whose sizes have prices. */
+export async function isGittermMachine(machineProfileId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ providerKey: cloudProvider.providerKey })
+    .from(machineProfile)
+    .innerJoin(cloudProvider, eq(machineProfile.cloudProviderId, cloudProvider.id))
+    .where(eq(machineProfile.id, machineProfileId));
+  return row?.providerKey === "gitterm";
+}
+
+/**
+ * Current hourly price of each priced machine profile, in millionths of a dollar. Only Gitterm's
+ * own sizes have prices; a rate saved on another provider's size is ignored.
+ */
 export async function getMachinePrices(
   machineProfileIds: string[],
   now = new Date(),
@@ -13,10 +27,13 @@ export async function getMachinePrices(
       microsPerHour: billingMachineRate.microsPerHour,
     })
     .from(billingMachineRate)
+    .innerJoin(machineProfile, eq(billingMachineRate.machineProfileId, machineProfile.id))
+    .innerJoin(cloudProvider, eq(machineProfile.cloudProviderId, cloudProvider.id))
     .where(
       and(
         inArray(billingMachineRate.machineProfileId, machineProfileIds),
         lte(billingMachineRate.effectiveFrom, now),
+        eq(cloudProvider.providerKey, "gitterm"),
       ),
     )
     .orderBy(billingMachineRate.machineProfileId, desc(billingMachineRate.effectiveFrom));

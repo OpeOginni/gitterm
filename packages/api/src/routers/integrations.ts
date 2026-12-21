@@ -9,11 +9,13 @@ import {
 import {
   createConnection,
   createConnectionInput,
+  defaultConnectionIds,
   getConnection,
   listConnections,
   removeConnection,
   requireConnection,
   resolveConnectionReferences,
+  setDefaultConnection,
   userIntegrationCatalog,
   type GitHubConnectionDetails,
 } from "../service/integrations/connections";
@@ -70,17 +72,30 @@ export const integrationsRouter = router({
           .optional(),
       )
       .query(async ({ ctx, input }) => {
-        if (!ctx.botIdentity) return listConnections(ctx.session.user.id, input);
+        if (!ctx.botIdentity) {
+          const [connections, defaults] = await Promise.all([
+            listConnections(ctx.session.user.id, input),
+            defaultConnectionIds(ctx.session.user.id),
+          ]);
+          return connections.map((connection) => ({
+            ...connection,
+            /** Added to every new workspace unless the request opts out. */
+            isDefault: defaults.has(connection.id),
+          }));
+        }
         const permitted = await resolveConnectionReferences(
           ctx.session.user.id,
           botConnections(ctx.botIdentity),
           { repo: botRepo(ctx.botIdentity).url },
         );
-        return permitted.filter(
-          (row) =>
-            (!input?.integration || row.integration === input.integration) &&
-            (!input?.kind || row.kind === input.kind),
-        );
+        // A bot attaches only what its policy names; defaults never apply to it.
+        return permitted
+          .filter(
+            (row) =>
+              (!input?.integration || row.integration === input.integration) &&
+              (!input?.kind || row.kind === input.kind),
+          )
+          .map((connection) => ({ ...connection, isDefault: false }));
       }),
 
     get: accountProcedure("integrations:read")
@@ -102,6 +117,14 @@ export const integrationsRouter = router({
     create: accountProcedure("integrations:write")
       .input(createConnectionInput)
       .mutation(({ ctx, input }) => createConnection(ctx.session.user.id, input)),
+
+    /** Add a connection to every new workspace, or stop. GitHub follows the repository instead. */
+    setDefault: accountProcedure("integrations:write")
+      .input(z.object({ id: z.string().min(1), enabled: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        await setDefaultConnection(ctx.session.user.id, input.id, input.enabled);
+        return { success: true as const };
+      }),
 
     remove: accountProcedure("integrations:write")
       .input(z.object({ id: z.string().min(1) }))

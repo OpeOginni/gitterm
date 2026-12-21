@@ -19,6 +19,7 @@ import {
   listConnections,
   removeConnection,
   resolveWorkspaceConnections,
+  setDefaultConnection,
 } from "./connections";
 import { getEncryptionService } from "../encryption";
 import { mcpAuthContext, readMcpAuth, testMcpConnection, updateMcpConnection } from "./mcp";
@@ -169,6 +170,34 @@ describe.skipIf(!testDatabase)("direct MCP integration (isolated PostgreSQL)", (
       code: "NOT_FOUND",
     });
     expect(calls).toBe(0); // Testing/discovery never executes a tool.
+  });
+
+  test("default connections join new workspaces unless the request opts out", async () => {
+    const named = await connection();
+    const always = await connection("executor");
+    await setDefaultConnection(owner, always.id, true);
+    const automatic = { defaults: true, github: false };
+
+    const resolved = await resolveWorkspaceConnections(owner, [named.id], { automatic });
+    expect(resolved.mcp.map((c) => c.connectionId).sort()).toEqual([named.id, always.id].sort());
+    expect([...resolved.addedAutomatically]).toEqual([always.id]);
+    // Named as well: attached once, and not counted as added.
+    const both = await resolveWorkspaceConnections(owner, [always.id], { automatic });
+    expect(both.mcp).toHaveLength(1);
+    expect(both.addedAutomatically.size).toBe(0);
+    // Opted out, or without automatic attachments (bots): only what is named.
+    for (const options of [{ automatic: { defaults: false, github: false } }, {}])
+      expect(
+        (await resolveWorkspaceConnections(owner, [named.id], options)).mcp.map(
+          (c) => c.connectionId,
+        ),
+      ).toEqual([named.id]);
+    // Another user's defaults are their own.
+    expect((await resolveWorkspaceConnections(other, [], { automatic })).mcp).toEqual([]);
+
+    // Removing the connection drops it from the defaults.
+    await removeConnection(owner, always.id);
+    expect((await resolveWorkspaceConnections(owner, [], { automatic })).mcp).toEqual([]);
   });
 
   test("OpenCode-shaped configuration connects directly without GitTerm traffic", async () => {

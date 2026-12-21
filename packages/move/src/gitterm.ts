@@ -52,8 +52,10 @@ export async function withoutGithub(
 export type GittermCloudOptions = {
   provider?: string | WorkspaceProviderSelection;
   persistent?: boolean;
-  /** Connections to attach, by name or id. */
+  /** Connections to attach, by name or id. GitTerm adds the repository's GitHub connection. */
   connections?: string[];
+  /** Attach your default connections too. GitTerm's default is true. */
+  defaultConnections?: boolean;
   /** Env the workspace gets, e.g. from the checkout's env files. */
   environmentVariables?: Record<string, string>;
   /** Start from the user's saved project snapshot when there is one. */
@@ -80,6 +82,7 @@ export function gittermCloud(client: GittermClient, options: GittermCloudOptions
           provider: chosen,
           ...(options.persistent !== undefined ? { persistent: options.persistent } : {}),
           ...(connections?.length ? { connections } : {}),
+          ...(options.defaultConnections === false ? { defaultConnections: false } : {}),
           ...(options.environmentVariables && Object.keys(options.environmentVariables).length
             ? { environmentVariables: options.environmentVariables }
             : {}),

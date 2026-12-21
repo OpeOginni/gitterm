@@ -68,12 +68,10 @@ export function providerStatus(provider: ProviderLike): {
   const config = provider.providerConfig;
   if (!config) return { state: "setup", tone: "warn", label: "No credentials" };
   if (!config.isEnabled) return { state: "setup", tone: "warn", label: "Credentials off" };
-  // Boat and InstaBox run on the deployment's API key, users' own accounts (OAuth), or both.
+  // Boat and InstaBox run on the deployment's API key or on users' own accounts (OAuth).
   if (provider.providerKey === "boat" || provider.providerKey === "instabox") {
     const hasApiKey = Boolean(config.configPreviews?.apiKey);
     const hasOAuth = Boolean(String(config.config?.oauthClientId ?? "").trim());
-    if (hasApiKey && hasOAuth)
-      return { state: "ready", tone: "ok", label: "Hosted + user accounts" };
     if (hasOAuth) return { state: "ready", tone: "ok", label: "User accounts only" };
     if (!hasApiKey) return { state: "setup", tone: "warn", label: "Needs setup" };
   }

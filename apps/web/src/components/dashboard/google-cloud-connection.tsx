@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { queryClient, trpc } from "@/utils/trpc";
 import { track } from "@/lib/analytics";
+import { DefaultConnectionSwitch } from "./integrations/default-connection-switch";
 
 const DOCS = {
   guide: "https://github.com/OpeOginni/gitterm/blob/main/docs/google-workload-identity.md",
@@ -443,19 +444,22 @@ export function GoogleCloudConnection({ embedded = false }: { embedded?: boolean
                     {integration.serviceAccountEmail}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Disconnect ${integration.name}`}
-                  disabled={removingId === integration.id}
-                  onClick={() => remove(integration.id)}
-                  className="-m-1 rounded-lg p-2 text-fg-3 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-                >
-                  {removingId === integration.id ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="size-4" />
-                  )}
-                </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <DefaultConnectionSwitch id={integration.id} name={integration.name} />
+                  <button
+                    type="button"
+                    aria-label={`Disconnect ${integration.name}`}
+                    disabled={removingId === integration.id}
+                    onClick={() => remove(integration.id)}
+                    className="-m-1 rounded-lg p-2 text-fg-3 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                  >
+                    {removingId === integration.id ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="size-4" />
+                    )}
+                  </button>
+                </div>
               </div>
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <CopyField label="Issuer URI" value={integration.setup.issuer} />

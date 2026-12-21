@@ -43,21 +43,24 @@ const oauthClientSchema = {
   oauthClientSecret: z.string().optional(),
 };
 
-/** The deployment's own API key, a user OAuth app, or both. */
+/** Either the deployment's own API key or an OAuth app for users' own accounts, never both. */
 function requireApiKeyOrOAuthClient<
   T extends z.ZodObject<{ apiKey: z.ZodOptional<z.ZodString> } & typeof oauthClientSchema>,
 >(schema: T) {
-  return schema.refine((config) => Boolean(config.apiKey?.trim() || config.oauthClientId?.trim()), {
-    message: "Provide either an API key or an OAuth client ID.",
-    path: ["apiKey"],
-  });
+  return schema.refine(
+    (config) => Boolean(config.apiKey?.trim()) !== Boolean(config.oauthClientId?.trim()),
+    {
+      message: "Provide either an API key or an OAuth client ID, not both.",
+      path: ["apiKey"],
+    },
+  );
 }
 
 function oauthClientFields(sortOrder: number): ProviderConfigField[] {
   return [
     {
       fieldName: "oauthClientId",
-      fieldLabel: "OAuth client ID (lets users connect their own account)",
+      fieldLabel: "OAuth client ID",
       fieldType: "text",
       isRequired: false,
       isEncrypted: false,
@@ -65,7 +68,7 @@ function oauthClientFields(sortOrder: number): ProviderConfigField[] {
     },
     {
       fieldName: "oauthClientSecret",
-      fieldLabel: "OAuth client secret (confidential apps)",
+      fieldLabel: "OAuth client secret (confidential apps only)",
       fieldType: "password",
       isRequired: false,
       isEncrypted: true,
@@ -427,7 +430,7 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
     fields: [
       {
         fieldName: "apiKey",
-        fieldLabel: "Boat API key (optional with OAuth)",
+        fieldLabel: "Boat API key",
         fieldType: "password",
         isRequired: false,
         isEncrypted: true,
@@ -713,7 +716,7 @@ export const PROVIDER_DEFINITIONS: Record<string, ProviderDefinition> = {
     fields: [
       {
         fieldName: "apiKey",
-        fieldLabel: "API Key (optional with OAuth)",
+        fieldLabel: "API Key",
         fieldType: "password",
         isRequired: false,
         isEncrypted: true,

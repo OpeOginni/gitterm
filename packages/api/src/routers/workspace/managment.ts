@@ -24,6 +24,7 @@ import {
 } from "../../utils/metering";
 import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
+import { COMPUTE_PROVIDER_KEY } from "../../service/compute-provider";
 import type { Entitlements } from "@gitterm/schema/billing";
 import {
   getProviderByCloudProviderId,
@@ -80,7 +81,7 @@ import { buildWorkspaceToolingManifestBase64 } from "../../utils/workspace-tooli
 import { buildWorkspaceEnv, buildWorkspaceProvisioningSpec } from "../../service/workspace-env";
 import { getWorkspaceCommitIdentity } from "../../service/github/commit-identity";
 import { getAgentProvisioner, resolveWorkspaceProviderCredentials } from "../../service/agents";
-import { isSubdomainRouting } from "@gitterm/env/server";
+import env, { isSubdomainRouting } from "@gitterm/env/server";
 import type { AgentConfigByKind } from "../../service/agents/types";
 import { buildAwsRuntimeInstructions, OPENCODE_SERVE_PORT } from "../../service/agents/opencode";
 import { opencodeConnectionProcedures } from "./opencode-connection";
@@ -483,6 +484,11 @@ const workspaceCreateBaseSchema = z.strictObject({
    * Personal connections are row ids; shared ones are `<integration>:shared`, e.g. `github:shared`.
    */
   connections: z.array(z.string().min(1)).max(32).optional(),
+  /**
+   * Also attach the connections you marked as defaults (default true). The GitHub connection
+   * covering `repo` is attached either way when `connections` names none.
+   */
+  defaultConnections: z.boolean().optional(),
   repositoryCredentials: repositoryCredentialsSchema.optional(),
   workspaceProfile: z.enum(WORKSPACE_PROFILES).default("standard").optional(),
   /** Keep the workspace running while idle. Spending limits still apply. */
@@ -1350,8 +1356,8 @@ export const workspaceRouter = router({
                     )
                   : [],
               regions,
-              // Local compute and the user's own account aren't billed by GitTerm, so their
-              // sizes need no price.
+              // Only Gitterm's own sizes have prices; other providers' sizes, local compute
+              // and the user's own account need none.
               // A connection needing a new sign-in shows GitTerm's sizes: that is where it can run.
               machineProfiles:
                 account?.status === "connected"
@@ -1365,7 +1371,9 @@ export const workspaceRouter = router({
                   : describeMachineProfiles(
                       provider,
                       entitlements,
-                      billing.enabled && provider.providerKey !== "local" ? prices : null,
+                      billing.enabled && provider.providerKey === COMPUTE_PROVIDER_KEY
+                        ? prices
+                        : null,
                       instaboxMacs,
                     ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
@@ -1512,7 +1520,7 @@ export const workspaceRouter = router({
             : describeMachineProfiles(
                 provider,
                 entitlements,
-                billing.enabled ? prices : null,
+                billing.enabled && provider.providerKey === COMPUTE_PROVIDER_KEY ? prices : null,
                 instaboxMacs,
               )
           )
@@ -2428,8 +2436,15 @@ export const workspaceRouter = router({
 
       // An idempotent retry returns the existing workspace even if a connection has since been
       // removed or disabled. Only new workspaces need their connections resolved.
+      // A bot attaches only what its saved policy allows, so nothing is added for it.
       const attached = await resolveWorkspaceConnections(userId, input.connections ?? [], {
         repo: input.repo,
+        automatic: ctx.botIdentity
+          ? undefined
+          : {
+              defaults: input.defaultConnections !== false,
+              github: Boolean(input.repo) && !input.repositoryCredentials,
+            },
       });
       workspaceCreateLogger.addSecrets(
         attached.mcp.flatMap((connection) => Object.values(connection.headers)),
@@ -2984,17 +2999,20 @@ export const workspaceRouter = router({
                   message: "Can't access repository with the supplied repository credentials",
                 });
               }
+              // Where to connect GitHub or widen its repository access, for CLI and SDK users.
+              const integrations = env.CORS_ORIGIN
+                ? `${env.CORS_ORIGIN.replace(/\/+$/, "")}/dashboard/integrations`
+                : "Integrations";
               if (!selectedGitIntegration && userExistingGithubAppInstallation) {
                 throw new TRPCError({
                   code: "BAD_REQUEST",
-                  message:
-                    "Can't access repository. Configure Repository Access to use private repos (connect one in Integrations if needed).",
+                  message: `Can't access repository. Attach your GitHub connection to the workspace (connections: ["github"]), and check its repository access at ${integrations}.`,
                 });
               }
 
               throw new TRPCError({
                 code: "BAD_REQUEST",
-                message: "Can't access repository, check URL or github integration",
+                message: `Can't access repository. Check the URL, or connect GitHub with access to it at ${integrations}.`,
               });
             }
 
@@ -3273,6 +3291,11 @@ export const workspaceRouter = router({
         ]
           .filter((instructions): instructions is string => Boolean(instructions))
           .join("\n\n");
+        // A default MCP connection is skipped on an agent without MCP; a named one is an error.
+        if (!agent.capabilities.mcpConnections)
+          attached.mcp = attached.mcp.filter(
+            (connection) => !attached.addedAutomatically.has(connection.connectionId),
+          );
         if (attached.mcp.length && !agent.capabilities.mcpConnections) {
           throw new TRPCError({
             code: "BAD_REQUEST",

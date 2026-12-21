@@ -304,6 +304,11 @@ export type GittermClient = {
       /** Removes a personal connection. Shared connections are managed by the admin. */
       remove(id: string): Promise<void>;
       /**
+       * Add a connection to every workspace you create (unless it passes
+       * `defaultConnections: false`), or stop. GitHub needs no default: it follows the repository.
+       */
+      setDefault(id: string, enabled: boolean): Promise<void>;
+      /**
        * Poll until a connection for `integration` connected after `since` appears; use after a
        * `pending` create result once the browser step is done.
        */
@@ -1044,6 +1049,10 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
         remove: (id) =>
           run(async (): Promise<void> => {
             await trpc.integrations.connections.remove.mutate({ id });
+          }),
+        setDefault: (id, enabled) =>
+          run(async (): Promise<void> => {
+            await trpc.integrations.connections.setDefault.mutate({ id, enabled });
           }),
         waitFor: ({
           integration,

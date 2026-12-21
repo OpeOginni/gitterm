@@ -43,3 +43,29 @@ test("a move picks a provider that runs the agent when the default doesn't", asy
     "None of your GitTerm providers can run codex workspaces.",
   );
 });
+
+test("a move passes the connections you named and whether to add your defaults", async () => {
+  const { fake, created } = client([provider("p", "e2b", ["t3code"])]);
+  const withRepo = {
+    agent: "t3code",
+    repo: "https://github.com/o/r",
+    metadata: {},
+    idempotencyKey: "k",
+  };
+  await gittermCloud(fake).create(withRepo);
+  await gittermCloud(fake, { connections: ["executor"], defaultConnections: false }).create(
+    withRepo,
+  );
+  expect(
+    created.map((input) => {
+      const { connections, defaultConnections } = input as {
+        connections?: string[];
+        defaultConnections?: boolean;
+      };
+      return { connections, defaultConnections };
+    }),
+  ).toEqual([
+    { connections: undefined, defaultConnections: undefined },
+    { connections: ["executor"], defaultConnections: false },
+  ]);
+});

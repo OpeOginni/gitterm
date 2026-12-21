@@ -86,12 +86,10 @@ export const computeAccountCallbackUrl = (provider: OAuthSandboxProviderKey) =>
 
 export interface ComputeAccountProviderAvailability {
   enabled: boolean;
-  /** Users can connect their own account. */
+  /** Sandboxes run only on users' own accounts, connected through the OAuth app. */
   oauthConfigured: boolean;
-  /** Sandboxes can also run on the deployment's own account. */
+  /** Sandboxes run on the deployment's own account. Never true alongside oauthConfigured. */
   gittermHosted: boolean;
-  /** Only users' own accounts can run here: GitTerm has no API key, only the OAuth app. */
-  oauthOnly: boolean;
   oauthClientId: string | null;
   oauthClientSecret: string | null;
   baseURL: string | null;
@@ -105,12 +103,12 @@ export async function getComputeAccountProviderAvailability(
   const config = await getProviderConfigService().getProviderConfigForUse(provider);
   const oauthClientId = text(config?.oauthClientId);
   const oauthConfigured = Boolean(config && oauthClientId);
-  const gittermHosted = Boolean(config && text(config.apiKey));
+  // A config saved before the two became exclusive may hold both: the OAuth app wins.
+  const gittermHosted = Boolean(config && text(config.apiKey)) && !oauthConfigured;
   return {
     enabled: Boolean(config),
     oauthConfigured,
     gittermHosted,
-    oauthOnly: oauthConfigured && !gittermHosted,
     oauthClientId,
     oauthClientSecret: text(config?.oauthClientSecret),
     baseURL: text(config?.baseURL),
@@ -1029,7 +1027,7 @@ export async function resolveComputeAccountPayer(input: {
       message: `${name} is turned off on this GitTerm.`,
     });
   if (input.useGittermCredits) {
-    if (availability.oauthOnly)
+    if (availability.oauthConfigured)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: `GitTerm doesn't host ${name} here. Connect your ${name} account in Compute settings to launch on ${name}.`,
@@ -1048,7 +1046,7 @@ export async function resolveComputeAccountPayer(input: {
     );
   }
   if (connection?.status === "connected") return connection.id;
-  if (availability.oauthOnly)
+  if (availability.oauthConfigured)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: `Connect your ${name} account in Compute settings to launch on ${name}.`,
@@ -1111,7 +1109,7 @@ export async function userComputeAccounts(
         row && row.status !== "pending"
           ? { status: row.status as ComputeAccountView["status"], label: row.label }
           : null;
-      const hidden = !account && (await getComputeAccountProviderAvailability(key)).oauthOnly;
+      const hidden = !account && (await getComputeAccountProviderAvailability(key)).oauthConfigured;
       result.set(key, { account, hidden });
     }),
   );

@@ -113,7 +113,7 @@ describe("managed billing", () => {
     const suffix = randomUUID();
     const [provider] = await db
       .insert(cloudProvider)
-      .values({ name: `billing-${suffix}`, providerKey: "e2b" })
+      .values({ name: `billing-${suffix}`, providerKey: "gitterm" })
       .returning();
     providerId = provider!.id;
     const [agent] = await db
@@ -295,7 +295,7 @@ describe("managed billing", () => {
     expect(starting.allowed ? null : starting.code).toBe("allowance_reserved");
   });
 
-  integration("refuses sizes without a price, and runs a size priced at zero", async () => {
+  integration("refuses Gitterm sizes without a price, and runs a size priced at zero", async () => {
     const [bare] = await db
       .insert(machineProfile)
       .values({ cloudProviderId: providerId, key: "bare", name: "Bare", vcpus: 1, memoryGb: 1 })
@@ -319,6 +319,30 @@ describe("managed billing", () => {
     // Clearing the price takes the size away again.
     await billing.setMachinePrice(bare!.id, null);
     expect((await billing.checkRunAllowance(paid, start)).allowed).toBe(false);
+  });
+
+  integration("starts other providers' sizes without a price", async () => {
+    const [other] = await db
+      .insert(cloudProvider)
+      .values({ name: `billing-e2b-${randomUUID()}`, providerKey: "e2b" })
+      .returning();
+    try {
+      const [size] = await db
+        .insert(machineProfile)
+        .values({ cloudProviderId: other!.id, key: "bare", name: "Bare", vcpus: 1, memoryGb: 1 })
+        .returning();
+      const userId = await createUser();
+      await subscribe(userId, "pro");
+      expect(
+        (await billing.checkRunAllowance(userId, { action: "create", machineProfileId: size!.id }))
+          .allowed,
+      ).toBe(true);
+      // A rate saved on another provider's size is ignored.
+      await billing.setMachinePrice(size!.id, 6_000_000);
+      expect((await billing.getMachinePrices([size!.id])).size).toBe(0);
+    } finally {
+      await db.delete(cloudProvider).where(eq(cloudProvider.id, other!.id));
+    }
   });
 
   integration("an unclosed session stops costing when its workspace stopped", async () => {
