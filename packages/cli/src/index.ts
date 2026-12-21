@@ -517,6 +517,11 @@ if (workspaceEnvironment) {
               .positional("port", { type: "number", demandOption: true })
               .options({
                 command: { type: "string", description: "Server command to start first" },
+                name: {
+                  type: "string",
+                  description:
+                    "Short name shown for this preview, e.g. 'Web app' (blank removes it)",
+                },
                 cwd: { type: "string", description: "Where the server command runs" },
                 public: {
                   type: "boolean",

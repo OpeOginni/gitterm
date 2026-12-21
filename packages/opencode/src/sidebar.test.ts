@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SandboxRecord } from "@gitterm/sdk/sandbox/store";
-import { sidebarRows, truncate } from "./sidebar";
+import { previewLabel, sidebarRows, truncate } from "./sidebar";
 
 const record = (overrides: Partial<SandboxRecord>): SandboxRecord => ({
   mode: "direct",
@@ -61,10 +61,35 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     repo: "gitterm",
     provider: "e2b",
     running: 1,
-    previews: [{ port: 3000, url: "https://3000-tests.example" }],
+    previews: [{ port: 3000, url: "https://3000-tests.example", label: null }],
   });
   expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
   expect(rows[1]).toMatchObject({ repo: null, running: 0, previews: [] });
+});
+
+const job = (command: string) => ({ command }) as SandboxRecord["jobs"][string];
+const preview = (over: Partial<SandboxRecord["previews"][string]>) => ({
+  port: 3000,
+  jobId: null,
+  url: "https://3000.example",
+  public: false,
+  ...over,
+});
+
+test("a preview is called by its name, else its command's first words, else nothing", () => {
+  const jobs = {
+    dev: job("bun run dev"),
+    env: job("PORT=3000 npm run storybook --ci"),
+    vite: job("vite --port 3000 --host"),
+    long: job("supercalifragilistic-server --port 3000"),
+  };
+  expect(previewLabel(preview({ name: "Web app", jobId: "dev" }), jobs)).toBe("Web app");
+  expect(previewLabel(preview({ jobId: "dev" }), jobs)).toBe("bun dev");
+  expect(previewLabel(preview({ jobId: "env" }), jobs)).toBe("npm storybook");
+  expect(previewLabel(preview({ jobId: "vite" }), jobs)).toBe("vite");
+  expect(previewLabel(preview({ jobId: "long" }), jobs)).toBe("supercalifragilisti…");
+  expect(previewLabel(preview({}), jobs)).toBeNull();
+  expect(previewLabel(preview({ jobId: "gone" }), jobs)).toBeNull();
 });
 
 test("long text is cut to the sidebar width", () => {

@@ -10,8 +10,8 @@ export type SidebarRow = {
   provider: string;
   /** Jobs still running. */
   running: number;
-  /** Previews with a URL to open. */
-  previews: { port: number; url: string }[];
+  /** Previews with a URL to open, and what to call each: see `previewLabel`. */
+  previews: { port: number; url: string; label: string | null }[];
 };
 
 /** Live sandboxes for one checkout, newest first, as short sidebar lines. */
@@ -49,9 +49,34 @@ export function sidebarRows(
         running: record.state === "running" ? running : 0,
         previews: Object.values(record.previews)
           .filter((preview) => preview.url)
-          .map(({ port, url }) => ({ port, url })),
+          .map((preview) => ({
+            port: preview.port,
+            url: preview.url,
+            label: previewLabel(preview, record.jobs),
+          })),
       };
     });
+}
+
+/**
+ * What a preview is: its name, else the first words of the command serving it ("bun dev" for
+ * `bun run dev`), else nothing and the port alone says it.
+ */
+export function previewLabel(
+  preview: SandboxRecord["previews"][string],
+  jobs: SandboxRecord["jobs"],
+): string | null {
+  if (preview.name) return preview.name;
+  const command = preview.jobId ? jobs[preview.jobId]?.command : undefined;
+  if (!command) return null;
+  const words = command
+    .trim()
+    .split(/\s+/)
+    // Leave out what says little: `run`, VAR=value settings, flags and numbers such as the port.
+    .filter((word) => word !== "run" && !/=|^-|^\d+$/.test(word))
+    .slice(0, 2)
+    .join(" ");
+  return words ? truncate(words, 20) : null;
 }
 
 export function truncate(text: string, width: number): string {

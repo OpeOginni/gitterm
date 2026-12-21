@@ -14,7 +14,7 @@ const STATUS = {
   deleting: { label: "Deleting", color: "status-danger", fill: "status-danger-bg" },
 };
 
-/** One sandbox: name and status, repo and provider, running jobs, and its previews. */
+/** One sandbox: name and status, repo and provider, running jobs, and its named previews. */
 function SandboxCard(row, open) {
   const status = STATUS[row.state] || STATUS.paused;
   const lines = [
@@ -51,7 +51,7 @@ function SandboxCard(row, open) {
   if (row.previews.length > 0) {
     lines.push(
       ui.row(
-        { gap: 6, pl: 14, pt: 2 },
+        { w: "full", gap: 6, pl: 14, pt: 2, wrap: true },
         row.previews.map((preview) =>
           ui.row(
             {
@@ -71,7 +71,14 @@ function SandboxCard(row, open) {
               onPress: open(preview.url),
             },
             [
-              ui.text(`:${preview.port}`, { size: 12, mono: true, color: "text-interactive" }),
+              // "Web app :3000", or ":3000" for a preview with nothing to call it by.
+              Boolean(preview.label) &&
+                ui.text(preview.label, { size: 12, color: "text-interactive", noWrap: true }),
+              ui.text(`:${preview.port}`, {
+                size: 12,
+                mono: true,
+                color: preview.label ? "text-weak" : "text-interactive",
+              }),
               ui.icon("arrow-up-right", { size: 12, color: "icon-weak" }),
             ],
           ),

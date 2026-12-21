@@ -105,6 +105,9 @@ export type PreviewResult = {
   jobId: string | null;
 };
 
+/** Preview names are labels on a chip: longer ones are cut. */
+const PREVIEW_NAME_MAX = 40;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Strips terminal escapes and control characters so output cannot spoof the UI. */
@@ -483,6 +486,8 @@ export function createSandboxClient(options: {
         env?: Record<string, string>;
         /** Per-port access for managed previews. Omit to keep the current setting. */
         public?: boolean;
+        /** A short name shown to the user. Omit to keep the current one; blank removes it. */
+        name?: string;
       },
     ): Promise<PreviewResult> {
       const record = await running(ref);
@@ -574,11 +579,16 @@ export function createSandboxClient(options: {
         })
         .catch(() => null);
       await store.update(record, (stored) => {
+        const name =
+          input.name === undefined
+            ? stored.previews[String(input.port)]?.name
+            : input.name.trim().slice(0, PREVIEW_NAME_MAX) || undefined;
         stored.previews[String(input.port)] = {
           port: input.port,
           jobId,
           url,
           public: wantPublic,
+          ...(name ? { name } : {}),
         };
       });
       return {

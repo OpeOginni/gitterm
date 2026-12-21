@@ -444,6 +444,7 @@ export async function runSandboxPreview(
     sandboxId: string;
     port: number;
     command?: string;
+    name?: string;
     cwd?: string;
     public?: boolean;
     serve?: boolean;
@@ -465,6 +466,7 @@ export async function runSandboxPreview(
       .preview(refOf(client, args.sandboxId), {
         port: args.port,
         public: args.public,
+        name: args.name,
         command: args.command,
         cwd: args.cwd,
         env: args.command ? await envFileVars(settings, args.dir) : undefined,

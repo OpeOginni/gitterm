@@ -56,7 +56,17 @@ export type SandboxRecord = SandboxRef & {
   snapshot: { id: string; digest: string; root?: string; syncedAt: string } | null;
   jobs: Record<string, JobRecord>;
   artifacts?: Record<string, ArtifactRecord>;
-  previews: Record<string, { port: number; jobId: string | null; url: string; public: boolean }>;
+  previews: Record<
+    string,
+    {
+      port: number;
+      jobId: string | null;
+      url: string;
+      public: boolean;
+      /** What the preview is, shown to the user, such as "Web app". Absent on older records. */
+      name?: string;
+    }
+  >;
   updatedAt: string;
 };
 
