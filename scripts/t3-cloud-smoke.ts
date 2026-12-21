@@ -163,17 +163,24 @@ try {
   const { pairEnvironment, unpairEnvironment } = await import("../packages/move/src/agents/t3");
 
   const cases = [
-    { name: "a cloned repository", checkout: repo, cwd: cloudRepo },
+    { name: "a cloned repository", label: "repo · GitTerm", checkout: repo, cwd: cloudRepo },
     {
       name: "a repository with no remote, to a workspace with no checkout",
+      label: "lone · GitTerm",
       checkout: lone,
       cwd: cloudEmpty,
     },
   ];
-  for (const { name, checkout, cwd } of cases) {
+  for (const { name, label, checkout, cwd } of cases) {
     console.log(`# Move ${name}`);
     // As `gitterm t3 link` does: pair the workspace and link it here.
-    const environment = await pairEnvironment(cloud, { url: cloudUrl, cwd, access: "full-access" });
+    const environment = await pairEnvironment(cloud, {
+      url: cloudUrl,
+      cwd,
+      access: "full-access",
+      name: label,
+    });
+    check(environment.environmentName === label, `T3 Code shows it as "${label}"`);
     const threadId = await thread(localBase, checkout);
     await work(checkout);
     const moved = await rpc(localUrl, localBase, "threadHandoff.start", {

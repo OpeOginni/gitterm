@@ -312,9 +312,14 @@ if (workspaceEnvironment) {
               ...jsonOption,
               repo: {
                 type: "string",
-                description: "Repository URL (default: this checkout's origin)",
+                description:
+                  "Repository URL (default: this checkout's origin). --no-repo: a workspace only for delegate_task",
               },
               ref: { type: "string", description: "Branch to check out" },
+              name: {
+                type: "string",
+                description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
+              },
               access: {
                 choices: [
                   "read-only",

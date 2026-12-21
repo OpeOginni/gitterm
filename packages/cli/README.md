@@ -154,7 +154,7 @@ gitterm auth status
 | `gitterm move [message]`                                                             | Move this session to the cloud    |
 | `gitterm return [workspaceId]`                                                       | Bring a moved session back        |
 | `gitterm moves`                                                                      | List sessions in the cloud        |
-| `gitterm t3 link [--repo <url>]`                                                     | Link a T3 Code workspace          |
+| `gitterm t3 link [--repo <url> \| --no-repo] [--name <name>]`                        | Link a T3 Code workspace          |
 | `gitterm t3 unlink <workspaceId>`                                                    | Unlink and delete it              |
 | `gitterm login [--server <url>]`                                                     | Sign in via device-code flow      |
 | `gitterm logout`                                                                     | Clear saved credentials           |

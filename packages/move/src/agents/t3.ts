@@ -57,6 +57,9 @@ const ops = {
    */
   async pair() {
     if (!fs.existsSync(path.join(input.cwd, ".git"))) cp.execFileSync("git", ["init", "-q", input.cwd]);
+    // The name T3 shows for this machine in "Continue on another machine". T3 before 0.1.17
+    // cannot rename it; then it keeps the machine's host name.
+    if (input.name) try { t3("environment", "name", input.name); } catch {}
     const scopes = input.access === "read-only" ? ["orchestration:read"]
       : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
       : ["orchestration:read", "orchestration:operate"];
@@ -114,6 +117,7 @@ async function linkedAt(url: string) {
   const origin = new URL(url).origin;
   const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
     environmentId: string;
+    label: string;
     urls: string[];
   }>;
   return linked.find((environment) =>
@@ -127,11 +131,12 @@ async function linkedAt(url: string) {
  */
 export async function pairEnvironment(
   remote: Machine,
-  input: { url: string; cwd: string; access: string },
+  input: { url: string; cwd: string; access: string; name?: string },
 ) {
   const paired = await remote.agent<{ pairingCode: string; projectId: string }>(T3_SCRIPT, "pair", {
     access: input.access,
     cwd: input.cwd,
+    name: input.name,
   });
   await t3([
     "environment",
@@ -144,7 +149,12 @@ export async function pairEnvironment(
   ]);
   const linked = await linkedAt(input.url);
   if (!linked) throw new Error(`Linked ${input.url}, but T3 Code does not list it`);
-  return { environmentId: linked.environmentId, projectId: paired.projectId };
+  return {
+    environmentId: linked.environmentId,
+    /** The machine's name in T3 Code's "Continue on another machine". */
+    environmentName: linked.label,
+    projectId: paired.projectId,
+  };
 }
 
 /** Unlinks the environment at url from this machine's T3 Code, if it is linked. */
