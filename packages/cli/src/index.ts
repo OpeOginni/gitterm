@@ -322,10 +322,6 @@ if (workspaceEnvironment) {
                   type: "string",
                   description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
                 },
-                new: {
-                  type: "boolean",
-                  description: "Create another workspace even if one of this name is linked",
-                },
                 access: {
                   choices: [
                     "read-only",

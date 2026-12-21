@@ -114,7 +114,7 @@ function t3(args: string[]): Promise<string> {
 }
 
 /** The environment linked here at url's origin, if any. */
-export async function linkedAt(url: string) {
+async function linkedAt(url: string) {
   const origin = new URL(url).origin;
   const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
     environmentId: string;

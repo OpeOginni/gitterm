@@ -8,13 +8,14 @@ import chalk from "chalk";
 // No GitTerm server and no T3 Code: record what `gitterm t3 link` would create and link.
 const created: Array<{ name: string; repo?: string }> = [];
 let existing: Array<Record<string, unknown>> = [];
+let listed: { limit?: number } = {};
 let t3Installed = true;
 const actual = await import("@gitterm/sdk");
 mock.module("@gitterm/sdk", () => ({
   ...actual,
   createGittermClient: () => ({
     workspaces: {
-      list: async () => ({ workspaces: existing }),
+      list: async (input: { limit?: number }) => ((listed = input), { workspaces: existing }),
       getRuntimeAccess: async (id: string) => ({ url: `https://${id}.gitterm.dev` }),
     },
   }),
@@ -35,8 +36,6 @@ mock.module("@gitterm/move/agents/t3", () => ({
     if (!t3Installed) throw new Error("T3 Code's t3 command was not found.");
     return "t3";
   },
-  // This T3 Code links every workspace but ws-elsewhere.
-  linkedAt: async (url: string) => (url.includes("ws-elsewhere") ? undefined : { url }),
   pairEnvironment: async (_machine: unknown, input: { name: string }) => ({
     environmentId: "env-1",
     environmentName: input.name,
@@ -90,7 +89,7 @@ afterEach(() => {
 
 async function link(
   cwd: string,
-  args: { repo?: string | false; name?: string; new?: boolean } = {},
+  args: { repo?: string | false; name?: string } = {},
   json = false,
 ) {
   process.chdir(cwd);
@@ -165,20 +164,6 @@ test("a long project name is cut to T3 Code's 64 characters, keeping ' · GitTer
   expect(created[0]!.name).toEndWith("x · GitTerm");
 });
 
-test("a workspace of the same name linked here is reused; --new makes another", async () => {
-  existing = [
-    { id: "ws-elsewhere", name: "T3 Code · GitTerm", status: "running" },
-    { id: "ws-old", name: "T3 Code · GitTerm", status: "paused" },
-  ];
-  await link(folder("again"), { repo: false });
-  expect(created).toEqual([]);
-  expect(out[0]).toContain("is already linked");
-  expect(out[1]).toContain("gitterm t3 link --new");
-  expect(out[1]).toContain("gitterm t3 unlink ws-old");
-  await link(folder("again"), { repo: false, new: true });
-  expect(created).toEqual([expect.objectContaining({ name: "T3 Code · GitTerm" })]);
-});
-
 test("--json keeps its fields and adds the name T3 Code shows", async () => {
   await link(folder("json"), { repo: false }, true);
   expect(JSON.parse(out.join("\n"))).toEqual({
@@ -226,6 +211,7 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   expect(offered[0]).toContain("running · github.com/acme/shop · created ");
   expect(offered[1]).toContain("paused · no checkout · created ");
   expect(ended).toEqual(["ws-b"]);
+  expect(listed.limit).toBe(100);
 });
 
 test("bad link flags stop the real CLI before it creates anything", () => {
