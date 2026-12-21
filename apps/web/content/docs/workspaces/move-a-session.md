@@ -150,11 +150,4 @@ In Pi, `gitterm setup` also installs GitTerm's Pi extension: type `/cloud` to mo
 
 ## T3 Code
 
-T3 Code moves threads between your machines itself, with any agent it runs. GitTerm gives it a cloud machine to move to:
-
-1. Run `gitterm t3 link` in your project. It creates a T3 Code workspace for the repository and links it to your T3 Code. Or ask an agent in a T3 Code thread to move to the cloud: the `gitterm-cloud` skill runs the command for it.
-2. In the thread, choose **Continue on another machine** and pick the workspace. The thread moves with its unpushed commits, uncommitted changes and conversation, and continues there.
-
-T3 Code carries the conversation's messages, not the agent's tool output, and starts a new agent session in the workspace. Repeat anything important from earlier tool results in your next message.
-
-To bring a thread back, choose **Continue on another machine** in the cloud thread and pick your computer. The workspace has to reach your computer, so turn on T3 Connect or Tailscale there first. Linked workspaces also take tasks from `delegate_task`. `gitterm t3 unlink <workspaceId>` unlinks the workspace and deletes it.
+T3 Code moves threads between machines itself. Run `gitterm t3 link` in your project to create a T3 Code workspace linked to your T3 Code, then choose **Continue on another machine** in a thread and pick the workspace. `gitterm t3 unlink <workspaceId>` deletes it.

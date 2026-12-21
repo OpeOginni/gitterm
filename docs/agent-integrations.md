@@ -123,11 +123,8 @@ Pi warn of a collision), with each agent's own extras: the OpenCode plugin and t
 extension. Native plugins are a layer over the same flows. OpenCode's `/cloud` plugin calls them in-process (`@gitterm/move`); Pi's
 extension runs the CLI. Both only ask questions, show status, and report the outcome.
 
-T3 Code has no adapter: it moves threads between linked machines itself (Continue on another
-machine, or the agent's `t3_thread_handoff` tool), with the code and the visible conversation.
-GitTerm provides the machine: `gitterm t3 link` creates a T3 Code workspace and links it to the
-local T3 Code with full access, and the `gitterm-cloud` skill points T3 agents there. A move
-back needs the local machine reachable from the workspace (T3 Connect or Tailscale).
+T3 Code has no adapter: it moves threads between linked machines itself. `gitterm t3 link`
+creates a T3 Code workspace and links it to the local T3 Code.
 
 ## Gaps addressed
 

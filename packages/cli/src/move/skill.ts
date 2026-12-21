@@ -30,9 +30,7 @@ If \`T3CODE_THREAD_ID\` is set, you run in T3 Code, which moves threads itself. 
 2. Call your \`t3_thread_handoff\` tool with that \`environmentId\` and the remaining work as
    \`continuationPrompt\`, then end your turn. The user confirms the move in a card.
 
-To bring it back, the user chooses Continue on another machine in the cloud thread. That
-needs their machine to be reachable from the workspace, through T3 Connect or Tailscale.
-\`gitterm t3 unlink <workspaceId>\` deletes the workspace when they are done.
+To bring it back, the user chooses Continue on another machine in the cloud thread.
 
 ## Move this session to the cloud
 
