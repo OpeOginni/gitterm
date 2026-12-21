@@ -1,5 +1,12 @@
 # @gitterm/bot
 
+## 0.4.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @gitterm/sdk@0.26.0
+
 ## 0.4.8
 
 ### Patch Changes

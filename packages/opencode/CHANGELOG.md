@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.5.1
+
+### Patch Changes
+
+- Fix T3 project linking with newer T3 versions.
+
 ## 0.5.0
 
 ### Minor Changes
