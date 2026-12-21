@@ -25,6 +25,7 @@ import { CopyField } from "@/components/dashboard/copy-field";
 import { SettingsEmpty } from "@/components/dashboard/settings/settings-page";
 import { Panel, PanelRow, SectionHeading, StatusDot } from "@/components/dashboard/kit";
 import { authClient } from "@/lib/auth-client";
+import { rememberReturnTo } from "@/lib/return-to";
 import { cn } from "@/lib/utils";
 import { queryClient, trpc } from "@/utils/trpc";
 import env from "@gitterm/env/web";
@@ -227,6 +228,7 @@ export function GitHubConnection() {
   function handleConnect() {
     if (!appAvailability?.enabled || !appAvailability.configured || !appAvailability.slug) return;
     setIsConnecting(true);
+    rememberReturnTo(null);
     window.location.href = githubInstallUrl(appAvailability.slug);
   }
 

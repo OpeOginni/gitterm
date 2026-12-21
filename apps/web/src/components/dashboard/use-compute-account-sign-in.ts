@@ -2,7 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { rememberReturnTo, takeReturnTo } from "@/lib/return-to";
+import { rememberReturnTo } from "@/lib/return-to";
 import { trpc } from "@/utils/trpc";
 
 export type ComputeAccountProvider = "boat" | "instabox";
@@ -16,7 +16,7 @@ export function useComputeAccountSignIn() {
     trpc.computeAccounts.authorize.mutationOptions({
       onSuccess: ({ authorizeUrl }) => window.location.assign(authorizeUrl),
       onError: (error) => {
-        takeReturnTo();
+        rememberReturnTo(null);
         toast.error(error.message);
       },
     }),
@@ -24,7 +24,7 @@ export function useComputeAccountSignIn() {
 
   return {
     start: (provider: ComputeAccountProvider, returnTo?: string) => {
-      if (returnTo) rememberReturnTo(returnTo);
+      rememberReturnTo(returnTo ?? null);
       authorize.mutate({ provider });
     },
     /** The provider being signed in to, until the browser leaves the page. */
