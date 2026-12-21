@@ -104,8 +104,7 @@ function findCause<T>(error: unknown, match: (candidate: unknown) => candidate i
 
 /**
  * A failure of the user's own Boat or InstaBox account as an error they can act on, or null for
- * any other failure. `canUseGittermCredits` is only ever true on a create: a resume or exec
- * stays on the account.
+ * any other failure. `canUseGittermCredits` is only true on a create.
  */
 export function computeAccountFailure(
   error: unknown,

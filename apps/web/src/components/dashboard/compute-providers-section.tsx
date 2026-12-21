@@ -59,9 +59,8 @@ import {
 type ComputeAccount = inferRouterOutputs<AppRouter>["computeAccounts"]["list"][number];
 
 /**
- * A provider row. `account` set: the user's own account on it (Your accounts); otherwise the
- * deployment's own credentials (Managed). Boat on GitTerm Cloud can be both, so it gets a row in
- * each section.
+ * A provider row: with `account`, the user's own account on it (Your accounts); otherwise the
+ * deployment's own credentials (Managed). A provider can have a row in each section.
  */
 type ProviderItem = {
   key: string;
@@ -83,10 +82,7 @@ const selectable = (item: ProviderItem): item is ProviderItem & { cloudProvider:
     ? item.account.available && item.account.connection?.status === "connected"
     : !item.cloudProvider.account);
 
-/**
- * Compute settings: the deployment's own providers (Managed) and the ones users connect their own
- * account to (Your accounts), with the default provider and each provider's machine sizes.
- */
+/** Compute settings: Managed providers, Your accounts, the default provider and machine sizes. */
 export function ComputeProvidersSection() {
   const { data: session } = authClient.useSession();
   const { data: providersData, isLoading: isLoadingProviders } = useQuery(

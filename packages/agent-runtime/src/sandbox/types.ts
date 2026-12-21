@@ -64,17 +64,15 @@ export class SandboxProviderError extends Error {
 }
 
 /**
- * A provider credential: a fixed value, or a function returning the current one. OAuth access
- * tokens rotate, and some providers revoke the old token as soon as it is refreshed, so the
- * function is called before every request.
+ * A fixed credential, or a function called before every request: OAuth tokens rotate, and some
+ * providers revoke the old token as soon as it is refreshed.
  */
 export type TokenSource = string | (() => Promise<string>);
 
 /**
- * An API key or an OAuth access token; at least one is required. On a 401 the transport calls
- * `onAuthExpired` with the token that failed and retries once with the token it returns;
- * `null` gives up. `onAuthRevoked` hears of a token the provider rejected for good: revoked, or
- * still refused after a refresh. Its errors are ignored so the 401 itself surfaces.
+ * An API key or an OAuth access token; at least one is required. On a 401 the transport retries
+ * once with the token `onAuthExpired` returns (`null` gives up). `onAuthRevoked` hears of a token
+ * rejected for good; its errors are ignored so the 401 itself surfaces.
  */
 export type RefreshableSandboxAuth = {
   apiKey?: TokenSource;
@@ -83,10 +81,7 @@ export type RefreshableSandboxAuth = {
   onAuthRevoked?: (failedToken: string) => Promise<void>;
 };
 
-/**
- * Reads the current token from `auth`, preferring `accessToken`. A token that rotates comes from
- * a function source, which returns the replacement after `onAuthExpired` stored it.
- */
+/** Reads the current token from `auth`, preferring `accessToken`. */
 export function tokenReader(provider: string, auth: RefreshableSandboxAuth) {
   const source = auth.accessToken ?? auth.apiKey;
   if (typeof source === "string" ? !source.trim() : typeof source !== "function")

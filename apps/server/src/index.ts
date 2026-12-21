@@ -174,7 +174,7 @@ app.get("/api/mcp/oauth/callback", async (c) => {
   }
 });
 
-// Users connect their own Boat or InstaBox account here, so their sandboxes bill there.
+// OAuth callback for users' own Boat or InstaBox accounts.
 app.get("/api/compute-accounts/:provider/callback", async (c) => {
   const provider = c.req.param("provider");
   if (!isOAuthSandboxProvider(provider)) return c.json({ error: "Unknown provider" }, 400);

@@ -10,9 +10,8 @@ import { getIdleTimeoutMinutes } from "./config/system-config";
 export const ALWAYS_ON_LEASE_MS = 60 * 60 * 1_000;
 
 /**
- * Whether a running workspace stays up while idle. On the user's own compute account they pay,
- * so its always-on flag or the account's "Pause idle workspaces" setting decides; on GitTerm's,
- * always-on needs the plan.
+ * Whether a running workspace stays up while idle. On the user's own account, its always-on flag
+ * or the account's "Pause idle workspaces" setting decides; on GitTerm's, always-on needs the plan.
  */
 export function keepsRunningWhenIdle(
   ws: { alwaysOn: boolean; providerConnectionId: string | null; pauseWhenIdle: boolean | null },

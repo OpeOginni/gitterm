@@ -124,7 +124,6 @@ const accountOf = (row: SandboxRow): SandboxAccount => ({
   providerConnectionId: row.workspace.providerConnectionId,
 });
 
-/** The error to throw for a failed provider call. */
 async function toTRPCError(error: unknown, account?: SandboxAccount): Promise<unknown> {
   // The user's own account refused: they fix it there, not an admin.
   if (account?.providerConnectionId && isOAuthSandboxProvider(account.provider)) {
@@ -338,9 +337,8 @@ async function sandboxProviders(userId: string, entitlements: Entitlements) {
 }
 
 /**
- * The machine a sandbox would get on the deployment's own account under the user's plan: the
- * one asked for, else the default. Null when the plan can't use it, undefined when the provider
- * has no sizes.
+ * The machine a sandbox gets on the deployment's account under the user's plan: the one asked
+ * for, else the default. Null when the plan can't use it, undefined when there are no sizes.
  */
 async function planSandboxMachine(
   provider: typeof cloudProvider.$inferSelect,
@@ -441,9 +439,7 @@ export const sandboxRouter = router({
         idempotencyKey: z.string().trim().min(1).max(255).optional(),
         /** Start from one of your snapshots, saved from a sandbox on the same provider. */
         snapshotId: z.uuid().optional(),
-        /**
-         * Run Boat or InstaBox on GitTerm credits even when you connected your own account.
-         */
+        /** Run Boat or InstaBox on GitTerm credits even when you connected your own account. */
         useGittermCredits: z.literal(true).optional(),
       }),
     )

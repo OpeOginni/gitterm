@@ -1,7 +1,6 @@
 /**
- * Users connect their own Boat or InstaBox account with OAuth, so their sandboxes run and bill
- * there. GitTerm holds the refresh token and serializes refreshes under the connection's row
- * lock: both providers rotate refresh tokens on every use and revoke the grant on a replay.
+ * Users' own Boat and InstaBox accounts, connected with OAuth. Refreshes run under the
+ * connection's row lock: both providers rotate refresh tokens and revoke the grant on a replay.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -86,7 +85,6 @@ export const computeAccountCallbackUrl = (provider: OAuthSandboxProviderKey) =>
   );
 
 export interface ComputeAccountProviderAvailability {
-  /** An admin enabled the provider. */
   enabled: boolean;
   /** Users can connect their own account. */
   oauthConfigured: boolean;
@@ -126,9 +124,8 @@ export interface ComputeAccountOAuthClient {
 }
 
 /**
- * The OAuth app and base URL saved for the provider, even while an admin has it turned off:
- * existing connections must still refresh, pause, terminate and revoke. Only new sign-ins and
- * new sandboxes check that the provider is on.
+ * Read even while the provider is off: existing connections must still refresh, pause,
+ * terminate and revoke. Only new sign-ins and sandboxes check that it is on.
  */
 export async function getComputeAccountOAuthClient(
   provider: OAuthSandboxProviderKey,
@@ -482,7 +479,6 @@ const signInExpired = () =>
     message: "This sign-in expired or was already used. Start it again.",
   });
 
-/** Completes sign-in for its owner. */
 export async function completeComputeAccountOAuth(
   userId: string,
   provider: OAuthSandboxProviderKey,
@@ -656,11 +652,9 @@ const disconnectedError = () =>
   });
 
 /**
- * Returns an access token, refreshing under the connection's row lock.
- *
- * Pass `failedToken` after the provider rejected a token: if another worker already rotated
- * it, the new one comes back without a refresh, since replaying a rotated refresh token
- * makes both providers revoke the whole grant.
+ * Returns an access token, refreshing under the connection's row lock. Pass `failedToken` after a
+ * rejection: if another worker already rotated it, the new token comes back without a refresh,
+ * since replaying a rotated refresh token revokes the whole grant.
  */
 export async function getComputeAccountAccessToken(
   connectionId: string,
@@ -828,7 +822,6 @@ async function connectionResources(
   return { live: live?.n ?? 0, teardowns: teardowns?.n ?? 0, snapshots: snapshots?.n ?? 0 };
 }
 
-/** The resources as phrases for a message. */
 const describeResources = ({ live, teardowns, snapshots }: ConnectionResources) =>
   [
     live ? `${plural(live, "sandbox")} still running or paused` : null,
@@ -840,9 +833,8 @@ const connectionBlockers = async (tx: Transaction, connectionId: string) =>
   describeResources(await connectionResources(tx, connectionId));
 
 /**
- * Disconnects the user's account once nothing GitTerm manages still lives in it. A connection
- * that needs a new sign-in can't reach the account any more: it waits only for workspaces the
- * user can delete in GitTerm, and GitTerm stops tracking its pending deletions and snapshots.
+ * Disconnects once nothing GitTerm manages lives in the account. A connection that needs a new
+ * sign-in can't reach it: it waits only for workspaces and drops pending deletions and snapshots.
  */
 export async function disconnectComputeAccount(
   userId: string,
@@ -969,9 +961,8 @@ export async function refreshStaleComputeAccountConnections(
 // ---- Paying for a new sandbox ----
 
 /**
- * Whether a create the user's own account refused could run on GitTerm credits instead: the
- * deployment hosts the provider, and the user's plan, credit and running limit all allow it.
- * Only creates ask: a resume, restart or exec stays on the account it started on.
+ * Whether a create the user's own account refused could run on GitTerm credits instead. Only
+ * creates ask: a resume, restart or exec stays on the account it started on.
  */
 export async function canUseGittermCreditsFor(input: {
   userId: string;
@@ -1050,9 +1041,8 @@ export async function resolveComputeAccountPayer(input: {
 }
 
 /**
- * A provider failure on the user's own account as an error they can act on. Any other error
- * comes back as is. The transport already marked a revoked grant for a new sign-in, guarded by
- * the token that failed, so a stale 401 cannot undo a newer sign-in.
+ * A provider failure on the user's own account as an error they can act on; any other error
+ * comes back as is. The transport already marked a revoked grant, guarded by the failed token.
  */
 export async function translateComputeAccountError(
   error: unknown,

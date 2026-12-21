@@ -741,8 +741,7 @@ export default function ProviderSettingsPage() {
       String(encryptedFieldPreview).trim().length > 0 &&
       String(value ?? "").trim().length === 0 &&
       !readOnly;
-    // null clears an optional secret on save, say the API key of a provider that now runs only
-    // users' own accounts; a blank field keeps it.
+    // null clears an optional secret (say, an OAuth-only provider's API key); blank keeps it.
     const clearing = configForm[field.fieldName] === null;
     const savedValue = hasSavedEncryptedValue && (
       <div className="flex items-center gap-2">

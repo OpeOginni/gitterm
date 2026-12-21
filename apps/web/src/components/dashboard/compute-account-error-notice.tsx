@@ -14,10 +14,7 @@ export type ComputeAccountErrorData = NonNullable<
 export const computeAccountErrorText = (message: string) =>
   message.replace(/^COMPUTE_ACCOUNT_[A-Z_]+: /, "");
 
-/**
- * The provider's billing page. The server sends one on its own domain with every billing error;
- * this check only makes sure nothing but https reaches an `href`.
- */
+/** The provider's billing page, only if https, since it ends up in an `href`. */
 export function computeAccountBillingUrl(error: ComputeAccountErrorData) {
   try {
     if (error.billingUrl && new URL(error.billingUrl).protocol === "https:")

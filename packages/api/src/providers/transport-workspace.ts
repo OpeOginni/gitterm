@@ -297,10 +297,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
 const INSTABOX_PUBLIC_TEMPLATES = new Set(["gpu", "gpu-metal", "macos", "windows"]);
 
 /**
- * Image metadata for a sandbox on the user's own account. Prebuilt snapshots, images and
- * custom templates an admin chose live in the deployment's account, so the user's account
- * cannot start from them: the agent is installed by the setup commands instead. Machine and OS
- * options stay, and so does a project snapshot, which is passed separately and is the user's.
+ * Image metadata for a sandbox on the user's own account. Admin-chosen snapshots, images and
+ * templates live in the deployment's account, so setup commands install the agent instead.
  */
 export function userAccountMetadata<T extends Record<string, unknown>>(metadata: T): T {
   const kept: Record<string, unknown> = { ...metadata };

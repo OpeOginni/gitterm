@@ -112,12 +112,8 @@ export const INSTABOX_MAC_LEASE_MESSAGE =
   "InstaBox macOS is off: an admin must accept the 24-hour minimum Mac lease in the InstaBox provider settings.";
 
 /**
- * A sandbox transport on the user's own Boat or InstaBox account. The token is read before every
- * request, and a rejected one is refreshed once under the connection's lock.
- *
- * Works even after an admin turns the provider off: the user's sandboxes must still pause,
- * terminate and report status, so it reads the saved config whether or not the provider is on.
- * Creates check the provider is on before they get here.
+ * A sandbox transport on the user's own Boat or InstaBox account. Reads the saved config even
+ * while the provider is off, so the user's sandboxes still pause, terminate and report status.
  */
 async function connectedAccountTransport(
   provider: OAuthSandboxProviderKey,
@@ -133,9 +129,8 @@ async function connectedAccountTransport(
       return (await getComputeAccountAccessToken(providerConnectionId, { failedToken }))
         .accessToken;
     } catch (error) {
-      // A dead grant, already marked for a new sign-in: give up and let the 401 through. Any
-      // other failure (a timeout, the provider down) says nothing about the grant, so it must
-      // not surface as a 401 that reads as a revoked one.
+      // A dead grant is already marked for a new sign-in: let the 401 through. Any other failure
+      // (a timeout, the provider down) says nothing about the grant, so it must not become a 401.
       if (
         error instanceof ComputeAccountTRPCError &&
         error.computeAccountError.code === "COMPUTE_ACCOUNT_NEEDS_REAUTH"

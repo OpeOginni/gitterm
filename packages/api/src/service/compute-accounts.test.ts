@@ -246,7 +246,6 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
       });
     }
 
-    /** Plays the user approving on the provider's consent page. */
     approve(authorizeUrl: string) {
       const url = new URL(authorizeUrl);
       const code = `code-${randomUUID()}`;
@@ -584,7 +583,6 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
     expect(orphan!.providerConnectionId).toBeNull();
     await db.delete(workspace).where(eq(workspace.id, workspaceId));
 
-    // Nothing left to disconnect.
     expect(await disconnectComputeAccount(owner, "boat")).toEqual({ success: true });
   });
 

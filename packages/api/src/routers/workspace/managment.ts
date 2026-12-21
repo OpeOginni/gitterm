@@ -431,10 +431,7 @@ const workspaceCreateBaseSchema = z.strictObject({
   name: z.string().optional(),
   /** What an agent works on, e.g. a moved session's title; agents may rename it later. */
   activity: z.string().trim().min(1).max(200).optional(),
-  /**
-   * Run Boat or InstaBox on GitTerm credits even when the user connected their own account,
-   * for example after their account ran out of credit.
-   */
+  /** Run Boat or InstaBox on GitTerm credits even when the user connected their own account. */
   useGittermCredits: z.literal(true).optional(),
   idempotencyKey: z.string().trim().min(1).max(255).optional(),
   /** Caller-owned tags, returned on the workspace and filterable in listWorkspaces. */

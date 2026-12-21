@@ -84,7 +84,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const [googleCloudIntegrationId, setGoogleCloudIntegrationId] = useState("none");
   const [mcpConnectionIds, setMcpConnectionIds] = useState<string[]>([]);
   const [showIntegrations, setShowIntegrations] = useState(false);
-  // A failure of the user's own Boat or InstaBox account, shown with what they can do about it.
   const [accountError, setAccountError] = useState<
     (ComputeAccountErrorData & { message: string }) | null
   >(null);
