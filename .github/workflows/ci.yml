@@ -85,6 +85,7 @@ jobs:
           if [ "$CHANNEL" = latest ]; then
             OPENCODE=latest T3=latest
             echo "PI_SMOKE_PACKAGE=@earendil-works/pi-coding-agent@latest" >> "$GITHUB_ENV"
+            echo "OPENCODE_SMOKE_ANY_VERSION=1" >> "$GITHUB_ENV"
           else
             OPENCODE=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
             T3=0.1.16
