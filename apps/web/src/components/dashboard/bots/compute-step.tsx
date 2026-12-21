@@ -5,8 +5,12 @@ import { cn } from "@/lib/utils";
 import { getIcon } from "../create-instance/types";
 import { choiceTile } from "./step";
 
-/** `ownAccount`: sandboxes here run and bill on the user's own account. */
-export type ComputeOption = { key: string; name: string; ownAccount?: boolean };
+/** `account`: sandboxes here run and bill on the user's own account, once signed in. */
+export type ComputeOption = {
+  key: string;
+  name: string;
+  account?: "connected" | "needs_reauth" | null;
+};
 
 /** Where new sandboxes run. Your default is pre-selected; regions and sizes stay default. */
 export function ComputeStepBody({
@@ -24,9 +28,10 @@ export function ComputeStepBody({
     <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-3" role="radiogroup">
       {options.map((option) => {
         const isSelected = option.key === selected;
+        const needsReauth = option.account === "needs_reauth";
         const note = [
           option.key === defaultKey && "Your default",
-          option.ownAccount && "Your account",
+          option.account === "connected" && "Your account",
         ]
           .filter(Boolean)
           .join(" · ");
@@ -50,7 +55,14 @@ export function ComputeStepBody({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium text-fg">{option.name}</span>
-              {note ? <span className="block truncate text-[13px] text-fg-3">{note}</span> : null}
+              {note || needsReauth ? (
+                <span className="block truncate text-[13px] text-fg-3">
+                  {note}
+                  {needsReauth ? (
+                    <span className="text-[#fb923c]">{note ? " · " : ""}Sign in again</span>
+                  ) : null}
+                </span>
+              ) : null}
             </span>
           </button>
         );

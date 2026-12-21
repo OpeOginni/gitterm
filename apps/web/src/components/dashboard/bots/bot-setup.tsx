@@ -171,7 +171,7 @@ export function BotSetup({
         {
           key: entry.providerKey,
           name: entry.providerKey === "aws" ? "AWS" : entry.name,
-          ownAccount: entry.account?.status === "connected",
+          account: entry.account?.status,
         },
       ]),
     ).values(),
