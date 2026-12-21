@@ -4,6 +4,13 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.25.0
+
+### Minor Changes
+
+- 07157dd: Add OAuth token support (`accessToken`, `onAuthExpired`, `onAuthRevoked`, Boat `org`) and `"billing"` / `"scope"` error classification to the Boat and InstaBox sandbox transports, plus `ComputeAccountError` and one-shot `useGittermCredits` on workspace and sandbox creation in the SDK.
+- 0a136ff: Previews can have a short name, such as "Web app": `sandbox_preview` takes `name` (OpenCode and Pi), `gitterm sandbox preview` takes `--name`, and the SDK's `preview` takes `name`. A preview keeps its name until a new one replaces it; a blank name removes it. The GitTerm Sandboxes panel shows each preview as "Web app :3000", falling back to the first words of the command serving it, or the port alone.
+
 ## 0.24.0
 
 ### Minor Changes
