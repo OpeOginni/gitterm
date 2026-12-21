@@ -599,14 +599,16 @@ export async function completeComputeAccountOAuth(
         updatedAt: now,
       })
       .where(eq(sandboxProviderConnection.id, id));
-    return { replaced: existing, accountLabel: identity.accountLabel };
+    return { replaced: switched ? existing : null, accountLabel: identity.accountLabel };
   });
   if ("error" in outcome) {
     // The new grant is not kept, so nothing may hold it.
     await revokeGrant(provider, tokens);
     throw outcome.error;
   }
-  await revokeGrant(provider, outcome.replaced);
+  // Only another account's grant is surely separate: a provider may treat a same-account sign-in
+  // as the same grant, and revoking the old token would end the new one too.
+  if (outcome.replaced) await revokeGrant(provider, outcome.replaced);
   return { connectionId: id, accountLabel: outcome.accountLabel };
 }
 

@@ -851,11 +851,12 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
       accessToken: "access-3",
       orgId: "team_9",
     });
-    // The grant the reconnect replaced is revoked.
-    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1", "refresh-2"]);
+    // A reconnect to the same account leaves the grant it replaced alone: the provider may treat
+    // both sign-ins as one grant.
+    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1"]);
   });
 
-  test("a reconnect refused for another account revokes the tokens it got", async () => {
+  test("a reconnect to another account revokes the grant it leaves, or its own when refused", async () => {
     const { id } = await connect();
     const workspaceId = await runningWorkspace(id, providerId);
     try {
@@ -866,6 +867,9 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
     } finally {
       await db.delete(workspace).where(eq(workspace.id, workspaceId));
     }
+    // With nothing left on the old account, the switch goes through and its grant is revoked.
+    await connect();
+    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-2", "refresh-1"]);
   });
 
   test("a connection that needs a new sign-in disconnects once its workspaces are deleted", async () => {
