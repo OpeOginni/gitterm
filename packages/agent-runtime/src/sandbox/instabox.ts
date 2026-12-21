@@ -268,7 +268,8 @@ function failure(error: unknown, action: string): SandboxProviderError {
         "provider",
         `The InstaBox sandbox is not running, so Gitterm could not ${action}.`,
       );
-    if (error.status === 401 || error.status === 403)
+    // A 403 that isn't a missing scope is a refused action, not a bad credential.
+    if (error.status === 401)
       return new SandboxProviderError(
         "auth",
         `InstaBox rejected the credential while trying to ${action}${detail}.${hint}`,

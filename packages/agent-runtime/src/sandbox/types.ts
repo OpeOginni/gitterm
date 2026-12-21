@@ -84,14 +84,13 @@ export type RefreshableSandboxAuth = {
 };
 
 /**
- * Reads the current token from `auth`, preferring `accessToken`. A token returned by
- * `onAuthExpired` replaces a fixed one; a function source is trusted to return it itself.
+ * Reads the current token from `auth`, preferring `accessToken`. A token that rotates comes from
+ * a function source, which returns the replacement after `onAuthExpired` stored it.
  */
 export function tokenReader(provider: string, auth: RefreshableSandboxAuth) {
   const source = auth.accessToken ?? auth.apiKey;
   if (typeof source === "string" ? !source.trim() : typeof source !== "function")
     throw new SandboxProviderError("auth", `${provider} needs an accessToken or apiKey.`);
-  let refreshed: string | undefined;
   return {
     oauth: auth.accessToken !== undefined,
     async current() {
@@ -100,14 +99,11 @@ export function tokenReader(provider: string, auth: RefreshableSandboxAuth) {
         if (!token) throw new SandboxProviderError("auth", `${provider} token is empty.`);
         return token;
       }
-      return refreshed ?? source!.trim();
+      return source!.trim();
     },
     /** The replacement for `failed`, or undefined when there is none. */
     async refresh(failed: string) {
-      const next = (await auth.onAuthExpired?.(failed))?.trim();
-      if (!next) return undefined;
-      refreshed = next;
-      return next;
+      return (await auth.onAuthExpired?.(failed))?.trim() || undefined;
     },
   };
 }

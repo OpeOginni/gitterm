@@ -598,7 +598,7 @@ describe("InstaBox edge cases", () => {
       [apiError(403, "template_not_allowed"), "provider", /template/],
       [apiError(401, "invalid_key"), "auth"],
       [apiError(401, "revoked_key"), "auth", /revoked_key/],
-      [apiError(403, "forbidden"), "auth"],
+      [apiError(403, "forbidden"), "provider", /forbidden/],
       [
         apiError(403, "missing_scope", { requiredScopes: ["machines:write"] }),
         "scope",
@@ -1110,10 +1110,6 @@ describe("InstaBox credentials", () => {
       "Bearer iboa_old",
       "Bearer iboa_new",
     ]);
-    // The refreshed token replaces the fixed one for later requests.
-    await transport.info("m_1");
-    expect(requests.at(-1)!.headers.authorization).toBe("Bearer iboa_new");
-    expect(failed).toHaveLength(1);
   });
 
   test("does not refresh other 401s, or when the refresh gives up", async () => {

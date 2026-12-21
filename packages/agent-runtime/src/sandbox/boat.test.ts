@@ -82,10 +82,6 @@ describe("Boat credentials", () => {
       "Bearer old",
       "Bearer new",
     ]);
-    // Later requests use the replacement directly.
-    await transport.info("trial");
-    expect(requests.at(-1)!.headers.get("authorization")).toBe("Bearer new");
-    expect(failed).toHaveLength(1);
   });
 
   test("a second 401 or a refused refresh is an auth failure", async () => {
