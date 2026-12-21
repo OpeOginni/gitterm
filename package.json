@@ -65,7 +65,7 @@
     "build:discord-bot": "turbo -F @gitterm/discord-bot build",
     "build:bots": "turbo -F @gitterm/bot -F @gitterm/slack-bot -F @gitterm/discord-bot build",
     "test:bot-packages": "bun run build:sdk && bun run build:bots && bun scripts/smoke-bot-packages.ts",
-    "release:version": "changeset version && bun install --lockfile-only",
+    "release:version": "changeset version && bun scripts/sync-gui-plugin-version.ts && bun install --lockfile-only",
     "e2b:template-build": "turbo -F @gitterm/api e2b:build",
     "opencode-upgrade": "gh workflow run release-gitterm.yml -f target=runtimes",
     "compute:setup": "bun run packages/api/src/scripts/setup-gitterm-compute.ts",
