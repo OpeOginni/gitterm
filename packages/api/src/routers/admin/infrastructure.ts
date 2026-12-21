@@ -200,18 +200,14 @@ function validateMachineOptions(providerKey: string, options: unknown): Record<s
 
 const createProviderConfigSchema = z.object({
   providerTypeId: z.uuid(),
-  name: z.string().min(1, "Provider config name is required"),
   config: z.record(z.any(), z.any()),
   isDefault: z.boolean().default(false),
-  priority: z.number().default(0),
 });
 
 const updateProviderConfigSchema = z.object({
   id: z.uuid(),
-  name: z.string().min(1).optional(),
   config: z.record(z.any(), z.any()).optional(),
   isDefault: z.boolean().optional(),
-  priority: z.number().optional(),
 });
 
 // ============================================================================
@@ -368,11 +364,10 @@ export const infrastructureRouter = router({
           existingProvider.providerConfigId,
         );
 
-        if (!config || !config.isEnabled) {
+        if (!config) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message:
-              "Provider configuration is disabled or local provider. Enable it before enabling the provider.",
+            message: "Provider configuration is missing. Configure it before enabling.",
           });
         }
 
@@ -1054,13 +1049,6 @@ export const infrastructureRouter = router({
       const service = getProviderConfigService();
       await service.deleteProviderConfig(input.id);
       return { success: true };
-    }),
-
-  toggleProviderConfig: adminProcedure
-    .input(z.object({ id: z.uuid(), isEnabled: z.boolean() }))
-    .mutation(async ({ input }) => {
-      const service = getProviderConfigService();
-      return await service.toggleProviderConfig(input.id, input.isEnabled);
     }),
 
   getProviderConfigFields: adminProcedure

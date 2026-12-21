@@ -409,7 +409,8 @@ export const sandboxRouter = router({
         profiles,
         provider.machineSelectionPolicy.mode,
         userAccount ? "any" : entitlements.machineAccess,
-        billing.enabled && !userAccount
+        // Only Gitterm's sizes have prices.
+        billing.enabled && !userAccount && input.provider === COMPUTE_PROVIDER_KEY
           ? await billing.getMachinePrices(profiles.map((p) => p.id))
           : null,
       ).filter((p) => p.available);

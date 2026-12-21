@@ -264,6 +264,7 @@ export async function runMove(
     changes: boolean;
     provider?: string;
     connection?: string[];
+    defaultConnections?: boolean;
   },
 ) {
   const reporter = progressReporter(args.json);
@@ -275,6 +276,7 @@ export async function runMove(
         cloud: gittermCloud(createGittermClient(), {
           provider: args.provider,
           connections: args.connection,
+          defaultConnections: args.defaultConnections,
         }),
         local: localMachine(),
         agent,
@@ -510,11 +512,16 @@ export async function runT3Link(
     access: string;
     provider?: string;
     connection?: string[];
+    defaultConnections?: boolean;
   },
 ) {
   const reporter = progressReporter(args.json);
   const client = createGittermClient();
-  const cloud = gittermCloud(client, { provider: args.provider, connections: args.connection });
+  const cloud = gittermCloud(client, {
+    provider: args.provider,
+    connections: args.connection,
+    defaultConnections: args.defaultConnections,
+  });
   let workspaceId: string | undefined;
   try {
     checkT3LinkFlags(args);

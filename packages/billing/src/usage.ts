@@ -63,7 +63,8 @@ export interface RetailUsage {
 /**
  * Retail compute value each user has used since their period start, priced at the machine
  * size's rate in effect when each session started. Running sessions count up
- * to now. Sessions on a size without a price (started before it could be refused) cost nothing.
+ * to now. Sessions on a size without a price (started before it could be refused, or another
+ * provider's size, since only Gitterm's own sizes have prices) cost nothing.
  */
 export async function getRetailUsage(
   /** `end` bounds an ended period; without it usage counts up to now. */
@@ -97,6 +98,8 @@ export async function getRetailUsage(
     join workspace w on w.id = s.workspace_id
     left join lateral (
       select r.micros_per_hour from billing_machine_rate r
+      join machine_profile mp on mp.id = r.machine_profile_id
+      join cloud_provider cp on cp.id = mp.cloud_provider_id and cp.provider_key = 'gitterm'
       where r.machine_profile_id = w.machine_profile_id and r.effective_from <= s.started_at
       order by r.effective_from desc
       limit 1

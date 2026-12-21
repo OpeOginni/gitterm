@@ -49,7 +49,7 @@ export interface Entitlements {
 /**
  * Why compute may not run. `*_reserved` means the balance or cap is not yet
  * used up, but would be within the reserved minutes of running compute.
- * `machine_unpriced`: the size being started has no price, so it can't run.
+ * `machine_unpriced`: the Gitterm size being started has no price, so it can't run.
  */
 export type RunDenialCode =
   | "machine_unpriced"

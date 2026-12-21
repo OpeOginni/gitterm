@@ -30,7 +30,7 @@ import { getReport } from "./analytics/reports";
 import { simulatePricing } from "./analytics/simulate";
 import { checkoutCredits, deletePolarCustomer } from "./polar";
 import { closeEndedPeriods, recordPeriodOverage, reportUnsettledOverage } from "./overage";
-import { getMachinePrices, setMachinePrice } from "./rates";
+import { getMachinePrices, isGittermMachine, setMachinePrice } from "./rates";
 import { getRetailUsage, type RetailUsage } from "./usage";
 import { ensureSignupCredits, getCreditTotals, type CreditTotals } from "./credits";
 import { billableOverageCents, MICROS_PER_CENT } from "./money";
@@ -380,14 +380,18 @@ export function createBilling(): Billing {
         const price = attempt.machineProfileId
           ? (await getMachinePrices([attempt.machineProfileId])).get(attempt.machineProfileId)
           : undefined;
-        // Fail closed: a size without a price is unavailable, not free. A price of 0 is free.
-        if (price === undefined)
+        // Only Gitterm's sizes have prices. There, fail closed: a size without a price is
+        // unavailable, not free (a price of 0 is free). Other providers' sizes need none.
+        if (
+          price === undefined &&
+          (!attempt.machineProfileId || (await isGittermMachine(attempt.machineProfileId)))
+        )
           return {
             allowed: false,
             code: "machine_unpriced",
             reason: "This machine size isn't available yet. Choose another size.",
           };
-        starting = price;
+        starting = price ?? 0;
       }
       const standing = (
         await getStandings([userId], new Date(), new Map([[userId, starting]]))

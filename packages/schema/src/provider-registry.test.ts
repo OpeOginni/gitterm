@@ -27,7 +27,7 @@ describe("OAuth sandbox provider config", () => {
   for (const provider of ["boat", "instabox"]) {
     const definition = getProviderDefinition(provider)!;
 
-    test(`${provider} accepts an API key, an OAuth client, or both`, () => {
+    test(`${provider} accepts an API key or an OAuth client`, () => {
       expect(definition.configSchema.safeParse({ apiKey: "key" }).success).toBe(true);
       expect(definition.configSchema.safeParse({ oauthClientId: "client" }).success).toBe(true);
       expect(
@@ -36,17 +36,19 @@ describe("OAuth sandbox provider config", () => {
           oauthClientSecret: "secret",
         }).success,
       ).toBe(true);
-      expect(
-        definition.configSchema.safeParse({ apiKey: "key", oauthClientId: "client" }).success,
-      ).toBe(true);
     });
 
-    test(`${provider} needs one of them`, () => {
-      for (const config of [{}, { apiKey: "", oauthClientId: "  " }, { oauthClientSecret: "s" }]) {
+    test(`${provider} needs exactly one of them`, () => {
+      for (const config of [
+        {},
+        { apiKey: "", oauthClientId: "  " },
+        { oauthClientSecret: "s" },
+        { apiKey: "key", oauthClientId: "client" },
+      ]) {
         const result = definition.configSchema.safeParse(config);
         expect(result.success).toBe(false);
         expect(result.error?.issues[0]?.message).toBe(
-          "Provide either an API key or an OAuth client ID.",
+          "Provide either an API key or an OAuth client ID, not both.",
         );
       }
     });

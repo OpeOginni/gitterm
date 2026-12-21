@@ -212,12 +212,7 @@ export async function managedSandboxTransport(
         ? null
         : await service.getProviderConfigByName("gcp");
     const parsed = validateProviderConfig("gcp", config?.config ?? {});
-    if (
-      !config?.isEnabled ||
-      config.providerType.name !== "gcp" ||
-      !parsed.success ||
-      !env.INTERNAL_API_KEY
-    )
+    if (!config || config.providerType.name !== "gcp" || !parsed.success || !env.INTERNAL_API_KEY)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: "Configure a Google Cloud project, zone and subnet in the provider settings.",
@@ -243,8 +238,8 @@ export async function managedSandboxTransport(
       message: `Managed ${provider} sandboxes need the ${provider} provider to be configured by an admin.`,
     });
   if (!config) throw missing();
-  // An OAuth-only deployment runs these on the user's own account, never its own.
-  if (isOAuthSandboxProvider(provider) && !config.apiKey && config.oauthClientId) {
+  // With an OAuth app these run on the user's own account, never the deployment's.
+  if (isOAuthSandboxProvider(provider) && config.oauthClientId) {
     const name = computeAccountProviderName(provider);
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

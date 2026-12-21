@@ -12,16 +12,13 @@ import {
 
 export interface ProviderConfigInput {
   providerTypeId: string;
-  name: string;
   config: Record<string, any>;
   isDefault?: boolean;
-  priority?: number;
 }
 
 export interface DecryptedProviderConfig {
   id: string;
   providerTypeId: string;
-  name: string;
   providerType: {
     id: string;
     name: string;
@@ -31,8 +28,6 @@ export interface DecryptedProviderConfig {
   config: Record<string, any>;
   configPreviews?: Record<string, string>;
   isDefault: boolean;
-  isEnabled: boolean;
-  priority: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,22 +35,19 @@ export interface DecryptedProviderConfig {
 class ProviderConfigService {
   private encryption = getEncryptionService();
 
-  async getAllProviderConfigs(includeDisabled = false): Promise<DecryptedProviderConfig[]> {
+  async getAllProviderConfigs(): Promise<DecryptedProviderConfig[]> {
     const configs = await db.query.providerConfig.findMany({
-      where: includeDisabled ? undefined : eq(providerConfig.isEnabled, true),
       with: {
         providerType: true,
       },
-      orderBy: (config, { desc }) => [desc(config.priority), desc(config.createdAt)],
+      orderBy: (config, { desc }) => [desc(config.createdAt)],
     });
 
     return configs.map((config) => this.decryptConfig(config));
   }
 
-  async getAllProviderConfigsForDisplay(
-    includeDisabled = false,
-  ): Promise<DecryptedProviderConfig[]> {
-    const configs = await this.getAllProviderConfigs(includeDisabled);
+  async getAllProviderConfigsForDisplay(): Promise<DecryptedProviderConfig[]> {
+    const configs = await this.getAllProviderConfigs();
     return configs.map((config) => this.redactConfigForDisplay(config));
   }
 
@@ -133,12 +125,9 @@ class ProviderConfigService {
       .values({
         id,
         providerTypeId: input.providerTypeId,
-        name: input.name,
         encryptedCredentials,
         configMetadata: metadata,
         isDefault: input.isDefault ?? false,
-        isEnabled: true,
-        priority: input.priority ?? 0,
       })
       .returning();
 
@@ -204,10 +193,8 @@ class ProviderConfigService {
     const [updated] = await db
       .update(providerConfig)
       .set({
-        ...(updates.name && { name: updates.name }),
         ...(updates.config && { encryptedCredentials, configMetadata }),
         ...(updates.isDefault !== undefined && { isDefault: updates.isDefault }),
-        ...(updates.priority !== undefined && { priority: updates.priority }),
         updatedAt: new Date(),
       })
       .where(
@@ -240,29 +227,6 @@ class ProviderConfigService {
 
   async deleteProviderConfig(id: string): Promise<void> {
     await db.delete(providerConfig).where(eq(providerConfig.id, id));
-  }
-
-  async toggleProviderConfig(id: string, isEnabled: boolean): Promise<DecryptedProviderConfig> {
-    const [updated] = await db
-      .update(providerConfig)
-      .set({ isEnabled, updatedAt: new Date() })
-      .where(eq(providerConfig.id, id))
-      .returning();
-
-    if (!updated) {
-      throw new Error("Issue with toggling config");
-    }
-
-    const config = await db.query.providerConfig.findFirst({
-      where: eq(providerConfig.id, updated.id),
-      with: {
-        providerType: true,
-      },
-    });
-
-    if (!config) throw new Error("Failed to toggle provider config");
-
-    return this.decryptConfig(config);
   }
 
   private separateConfigFields(
@@ -375,7 +339,6 @@ class ProviderConfigService {
     return {
       id: config.id,
       providerTypeId: config.providerTypeId,
-      name: config.name,
       providerType: {
         id: config.providerType.id,
         name: config.providerType.name,
@@ -384,8 +347,6 @@ class ProviderConfigService {
       },
       config: fullConfig,
       isDefault: config.isDefault,
-      isEnabled: config.isEnabled,
-      priority: config.priority,
       createdAt: config.createdAt,
       updatedAt: config.updatedAt,
     };
@@ -445,10 +406,7 @@ class ProviderConfigService {
 
   async getProviderConfigForUse(providerName: string): Promise<Record<string, any> | null> {
     const config = await this.getProviderConfigByName(providerName);
-    if (!config || !config.isEnabled) {
-      return null;
-    }
-    return config.config;
+    return config?.config ?? null;
   }
 
   async getProviderConfigFields(providerTypeId: string): Promise<ProviderConfigField[]> {

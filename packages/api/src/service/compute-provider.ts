@@ -137,7 +137,6 @@ async function ensureProviderConfig(cloudProviderId: string): Promise<void> {
   await db.insert(providerConfig).values({
     id,
     providerTypeId: type!.id,
-    name: "Gitterm",
     encryptedCredentials: getEncryptionService().encryptForRecord(
       "{}",
       encryptionContext("provider-config", id, type!.id),

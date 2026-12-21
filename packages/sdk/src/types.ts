@@ -195,8 +195,13 @@ export type WorkspaceCreateInput = {
    * shared one. At most one GitHub and one Google connection; any number of MCP/Executor ones.
    * A GitHub connection renews Git/gh credentials automatically; a Google connection injects
    * keyless ADC/gcloud auth. Cannot be combined with `repositoryCredentials` for GitHub.
+   *
+   * With a `repo` and no GitHub connection named, the one covering the repository is attached
+   * automatically. Your default connections (`connections.setDefault`) are attached too.
    */
   connections?: string[];
+  /** Attach your default connections as well as `connections`. Defaults to true. */
+  defaultConnections?: boolean;
   /** Defaults from the selected provider. */
   persistent?: boolean;
   /**
@@ -330,6 +335,8 @@ export type Connection = {
   status: ConnectionStatus;
   connectedAt: string;
   details: ConnectionDetails;
+  /** Added to every new workspace you create (`connections.list` only). */
+  isDefault?: boolean;
 };
 
 export type CreateConnectionInput =

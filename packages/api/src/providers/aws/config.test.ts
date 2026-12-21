@@ -17,14 +17,12 @@ test("region resolution refuses to fall back to another region's resources", asy
   );
 });
 
-test("disabled region config cannot fall through to another enabled config", async () => {
+test("a region whose config is missing cannot fall through to another config", async () => {
   spyOn(db.query.cloudProvider, "findMany").mockResolvedValue([
     { providerConfigId: "config", regions: [{ externalRegionIdentifier: "eu-central-1" }] },
   ] as any);
-  spyOn(getProviderConfigService(), "getProviderConfigById").mockResolvedValue({
-    isEnabled: false,
-  } as any);
+  spyOn(getProviderConfigService(), "getProviderConfigById").mockResolvedValue(null);
   const fallback = spyOn(getProviderConfigService(), "getProviderConfigForUse");
-  await expect(new AwsProvider().getConfig("eu-central-1")).rejects.toThrow("config is disabled");
+  await expect(new AwsProvider().getConfig("eu-central-1")).rejects.toThrow("is not configured");
   expect(fallback).not.toHaveBeenCalled();
 });

@@ -268,6 +268,12 @@ if (workspaceEnvironment) {
               string: true,
               description: "Connections to attach, e.g. github",
             },
+            "default-connections": {
+              type: "boolean",
+              default: true,
+              description:
+                "Attach your default connections too (--no-default-connections leaves them off)",
+            },
           }),
       (argv) => runMove(argv),
     )
@@ -340,6 +346,12 @@ if (workspaceEnvironment) {
                 type: "array",
                 string: true,
                 description: "Connections to attach, e.g. github",
+              },
+              "default-connections": {
+                type: "boolean",
+                default: true,
+                description:
+                  "Attach your default connections too (--no-default-connections leaves them off)",
               },
             }),
           (argv) => runT3Link(argv),
