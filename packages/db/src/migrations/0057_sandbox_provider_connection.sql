@@ -2,7 +2,6 @@ CREATE TABLE "sandbox_provider_connection" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" text NOT NULL,
 	"provider_key" text NOT NULL,
-	"auth_type" text DEFAULT 'oauth' NOT NULL,
 	"account_id" text,
 	"account_label" text,
 	"encrypted_auth" text,

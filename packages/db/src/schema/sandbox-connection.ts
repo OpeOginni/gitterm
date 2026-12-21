@@ -16,8 +16,6 @@ export const sandboxProviderConnection = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     /** `boat` or `instabox`. */
     providerKey: text("provider_key").notNull(),
-    /** `oauth` today; `api_key` is reserved. */
-    authType: text("auth_type").notNull().default("oauth"),
     /** Boat organization or InstaBox workspace the grant reaches. */
     accountId: text("account_id"),
     accountLabel: text("account_label"),

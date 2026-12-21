@@ -1,5 +1,5 @@
 {
-  "id": "e9712215-4126-4de7-a85a-bc412b9e2db4",
+  "id": "32b7abfa-d10e-43bf-90f6-c5087a4f9694",
   "prevId": "6e18066e-f73c-4599-ac5f-1373366b91c6",
   "version": "7",
   "dialect": "postgresql",
@@ -4950,13 +4950,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "auth_type": {
-          "name": "auth_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'oauth'"
         },
         "account_id": {
           "name": "account_id",
