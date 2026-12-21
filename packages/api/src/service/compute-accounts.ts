@@ -303,11 +303,23 @@ async function fetchAccount(
     const account = resolveBoatAccount(me?.user ?? null, orgs.orgs, preferredAccountId);
     return account.accountId ? { ...account, accountId: account.accountId } : null;
   }
-  const me = await getJson(`${instaboxBaseUrl(baseURL)}/v1/me`, accessToken).catch(() => null);
-  if (me?.userId == null) return null;
+  // A grant reaches the one workspace the user picked, which is what the account is.
+  const base = instaboxBaseUrl(baseURL);
+  const [me, orgs] = await Promise.all([
+    getJson(`${base}/v1/me`, accessToken).catch(() => null),
+    getJson(`${base}/v1/orgs`, accessToken).catch(() => null),
+  ]);
+  const workspace =
+    Array.isArray(orgs?.orgs) && orgs.orgs.length === 1
+      ? orgs.orgs[0]
+      : me?.orgId
+        ? { id: me.orgId, name: me.org?.name }
+        : null;
+  if (!workspace?.id) return null;
   return {
-    accountId: String(me.userId),
-    accountLabel: me.name || me.login || me.email || "InstaBox workspace",
+    accountId: String(workspace.id),
+    accountLabel:
+      (workspace.personal ? me?.name || me?.login : workspace.name) || "InstaBox workspace",
   };
 }
 
@@ -553,6 +565,20 @@ export async function completeComputeAccountOAuth(
       message: `${name} refused the sign-in. Try again.`,
     });
   const tokens = result.tokens;
+  // InstaBox's consent page lets users untick permissions, and its token answer lists the ones
+  // granted; without all of them GitTerm could create machines it can't stop or delete.
+  const granted = new Set(tokens.scope?.split(/\s+/) ?? endpoints.scopes.split(" "));
+  const missing =
+    provider === "instabox"
+      ? endpoints.scopes.split(" ").filter((scope) => !granted.has(scope))
+      : [];
+  if (missing.length) {
+    await revokeGrant(provider, tokens);
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `${name} didn't grant every permission GitTerm needs (missing ${missing.join(", ")}). Connect again and leave them all ticked.`,
+    });
+  }
   const account = await fetchAccount(
     provider,
     tokens.accessToken,
@@ -568,17 +594,9 @@ export async function completeComputeAccountOAuth(
       .for("update");
     if (!locked) return { error: signInExpired() };
     const existing = decryptAuth(locked);
-    // A reconnect whose account lookup failed keeps the account it had; a first sign-in can't
-    // tell which account it reaches, so it is refused.
-    const identity =
-      account ??
-      (locked.status === "pending"
-        ? null
-        : {
-            accountId: locked.accountId,
-            accountLabel: locked.accountLabel ?? `${name} account`,
-            orgId: existing.orgId,
-          });
+    // Without the account the tokens reach, a switch to another one would go unnoticed, so the
+    // sign-in is refused and any current connection kept as it is.
+    const identity = account;
     if (!identity)
       return {
         error: new TRPCError({
@@ -586,11 +604,9 @@ export async function completeComputeAccountOAuth(
           message: `Could not read your ${name} account. Try again.`,
         }),
       };
-    // Sandboxes and snapshots live in the account they were made in, so a reconnect to another
-    // account or organization would strand them.
-    const switched =
-      (locked.accountId && identity.accountId && locked.accountId !== identity.accountId) ||
-      (existing.orgId ?? null) !== (identity.orgId ?? null);
+    // Sandboxes and snapshots live in the account (Boat place, InstaBox workspace) they were
+    // made in, so a reconnect to another one would strand them.
+    const switched = Boolean(locked.accountId) && locked.accountId !== identity.accountId;
     if (locked.status !== "pending" && switched) {
       const blockers = await connectionBlockers(tx, locked.id);
       if (blockers.length)

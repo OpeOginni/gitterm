@@ -34,6 +34,7 @@ const proxyCache = await import("../service/proxy-cache");
 const providerConfig = await import("../service/config/provider-config");
 const { internalRouter } = await import("./internal");
 const { workspaceRouter } = await import("./workspace/managment");
+const { userRouter } = await import("./user/user");
 const { proxyResolverRouter } = await import("./proxy");
 const { getWorkspacePortUrl } = await import("../utils/routing");
 const { Hono } = await import("hono");
@@ -545,6 +546,41 @@ integration(
       await db
         .delete(sandboxProviderConnection)
         .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a provider the plan can't use can be the default once the user connects their own account",
+  async () => {
+    const [boat] = await db
+      .select({ id: cloudProvider.id })
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const users = userRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    providerKeys = ["gitterm"];
+    let connectionId: string | undefined;
+    try {
+      await expect(users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).rejects.toThrow(
+        "Your plan can't use this provider",
+      );
+      const [connection] = await db
+        .insert(sandboxProviderConnection)
+        .values({ userId, providerKey: "boat", status: "connected" })
+        .returning();
+      connectionId = connection!.id;
+      expect(await users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).toMatchObject({
+        cloudProviderId: boat!.id,
+      });
+    } finally {
+      providerKeys = null;
+      await users.setDefaultCloudProvider({ cloudProviderId: null });
+      if (connectionId)
+        await db
+          .delete(sandboxProviderConnection)
+          .where(eq(sandboxProviderConnection.id, connectionId));
     }
   },
 );

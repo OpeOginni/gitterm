@@ -624,6 +624,23 @@ export function canRunOnProvider(
 }
 
 /** The user's saved default, else the deployment's preferred provider, else the first one. */
+/**
+ * Whether a workspace may run on a provider: the user's own compute account there bills them
+ * directly, so their plan doesn't limit it; one only users' own accounts run on needs one.
+ */
+export function canRunWorkspaceOn(
+  entitlements: Entitlements,
+  accounts: Map<string, { account: ComputeAccountView | null; hidden: boolean }>,
+  providerKey: string,
+): boolean {
+  const own = accounts.get(providerKey);
+  if (own?.hidden) return false;
+  // One needing a new sign-in stays eligible, so a create says to reconnect it.
+  return own?.account
+    ? isProviderImplemented(providerKey) && supportsWorkload(providerKey, "workspace")
+    : canRunOnProvider(entitlements, providerKey, "workspace");
+}
+
 export function pickDefaultProvider<T extends { id: string; preferredDefault: boolean }>(
   eligible: T[],
   savedProviderId: string | null | undefined,
@@ -666,16 +683,9 @@ async function resolveWorkspaceCreateIntent(
   const accounts = rawInput.useGittermCredits
     ? new Map<string, { account: ComputeAccountView | null; hidden: boolean }>()
     : await userComputeAccounts(userId, providerRows);
-  const eligibleProviders = providerRows.filter((candidate) => {
-    const own = accounts.get(candidate.providerKey);
-    // Only users' own accounts run there, and this user has none.
-    if (own?.hidden) return false;
-    // One needing a new sign-in stays eligible, so the create says to reconnect it.
-    return own?.account
-      ? isProviderImplemented(candidate.providerKey) &&
-          supportsWorkload(candidate.providerKey, "workspace")
-      : canRunOnProvider(entitlements, candidate.providerKey, "workspace");
-  });
+  const eligibleProviders = providerRows.filter((candidate) =>
+    canRunWorkspaceOn(entitlements, accounts, candidate.providerKey),
+  );
 
   let candidates = eligibleProviders;
   if (providerSelection) {
@@ -1421,10 +1431,7 @@ export const workspaceRouter = router({
     // account bills them directly, so their plan doesn't limit it.
     const catalogEligible = (providerKey: string) =>
       providerKeySchema.safeParse(providerKey).success &&
-      !accounts.get(providerKey)?.hidden &&
-      (accounts.get(providerKey)?.account
-        ? isProviderImplemented(providerKey) && supportsWorkload(providerKey, "workspace")
-        : canRunOnProvider(entitlements, providerKey, "workspace"));
+      canRunWorkspaceOn(entitlements, accounts, providerKey);
     const effectiveDefaultProvider = pickDefaultProvider(
       providers.filter((provider) => catalogEligible(provider.providerKey)),
       currentUser?.defaultCloudProviderId,

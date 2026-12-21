@@ -850,32 +850,93 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
     expect((await getConnectedAccountForUser(owner, "boat"))!.status).toBe("connected");
   });
 
-  test("an account that can't be identified fails a first sign-in and keeps a reconnect's", async () => {
+  test("an account that can't be identified fails the sign-in and keeps the current one", async () => {
     const realFetch = provider.fetch;
     const profileDown = async (url: string, init?: RequestInit) =>
       url.endsWith("/api/v1/orgs") ? new Response("down", { status: 503 }) : realFetch(url, init);
     setComputeAccountFetch(profileDown);
     await expect(connect()).rejects.toThrow("Could not read your Boat account");
     expect(await getConnectedAccountForUser(owner, "boat")).toBeNull();
-    // The tokens it got are not kept, so they are revoked.
-    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1"]);
 
     setComputeAccountFetch(realFetch);
     const { id } = await connect();
+    // The tokens might reach another account, so a reconnect is refused too.
     setComputeAccountFetch(profileDown);
-    await connect();
-    expect(await getConnectedAccountForUser(owner, "boat")).toMatchObject({
-      accountId: "team_9",
-      accountLabel: "Acme",
-      status: "connected",
+    await expect(connect()).rejects.toThrow("Could not read your Boat account");
+    expect(await getComputeAccountAccessToken(id)).toMatchObject({ accessToken: "access-2" });
+    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1", "refresh-3"]);
+  });
+
+  test("a Boat place that is no longer the active one is the same account", async () => {
+    provider.orgs = [
+      { id: "me_1", name: "octo", type: "personal", active: true },
+      { id: "team_9", name: "Acme", type: "org" },
+    ];
+    const { id } = await connect();
+    const workspaceId = await runningWorkspace(id, providerId);
+    try {
+      // Calls now have to name the place, but it is still the account the sandbox lives in.
+      provider.orgs = [
+        { id: "me_1", name: "octo", type: "personal" },
+        { id: "team_9", name: "Acme", type: "org", active: true },
+      ];
+      await connect();
+      expect(await getComputeAccountAccessToken(id)).toMatchObject({ orgId: "me_1" });
+    } finally {
+      await db.delete(workspace).where(eq(workspace.id, workspaceId));
+    }
+  });
+
+  test("an InstaBox grant is its workspace, and needs every permission", async () => {
+    const config = (name: string) =>
+      name === "instabox" ? { oauthClientId: "ibapp_1", oauthClientSecret: "ibsec_1" } : null;
+    spyOn(getProviderConfigService(), "getProviderConfigForUse").mockImplementation(
+      async (name: string) => config(name),
+    );
+    spyOn(getProviderConfigService(), "getProviderConfigByName").mockImplementation(
+      async (name: string) =>
+        config(name) ? ({ isEnabled: true, config: config(name) } as never) : null,
+    );
+    let scope = "machines:read machines:write images:read images:write images:delete";
+    const revoked: string[] = [];
+    setComputeAccountFetch(async (url: string, init?: RequestInit) => {
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      if (url.endsWith("/oauth/token"))
+        return Response.json({
+          access_token: "iboa_1",
+          refresh_token: "ibor_1",
+          expires_in: 3600,
+          scope,
+        });
+      if (url.endsWith("/oauth/revoke")) {
+        revoked.push(body.get("token")!);
+        return new Response(null, { status: 200 });
+      }
+      if (url.endsWith("/v1/me")) return Response.json({ userId: 42, name: "Octo" });
+      if (url.endsWith("/v1/orgs"))
+        return Response.json({ orgs: [{ id: "org_5", name: "Team X", personal: false }] });
+      return new Response("not found", { status: 404 });
     });
-    expect(await getComputeAccountAccessToken(id)).toMatchObject({
-      accessToken: "access-3",
-      orgId: "team_9",
+    const connectInstabox = async () => {
+      const { authorizeUrl } = await startComputeAccountOAuth(owner, "instabox");
+      const url = new URL(authorizeUrl);
+      return completeComputeAccountOAuth(owner, "instabox", {
+        code: "iboc_1",
+        state: url.searchParams.get("state")!,
+        iss: "https://api.instabox.sh",
+      });
+    };
+
+    // An unticked permission would leave machines GitTerm can't delete.
+    await expect(connectInstabox()).rejects.toThrow("missing machines:delete");
+    expect(revoked).toEqual(["ibor_1"]);
+    expect(await getConnectedAccountForUser(owner, "instabox")).toBeNull();
+
+    scope += " machines:delete";
+    expect((await connectInstabox()).accountLabel).toBe("Team X");
+    expect(await getConnectedAccountForUser(owner, "instabox")).toMatchObject({
+      accountId: "org_5",
     });
-    // A reconnect to the same account leaves the grant it replaced alone: the provider may treat
-    // both sign-ins as one grant.
-    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1"]);
   });
 
   test("a reconnect to another account revokes the grant it leaves, or its own when refused", async () => {

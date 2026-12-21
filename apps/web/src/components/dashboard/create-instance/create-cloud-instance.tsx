@@ -868,6 +868,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                 )}
             </div>
           )}
+          {/* With one size there is no picker, but its lease must still be shown. */}
+          {availableMachineProfiles.length <= 1 &&
+            hasMacLease(selectedCloudProvider, selectedMachineProfile) && (
+              <p className="text-[12.5px] text-fg-3 sm:col-span-2">{MAC_LEASE_NOTE}</p>
+            )}
 
           {canKeepAlwaysOn ? (
             <label className="flex items-start gap-2.5 text-[13px] sm:col-span-2">
