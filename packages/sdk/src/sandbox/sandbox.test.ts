@@ -685,7 +685,7 @@ describe("preview visibility", () => {
   test("a preview served by Gitterm is the URL to open; direct access stays for proxies", async () => {
     const { preview, stored, asked } = (await previewOn("either", true, true)) as {
       preview: Awaited<ReturnType<ReturnType<typeof createSandboxClient>["preview"]>>;
-      stored: { url: string };
+      stored: { url: string; viaGitterm?: boolean };
       asked: unknown[];
     };
     expect(asked).toEqual([{ public: true }]);
@@ -697,6 +697,7 @@ describe("preview visibility", () => {
     expect(preview.url).toEndWith("/gitterm");
     expect(preview.access.url).toStartWith("http://localhost:");
     expect(stored.url).toBe(preview.url);
+    expect(stored.viaGitterm).toBe(true);
   });
 
   test("a provider that can do either follows the sandbox's choice", async () => {

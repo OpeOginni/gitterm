@@ -37,6 +37,13 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
         previews: {
           p: { port: 3000, jobId: null, url: "https://3000-tests.example", public: true },
           q: { port: 5173, jobId: null, url: "https://5173-tests.example", public: false },
+          r: {
+            port: 8080,
+            jobId: null,
+            url: "https://8080-tests.gitterm.dev",
+            public: false,
+            viaGitterm: true,
+          },
         },
       }),
       record({
@@ -58,16 +65,35 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
   expect(rows[0]).toEqual({
     id: "tests",
     title: "Integration tests",
-    detail: "1 running · :3000 · :5173 · E2B",
+    detail: "1 running · :3000 · :5173 · :8080 · E2B",
     state: "running",
     where: "E2B",
     running: 1,
     createdAt: "2026-11-03T11:00:00.000Z",
     expiresAt: null,
-    // Each preview says whether it is public, shown when hovering its chip.
+    // Each preview says whether it is public or served via GitTerm, so the GUI knows which open directly.
     previews: [
-      { port: 3000, url: "https://3000-tests.example", label: null, public: true },
-      { port: 5173, url: "https://5173-tests.example", label: null, public: false },
+      {
+        port: 3000,
+        url: "https://3000-tests.example",
+        label: null,
+        public: true,
+        viaGitterm: false,
+      },
+      {
+        port: 5173,
+        url: "https://5173-tests.example",
+        label: null,
+        public: false,
+        viaGitterm: false,
+      },
+      {
+        port: 8080,
+        url: "https://8080-tests.gitterm.dev",
+        label: null,
+        public: false,
+        viaGitterm: true,
+      },
     ],
   });
   expect(rows[1]!.detail).toBe("paused · :8080 · GitTerm Cloud");

@@ -65,6 +65,8 @@ export type SandboxRecord = SandboxRef & {
       jobId: string | null;
       url: string;
       public: boolean;
+      /** True when GitTerm serves the preview (private previews open with a GitTerm login). Absent on older records. */
+      viaGitterm?: boolean;
       /** What the preview is, shown to the user, such as "Web app". Absent on older records. */
       name?: string;
     }

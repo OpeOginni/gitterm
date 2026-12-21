@@ -578,6 +578,7 @@ export function createSandboxClient(options: {
           return response.status;
         })
         .catch(() => null);
+      const viaGitterm = Boolean(gittermUrl);
       await store.update(record, (stored) => {
         const name =
           input.name === undefined
@@ -588,6 +589,7 @@ export function createSandboxClient(options: {
           jobId,
           url,
           public: wantPublic,
+          viaGitterm,
           ...(name ? { name } : {}),
         };
       });
@@ -595,7 +597,7 @@ export function createSandboxClient(options: {
         url,
         port: input.port,
         public: wantPublic,
-        viaGitterm: Boolean(gittermUrl),
+        viaGitterm,
         access,
         ready,
         unauthenticatedStatus,

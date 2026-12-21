@@ -72,40 +72,71 @@ function SandboxCard(row, open, i18n) {
     );
   }
   if (row.previews.length > 0) {
+    const proxyHints = [];
     lines.push(
       ui.row(
         { w: "full", gap: 6, pl: INDENT, pt: 2, wrap: true },
-        row.previews.map((preview) =>
-          ui.row(
-            {
-              key: preview.url,
-              role: "button",
-              label: `Open ${preview.url}`,
-              help: `${preview.public ? "Public" : "Private: opens with your GitTerm login or access header"}\n${preview.url}`,
-              h: 22,
-              px: 8,
-              gap: 4,
-              radius: 11,
-              align: "center",
-              border: "border-weak",
-              borderWidth: 1,
-              hover: "surface-hover",
-              press: "surface-press",
-              onPress: open(preview.url),
-            },
+        row.previews.map((preview) => {
+          const direct = Boolean(preview.public || preview.viaGitterm);
+          const proxyCommand = `gitterm sandbox preview ${row.id} ${preview.port} --serve`;
+          if (!direct) {
+            proxyHints.push({ port: preview.port, command: proxyCommand });
+          }
+          return ui.row(
+            direct
+              ? {
+                  key: preview.url,
+                  role: "button",
+                  label: `Open ${preview.url}`,
+                  help: `${preview.public ? "Public" : "Private: opens with your GitTerm login"}\n${preview.url}`,
+                  h: 22,
+                  px: 8,
+                  gap: 4,
+                  radius: 11,
+                  align: "center",
+                  border: "border-weak",
+                  borderWidth: 1,
+                  hover: "surface-hover",
+                  press: "surface-press",
+                  onPress: open(preview.url),
+                }
+              : {
+                  key: preview.url,
+                  help: `Private preview: requires an access header.\nOpen via local proxy: ${proxyCommand}`,
+                  h: 22,
+                  px: 8,
+                  gap: 4,
+                  radius: 11,
+                  align: "center",
+                  border: "border-weak",
+                  borderWidth: 1,
+                },
             [
               Boolean(preview.label) &&
-                ui.text(preview.label, { size: 12, color: "text-interactive", noWrap: true }),
+                ui.text(preview.label, {
+                  size: 12,
+                  color: direct ? "text-interactive" : "text-weak",
+                  noWrap: true,
+                }),
               ui.text(`:${preview.port}`, {
                 size: 12,
                 mono: true,
-                color: preview.label ? "text-weak" : "text-interactive",
+                color: !direct || preview.label ? "text-weak" : "text-interactive",
               }),
             ],
-          ),
-        ),
+          );
+        }),
       ),
     );
+    for (const hint of proxyHints) {
+      lines.push(
+        ui.text(`Private :${hint.port} — open locally with: ${hint.command}`, {
+          size: 11,
+          color: "text-weak",
+          pl: INDENT,
+        }),
+      );
+    }
   }
   return ui.col(
     {

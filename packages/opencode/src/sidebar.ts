@@ -12,7 +12,13 @@ export type SidebarRow = {
   createdAt: string;
   expiresAt: string | null;
   /** Previews with a URL; see `previewLabel`. */
-  previews: { port: number; url: string; label: string | null; public: boolean }[];
+  previews: {
+    port: number;
+    url: string;
+    label: string | null;
+    public: boolean;
+    viaGitterm: boolean;
+  }[];
 };
 
 /** Live sandboxes for one checkout, newest first, as short sidebar lines. */
@@ -60,6 +66,7 @@ export function sidebarRows(
             url: preview.url,
             label: previewLabel(preview, record.jobs),
             public: preview.public,
+            viaGitterm: Boolean(preview.viaGitterm),
           })),
       };
     });
