@@ -4,17 +4,21 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily, so a new agent release that breaks GitTerm shows up without a PR.
+  schedule:
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
     name: Lint, Format & Typecheck
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,10 +61,15 @@ jobs:
       - name: Typecheck
         run: bun run check-types
 
-  opencode:
-    name: OpenCode and T3 compatibility
+  agents:
+    # Pinned: the versions GitTerm ships. Latest: each agent's newest release, to warn early.
+    name: Agent compatibility (${{ matrix.channel }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [pinned, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -69,23 +78,43 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Install matching OpenCode CLI
+      - name: Install agents
+        env:
+          CHANNEL: ${{ matrix.channel }}
         run: |
-          VERSION=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
-          npm install --prefix "$RUNNER_TEMP/opencode" "@opencode/cli@$VERSION" --no-audit --fund=false
-      # The smoke imports the OpenCode plugin, which resolves @gitterm/sdk and @gitterm/move from their built dist.
-      - name: Build SDK and move flows
-        run: bunx turbo -F @gitterm/sdk -F @gitterm/move build
+          if [ "$CHANNEL" = latest ]; then
+            OPENCODE=latest T3=latest
+            echo "PI_SMOKE_PACKAGE=@earendil-works/pi-coding-agent@latest" >> "$GITHUB_ENV"
+          else
+            OPENCODE=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
+            T3=0.1.16
+          fi
+          npm install --prefix "$RUNNER_TEMP/agents" "@opencode/cli@$OPENCODE" "t3@$T3" --no-audit --fund=false
+          echo "Agents ($CHANNEL): OpenCode $("$RUNNER_TEMP/agents/node_modules/.bin/opencode" --version), $("$RUNNER_TEMP/agents/node_modules/.bin/t3" --version)" >> "$GITHUB_STEP_SUMMARY"
+      # The smokes import the OpenCode plugin and the move flows, which resolve built packages;
+      # the Pi workspace writes the browser terminal's built page.
+      - name: Build packages
+        run: bunx turbo -F @gitterm/sdk -F @gitterm/move -F @gitterm/agent-runtime -F @gitterm/terminal build
       - name: Test real OpenCode server
+        if: ${{ !cancelled() }}
         run: bun run test:opencode
         env:
-          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/opencode/node_modules/.bin/opencode
+          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/opencode
           OPENCODE_SMOKE_ROOT: ${{ runner.temp }}
-      - name: Install T3
-        run: npm install --prefix "$RUNNER_TEMP/t3code" t3@0.1.16 --no-audit --fund=false
       - name: Test T3 with OpenCode V2
+        if: ${{ !cancelled() }}
         run: bun scripts/t3code-smoke.ts
         env:
-          T3_SMOKE_BINARY: ${{ runner.temp }}/t3code/node_modules/.bin/t3
-          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/opencode/node_modules/.bin/opencode
+          T3_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/t3
+          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/opencode
           T3_SMOKE_ROOT: ${{ runner.temp }}
+      - name: Test T3 Code moving threads to a linked workspace
+        if: ${{ !cancelled() }}
+        run: bun scripts/t3-cloud-smoke.ts
+        env:
+          T3_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/t3
+      - name: Test a Pi workspace in Docker
+        if: ${{ !cancelled() }}
+        run: bun test packages/move/src/agents/pi.docker.test.ts
+        env:
+          GITTERM_SANDBOX_DOCKER_TESTS: "1"

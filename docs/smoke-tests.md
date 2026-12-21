@@ -103,7 +103,7 @@ server. Set `GITTERM_E2E_TIMEOUT_MS=360000` to see setup failures that a shorter
 ## 5. Moving sessions
 
 ```sh
-bun scripts/t3-cloud-smoke.ts   # T3 Code linking, delegate_task and T3's own move; Claude Code (Haiku), with your login
+bun scripts/t3-cloud-smoke.ts   # T3 Code linking and T3's own move; no model needed
 ```
 
 Then by hand, once per agent, against a real server: `npx @gitterm/cli@latest setup` in a scratch HOME,
