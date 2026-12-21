@@ -36,6 +36,7 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
         jobs: { j1: { status: "running" } as SandboxRecord["jobs"][string] },
         previews: {
           p: { port: 3000, jobId: null, url: "https://3000-tests.example", public: true },
+          q: { port: 5173, jobId: null, url: "https://5173-tests.example", public: false },
         },
       }),
       record({
@@ -56,12 +57,16 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
   expect(rows[0]).toEqual({
     id: "tests",
     title: "Integration tests",
-    detail: "1 running · :3000 · e2b",
+    detail: "1 running · :3000 · :5173 · e2b",
     state: "running",
     repo: "gitterm",
     provider: "e2b",
     running: 1,
-    previews: [{ port: 3000, url: "https://3000-tests.example", label: null }],
+    // Each preview says whether it is public, for the desktop app's access icon.
+    previews: [
+      { port: 3000, url: "https://3000-tests.example", label: null, public: true },
+      { port: 5173, url: "https://5173-tests.example", label: null, public: false },
+    ],
   });
   expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
   expect(rows[1]).toMatchObject({ repo: null, running: 0, previews: [] });

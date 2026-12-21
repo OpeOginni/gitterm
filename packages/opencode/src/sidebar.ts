@@ -11,7 +11,7 @@ export type SidebarRow = {
   /** Jobs still running. */
   running: number;
   /** Previews with a URL to open, and what to call each: see `previewLabel`. */
-  previews: { port: number; url: string; label: string | null }[];
+  previews: { port: number; url: string; label: string | null; public: boolean }[];
 };
 
 /** Live sandboxes for one checkout, newest first, as short sidebar lines. */
@@ -53,6 +53,7 @@ export function sidebarRows(
             port: preview.port,
             url: preview.url,
             label: previewLabel(preview, record.jobs),
+            public: preview.public,
           })),
       };
     });

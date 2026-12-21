@@ -6,20 +6,35 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const REFRESH_MS = 3000;
-/** @type {Record<string, { label: string, color: Color, fill: Color }>} */
+/** Card lines start under the name, past the 10-point status slot and its gap. */
+const INDENT = 18;
+/** @type {Record<string, { label: string, color: Color, fill: Color, busy?: boolean }>} */
 const STATUS = {
   running: { label: "Running", color: "status-success", fill: "status-success-bg" },
-  pending: { label: "Creating", color: "status-info", fill: "status-info-bg" },
+  pending: { label: "Creating", color: "status-info", fill: "status-info-bg", busy: true },
   paused: { label: "Paused", color: "status-warning", fill: "status-warning-bg" },
-  deleting: { label: "Deleting", color: "status-danger", fill: "status-danger-bg" },
+  deleting: { label: "Deleting", color: "status-danger", fill: "status-danger-bg", busy: true },
+};
+/** Logos in icons/; other providers get the app's generic cube. */
+const PROVIDER_ICON = {
+  e2b: "e2b",
+  daytona: "daytona",
+  modal: "modal",
+  vercel: "vercel",
+  gitterm: "gitterm",
 };
 
-/** One sandbox: name and status, repo and provider, running jobs, and its named previews. */
+/** One sandbox: name and status, repo and provider, running jobs, and its previews. */
 function SandboxCard(row, open) {
   const status = STATUS[row.state] || STATUS.paused;
   const lines = [
     ui.row({ w: "full", gap: 8, align: "center" }, [
-      ui.box({ w: 6, h: 6, radius: 3, fill: status.color }),
+      // A dot while it is up or paused; a spinning ring while it is being created or deleted.
+      ui.row({ w: 10, h: 10, align: "center", justify: "center" }, [
+        status.busy
+          ? ui.icon("spinner", { size: 10, color: status.color })
+          : ui.box({ w: 6, h: 6, radius: 3, fill: status.color }),
+      ]),
       ui.text(row.title, {
         size: 13,
         weight: "medium",
@@ -32,33 +47,36 @@ function SandboxCard(row, open) {
         ui.text(status.label, { size: 11, weight: "medium", color: status.color, noWrap: true }),
       ]),
     ]),
-    ui.text([row.repo, row.provider].filter(Boolean).join(" · "), {
-      size: 12,
-      color: "text-weak",
-      truncate: true,
-      pl: 14,
-    }),
+    ui.row({ w: "full", gap: 5, pl: INDENT, align: "center" }, [
+      ui.icon(PROVIDER_ICON[row.provider] || "cube", { size: 12, color: "icon-weak" }),
+      ui.text([row.repo, row.provider].filter(Boolean).join(" · "), {
+        size: 12,
+        color: "text-weak",
+        truncate: true,
+        shrink: true,
+      }),
+    ]),
   ];
   if (row.running > 0) {
     lines.push(
       ui.text(`${row.running} ${row.running === 1 ? "job" : "jobs"} running`, {
         size: 12,
         color: "text-weak",
-        pl: 14,
+        pl: INDENT,
       }),
     );
   }
   if (row.previews.length > 0) {
     lines.push(
       ui.row(
-        { w: "full", gap: 6, pl: 14, pt: 2, wrap: true },
+        { w: "full", gap: 6, pl: INDENT, pt: 2, wrap: true },
         row.previews.map((preview) =>
           ui.row(
             {
               key: preview.url,
               role: "button",
               label: `Open ${preview.url}`,
-              help: preview.url,
+              help: `${preview.public ? "Public" : "Private: opens with your GitTerm login or access header"}\n${preview.url}`,
               h: 22,
               px: 8,
               gap: 4,
@@ -71,6 +89,7 @@ function SandboxCard(row, open) {
               onPress: open(preview.url),
             },
             [
+              ui.icon(preview.public ? "globe" : "lock", { size: 12, color: "icon-weak" }),
               // "Web app :3000", or ":3000" for a preview with nothing to call it by.
               Boolean(preview.label) &&
                 ui.text(preview.label, { size: 12, color: "text-interactive", noWrap: true }),
@@ -127,7 +146,7 @@ module.exports = plugin.defineWindow((ctx) => {
     id: "sandboxes",
     title: "GitTerm Sandboxes",
     description: "This checkout's live GitTerm sandboxes",
-    icon: "server",
+    icon: "gitterm",
     render: (view, props) => {
       if (props.directory !== directory) {
         directory = props.directory;
@@ -137,7 +156,8 @@ module.exports = plugin.defineWindow((ctx) => {
       const open = (href) => view.Handler(() => Links.Open({ href, sessionId: props.sessionId }));
       return view.Memo("sandboxes", `${directory}:${changed.Version()}`, () =>
         ui.col({ w: "full", h: "full", fill: "bg-base", pad: 16, gap: 12, scrollY: true }, [
-          ui.row({ w: "full", align: "center" }, [
+          ui.row({ w: "full", gap: 6, align: "center" }, [
+            ui.icon("gitterm", { size: 14, color: "icon-base" }),
             ui.text("GitTerm Sandboxes", {
               size: 13,
               weight: "semibold",
