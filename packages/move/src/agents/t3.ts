@@ -75,7 +75,8 @@ function t3BaseDir(): string {
   return process.env.T3CODE_HOME || path.join(homedir(), ".t3");
 }
 
-function t3Binary(): string {
+/** This machine's `t3` command; throws when T3 Code is not installed. */
+export function t3Binary(): string {
   const candidates = [process.env.T3CODE_CLI_PATH];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter))
     if (dir) candidates.push(path.join(dir, "t3"));
@@ -113,7 +114,7 @@ function t3(args: string[]): Promise<string> {
 }
 
 /** The environment linked here at url's origin, if any. */
-async function linkedAt(url: string) {
+export async function linkedAt(url: string) {
   const origin = new URL(url).origin;
   const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
     environmentId: string;
