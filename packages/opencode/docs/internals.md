@@ -4,12 +4,17 @@ Notes for people working on this plugin: how things work, and why they work that
 
 ## Architecture
 
-The package ships two plugins, both running on the user's machine:
+The package ships three plugins, all running on the user's machine:
 
 - `dist/index.js` runs in the local OpenCode server. It registers commands, asks questions,
   transfers the checkout and conversation, and manages the workspace through the GitTerm API.
 - `dist/tui.js` runs in the terminal. It displays progress, pairing links and QR codes,
-  cloud status, and notifications.
+  cloud status, notifications, and the checkout's sandboxes.
+- `gui/` (exported as `./gui-experimental`) runs in OpenCode Desktop and the web app. It adds
+  the Sandboxes panel. It is plain CommonJS against OpenCode's experimental GUI plugin
+  contract, with no build step. It cannot read files outside the workspace, so it asks the
+  server plugin through the `gitterm.sandboxes` RPC, which returns the rows the terminal
+  sidebar shows (`sidebarRows` in `src/sidebar.ts`).
 
 The cloud workspace runs stock OpenCode, without this plugin. The local server plugin drives
 it through its HTTP API after GitTerm supplies its URL and password.

@@ -33,13 +33,16 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
         purpose: "run integration tests",
         createdAt: "2026-11-03T11:00:00.000Z",
         jobs: { j1: { status: "running" } as SandboxRecord["jobs"][string] },
-        previews: { p: { port: 3000, jobId: null, url: "", public: false } },
+        previews: {
+          p: { port: 3000, jobId: null, url: "https://3000-tests.example", public: true },
+        },
       }),
       record({
         id: "paused",
         name: "Paused",
         state: "paused",
         jobs: { j1: { status: "running" } as SandboxRecord["jobs"][string] },
+        previews: { p: { port: 8080, jobId: null, url: "", public: false } },
       }),
       record({ id: "gone", state: "terminated" }),
       record({ id: "expired", expiresAt: "2026-11-03T11:59:00.000Z" }),
@@ -54,8 +57,10 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     title: "Integration tests",
     detail: "1 running · :3000 · e2b",
     state: "running",
+    urls: ["https://3000-tests.example"],
   });
-  expect(rows[1]!.detail).toBe("paused · e2b");
+  expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
+  expect(rows[1]!.urls).toEqual([]);
 });
 
 test("long text is cut to the sidebar width", () => {

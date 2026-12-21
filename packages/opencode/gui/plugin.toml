@@ -1,0 +1,7 @@
+id = "gitterm"
+name = "GitTerm"
+version = "0.4.0"
+contract = "1.22"
+entry = "init.js"
+description = "Lists this checkout's live GitTerm sandboxes in a session panel"
+capabilities = ["server-rpc"]

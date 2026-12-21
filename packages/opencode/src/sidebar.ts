@@ -5,6 +5,8 @@ export type SidebarRow = {
   title: string;
   detail: string;
   state: SandboxRecord["state"];
+  /** Preview URLs. The desktop app links them; the terminal shows only the ports. */
+  urls: string[];
 };
 
 /** Live sandboxes for one checkout, newest first, as short sidebar lines. */
@@ -32,10 +34,32 @@ export function sidebarRows(
       ]
         .filter(Boolean)
         .join(" · ");
-      return { id: record.id, title: record.name, detail, state: record.state };
+      const urls = Object.values(record.previews)
+        .map((preview) => preview.url)
+        .filter(Boolean);
+      return { id: record.id, title: record.name, detail, state: record.state, urls };
     });
 }
 
 export function truncate(text: string, width: number): string {
   return text.length > width ? `${text.slice(0, width - 1)}…` : text;
 }
+
+/**
+ * How the desktop app reads the same rows: its Sandboxes panel (gui/init.js) asks the server
+ * plugin of the session's checkout, which reads the local records.
+ */
+export const SANDBOXES_RPC = {
+  id: "gitterm.sandboxes",
+  methods: {
+    list: {
+      input: { type: "object" as const, properties: {} },
+      output: {
+        type: "object" as const,
+        properties: { rows: { type: "array" } },
+        required: ["rows"],
+      },
+    },
+  },
+  events: {},
+} as const;

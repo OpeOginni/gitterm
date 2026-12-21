@@ -130,7 +130,11 @@ gets a message when each job finishes.
 | `sandbox_rename`   | Rename a sandbox to what it is for now (GitTerm accounts)            |
 | `sandbox_destroy`  | Delete a sandbox                                                     |
 
-The right sidebar lists this checkout's sandboxes, with what each is running.
+The terminal's right sidebar lists this checkout's sandboxes, with what each is running. In
+OpenCode Desktop and the web app, open the **Sandboxes** panel from a session's **+** menu for
+the same list, with links to the preview URLs. The first time, the app asks you to enable the
+GitTerm plugin with one permission, calling server plugin methods: the panel gets the list from
+GitTerm's server plugin, which reads the local sandbox records.
 
 ### Optional settings
 
