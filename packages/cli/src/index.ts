@@ -306,7 +306,7 @@ if (workspaceEnvironment) {
       t3
         .command(
           "link",
-          "Create a workspace for this repository and link it to T3 Code for delegate_task",
+          "Create a workspace for this repository and link it to T3 Code, to move threads or delegate tasks to",
           (b) =>
             b.options({
               ...jsonOption,

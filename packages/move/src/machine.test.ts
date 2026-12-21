@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sentSince } from "./agents/t3.js";
 import { remoteMachine } from "./machine.js";
 
 /** A workspace that is this machine's shell, which, like some providers, throws on failure. */
@@ -27,7 +26,7 @@ function shell(limit = 120_000) {
 }
 
 test("files go up and come back intact under the exe.dev command limit", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "gitterm-t3-machine-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "gitterm-machine-"));
   try {
     const { exec, commands } = shell(63_000);
     const machine = remoteMachine(exec);
@@ -52,29 +51,4 @@ test("a failing script reports its exit code instead of throwing", async () => {
     ["a b'c"],
   );
   expect(result).toEqual({ exit: 3, stdout: "a b'c" });
-});
-
-test("only real messages sent after the move count as local work", () => {
-  const record = (value: unknown) => `${JSON.stringify(value)}\n`;
-  const moved = record({ type: "user", message: { content: "move this" } });
-  const finished =
-    moved +
-    record({ type: "user", message: { content: [{ type: "tool_result", content: "moved" }] } }) +
-    record({ type: "assistant", message: { content: [{ type: "text", text: "Moved." }] } }) +
-    record({ type: "user", isMeta: true, message: { content: "caveat" } });
-  const mark = Buffer.byteLength(moved);
-  expect(sentSince(finished, mark)).toBe(false);
-  expect(sentSince(finished + record({ type: "user", message: { content: "more" } }), mark)).toBe(
-    true,
-  );
-});
-
-test("the session's mark counts bytes, so non-ASCII history doesn't hide a new message", () => {
-  const record = (value: unknown) => `${JSON.stringify(value)}\n`;
-  const moved = record({ type: "user", message: { content: `Grüße 🚀 ${"ü".repeat(200)}` } });
-  const mark = Buffer.byteLength(moved);
-  expect(sentSince(moved, mark)).toBe(false);
-  expect(sentSince(moved + record({ type: "user", message: { content: "more" } }), mark)).toBe(
-    true,
-  );
 });

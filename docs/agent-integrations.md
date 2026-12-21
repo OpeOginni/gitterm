@@ -78,15 +78,15 @@ Legacy name resolution is limited to older proxy cache entries and UI callers
 without a key. Dashboard pairing controls and MCP selection use the shared
 capability declaration as well. Unknown keys fail closed.
 
-| GitTerm capability                | OpenCode          | T3Code                       | Pi                                    |
-| --------------------------------- | ----------------- | ---------------------------- | ------------------------------------- |
-| Primary authentication            | Server password   | Native one-time pairing      | Server password (ttyd basic auth)     |
-| GitTerm run API / bots            | Server workspaces | Not implemented              | Not implemented (Pi has an RPC mode)  |
-| GitTerm-managed MCP connections   | Yes               | Not implemented              | Not implemented (Pi reads `mcp.json`) |
-| Central OAuth refresh integration | Yes               | OpenCode V2 only             | No: Pi refreshes its own `auth.json`  |
-| Native saved configs              | OpenCode          | OpenCode, Claude Code, Codex | None                                  |
-| Session moves                     | `/cloud` plugin   | `gitterm move` adapter       | Adapter plus `/cloud` extension       |
-| Dashboard session count           | Workspace plugin  | Origin bridge polls threads  | Serve command polls session files     |
+| GitTerm capability                | OpenCode          | T3Code                           | Pi                                    |
+| --------------------------------- | ----------------- | -------------------------------- | ------------------------------------- |
+| Primary authentication            | Server password   | Native one-time pairing          | Server password (ttyd basic auth)     |
+| GitTerm run API / bots            | Server workspaces | Not implemented                  | Not implemented (Pi has an RPC mode)  |
+| GitTerm-managed MCP connections   | Yes               | Not implemented                  | Not implemented (Pi reads `mcp.json`) |
+| Central OAuth refresh integration | Yes               | OpenCode V2 only                 | No: Pi refreshes its own `auth.json`  |
+| Native saved configs              | OpenCode          | OpenCode, Claude Code, Codex     | None                                  |
+| Session moves                     | `/cloud` plugin   | T3's own move; `gitterm t3 link` | Adapter plus `/cloud` extension       |
+| Dashboard session count           | Workspace plugin  | Origin bridge polls threads      | Serve command polls session files     |
 
 Pi has no server, so its workspace serves Pi in ttyd inside tmux (`packages/schema/src/pi.ts`).
 Its image is a plain Node 24 image with Pi installed by `setupCommands`; E2B has no Pi
@@ -109,20 +109,22 @@ knows the agent. It provides five session operations on a machine:
 | `notify`  | Starts the agent on a message without waiting (in the cloud, or locally).    |
 | `status`  | Says whether the session is working.                                         |
 
-T3 Code and Pi implement them as a Node script that runs on each machine (`agentScript`),
+Pi implements them as a Node script that runs on each machine (`agentScript`),
 reaching the workspace through GitTerm's `workspace.execCommand`. OpenCode implements them
 with its own server API, and reaches the workspace through that server too (its shell and
 file APIs), so OpenCode sessions move on every provider, AWS included.
 
-An adapter also says which session the calling process belongs to (`T3CODE_THREAD_ID`,
-`PI_SESSION_ID`, `OPENCODE_SESSION_ID`), and whether a user message was added after the move
-(so a return doesn't replace local work). It can add steps after a move: T3 links the
-workspace to the local T3 Code. Agents run the CLI through one `gitterm-cloud` skill, which
-`gitterm setup` installs in `~/.claude/skills` and `~/.agents/skills` (Codex, Pi and others
-read the second; a copy in Pi's own folder too makes Pi warn of a collision), with each agent's own extras: the
-OpenCode plugin, the Pi extension, T3 Code's linked environments. Native plugins are a layer
-over the same flows. OpenCode's `/cloud` plugin calls them in-process (`@gitterm/move`); Pi's
+An adapter also says which session the calling process belongs to (`PI_SESSION_ID`,
+`OPENCODE_SESSION_ID`), and whether a user message was added after the move (so a return
+doesn't replace local work). It can add steps after a move. Agents run the CLI through one
+`gitterm-cloud` skill, which `gitterm setup` installs in `~/.claude/skills` and
+`~/.agents/skills` (Codex, Pi and others read the second; a copy in Pi's own folder too makes
+Pi warn of a collision), with each agent's own extras: the OpenCode plugin and the Pi
+extension. Native plugins are a layer over the same flows. OpenCode's `/cloud` plugin calls them in-process (`@gitterm/move`); Pi's
 extension runs the CLI. Both only ask questions, show status, and report the outcome.
+
+T3 Code has no adapter: it moves threads between linked machines itself. `gitterm t3 link`
+creates a T3 Code workspace and links it to the local T3 Code.
 
 ## Gaps addressed
 

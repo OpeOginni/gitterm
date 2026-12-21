@@ -16,7 +16,7 @@ This page defines the terms the rest of the docs use. Read it once before settin
 
 - **Sandbox.** A plain remote machine your local agent uses for builds, tests, and preview servers. It runs no coding agent. See [Sandboxes overview](/docs/sandboxes/overview).
 - **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, T3 Code (which drives Codex and Claude Code), or Pi. You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
-- **`/cloud` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. In T3 Code, you can move Claude Code threads to the cloud with `gitterm move`; Codex threads stay local. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
+- **`/cloud` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code moves threads itself; `gitterm t3 link` gives it a cloud workspace to move to. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
 
 ## Managed and direct accounts
 
