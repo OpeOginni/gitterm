@@ -20,7 +20,8 @@ import {
   getConfiguredIdleTimeout,
 } from "../../utils/metering";
 import { getBilling } from "../../billing";
-import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
+import { ALWAYS_ON_LEASE_MS, keepsRunningWhenIdle } from "../../service/workspace-timeouts";
 import { renderEmail } from "../../service/email/render";
 import { sendEmail } from "../../service/email/mailer";
 import { BillingNoticeEmail } from "../../service/email/templates/billing-notice";
@@ -231,15 +232,20 @@ export const internalRouter = router({
         domain: workspace.domain,
         lastActiveAt: workspace.lastActiveAt,
         alwaysOn: workspace.alwaysOn,
+        providerConnectionId: workspace.providerConnectionId,
+        pauseWhenIdle: sandboxProviderConnection.pauseWhenIdle,
       })
       .from(workspace)
+      .leftJoin(
+        sandboxProviderConnection,
+        eq(workspace.providerConnectionId, sandboxProviderConnection.id),
+      )
       .where(eq(workspace.status, "running"));
     const entitlements = await (
       await getBilling()
     ).getEntitlementsForUsers([...new Set(runningWorkspaces.map((ws) => ws.userId))]);
-    // Always-on workspaces skip idle pausing while their owner's plan allows it.
     const candidates = runningWorkspaces.filter(
-      (ws) => !(ws.alwaysOn && entitlements.get(ws.userId)?.alwaysOn),
+      (ws) => !keepsRunningWhenIdle(ws, entitlements.get(ws.userId)?.alwaysOn),
     );
     const thresholdFor = (ws: { userId: string }): Date => {
       const timeoutMinutes =
@@ -253,21 +259,35 @@ export const internalRouter = router({
     );
 
     return idleWorkspaces.map(
-      ({ lastActiveAt: _lastActiveAt, alwaysOn: _alwaysOn, ...idleWorkspace }) => idleWorkspace,
+      ({
+        lastActiveAt: _lastActiveAt,
+        alwaysOn: _alwaysOn,
+        providerConnectionId: _providerConnectionId,
+        pauseWhenIdle: _pauseWhenIdle,
+        ...idleWorkspace
+      }) => idleWorkspace,
     );
   }),
 
-  /** Renew provider leases of running always-on workspaces (for worker). */
+  /** Renew provider leases of running workspaces that stay up while idle (for worker). */
   keepAlwaysOnWorkspacesAlive: internalProcedure.mutation(async () => {
     const workspaces = await db
-      .select(runningCloudWorkspaceColumns)
+      .select({
+        ...runningCloudWorkspaceColumns,
+        alwaysOn: workspace.alwaysOn,
+        pauseWhenIdle: sandboxProviderConnection.pauseWhenIdle,
+      })
       .from(workspace)
       .innerJoin(cloudProvider, eq(workspace.cloudProviderId, cloudProvider.id))
+      .leftJoin(
+        sandboxProviderConnection,
+        eq(workspace.providerConnectionId, sandboxProviderConnection.id),
+      )
       .where(
         and(
           eq(workspace.status, "running"),
           eq(workspace.hostingType, "cloud"),
-          eq(workspace.alwaysOn, true),
+          or(eq(workspace.alwaysOn, true), eq(sandboxProviderConnection.pauseWhenIdle, false)),
         ),
       );
     const entitlements = await (
@@ -276,7 +296,7 @@ export const internalRouter = router({
 
     let renewed = 0;
     for (const ws of workspaces) {
-      if (!entitlements.get(ws.userId)?.alwaysOn) continue;
+      if (!keepsRunningWhenIdle(ws, entitlements.get(ws.userId)?.alwaysOn)) continue;
       try {
         const provider = await getProviderByCloudProviderId(ws.providerKey, ws.cloudProviderId);
         if (!provider.keepAliveWorkspace) continue;

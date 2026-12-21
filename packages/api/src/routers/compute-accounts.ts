@@ -4,6 +4,7 @@ import { accountProcedure, protectedProcedure, router } from "../index";
 import {
   disconnectComputeAccount,
   listUserComputeAccounts,
+  setComputeAccountPauseWhenIdle,
   startComputeAccountOAuth,
 } from "../service/compute-accounts";
 
@@ -21,4 +22,9 @@ export const computeAccountsRouter = router({
   disconnect: protectedProcedure
     .input(providerInput)
     .mutation(({ ctx, input }) => disconnectComputeAccount(ctx.session.user.id, input.provider)),
+  setPauseWhenIdle: protectedProcedure
+    .input(providerInput.extend({ pauseWhenIdle: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      setComputeAccountPauseWhenIdle(ctx.session.user.id, input.provider, input.pauseWhenIdle),
+    ),
 });

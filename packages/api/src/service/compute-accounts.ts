@@ -331,6 +331,7 @@ export interface ComputeAccountSummary {
     label: string | null;
     status: "connected" | "needs_reauth";
     connectedAt: Date | null;
+    pauseWhenIdle: boolean;
   } | null;
 }
 
@@ -355,11 +356,37 @@ export async function listUserComputeAccounts(userId: string): Promise<ComputeAc
                 label: row.accountLabel,
                 status: row.status as "connected" | "needs_reauth",
                 connectedAt: row.connectedAt,
+                pauseWhenIdle: row.pauseWhenIdle,
               }
             : null,
       };
     }),
   );
+}
+
+/** Whether idle workspaces on the user's own account are paused like GitTerm-billed ones. */
+export async function setComputeAccountPauseWhenIdle(
+  userId: string,
+  provider: OAuthSandboxProviderKey,
+  pauseWhenIdle: boolean,
+): Promise<{ pauseWhenIdle: boolean }> {
+  const [row] = await db
+    .update(sandboxProviderConnection)
+    .set({ pauseWhenIdle, updatedAt: new Date() })
+    .where(
+      and(
+        eq(sandboxProviderConnection.userId, userId),
+        eq(sandboxProviderConnection.providerKey, provider),
+        ne(sandboxProviderConnection.status, "pending"),
+      ),
+    )
+    .returning({ pauseWhenIdle: sandboxProviderConnection.pauseWhenIdle });
+  if (!row)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Connect your ${computeAccountProviderName(provider)} account first.`,
+    });
+  return row;
 }
 
 /** The user's connection, or null when there is none or its first sign-in never completed. */

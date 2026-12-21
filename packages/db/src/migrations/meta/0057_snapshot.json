@@ -1,5 +1,5 @@
 {
-  "id": "32b7abfa-d10e-43bf-90f6-c5087a4f9694",
+  "id": "ac457ec9-056b-42d0-8858-d9917ac9acef",
   "prevId": "6e18066e-f73c-4599-ac5f-1373366b91c6",
   "version": "7",
   "dialect": "postgresql",
@@ -4975,6 +4975,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'pending'"
+        },
+        "pause_when_idle": {
+          "name": "pause_when_idle",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "connected_at": {
           "name": "connected_at",

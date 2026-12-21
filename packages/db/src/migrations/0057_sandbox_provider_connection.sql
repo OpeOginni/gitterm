@@ -6,6 +6,7 @@ CREATE TABLE "sandbox_provider_connection" (
 	"account_label" text,
 	"encrypted_auth" text,
 	"status" text DEFAULT 'pending' NOT NULL,
+	"pause_when_idle" boolean DEFAULT true NOT NULL,
 	"connected_at" timestamp,
 	"last_refreshed_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,

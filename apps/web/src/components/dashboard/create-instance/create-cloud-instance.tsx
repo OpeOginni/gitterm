@@ -247,7 +247,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const { data: session } = authClient.useSession();
   const { data: billingAccount } = useBillingAccount();
   const [alwaysOn, setAlwaysOn] = useState(false);
-  const canKeepAlwaysOn = billingAccount?.entitlements.alwaysOn ?? !isBillingEnabled();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
 
   const defaultGroupKey: CloudGroupKey | "" = useMemo(() => {
@@ -314,6 +313,8 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   // The user's own account bills runs here, so GitTerm's prices and plan limits don't apply.
   const billedByAccount =
     selectedCloudProvider?.account?.status === "connected" ? selectedCloudProvider.name : null;
+  const canKeepAlwaysOn =
+    billedByAccount !== null || (billingAccount?.entitlements.alwaysOn ?? !isBillingEnabled());
   // The trigger stays compact because the Cloud picker beside it already says "Your account".
   const machinePrice = (profile: MachineProfile, compact = false) => {
     if (!billedByAccount)

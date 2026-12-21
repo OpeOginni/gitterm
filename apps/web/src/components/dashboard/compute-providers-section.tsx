@@ -39,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingsEmpty } from "@/components/dashboard/settings/settings-page";
 import { Panel, PanelRow, SectionHeading, StatusDot } from "@/components/dashboard/kit";
@@ -348,6 +349,19 @@ function ProviderRow({
   onDisconnect: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const pauseWhenIdle = useMutation(
+    trpc.computeAccounts.setPauseWhenIdle.mutationOptions({
+      onSuccess: (result, { provider }) =>
+        queryClient.setQueryData(trpc.computeAccounts.list.queryKey(), (accounts) =>
+          accounts?.map((candidate) =>
+            candidate.provider === provider && candidate.connection
+              ? { ...candidate, connection: { ...candidate.connection, ...result } }
+              : candidate,
+          ),
+        ),
+      onError: (error) => toast.error(error.message),
+    }),
+  );
 
   const { cloudProvider, account } = item;
   const name = account?.providerName ?? cloudProvider?.name ?? "";
@@ -565,6 +579,36 @@ function ProviderRow({
           </div>
         </div>
       </div>
+
+      {account && connection ? (
+        <div className="flex items-start gap-4 border-t border-line py-3 pr-4 pl-16 sm:px-5 sm:pl-[68px]">
+          <div className="min-w-0 flex-1">
+            <label
+              htmlFor={`pause-when-idle-${account.provider}`}
+              className="text-[13px] font-medium text-fg-2"
+            >
+              Pause idle workspaces
+            </label>
+            <p
+              id={`pause-when-idle-${account.provider}-description`}
+              className="mt-0.5 text-[12.5px] leading-snug text-fg-3"
+            >
+              Stops workspaces on your account after they&apos;ve been idle; turn off to keep them
+              running.
+            </p>
+          </div>
+          <Switch
+            id={`pause-when-idle-${account.provider}`}
+            aria-describedby={`pause-when-idle-${account.provider}-description`}
+            checked={connection.pauseWhenIdle}
+            disabled={pauseWhenIdle.isPending}
+            onCheckedChange={(checked) =>
+              pauseWhenIdle.mutate({ provider: account.provider, pauseWhenIdle: checked })
+            }
+            className="mt-0.5"
+          />
+        </div>
+      ) : null}
 
       {expanded && hasSizes && cloudProvider ? (
         <div className="border-t border-line bg-card px-4 py-1.5 sm:px-5 sm:pl-[68px]">

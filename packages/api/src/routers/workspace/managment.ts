@@ -2582,7 +2582,8 @@ export const workspaceRouter = router({
         // Determine if this is a local workspace
         const isLocal = providerKey === "local";
 
-        if (input.alwaysOn && !isLocal && !entitlements.alwaysOn) {
+        // The user's own compute account bills an idle workspace, not GitTerm's plan.
+        if (input.alwaysOn && !isLocal && !userAccount && !entitlements.alwaysOn) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Keeping a workspace running while idle needs credits you bought.",
@@ -4302,24 +4303,34 @@ export const workspaceRouter = router({
     .input(z.object({ workspaceId: z.uuid(), alwaysOn: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       const userId = ctx.session.user.id;
-      if (input.alwaysOn && !(await (await getBilling()).getEntitlements(userId)).alwaysOn) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Always-on workspaces require a paid plan.",
-        });
+      const where = and(
+        eq(workspace.id, input.workspaceId),
+        eq(workspace.userId, userId),
+        eq(workspace.hostingType, "cloud"),
+        ne(workspace.status, "terminated"),
+      );
+      if (input.alwaysOn) {
+        const [existing] = await db
+          .select({ providerConnectionId: workspace.providerConnectionId })
+          .from(workspace)
+          .where(where);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+        // The user's own compute account bills an idle workspace, not GitTerm's plan.
+        if (
+          !existing.providerConnectionId &&
+          !(await (await getBilling()).getEntitlements(userId)).alwaysOn
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Always-on workspaces require a paid plan.",
+          });
+        }
       }
 
       const [updated] = await db
         .update(workspace)
         .set({ alwaysOn: input.alwaysOn, updatedAt: new Date() })
-        .where(
-          and(
-            eq(workspace.id, input.workspaceId),
-            eq(workspace.userId, userId),
-            eq(workspace.hostingType, "cloud"),
-            ne(workspace.status, "terminated"),
-          ),
-        )
+        .where(where)
         .returning({
           status: workspace.status,
           externalInstanceId: workspace.externalInstanceId,

@@ -64,6 +64,8 @@ let snapshotLimit: number | null = null;
 let retentionDays: number | null = null;
 /** The providers the plan may use; null for any. */
 let providerKeys: string[] | null = null;
+/** Whether the plan lets workspaces stay on while idle. */
+let planAlwaysOn = true;
 /** Provider snapshots saved and deleted; a save fails while `failSnapshots` is set. */
 const savedSnapshots: string[] = [];
 const deletedSnapshots: string[] = [];
@@ -203,9 +205,15 @@ beforeAll(async () => {
         maxSnapshots: snapshotLimit,
         machineAccess,
         providerKeys,
+        alwaysOn: planAlwaysOn,
       }),
       getEntitlementsForUsers: async (ids: string[]) =>
-        new Map(ids.map((id) => [id, { ...UNLIMITED_ENTITLEMENTS, retentionDays }])),
+        new Map(
+          ids.map((id) => [
+            id,
+            { ...UNLIMITED_ENTITLEMENTS, retentionDays, alwaysOn: planAlwaysOn },
+          ]),
+        ),
       getMachinePrices: async (ids: string[]) => new Map(priceAll ? ids.map((id) => [id, 1]) : []),
       checkRunAllowance: async (id: string, input: unknown) => {
         allowanceChecks.push({ id, input });
@@ -417,6 +425,96 @@ integration(
     } finally {
       retentionDays = null;
       await db.delete(workspace).where(inArray(workspace.id, [own.id, hosted.id]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+/** A running Boat workspace idle for a day, on the user's own account or with null GitTerm's. */
+async function idleBoatWorkspace(providerConnectionId: string | null, alwaysOn = false) {
+  const [boat] = await db.select().from(cloudProvider).where(eq(cloudProvider.providerKey, "boat"));
+  const { image } = await import("@gitterm/db/schema/cloud");
+  const [anyImage] = await db.select({ id: image.id }).from(image).limit(1);
+  const idleSince = new Date(Date.now() - 86_400_000);
+  const id = randomUUID();
+  await db.insert(workspace).values({
+    id,
+    userId,
+    externalInstanceId: `sandbox:boat:idle-${id}`,
+    imageId: anyImage!.id,
+    cloudProviderId: boat!.id,
+    domain: "",
+    status: "running",
+    hostingType: "cloud",
+    providerConnectionId,
+    alwaysOn,
+    lastActiveAt: idleSince,
+    startedAt: idleSince,
+    updatedAt: idleSince,
+  });
+  return id;
+}
+
+integration(
+  "the idle sweep pauses workspaces on the user's own account unless its setting is off",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    expect(connection!.pauseWhenIdle).toBe(true);
+    const own = await idleBoatWorkspace(connection!.id);
+    const hosted = await idleBoatWorkspace(null);
+    const idle = async () => (await internal().getIdleWorkspaces()).map((row) => row.id);
+    try {
+      expect(await idle()).toEqual(expect.arrayContaining([own, hosted]));
+
+      await db
+        .update(sandboxProviderConnection)
+        .set({ pauseWhenIdle: false })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const afterOff = await idle();
+      expect(afterOff).toContain(hosted);
+      expect(afterOff).not.toContain(own);
+    } finally {
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a workspace on the user's own account can stay on while idle without the plan allowing it",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const own = await idleBoatWorkspace(connection!.id, true);
+    const hosted = await idleBoatWorkspace(null, true);
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    planAlwaysOn = false;
+    try {
+      const idle = (await internal().getIdleWorkspaces()).map((row) => row.id);
+      expect(idle).toContain(hosted);
+      expect(idle).not.toContain(own);
+
+      await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: false });
+      expect(await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: true })).toEqual({
+        alwaysOn: true,
+      });
+      await expect(workspaces.setAlwaysOn({ workspaceId: hosted, alwaysOn: true })).rejects.toThrow(
+        "Always-on workspaces require a paid plan.",
+      );
+    } finally {
+      planAlwaysOn = true;
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
       await db
         .delete(sandboxProviderConnection)
         .where(eq(sandboxProviderConnection.id, connection!.id));

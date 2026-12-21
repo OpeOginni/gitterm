@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { user } from "./auth";
 
 export type SandboxConnectionStatus = "pending" | "connected" | "needs_reauth";
@@ -22,6 +22,8 @@ export const sandboxProviderConnection = pgTable(
     /** Encrypted JSON: tokens, expiry, granted scope, Boat org, and a sign-in in progress. */
     encryptedAuth: text("encrypted_auth"),
     status: text("status").$type<SandboxConnectionStatus>().notNull().default("pending"),
+    /** Off: workspaces on this account aren't paused for being idle. */
+    pauseWhenIdle: boolean("pause_when_idle").notNull().default(true),
     connectedAt: timestamp("connected_at"),
     lastRefreshedAt: timestamp("last_refreshed_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),

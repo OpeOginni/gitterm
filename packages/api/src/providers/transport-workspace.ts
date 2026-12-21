@@ -175,7 +175,9 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     const plan: WorkspacePlan = {
       create: {
         labels: { gitterm_workspace: config.workspaceId },
-        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
+        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId, {
+          providerConnectionId: config.providerConnectionId,
+        }),
         onTimeout: "pause",
         // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
         // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.

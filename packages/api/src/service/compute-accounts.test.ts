@@ -25,6 +25,8 @@ import {
   workspaceTermination,
 } from "@gitterm/db/schema/workspace";
 import { ComputeAccountTRPCError } from "../utils/compute-account-error";
+import type { Context } from "../context";
+import { computeAccountsRouter } from "../routers/compute-accounts";
 import { getProviderConfigService } from "./config/provider-config";
 import { managedSandboxTransport } from "./sandbox-transport";
 import {
@@ -46,6 +48,9 @@ import {
 } from "./compute-accounts";
 
 afterEach(() => setComputeAccountFetch());
+
+const accounts = (id: string) =>
+  computeAccountsRouter.createCaller({ session: { user: { id } } } as unknown as Context);
 
 /** The saved provider configs the database tests run with. */
 const savedConfig = (name: string): Record<string, string> | null =>
@@ -811,6 +816,25 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
         canUseGittermCredits: async () => false,
       }),
     ).rejects.toThrow("Boat is turned off");
+  });
+
+  test("users turn idle pausing off on their own connection only", async () => {
+    const pauseWhenIdle = async () =>
+      (await accounts(owner).list()).find((account) => account.provider === "boat")!.connection!
+        .pauseWhenIdle;
+    await connect();
+    expect(await pauseWhenIdle()).toBe(true);
+
+    // Another user has no Boat connection, so there is nothing of theirs to change.
+    await expect(
+      accounts(other).setPauseWhenIdle({ provider: "boat", pauseWhenIdle: false }),
+    ).rejects.toThrow("Connect your Boat account first.");
+    expect(await pauseWhenIdle()).toBe(true);
+
+    expect(
+      await accounts(owner).setPauseWhenIdle({ provider: "boat", pauseWhenIdle: false }),
+    ).toEqual({ pauseWhenIdle: false });
+    expect(await pauseWhenIdle()).toBe(false);
   });
 
   test("a callback that arrives twice exchanges the code once", async () => {
