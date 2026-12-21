@@ -16,9 +16,17 @@ fi
 `,
   { mode: 0o755 },
 );
+const saved = { cli: process.env.T3CODE_CLI_PATH, home: process.env.T3CODE_HOME };
 process.env.T3CODE_CLI_PATH = bin;
 process.env.T3CODE_HOME = dir;
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  // Later test files in this process get this machine's T3 Code back.
+  if (saved.cli === undefined) delete process.env.T3CODE_CLI_PATH;
+  else process.env.T3CODE_CLI_PATH = saved.cli;
+  if (saved.home === undefined) delete process.env.T3CODE_HOME;
+  else process.env.T3CODE_HOME = saved.home;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const { pairEnvironment } = await import("./t3.js");
 

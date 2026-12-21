@@ -462,13 +462,43 @@ export async function t3LinkSource(cwd: string, repo?: string | false) {
 }
 
 /** T3 Code's longest environment name. */
-export const T3_NAME_LIMIT = 64;
+const T3_NAME_LIMIT = 64;
 const T3_METADATA = { "t3.environment": "linked" };
 
-/** One name for the workspace, in the dashboard and in T3 Code's machine picker. */
-export function t3EnvironmentName(project?: string) {
-  const suffix = " · GitTerm";
-  return `${(project || "T3 Code").slice(0, T3_NAME_LIMIT - suffix.length)}${suffix}`;
+/**
+ * One name for the workspace, in the dashboard and in T3 Code's machine picker, numbered
+ * past the names already `taken`: "shop · GitTerm", then "shop · GitTerm · 2".
+ */
+export function t3EnvironmentName(project?: string, taken: string[] = []) {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? " · GitTerm" : ` · GitTerm · ${n}`;
+    const name = `${(project || "T3 Code").slice(0, T3_NAME_LIMIT - suffix.length)}${suffix}`;
+    if (!taken.includes(name)) return name;
+  }
+}
+
+/** Your running and paused T3 Code workspaces. */
+async function t3Workspaces(client: ReturnType<typeof createGittermClient>) {
+  const listed = await client.workspaces.list({
+    status: "active",
+    metadata: T3_METADATA,
+    limit: 100,
+  });
+  return listed.workspaces;
+}
+
+/**
+ * Rejects `gitterm t3 link` flags that would link the wrong thing. yargs takes `--repo` with
+ * no value as "" and a repeated flag as an array.
+ */
+function checkT3LinkFlags(args: { repo?: unknown; name?: unknown }) {
+  if (Array.isArray(args.repo)) throw new Error("Pass --repo <url> or --no-repo, once.");
+  if (args.repo === "") throw new Error("--repo needs a repository URL.");
+  if (Array.isArray(args.name)) throw new Error("Pass --name once.");
+  const name = typeof args.name === "string" ? args.name.trim() : undefined;
+  if (name === "") throw new Error("--name needs a name.");
+  if (name && name.length > T3_NAME_LIMIT)
+    throw new Error(`--name can be at most ${T3_NAME_LIMIT} characters for T3 Code.`);
 }
 
 /** A T3 Code workspace linked to this machine's T3 Code, for T3's own thread moves and `delegate_task`. */
@@ -487,9 +517,15 @@ export async function runT3Link(
   const cloud = gittermCloud(client, { provider: args.provider, connections: args.connection });
   let workspaceId: string | undefined;
   try {
+    checkT3LinkFlags(args);
     t3Binary();
     const { repo, project } = await t3LinkSource(process.cwd(), args.repo);
-    const name = args.name?.trim() || t3EnvironmentName(project);
+    const name =
+      args.name?.trim() ||
+      t3EnvironmentName(
+        project,
+        (await t3Workspaces(client)).map((workspace) => workspace.name ?? ""),
+      );
     reporter.progress("Creating the cloud workspace");
     workspaceId = await cloud.create({
       agent: "t3code",
@@ -533,17 +569,13 @@ export async function runT3Link(
 
 /** Asks which T3 Code workspace to end, and for a delete, whether to go ahead. */
 async function chooseT3Workspace(pause?: boolean) {
-  const { workspaces } = await createGittermClient().workspaces.list({
-    status: "active",
-    limit: 100,
-    metadata: T3_METADATA,
-  });
+  const workspaces = await t3Workspaces(createGittermClient());
   if (!workspaces.length) throw new Error("You have no T3 Code workspaces.");
   const picked =
     workspaces[
       await choose(
         `Which machine do you want to ${pause ? "pause" : "unlink"}?`,
-        // Same-named machines told apart by repository and age (startedAt is set at creation).
+        // Told apart by repository and age too (startedAt is set at creation).
         workspaces.map((workspace) => {
           const details = [
             workspace.status,

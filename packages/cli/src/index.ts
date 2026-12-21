@@ -39,7 +39,6 @@ import {
   runSetup,
   runT3Link,
   runT3Unlink,
-  T3_NAME_LIMIT,
   runUpgrade,
 } from "./cmd/move.js";
 import { runProjectReset, runProjectSet, runProjectStatus } from "./cmd/project.js";
@@ -309,54 +308,40 @@ if (workspaceEnvironment) {
           "link",
           "Create a workspace for this repository and link it to T3 Code, to move threads or delegate tasks to",
           (b) =>
-            b
-              .options({
-                ...jsonOption,
-                repo: {
-                  type: "string",
-                  description:
-                    "Repository URL (default: this checkout's origin). --no-repo: a workspace with no checkout",
-                },
-                ref: { type: "string", description: "Branch to check out" },
-                name: {
-                  type: "string",
-                  description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
-                },
-                access: {
-                  choices: [
-                    "read-only",
-                    "approval-required",
-                    "auto-accept-edits",
-                    "auto",
-                    "full-access",
-                  ] as const,
-                  default: "full-access",
-                  description: "The most agents here may do there",
-                },
-                provider: {
-                  type: "string",
-                  description:
-                    "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, instabox, gitterm)",
-                },
-                connection: {
-                  type: "array",
-                  string: true,
-                  description: "Connections to attach, e.g. github",
-                },
-              })
-              // Before anything is created: yargs takes `--repo` with no value as "" and a
-              // repeated flag as an array.
-              .check((argv) => {
-                if (Array.isArray(argv.repo))
-                  throw new Error("Pass --repo <url> or --no-repo, once.");
-                if (argv.repo === "") throw new Error("--repo needs a repository URL.");
-                if (Array.isArray(argv.name)) throw new Error("Pass --name once.");
-                const name = argv.name?.trim();
-                if (name === "") throw new Error("--name needs a name.");
-                if (name && name.length > T3_NAME_LIMIT)
-                  throw new Error(`--name can be at most ${T3_NAME_LIMIT} characters for T3 Code.`);
-                return true;
-              }),
+            b.options({
+              ...jsonOption,
+              repo: {
+                type: "string",
+                description:
+                  "Repository URL (default: this checkout's origin). --no-repo: a workspace with no checkout",
+              },
+              ref: { type: "string", description: "Branch to check out" },
+              name: {
+                type: "string",
+                description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
+              },
+              access: {
+                choices: [
+                  "read-only",
+                  "approval-required",
+                  "auto-accept-edits",
+                  "auto",
+                  "full-access",
+                ] as const,
+                default: "full-access",
+                description: "The most agents here may do there",
+              },
+              provider: {
+                type: "string",
+                description:
+                  "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, instabox, gitterm)",
+              },
+              connection: {
+                type: "array",
+                string: true,
+                description: "Connections to attach, e.g. github",
+              },
+            }),
           (argv) => runT3Link(argv),
         )
         .command(

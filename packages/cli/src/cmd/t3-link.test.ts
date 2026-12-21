@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,52 +6,59 @@ import path from "node:path";
 import chalk from "chalk";
 
 // No GitTerm server and no T3 Code: record what `gitterm t3 link` would create and link.
+// Spies, not mock.module: a module mock would stay in place for every test file run after
+// this one in the same process.
 const created: Array<{ name: string; repo?: string }> = [];
 let existing: Array<Record<string, unknown>> = [];
 let listed: { limit?: number } = {};
 let t3Installed = true;
-const actual = await import("@gitterm/sdk");
-mock.module("@gitterm/sdk", () => ({
-  ...actual,
-  createGittermClient: () => ({
-    workspaces: {
-      list: async (input: { limit?: number }) => ((listed = input), { workspaces: existing }),
-      getRuntimeAccess: async (id: string) => ({ url: `https://${id}.gitterm.dev` }),
-    },
-  }),
-}));
-mock.module("@gitterm/move/gitterm", () => ({
-  gittermCloud: () => ({
-    create: async (input: { name: string; repo?: string }) => {
-      created.push(input);
-      return "ws-1";
-    },
-    ready: async (id: string) => ({ url: `https://${id}.gitterm.dev`, directory: "/workspace" }),
-    machine: () => ({}),
-    end: async (id: string) => void ended.push(id),
-  }),
-}));
-mock.module("@gitterm/move/agents/t3", () => ({
-  t3Binary: () => {
-    if (!t3Installed) throw new Error("T3 Code's t3 command was not found.");
-    return "t3";
-  },
-  pairEnvironment: async (_machine: unknown, input: { name: string }) => ({
-    environmentId: "env-1",
-    environmentName: input.name,
-    projectId: "project-1",
-  }),
-  unpairEnvironment: async () => {},
-}));
 // The unlink picker: record what it offers and pick the second machine.
 let offered: string[] = [];
+let asked = "";
 const ended: string[] = [];
+const sdk = await import("@gitterm/sdk");
+const cloud = await import("@gitterm/move/gitterm");
+const t3 = await import("@gitterm/move/agents/t3");
 const ui = await import("../ui.js");
-mock.module("../ui.js", () => ({
-  ...ui,
-  choose: async (_question: string, choices: string[]) => ((offered = choices), 1),
-  confirm: async () => true,
-}));
+const fakes = [
+  spyOn(sdk, "createGittermClient").mockImplementation(
+    () =>
+      ({
+        workspaces: {
+          list: async (input: { limit?: number }) => ((listed = input), { workspaces: existing }),
+          getRuntimeAccess: async (id: string) => ({ url: `https://${id}.gitterm.dev` }),
+        },
+      }) as never,
+  ),
+  spyOn(cloud, "gittermCloud").mockImplementation(
+    () =>
+      ({
+        create: async (input: { name: string; repo?: string }) => {
+          created.push(input);
+          return "ws-1";
+        },
+        ready: async (id: string) => ({
+          url: `https://${id}.gitterm.dev`,
+          directory: "/workspace",
+        }),
+        machine: () => ({}),
+        end: async (id: string) => void ended.push(id),
+      }) as never,
+  ),
+  spyOn(t3, "t3Binary").mockImplementation(() => {
+    if (!t3Installed) throw new Error("T3 Code's t3 command was not found.");
+    return "t3";
+  }),
+  spyOn(t3, "pairEnvironment").mockImplementation(async (_machine, input) => ({
+    environmentId: "env-1",
+    environmentName: input.name ?? "",
+    projectId: "project-1",
+  })),
+  spyOn(t3, "unpairEnvironment").mockImplementation(async () => {}),
+  spyOn(ui, "choose").mockImplementation(async (_question, choices) => ((offered = choices), 1)),
+  spyOn(ui, "confirm").mockImplementation(async (question) => ((asked = question), true)),
+];
+afterAll(() => fakes.forEach((fake) => fake.mockRestore()));
 const { runT3Link, runT3Unlink, t3LinkSource } = await import("./move.js");
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), "gitterm-t3-link-")));
@@ -164,6 +171,18 @@ test("a long project name is cut to T3 Code's 64 characters, keeping ' · GitTer
   expect(created[0]!.name).toEndWith("x · GitTerm");
 });
 
+test("another workspace for the same project gets the next free number, unless --name", async () => {
+  existing = [
+    { id: "a", name: "shop · GitTerm", status: "running" },
+    { id: "b", name: "shop · GitTerm · 3", status: "paused" },
+  ];
+  const dir = folder("numbered");
+  await link(dir, { repo: "https://github.com/acme/shop" });
+  await link(dir, { repo: "https://github.com/acme/shop", name: "shop · GitTerm" });
+  expect(created.map((input) => input.name)).toEqual(["shop · GitTerm · 2", "shop · GitTerm"]);
+  expect(listed.limit).toBe(100);
+});
+
 test("--json keeps its fields and adds the name T3 Code shows", async () => {
   await link(folder("json"), { repo: false }, true);
   expect(JSON.parse(out.join("\n"))).toEqual({
@@ -187,15 +206,15 @@ test("a thread's worktree is named after its main checkout", async () => {
 test("unlink without an id lists the T3 machines with what tells them apart", async () => {
   existing = [
     {
-      id: "ws-a",
+      id: "1f2e3d4c-aaaa",
       name: "shop · GitTerm",
       status: "running",
       repositoryUrl: "https://github.com/acme/shop",
       startedAt: "2026-12-20T09:00:00Z",
     },
     {
-      id: "ws-b",
-      name: "shop · GitTerm",
+      id: "9a8b7c6d-bbbb",
+      name: "shop · GitTerm · 2",
       status: "paused",
       repositoryUrl: null,
       startedAt: "2026-12-21T15:30:00Z",
@@ -210,7 +229,8 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   }
   expect(offered[0]).toContain("running · github.com/acme/shop · created ");
   expect(offered[1]).toContain("paused · no checkout · created ");
-  expect(ended).toEqual(["ws-b"]);
+  expect(asked).toStartWith("Delete shop · GitTerm · 2?");
+  expect(ended).toEqual(["9a8b7c6d-bbbb"]);
   expect(listed.limit).toBe(100);
 });
 
@@ -234,6 +254,13 @@ test("bad link flags stop the real CLI before it creates anything", () => {
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain(message);
   }
+  // With --json the error is JSON too.
+  const json = spawnSync("bun", [cli, "t3", "link", "--json", "--name"], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  });
+  expect(JSON.parse(json.stderr).error.message).toBe("--name needs a name.");
   // Unlink without an id only asks in a terminal.
   const unlink = spawnSync("bun", [cli, "t3", "unlink"], { cwd: root, env, encoding: "utf8" });
   expect(unlink.stderr).toContain("gitterm t3 unlink <workspaceId>");
