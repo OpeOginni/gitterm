@@ -11,10 +11,10 @@ The package ships three plugins, all running on the user's machine:
 - `dist/tui.js` runs in the terminal. It displays progress, pairing links and QR codes,
   cloud status, notifications, and the checkout's sandboxes.
 - `gui/` (exported as `./gui-experimental`) runs in OpenCode Desktop and the web app. It adds
-  the Sandboxes panel. It is plain CommonJS against OpenCode's experimental GUI plugin
+  the GitTerm Sandboxes panel. It is plain CommonJS against OpenCode's experimental GUI plugin
   contract, with no build step. It cannot read files outside the workspace, so it asks the
   server plugin through the `gitterm.sandboxes` RPC, which returns the rows the terminal
-  sidebar shows (`sidebarRows` in `src/sidebar.ts`).
+  sidebar shows (`sidebarRows` in `src/sidebar.ts`), with the extra fields its cards use.
 
 The cloud workspace runs stock OpenCode, without this plugin. The local server plugin drives
 it through its HTTP API after GitTerm supplies its URL and password.

@@ -31,6 +31,7 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
         id: "tests",
         name: "Integration tests",
         purpose: "run integration tests",
+        repo: "gitterm",
         createdAt: "2026-11-03T11:00:00.000Z",
         jobs: { j1: { status: "running" } as SandboxRecord["jobs"][string] },
         previews: {
@@ -57,10 +58,13 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     title: "Integration tests",
     detail: "1 running · :3000 · e2b",
     state: "running",
-    urls: ["https://3000-tests.example"],
+    repo: "gitterm",
+    provider: "e2b",
+    running: 1,
+    previews: [{ port: 3000, url: "https://3000-tests.example" }],
   });
   expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
-  expect(rows[1]!.urls).toEqual([]);
+  expect(rows[1]).toMatchObject({ repo: null, running: 0, previews: [] });
 });
 
 test("long text is cut to the sidebar width", () => {

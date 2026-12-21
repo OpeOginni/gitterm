@@ -5,8 +5,13 @@ export type SidebarRow = {
   title: string;
   detail: string;
   state: SandboxRecord["state"];
-  /** Preview URLs. The desktop app links them; the terminal shows only the ports. */
-  urls: string[];
+  /** The rest is for the desktop app's cards; the terminal shows only `detail`. */
+  repo: string | null;
+  provider: string;
+  /** Jobs still running. */
+  running: number;
+  /** Previews with a URL to open. */
+  previews: { port: number; url: string }[];
 };
 
 /** Live sandboxes for one checkout, newest first, as short sidebar lines. */
@@ -34,10 +39,18 @@ export function sidebarRows(
       ]
         .filter(Boolean)
         .join(" · ");
-      const urls = Object.values(record.previews)
-        .map((preview) => preview.url)
-        .filter(Boolean);
-      return { id: record.id, title: record.name, detail, state: record.state, urls };
+      return {
+        id: record.id,
+        title: record.name,
+        detail,
+        state: record.state,
+        repo: record.repo ?? null,
+        provider: record.provider,
+        running: record.state === "running" ? running : 0,
+        previews: Object.values(record.previews)
+          .filter((preview) => preview.url)
+          .map(({ port, url }) => ({ port, url })),
+      };
     });
 }
 

@@ -151,7 +151,10 @@ test("the desktop app's Sandboxes panel gets this checkout's sandboxes from the 
         title: "gitterm: here",
         detail: ":3000 · e2b",
         state: "running",
-        urls: ["https://3000-here.example"],
+        repo: null,
+        provider: "e2b",
+        running: 0,
+        previews: [{ port: 3000, url: "https://3000-here.example" }],
       },
     ],
   });
