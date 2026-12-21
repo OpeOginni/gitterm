@@ -32,12 +32,16 @@ export function sidebarRows(
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((record) => {
       const running = Object.values(record.jobs).filter((job) => job.status === "running").length;
+      const where =
+        record.mode === "managed" || record.provider === "gitterm"
+          ? "GitTerm Cloud"
+          : (SANDBOX_PROVIDER_NAMES[record.provider] ?? record.provider);
       // The name says what the sandbox is for; the line says how it is doing, then where.
       const detail = [
         record.state === "running" ? "" : record.state,
         running && record.state === "running" ? `${running} running` : "",
         ...Object.values(record.previews).map((preview) => `:${preview.port}`),
-        record.provider,
+        where,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -46,10 +50,7 @@ export function sidebarRows(
         title: record.name,
         detail,
         state: record.state,
-        where:
-          record.mode === "managed" || record.provider === "gitterm"
-            ? "GitTerm Cloud"
-            : (SANDBOX_PROVIDER_NAMES[record.provider] ?? record.provider),
+        where,
         running: record.state === "running" ? running : 0,
         createdAt: record.createdAt,
         expiresAt: record.expiresAt,

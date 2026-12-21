@@ -58,7 +58,7 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
   expect(rows[0]).toEqual({
     id: "tests",
     title: "Integration tests",
-    detail: "1 running · :3000 · :5173 · e2b",
+    detail: "1 running · :3000 · :5173 · E2B",
     state: "running",
     // The provider of the user's own key, as people write it.
     where: "E2B",
@@ -71,7 +71,7 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
       { port: 5173, url: "https://5173-tests.example", label: null, public: false },
     ],
   });
-  expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
+  expect(rows[1]!.detail).toBe("paused · :8080 · GitTerm Cloud");
   // Billed to GitTerm, whichever provider runs it.
   expect(rows[1]).toMatchObject({ where: "GitTerm Cloud", running: 0, previews: [] });
 });

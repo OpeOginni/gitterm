@@ -149,7 +149,7 @@ test("the desktop app's Sandboxes panel gets this checkout's sandboxes from the 
       {
         id: "here",
         title: "gitterm: here",
-        detail: ":3000 · e2b",
+        detail: ":3000 · E2B",
         state: "running",
         where: "E2B",
         running: 0,
