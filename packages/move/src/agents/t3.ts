@@ -51,8 +51,12 @@ async function projectFor(cwd) {
 }
 
 const ops = {
-  /** A one-time pairing code for this server and the project for a checkout, for linking it. */
+  /**
+   * A one-time pairing code for this server and the project for a checkout, for linking it.
+   * Without a clone (no remote), an empty repository: T3's move brings the whole history.
+   */
   async pair() {
+    if (!fs.existsSync(path.join(input.cwd, ".git"))) cp.execFileSync("git", ["init", "-q", input.cwd]);
     const scopes = input.access === "read-only" ? ["orchestration:read"]
       : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
       : ["orchestration:read", "orchestration:operate"];

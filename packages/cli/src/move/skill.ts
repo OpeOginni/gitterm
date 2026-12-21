@@ -26,9 +26,10 @@ If \`T3CODE_THREAD_ID\` is set, you run in T3 Code, which moves threads itself. 
 
 1. If the user has no linked GitTerm workspace for this project yet (check your
    \`t3_environment_links\` tool), run \`gitterm t3 link --json\`. It creates one, links it to
-   this T3 Code and prints its \`environmentId\`. It takes a minute or two.
-2. Call your \`t3_thread_handoff\` tool with that \`environmentId\` and the remaining work as
-   \`continuationPrompt\`, then end your turn. The user confirms the move in a card.
+   this T3 Code and prints its \`environmentId\` and \`projectId\`. It takes a minute or two.
+2. Call your \`t3_thread_handoff\` tool with that \`environmentId\` and \`projectId\`, and the
+   remaining work as \`continuationPrompt\`, then end your turn. The user confirms the move in
+   a card.
 
 To bring it back, the user chooses Continue on another machine in the cloud thread.
 
