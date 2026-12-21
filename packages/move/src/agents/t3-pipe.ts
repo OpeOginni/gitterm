@@ -5,25 +5,33 @@ import net from "node:net";
  * A way back from a workspace to this machine's T3 Code, for as long as `gitterm t3 return`
  * runs. A workspace cannot reach a laptop, but the laptop can reach the workspace: the relay
  * below listens on the workspace's loopback (PIPE_PORT) and hands each connection T3 makes
- * there to this machine over a WebSocket on a public workspace port (RELAY_PORT), which
- * this machine opened. Only a holder of the random token can take those connections.
+ * there to this machine over a WebSocket on a public workspace port (RELAY_PORT). Only a
+ * holder of the random token can take those connections. The relay opens that port only once
+ * it holds both, and closes it when it stops.
  */
 export const PIPE_PORT = 4777;
 export const RELAY_PORT = 4778;
 
-/** The workspace side: Node only, no packages. `node relay.js <token>`. */
+/**
+ * The workspace side: Node only, no packages. `node relay.js <token>` prints `ready` once it
+ * holds both ports, or `error <why>` and exits, such as when another relay or app has one.
+ */
 export const RELAY_SOURCE = String.raw`
 const http = require("node:http");
 const net = require("node:net");
 const crypto = require("node:crypto");
-const fs = require("node:fs");
+const cp = require("node:child_process");
 const token = Buffer.from(process.argv[2]);
 const PIPE_PORT = ${PIPE_PORT}, RELAY_PORT = ${RELAY_PORT};
 
-// One relay per workspace: a new one replaces the last.
-const pidFile = "/tmp/gitterm-t3-relay.pid";
-try { process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGTERM"); } catch {}
-fs.writeFileSync(pidFile, String(process.pid));
+let bound = false;
+/** Stops, closing the public port first if this relay is the one behind it; exits 2 if that fails. */
+function stop(code) {
+  if (bound) try { cp.execFileSync("gitterm", ["ports", "close", String(RELAY_PORT)], { stdio: "ignore", timeout: 60000 }); } catch { code = 2; }
+  process.exit(code);
+}
+process.on("SIGTERM", () => stop(0));
+process.on("SIGINT", () => stop(0));
 
 function frame(opcode, payload) {
   const length = payload.length;
@@ -79,7 +87,7 @@ function accept(req, socket, head, onMessage, onClose) {
 setInterval(() => open.forEach((ws) => ws.ping()), 20000).unref();
 
 let control = null;
-let quit = setTimeout(() => process.exit(0), 60000);
+let quit;
 const pending = new Map();
 let next = 0;
 
@@ -92,11 +100,9 @@ relay.on("upgrade", (req, socket, head) => {
   if (url.pathname === "/control") {
     if (control) control.close();
     clearTimeout(quit);
+    // The laptop is gone: nothing reconnects (a new return starts its own relay), so stop.
     const ws = accept(req, socket, head, () => {}, () => {
-      if (control !== ws) return;
-      control = null;
-      // The laptop is gone: stop once it has not come back for a while.
-      quit = setTimeout(() => process.exit(0), 30000);
+      if (control === ws) stop(0);
     });
     control = ws;
     return;
@@ -109,9 +115,7 @@ relay.on("upgrade", (req, socket, head) => {
   tcp.on("close", () => ws.close());
   tcp.resume();
 });
-relay.listen(RELAY_PORT, "0.0.0.0");
-
-net.createServer((tcp) => {
+const pipe = net.createServer((tcp) => {
   tcp.on("error", () => {});
   if (!control) return tcp.destroy();
   tcp.pause();
@@ -119,7 +123,33 @@ net.createServer((tcp) => {
   pending.set(id, tcp);
   setTimeout(() => { if (pending.delete(id)) tcp.destroy(); }, 15000).unref();
   control.text(id);
-}).listen(PIPE_PORT, "127.0.0.1");
+});
+
+const listen = (server, port, host) =>
+  new Promise((resolve, reject) =>
+    server
+      .once("error", (error) => reject(error.code === "EADDRINUSE" ? new Error("port " + port + " is in use") : error))
+      .listen(port, host, resolve),
+  );
+listen(pipe, PIPE_PORT, "127.0.0.1")
+  .then(() => listen(relay, RELAY_PORT, "0.0.0.0"))
+  .then(() => {
+    let port;
+    try {
+      port = JSON.parse(cp.execFileSync("gitterm", ["ports", "open", String(RELAY_PORT), "--public", "--json"], { encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "pipe"] }));
+    } catch (error) {
+      throw new Error("could not open port " + RELAY_PORT + ": " + String(error.stderr || error.message).trim().slice(-300));
+    }
+    bound = true;
+    if (!port.url) throw new Error("port " + RELAY_PORT + " has no URL");
+    process.stdout.write("ready " + port.url + "\n");
+    // Stop if this machine never connects.
+    quit = setTimeout(() => stop(0), 60000);
+  })
+  .catch((error) => {
+    process.stdout.write("error " + error.message + "\n");
+    stop(1);
+  });
 `;
 
 export const relayToken = () => randomBytes(24).toString("hex");

@@ -564,10 +564,7 @@ export async function runT3Link(
         "  In T3 Code, right-click your thread and choose",
         `  ${chalk.bold(`Continue on another machine → ${result.environmentName}`)}`,
         "",
-        result.linkedBack
-          ? "  It can move threads back here the same way."
-          : chalk.dim("  To move threads back here too, turn on T3 Connect here (t3 connect)."),
-        "",
+        chalk.dim("  Move threads back here: gitterm t3 return"),
         chalk.dim(`  Delete workspace: gitterm t3 unlink ${workspaceId}`),
       ].join("\n"),
     );
@@ -608,10 +605,7 @@ async function bringBack(workspaceId: string, name: string) {
   const spin = startSpinner("Opening a way back to this machine");
   try {
     await cloud.ready(workspaceId);
-    const way = await openReturn(cloud.machine(workspaceId), {
-      access: "full-access",
-      label: name,
-    });
+    const way = await openReturn(cloud.machine(workspaceId), { label: name });
     spin?.stop();
     console.log(
       [
@@ -621,9 +615,22 @@ async function bringBack(workspaceId: string, name: string) {
         "",
       ].join("\n"),
     );
-    // Any answer closes it: the question only waits for the user.
-    await confirm("Done moving threads back?", true);
-    await way.close();
+    // The workspace already reaches this machine another way: nothing to hold open.
+    if (way.existing)
+      return console.log(chalk.dim("  It uses the link the workspace already has."));
+    let done = false;
+    void way.closed.then(() => {
+      if (!done) warn("Lost the connection to the workspace. Run gitterm t3 return again.");
+    });
+    // Ctrl+C exits here; the relay then closes its port by itself.
+    while (!(await confirm("Done moving threads back?", true)));
+    done = true;
+    try {
+      await way.close();
+      success("Closed the way back.");
+    } catch (error) {
+      warn((error as Error).message);
+    }
   } finally {
     spin?.stop();
   }
@@ -637,7 +644,6 @@ export async function runT3Return(args: { workspaceId?: string }) {
       ? { id: args.workspaceId, name: undefined }
       : await chooseT3Workspace("move threads back from");
     await bringBack(picked.id, picked.name ?? picked.id);
-    success("Closed the way back.");
   } catch (err) {
     handleError(err);
   }
@@ -652,11 +658,15 @@ export async function runT3Unlink(args: JsonArgs & { workspaceId?: string; pause
       : await chooseT3Workspace(args.pause ? "pause" : "unlink");
     const workspaceId = args.workspaceId ?? picked!.id;
     const name = picked?.name ?? workspaceId;
-    if (!args.json && (await confirm(`Move threads on ${name} back to this machine first?`, true)))
-      await bringBack(workspaceId, name);
-    if (
-      picked &&
+    const movedBack =
       !args.pause &&
+      !args.json &&
+      (await confirm(`Move threads on ${name} back to this machine first?`, true));
+    if (movedBack) await bringBack(workspaceId, name);
+    if (
+      !args.pause &&
+      !args.json &&
+      process.stdin.isTTY &&
       !(await confirm(`Delete ${name}? Work there that hasn't moved back is lost.`))
     )
       return console.log("Kept it.");
@@ -668,7 +678,12 @@ export async function runT3Unlink(args: JsonArgs & { workspaceId?: string; pause
     if (url && !args.pause) await unpairEnvironment(url);
     await gittermCloud(client).end(workspaceId, args.pause ? "pause" : "delete");
     if (args.json) return printJson({ workspaceId, ended: args.pause ? "paused" : "deleted" });
-    success(args.pause ? "Paused the workspace." : "Unlinked and deleted the workspace.");
+    if (args.pause) return success("Paused the workspace.");
+    success("Unlinked and deleted the workspace.");
+    // The T3 Code app keeps its own connection to the workspace, which only the app can remove.
+    console.log(
+      chalk.dim(`  If T3 Code still lists ${name} under Settings → Environments, remove it there.`),
+    );
   } catch (err) {
     handleError(err, args.json);
   }

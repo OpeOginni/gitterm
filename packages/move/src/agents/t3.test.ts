@@ -65,6 +65,5 @@ test("linking names the workspace's T3 environment and returns the name T3 shows
     environmentId: "env-1",
     environmentName: "repo · GitTerm",
     projectId: "project-1",
-    linkedBack: false,
   });
 });
