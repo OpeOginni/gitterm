@@ -685,7 +685,7 @@ describe("preview visibility", () => {
   test("a preview served by Gitterm is the URL to open; direct access stays for proxies", async () => {
     const { preview, stored, asked } = (await previewOn("either", true, true)) as {
       preview: Awaited<ReturnType<ReturnType<typeof createSandboxClient>["preview"]>>;
-      stored: { url: string };
+      stored: { url: string; viaGitterm?: boolean };
       asked: unknown[];
     };
     expect(asked).toEqual([{ public: true }]);
@@ -697,12 +697,66 @@ describe("preview visibility", () => {
     expect(preview.url).toEndWith("/gitterm");
     expect(preview.access.url).toStartWith("http://localhost:");
     expect(stored.url).toBe(preview.url);
+    expect(stored.viaGitterm).toBe(true);
   });
 
   test("a provider that can do either follows the sandbox's choice", async () => {
     expect(await previewOn("either", true)).toEqual({ reported: true, stored: true });
     expect(await previewOn("either", false)).toEqual({ reported: false, stored: false });
   });
+});
+
+test("a preview keeps its name until a new one replaces it or a blank one removes it", async () => {
+  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const identity = { mode: "direct" as const, provider: "boat" as const, account: "a" };
+  const backend = {
+    identity,
+    home: "/home/user",
+    capabilities: { expiry: "hard" as const, previews: "private", pause: "stateful" as const },
+    get: async (id: string) => ({
+      ...identity,
+      id,
+      state: "running",
+      name: "s",
+      createdAt: null,
+      expiresAt: null,
+      labels: {},
+    }),
+    preview: async () => ({ url: `http://localhost:${server.port}/`, headers: {} }),
+  } as unknown as Parameters<typeof createSandboxClient>[0]["backend"];
+  const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
+  const ref = { ...identity, id: "sbx1" };
+  await store.put({
+    ...ref,
+    name: "s",
+    purpose: "",
+    project: null,
+    sessionId: null,
+    state: "running",
+    publicPreviews: false,
+    createdAt: new Date().toISOString(),
+    expiresAt: null,
+    snapshot: null,
+    jobs: {},
+    previews: {},
+    updatedAt: new Date().toISOString(),
+  });
+  const client = createSandboxClient({ backend, store });
+  const nameAfter = async (input: { name?: string }) => {
+    await client.preview(ref, { port: 3000, ...input });
+    return (await store.get(ref))!.previews["3000"]!.name;
+  };
+  try {
+    expect(await nameAfter({})).toBeUndefined();
+    expect(await nameAfter({ name: "  Web app  " })).toBe("Web app");
+    expect(await nameAfter({})).toBe("Web app");
+    expect(await nameAfter({ name: "Storybook" })).toBe("Storybook");
+    expect(await nameAfter({ name: "x".repeat(60) })).toBe("x".repeat(40));
+    expect(await nameAfter({ name: "   " })).toBeUndefined();
+    expect("name" in (await store.get(ref))!.previews["3000"]!).toBe(false);
+  } finally {
+    server.stop(true);
+  }
 });
 
 describe("source snapshots", () => {

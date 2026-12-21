@@ -6,6 +6,8 @@ import type { SandboxRef, SandboxState } from "./backend.js";
 import type { JobStatus } from "./jobs.js";
 import type { SourceSnapshot } from "./source.js";
 
+export { SANDBOX_PROVIDER_NAMES } from "./types.js";
+
 /**
  * Local, non-secret bookkeeping shared by the CLI and the OpenCode plugin. It never
  * holds credentials, preview access headers, file contents, or command output.
@@ -56,7 +58,19 @@ export type SandboxRecord = SandboxRef & {
   snapshot: { id: string; digest: string; root?: string; syncedAt: string } | null;
   jobs: Record<string, JobRecord>;
   artifacts?: Record<string, ArtifactRecord>;
-  previews: Record<string, { port: number; jobId: string | null; url: string; public: boolean }>;
+  previews: Record<
+    string,
+    {
+      port: number;
+      jobId: string | null;
+      url: string;
+      public: boolean;
+      /** True when GitTerm serves the preview (private previews open with a GitTerm login). Absent on older records. */
+      viaGitterm?: boolean;
+      /** What the preview is, shown to the user, such as "Web app". Absent on older records. */
+      name?: string;
+    }
+  >;
   updatedAt: string;
 };
 

@@ -23,6 +23,7 @@
   },
   "files": [
     "dist",
+    "gui",
     "README.md"
   ],
   "type": "module",
@@ -37,7 +38,8 @@
       "types": "./dist/tui.d.ts",
       "import": "./dist/tui.js",
       "default": "./dist/tui.js"
-    }
+    },
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "publishConfig": {
     "access": "public"

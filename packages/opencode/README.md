@@ -122,7 +122,7 @@ gets a message when each job finishes.
 | `sandbox_sync`     | Upload your checkout                                                 |
 | `sandbox_exec`     | Run a command; with `background`, get a message when it finishes     |
 | `sandbox_job`      | Check a command's output, or cancel it                               |
-| `sandbox_preview`  | Open a port, for example a dev server                                |
+| `sandbox_preview`  | Open a port, for example a dev server, with an optional short `name` |
 | `sandbox_artifact` | Download a file the command produced                                 |
 | `sandbox_apply`    | Copy that file into your checkout, if your copy did not change since |
 | `sandbox_snapshot` | Save or delete the project's setup snapshot (with `snapshots: true`) |
@@ -130,7 +130,12 @@ gets a message when each job finishes.
 | `sandbox_rename`   | Rename a sandbox to what it is for now (GitTerm accounts)            |
 | `sandbox_destroy`  | Delete a sandbox                                                     |
 
-The right sidebar lists this checkout's sandboxes, with what each is running.
+The terminal's right sidebar lists this checkout's sandboxes, with what each is running. In
+OpenCode Desktop and the web app, open the **GitTerm Sandboxes** panel from a session's **+**
+menu: a card per sandbox with its status, where it runs (GitTerm Cloud or your own provider),
+when it was created, its running jobs, and links to its previews. The first time, the app asks you to enable the GitTerm plugin with one permission,
+calling server plugin methods: the panel gets the list from GitTerm's server plugin, which
+reads the local sandbox records.
 
 ### Optional settings
 

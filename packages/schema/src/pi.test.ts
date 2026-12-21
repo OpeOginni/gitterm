@@ -151,6 +151,25 @@ test("sandbox_create passes the agent's choice of public previews, false too", a
   ]);
 });
 
+test("sandbox_preview passes the preview's name to the CLI", async () => {
+  const { tools, calls } = await load("preview-name", "/nonexistent", () =>
+    ok({ url: "https://3000.example", ready: true, public: false, jobId: null }),
+  );
+  const preview = (params: Record<string, unknown>) =>
+    tools.sandbox_preview!.execute(
+      "1",
+      { sandboxId: "sbx", port: 3000, ...params },
+      undefined,
+      undefined,
+      ctx(),
+    );
+  await preview({ name: "Web app" });
+  await preview({});
+  expect(
+    calls.map((call) => call.slice(call.indexOf("--name"), call.indexOf("--name") + 2)),
+  ).toEqual([["--name", "Web app"], []]);
+});
+
 test("sandbox_rename hands the activity to the CLI", async () => {
   const { tools, calls } = await load("rename", "/nonexistent", () =>
     ok({ ...record, name: "run e2e" }),

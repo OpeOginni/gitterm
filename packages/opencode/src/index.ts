@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { createGittermClient, loadConfigSync, projectSettings } from "@gitterm/sdk";
 import { loadSandboxSettingsFile, type SandboxSettings } from "@gitterm/sdk/sandbox";
+import { createFileSandboxStore } from "@gitterm/sdk/sandbox/store";
 import {
   handoffSession,
   HandoffCancelled,
@@ -21,6 +23,7 @@ import { cloudWentOn } from "@gitterm/move/flows";
 import { loadRecords, saveRecord, type MoveRecord } from "@gitterm/move/records";
 import { watchCloudSessions, workspaceGone } from "./status";
 import { registerSandboxTools } from "./sandbox";
+import { SANDBOXES_RPC, sidebarRows } from "./sidebar";
 
 /**
  * The OpenCode sessions in the cloud, from GitTerm's move records: the same ones the CLI reads
@@ -363,6 +366,14 @@ export const GittermPlugin = Plugin.define({
     const project = allowed(ctx.location.directory);
     const sandboxOn = sandbox !== false && project.sandbox;
     const cloudOn = cloudOption !== false && project.cloud;
+    // Feeds the GUI Sandboxes panel (gui/init.js).
+    await ctx.rpc.register(SANDBOXES_RPC, {
+      list: async () => {
+        const directory = ctx.location.directory;
+        const checkout = await realpath(directory).catch(() => directory);
+        return { rows: sidebarRows(await createFileSandboxStore().list(), checkout) };
+      },
+    });
     const stopSandboxes =
       account && sandboxOn ? await registerSandboxTools(ctx, account) : undefined;
     const stopCloud =

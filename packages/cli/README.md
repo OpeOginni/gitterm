@@ -87,7 +87,7 @@ gitterm sandbox sync <id>                   # current checkout, including uncomm
 gitterm sandbox exec <id> "npm test" --wait 300
 gitterm sandbox job <id> <jobId> --offset 0 --limit 65536
 gitterm sandbox cancel <id> <jobId>
-gitterm sandbox preview <id> 3000 --command "npm run dev" --serve
+gitterm sandbox preview <id> 3000 --command "npm run dev" --name "Web app" --serve
 gitterm sandbox artifact <id> <jobId> dist/app.tar.gz
 gitterm sandbox apply <id> <localPath> dist/app.tar.gz  # checked against that job's snapshot
 gitterm sandbox resume <id>                # managed sandboxes paused for inactivity

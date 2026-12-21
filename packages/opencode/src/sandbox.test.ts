@@ -23,7 +23,7 @@ const events: string[] = [];
 let lists = 0;
 const paused: string[] = [];
 let execEnv: Record<string, string> | undefined;
-const previewed: Array<{ port: number; public?: boolean }> = [];
+const previewed: Array<{ port: number; public?: boolean; name?: string }> = [];
 let previewEnv: Record<string, string> | undefined;
 const jobView = (status: string) => ({
   job: { id: "job1", command: "bun run build", cwd: "/w", snapshotId: null, timeoutMs: 60_000 },
@@ -608,7 +608,7 @@ test("envFiles go to every command as secrets, with secretEnv values from the lo
   }
 });
 
-test("sandbox_preview can make a port public, asking first unless publicPreviews is set", async () => {
+test("sandbox_preview can make a port public, asking first unless publicPreviews is set, and passes its name", async () => {
   for (const publicPreviews of [false, true]) {
     previewed.length = 0;
     const asked: string[] = [];
@@ -636,10 +636,10 @@ test("sandbox_preview can make a port public, asking first unless publicPreviews
       } as never,
     );
     const result = await added.get("sandbox_preview")!(
-      { sandboxId: "sbx", port: 3000, public: true },
+      { sandboxId: "sbx", port: 3000, public: true, name: "Web app" },
       { sessionID: "ses", agent: "a", messageID: "m", id: "t" },
     );
-    expect(previewed).toMatchObject([{ port: 3000, public: true }]);
+    expect(previewed).toMatchObject([{ port: 3000, public: true, name: "Web app" }]);
     expect(result.output.public).toBe(true);
     expect(asked.includes("gitterm.sandbox.public")).toBe(!publicPreviews);
     await unload?.();

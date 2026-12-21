@@ -17,6 +17,7 @@ import { CLI_LOGIN_PROVIDERS, cliLogin } from "./cli-login.js";
 import type { SandboxLimits } from "./client.js";
 import {
   isSandboxProviderError,
+  SANDBOX_PROVIDER_NAMES as PROVIDER_NAMES,
   type SandboxCapabilities,
   type SandboxProviderKey,
 } from "./types.js";
@@ -270,23 +271,6 @@ const OWN_KEY_PROVIDERS = [
   "computesdk",
   "railway",
 ] as const;
-const PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
-  e2b: "E2B",
-  daytona: "Daytona",
-  vercel: "Vercel",
-  boat: "Boat",
-  exedev: "exe.dev",
-  modal: "Modal",
-  blaxel: "Blaxel",
-  namespace: "Namespace",
-  boxd: "boxd",
-  instabox: "InstaBox",
-  computesdk: "ComputeSDK",
-  gcp: "Google Cloud",
-  railway: "Railway",
-  aws: "AWS",
-  gitterm: "Gitterm",
-};
 
 const CLI_LOGIN_HINTS: Partial<Record<SandboxProviderKey, string>> = {
   e2b: ', or run "e2b auth login"',

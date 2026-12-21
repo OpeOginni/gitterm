@@ -99,13 +99,14 @@ Use either `waitSeconds` (wait, then show the last 8 KiB) or `offset` and `limit
 
 Exposes a port in the sandbox and waits up to 60 seconds for it to answer. If you pass `command`, it starts that server as a job first.
 
-| Argument     | Type    | Required | Default     | What it does                                                                                                  |
-| ------------ | ------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `sandboxId`  | string  | Yes      | None        | Target sandbox.                                                                                               |
-| `port`       | integer | Yes      | None        | Port to expose, 1 to 65535.                                                                                   |
-| `command`    | string  | No       | None        | Server to start first, for example `npm run dev`. Needs the `exec` approval.                                  |
-| `cwd`        | string  | No       | `~/project` | Working directory for `command`.                                                                              |
-| `localProxy` | boolean | No       | `false`     | For a private preview, also returns a loopback URL that local browser tools can open. Needs its own approval. |
+| Argument     | Type    | Required | Default     | What it does                                                                                                                  |
+| ------------ | ------- | -------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `sandboxId`  | string  | Yes      | None        | Target sandbox.                                                                                                               |
+| `port`       | integer | Yes      | None        | Port to expose, 1 to 65535.                                                                                                   |
+| `command`    | string  | No       | None        | Server to start first, for example `npm run dev`. Needs the `exec` approval.                                                  |
+| `name`       | string  | No       | None        | Short name shown to the user, such as `Web app`, up to 40 characters. Omit to keep the port's current name; blank removes it. |
+| `cwd`        | string  | No       | `~/project` | Working directory for `command`.                                                                                              |
+| `localProxy` | boolean | No       | `false`     | For a private preview, also returns a loopback URL that local browser tools can open. Needs its own approval.                 |
 
 The result shows the URL, whether it is public or private, the status a request without access gets, and the server job id. The access header is never shown to the model.
 

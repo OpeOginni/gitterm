@@ -797,6 +797,11 @@ export async function registerSandboxTools(
           sandboxId,
           port: { type: "integer", minimum: 1, maximum: 65535 },
           command: { type: "string", description: "Server command, started as a job" },
+          name: {
+            type: "string",
+            description:
+              "Short name for this preview, shown to the user, e.g. 'Web app' or 'Storybook'.",
+          },
           cwd: { type: "string" },
           localProxy: { type: "boolean" },
           public: {
@@ -829,6 +834,7 @@ export async function registerSandboxTools(
         ).preview(ref, {
           port,
           public: typeof args.public === "boolean" ? args.public : undefined,
+          name: typeof args.name === "string" ? args.name : undefined,
           command: typeof args.command === "string" ? args.command : undefined,
           cwd: typeof args.cwd === "string" ? args.cwd : undefined,
           env: typeof args.command === "string" ? await envFileVars(context) : undefined,

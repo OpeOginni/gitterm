@@ -607,6 +607,7 @@ export default function (pi) {
       sandboxId,
       port: Type.Integer({ minimum: 1, maximum: 65535 }),
       command: Type.Optional(Type.String({ description: "Server command, started as a job" })),
+      name: Type.Optional(Type.String({ description: "Short name for this preview, shown to the user, e.g. 'Web app' or 'Storybook'." })),
       cwd: Type.Optional(Type.String()),
       public: Type.Optional(Type.Boolean({ description: "true makes this port's URL open to anyone (needs the user's approval); false makes it private again" })),
     }),
@@ -615,6 +616,7 @@ export default function (pi) {
         [
           "preview", params.sandboxId, String(params.port), "--dir", ctx.cwd,
           ...(params.command ? ["--command", params.command] : []),
+          ...(params.name !== undefined ? ["--name", params.name] : []),
           ...(params.cwd ? ["--cwd", params.cwd] : []),
           ...(params.public === true ? ["--public"] : params.public === false ? ["--no-public"] : []),
         ],
