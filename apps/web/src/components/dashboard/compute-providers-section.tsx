@@ -5,6 +5,8 @@ import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@gitterm/api/routers/index";
 import {
   ArrowRight,
   ChevronDown,
@@ -53,28 +55,36 @@ import {
   type ComputeAccountProvider,
 } from "./use-compute-account-sign-in";
 
-type ComputeAccountEntry = {
-  provider: ComputeAccountProvider;
-  providerName: string;
-  available: boolean;
-  gittermHosted: boolean;
-  connection: {
-    status: "connected" | "needs_reauth";
-    label: string | null;
-  } | null;
-};
+type ComputeAccount = inferRouterOutputs<AppRouter>["computeAccounts"]["list"][number];
 
-type UnifiedProviderItem = {
+/**
+ * A provider row. `account` set: the user's own account on it (Your accounts); otherwise the
+ * deployment's own credentials (Managed). Boat on GitTerm Cloud can be both, so it gets a row in
+ * each section.
+ */
+type ProviderItem = {
   key: string;
-  name: string;
-  iconName: string;
   cloudProvider: CloudProvider | null;
-  account: ComputeAccountEntry | null;
+  account: ComputeAccount | null;
 };
 
 /**
- * Unified compute providers list: each provider appears once with default selection,
- * optional OAuth account controls, and an expandable machine-sizes table.
+ * Whether the row is where the provider's new workspaces run: a connected account always takes
+ * them (the server binds them to it), so the Managed row is only the place while there is none.
+ */
+const takesNewWorkspaces = (item: ProviderItem) =>
+  item.account ? item.account.connection !== null : !item.cloudProvider?.account;
+
+/** Whether new workspaces can start from this row, so it can be the default. */
+const selectable = (item: ProviderItem): item is ProviderItem & { cloudProvider: CloudProvider } =>
+  item.cloudProvider !== null &&
+  (item.account
+    ? item.account.available && item.account.connection?.status === "connected"
+    : !item.cloudProvider.account);
+
+/**
+ * Compute settings: the deployment's own providers (Managed) and the ones users connect their own
+ * account to (Your accounts), with the default provider and each provider's machine sizes.
  */
 export function ComputeProvidersSection() {
   const { data: session } = authClient.useSession();
@@ -84,7 +94,7 @@ export function ComputeProvidersSection() {
   const { data: defaultData, isLoading: isLoadingDefault } = useQuery(
     trpc.user.getDefaultCloudProvider.queryOptions(),
   );
-  const { data: accountsData, isLoading: isLoadingAccounts } = useQuery(
+  const { data: accounts = [], isLoading: isLoadingAccounts } = useQuery(
     trpc.computeAccounts.list.queryOptions(),
   );
 
@@ -92,7 +102,6 @@ export function ComputeProvidersSection() {
   const [toDisconnect, setToDisconnect] = useState<ComputeAccountProvider | null>(null);
 
   const cloudProviders = (providersData?.cloudProviders ?? []) as CloudProvider[];
-  const accounts = (accountsData ?? []) as ComputeAccountEntry[];
   const selectedId = defaultData?.cloudProviderId ?? null;
 
   const setDefaultMutation = useMutation(
@@ -147,52 +156,34 @@ export function ComputeProvidersSection() {
     }),
   );
 
-  const accountsByProvider = new Map<string, ComputeAccountEntry>(
-    accounts.map((account) => [account.provider, account]),
-  );
-  const matchedAccountKeys = new Set<string>();
-
-  const items: UnifiedProviderItem[] = [];
-  for (const cp of cloudProviders) {
-    const account = accountsByProvider.get(cp.providerKey) ?? null;
-    if (account) matchedAccountKeys.add(account.provider);
-    items.push({
-      key: cp.id,
-      name: cp.name,
-      iconName: cp.providerKey || cp.name,
-      cloudProvider: cp,
-      account: account && (account.available || account.connection) ? account : null,
-    });
-  }
-
-  for (const account of accounts) {
-    if (matchedAccountKeys.has(account.provider)) continue;
-    if (!account.available && !account.connection) continue;
-    items.push({
+  // Managed: what the deployment runs on its own credentials. Boat and InstaBox count only when
+  // it holds an API key for them; without one, users bring their own account.
+  const managedItems: ProviderItem[] = cloudProviders
+    .filter(
+      (cp) =>
+        accounts.find((account) => account.provider === cp.providerKey)?.gittermHosted ?? true,
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.providerKey === "gitterm") - Number(a.providerKey === "gitterm") ||
+        a.name.localeCompare(b.name),
+    )
+    .map((cp) => ({ key: cp.id, cloudProvider: cp, account: null }));
+  // Your accounts: every provider users can connect, and any connection still in place.
+  const accountItems: ProviderItem[] = accounts
+    .filter((account) => account.available || account.connection)
+    .map((account) => ({
       key: `account:${account.provider}`,
-      name: account.providerName,
-      iconName: account.provider,
-      cloudProvider: null,
+      cloudProvider: cloudProviders.find((cp) => cp.providerKey === account.provider) ?? null,
       account,
-    });
-  }
+    }));
+  const items = [...managedItems, ...accountItems];
 
-  const managedItems = items
-    .filter((item) => item.account === null)
-    .toSorted((a, b) => {
-      const aGitterm = a.cloudProvider?.providerKey === "gitterm" ? 0 : 1;
-      const bGitterm = b.cloudProvider?.providerKey === "gitterm" ? 0 : 1;
-      if (aGitterm !== bGitterm) return aGitterm - bGitterm;
-      return a.name.localeCompare(b.name);
-    });
-  const accountItems = items.filter((item) => item.account !== null);
-
-  const selectableCount = items.filter(
-    (item) =>
-      item.cloudProvider !== null &&
-      item.cloudProvider.account?.status !== "needs_reauth" &&
-      item.account?.connection?.status !== "needs_reauth",
-  ).length;
+  // A default that can't start workspaces (say, a sign-in that expired) must stay replaceable.
+  const selectableItems = items.filter(selectable);
+  const defaultSelectable = selectableItems.some((item) => item.cloudProvider.id === selectedId);
+  const canChangeDefault =
+    selectableItems.length > 1 || (selectedId !== null && !defaultSelectable);
 
   const hasManagedPrices = managedItems.some((item) =>
     item.cloudProvider?.machineProfiles?.some((size) => size.priceMicrosPerHour != null),
@@ -209,21 +200,15 @@ export function ComputeProvidersSection() {
 
   const isLoading = isLoadingProviders || isLoadingDefault || isLoadingAccounts;
 
-  const renderRows = (rows: UnifiedProviderItem[]) => (
+  const renderRows = (rows: ProviderItem[]) => (
     <Panel>
       {rows.map((item) => (
         <ProviderRow
           key={item.key}
           item={item}
-          isDefault={item.cloudProvider !== null && item.cloudProvider.id === selectedId}
-          canSetDefault={
-            item.cloudProvider !== null &&
-            selectableCount > 1 &&
-            item.cloudProvider.account?.status !== "needs_reauth" &&
-            item.account?.connection?.status !== "needs_reauth" &&
-            (item.account === null || item.account.available || item.account.gittermHosted)
-          }
-          settingDefault={item.cloudProvider !== null && item.cloudProvider.id === pendingDefaultId}
+          isDefault={takesNewWorkspaces(item) && item.cloudProvider?.id === selectedId}
+          canSetDefault={selectable(item) && canChangeDefault}
+          settingDefault={selectable(item) && item.cloudProvider.id === pendingDefaultId}
           defaultDisabled={setDefaultMutation.isPending}
           connecting={item.account !== null && signIn.pendingProvider === item.account.provider}
           onSetDefault={() => item.cloudProvider && handleSelectDefault(item.cloudProvider.id)}
@@ -352,7 +337,7 @@ function ProviderRow({
   onConnect,
   onDisconnect,
 }: {
-  item: UnifiedProviderItem;
+  item: ProviderItem;
   isDefault: boolean;
   canSetDefault: boolean;
   settingDefault: boolean;
@@ -364,38 +349,35 @@ function ProviderRow({
 }) {
   const [expanded, setExpanded] = useState(false);
 
-  const { cloudProvider, account, name, iconName } = item;
-  const sizes = cloudProvider?.machineProfiles ?? [];
+  const { cloudProvider, account } = item;
+  const name = account?.providerName ?? cloudProvider?.name ?? "";
+  const connection = account?.connection ?? null;
+  // An account row lists sizes only once connected: before that they are GitTerm's, with its prices.
+  const sizes =
+    account && connection?.status !== "connected" ? [] : (cloudProvider?.machineProfiles ?? []);
   const hasSizes = sizes.length > 0;
   const regionCount = cloudProvider?.regions?.length ?? 0;
-  const connection = account?.connection ?? null;
-  const ownAccount =
-    connection?.status === "connected" || cloudProvider?.account?.status === "connected";
-  const needsReauth =
-    connection?.status === "needs_reauth" || cloudProvider?.account?.status === "needs_reauth";
 
-  const minPriceMicros = ownAccount
-    ? null
-    : sizes.reduce<number | null>((lowest, size) => {
-        if (size.available === false || size.priceMicrosPerHour == null) return lowest;
-        return lowest == null ? size.priceMicrosPerHour : Math.min(lowest, size.priceMicrosPerHour);
-      }, null);
+  const minPriceMicros = sizes.reduce<number | null>((lowest, size) => {
+    if (size.available === false || size.priceMicrosPerHour == null) return lowest;
+    return lowest == null ? size.priceMicrosPerHour : Math.min(lowest, size.priceMicrosPerHour);
+  }, null);
 
   const metaContent =
     account && !account.available && connection ? (
       <span>
         Disabled by admin. Existing workspaces keep running; disconnect once they&apos;re deleted.
       </span>
-    ) : !cloudProvider && account ? (
-      <span>
-        {needsReauth
-          ? `Sign in again to use your ${name} account.`
-          : `Run on your own ${name} account, billed directly.`}
-      </span>
+    ) : account && !connection ? (
+      <span>Connect to run on your own {name} account.</span>
+    ) : connection?.status === "needs_reauth" ? (
+      <span>Sign in again to use your {name} account.</span>
     ) : (
       <>
-        {ownAccount ? (
+        {account ? (
           <span>Billed by {name}</span>
+        ) : cloudProvider?.account ? (
+          <span>New workspaces use your {name} account</span>
         ) : minPriceMicros != null ? (
           <span className="font-mono tabular-nums">From {formatHourlyPrice(minPriceMicros)}</span>
         ) : null}
@@ -442,7 +424,7 @@ function ProviderRow({
     <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
         <Image
-          src={getIcon(iconName)}
+          src={getIcon(account?.provider ?? cloudProvider?.providerKey ?? name)}
           alt=""
           width={18}
           height={18}
@@ -532,7 +514,7 @@ function ProviderRow({
                   </span>
                 ) : null}
               </StatusDot>
-            ) : account && needsReauth ? (
+            ) : account && connection?.status === "needs_reauth" ? (
               <>
                 <StatusDot tone="warn" className="mr-1 shrink-0">
                   Sign in again
