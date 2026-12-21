@@ -243,6 +243,10 @@ function sessionToMove(args: { agent?: string; session?: string }) {
     const agent = agentByKey(args.agent ?? current?.agent.key ?? "");
     return { agent, ref: args.session, fromSession: current?.ref === args.session };
   }
+  if (!current && process.env.T3CODE_THREAD_ID)
+    throw new Error(
+      "T3 Code moves threads itself. Run `gitterm t3 link` for a cloud workspace, then choose Continue on another machine.",
+    );
   if (!current)
     throw new Error(
       "Run this from a supported agent's session, or pass --agent and --session. Supported: " +
@@ -418,7 +422,7 @@ export async function runMoves(args: JsonArgs) {
   }
 }
 
-/** A T3 Code workspace linked to this machine's T3 Code, for `delegate_task`. */
+/** A T3 Code workspace linked to this machine's T3 Code, for T3's own thread moves and `delegate_task`. */
 export async function runT3Link(
   args: JsonArgs & {
     repo?: string;

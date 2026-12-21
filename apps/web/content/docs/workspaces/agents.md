@@ -32,7 +32,7 @@ Every workspace runs OpenCode 2 (the `@opencode/cli` package), including inside 
 
 Pi keeps running in the workspace when you close the browser tab: the terminal attaches to the same tmux session each time.
 
-In T3 Code, you can move Claude Code threads to the cloud. Codex threads stay local. See [Move a session to the cloud](/docs/workspaces/move-a-session).
+T3 Code moves Codex and Claude Code threads to a linked workspace itself. See [Move a session to the cloud](/docs/workspaces/move-a-session#t3-code).
 
 > [!NOTE]
 > T3 Code workspaces need subdomain routing. A self-hosted deployment with `ROUTING_MODE=path` rejects them. See [Self-hosting](/docs/self-hosting/overview#routing).

@@ -131,7 +131,7 @@ Every option is listed in the [OpenCode plugin reference](/docs/reference/openco
 
 ## Other agents
 
-T3 Code threads that run Claude Code, and Pi sessions, move with the `gitterm` CLI and the `gitterm-cloud` skill. Codex threads don't move yet. An OpenCode session can also move with `gitterm move`, from its own shell or with `--agent opencode --session <id>`.
+Pi sessions move with the `gitterm` CLI and the `gitterm-cloud` skill. An OpenCode session can also move with `gitterm move`, from its own shell or with `--agent opencode --session <id>`.
 
 1. Set up your agents and sign in, once:
 
@@ -139,11 +139,22 @@ T3 Code threads that run Claude Code, and Pi sessions, move with the `gitterm` C
    npx @gitterm/cli@latest setup
    ```
 
-   It asks before setting up each agent it finds: the OpenCode plugin, the Pi extension and T3 Code's linked environments. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. `--yes` sets up every agent found without asking.
+   It asks before setting up each agent it finds: the OpenCode plugin and the Pi extension. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. `--yes` sets up every agent found without asking.
 
-2. In the thread, ask the agent to move to the cloud. It runs `gitterm move "<what to do next>"`, which copies the checkout and the conversation into a new T3 Code workspace and prints a link to the cloud thread. Your T3 Code is linked to the workspace, so the link opens there.
-3. To bring it back, ask the same thread to return. It runs `gitterm return`, which waits until its reply ends, then brings the cloud's commits, changes and conversation back into that thread.
+2. In the session, ask the agent to move to the cloud. It runs `gitterm move "<what to do next>"`, which copies the checkout and the conversation into a new workspace.
+3. To bring it back, ask the same session to return. It runs `gitterm return`, which waits until its reply ends, then brings the cloud's commits, changes and conversation back.
 
 In Pi, `gitterm setup` also installs GitTerm's Pi extension: type `/cloud` to move a session and `/cloud-return` to bring it back. Bring a Pi session back with `/cloud-return`, not by asking the agent: Pi keeps the open session and would write over the returned one. In the workspace, Pi runs in a tmux session the browser terminal attaches to, so it keeps working while the tab is closed.
 
-`gitterm moves` lists sessions that are in the cloud. To hand tasks to a cloud machine instead of moving a thread, `gitterm t3 link` creates a workspace linked to your T3 Code for `delegate_task`, and `gitterm t3 unlink <workspaceId>` deletes it.
+`gitterm moves` lists sessions that are in the cloud.
+
+## T3 Code
+
+T3 Code moves threads between your machines itself, with any agent it runs. GitTerm gives it a cloud machine to move to:
+
+1. Run `gitterm t3 link` in your project. It creates a T3 Code workspace for the repository and links it to your T3 Code. Or ask an agent in a T3 Code thread to move to the cloud: the `gitterm-cloud` skill runs the command for it.
+2. In the thread, choose **Continue on another machine** and pick the workspace. The thread moves with its unpushed commits, uncommitted changes and conversation, and continues there.
+
+T3 Code carries the conversation's messages, not the agent's tool output, and starts a new agent session in the workspace. Repeat anything important from earlier tool results in your next message.
+
+To bring a thread back, choose **Continue on another machine** in the cloud thread and pick your computer. The workspace has to reach your computer, so turn on T3 Connect or Tailscale there first. Linked workspaces also take tasks from `delegate_task`. `gitterm t3 unlink <workspaceId>` unlinks the workspace and deletes it.
