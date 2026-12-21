@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { agentScript } from "../script.js";
 import type { Machine } from "../machine.js";
+import { openPipe, PIPE_PORT, RELAY_PORT, RELAY_SOURCE, relayToken } from "./t3-pipe.js";
 
 /**
  * Links a GitTerm workspace running T3 Code to this machine's T3 Code. Moving a thread between
@@ -63,11 +64,50 @@ const ops = {
     // The name T3 shows for this machine in "Continue on another machine". T3 before 0.1.17
     // cannot rename it; then it keeps the machine's host name.
     if (input.name) try { t3("environment", "name", input.name); } catch {}
-    const scopes = input.access === "read-only" ? ["orchestration:read"]
-      : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
-      : ["orchestration:read", "orchestration:operate"];
-    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", "gitterm", ...scopes.flatMap((scope) => ["--scope", scope])));
+    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", "gitterm", ...input.scopes.flatMap((scope) => ["--scope", scope])));
     return { pairingCode: created.credential, projectId: await projectFor(input.cwd) };
+  },
+  /** The machines linked here, and whether each answers now. */
+  async links() {
+    return { links: JSON.parse(t3("environment", "list", "--json")) };
+  },
+  /** Links the machine that ran gitterm here, first unlinking input.replace (stale links). */
+  async linkBack() {
+    for (const id of input.replace) t3("environment", "unlink", id);
+    t3("environment", "link", input.url, "--pairing-code", input.pairingCode, "--access", input.access);
+    return {};
+  },
+  /** Forgets a linked machine here; T3 also ends this workspace's session there if it answers. */
+  async unlink() {
+    try { t3("environment", "unlink", input.id); }
+    catch (error) { fail(String(error.stderr || error.message).trim().split("\n").pop()); }
+    return {};
+  },
+  /** Starts the relay of "gitterm t3 return" (see t3-pipe.ts), which opens its own port. */
+  async relay() {
+    const file = "/tmp/gitterm-t3-relay.js";
+    fs.writeFileSync(file, input.source, { mode: 0o600 });
+    const child = cp.spawn(process.execPath, [file, input.token], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const line = await new Promise((resolve) => {
+      let out = "";
+      child.stdout.on("data", (chunk) => { out += chunk; if (out.includes("\n")) resolve(out.split("\n")[0]); });
+      child.on("exit", () => resolve(out.split("\n")[0] || "error the relay stopped"));
+    });
+    child.stdout.destroy();
+    child.unref();
+    if (!line.startsWith("ready ")) fail("Could not start the way back in the workspace: " + line.replace(/^error /, ""));
+    return { url: line.slice("ready ".length), pid: child.pid };
+  },
+  /** Stops the relay, which closes its port as it goes, and says whether the port is still open. */
+  async stopRelay() {
+    // Only if that process is still this relay: its command line holds the token.
+    const ours = () => { try { return fs.readFileSync("/proc/" + input.pid + "/cmdline", "utf8").includes(input.token); } catch { return false; } };
+    if (ours()) process.kill(input.pid, "SIGTERM");
+    for (let i = 0; i < 140 && ours(); i++) await new Promise((resolve) => setTimeout(resolve, 500));
+    let ports;
+    try { ports = JSON.parse(cp.execFileSync("gitterm", ["ports", "list", "--json"], { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "ignore"] })); }
+    catch { fail("Could not check whether port " + input.port + " is closed."); }
+    return { portOpen: ports.some((port) => port.port === input.port) };
   },
 };
 
@@ -116,6 +156,19 @@ function t3(args: string[]): Promise<string> {
   );
 }
 
+/** What a pairing code for `access` lets the linking machine do. */
+function pairingScopes(access: string) {
+  if (access === "read-only") return ["orchestration:read"];
+  if (access === "full-access")
+    return [
+      "orchestration:read",
+      "orchestration:operate",
+      "settings:write",
+      "source-control:write",
+    ];
+  return ["orchestration:read", "orchestration:operate"];
+}
+
 /** The environment linked here at url's origin, if any. */
 async function linkedAt(url: string) {
   const origin = new URL(url).origin;
@@ -138,7 +191,7 @@ export async function pairEnvironment(
   input: { url: string; cwd: string; access: string; name?: string },
 ) {
   const paired = await remote.agent<{ pairingCode: string; projectId: string }>(T3_SCRIPT, "pair", {
-    access: input.access,
+    scopes: pairingScopes(input.access),
     cwd: input.cwd,
     name: input.name,
   });
@@ -159,6 +212,134 @@ export async function pairEnvironment(
     environmentName: linked.label,
     projectId: paired.projectId,
   };
+}
+
+/**
+ * What a workspace may do on this machine: the lowest level at which T3's move still works
+ * (it imports the thread, so not read-only; checked with T3 0.1.17).
+ */
+const RETURN_ACCESS = "approval-required";
+
+/** This machine's T3 Code server. */
+function localServer(): URL {
+  const runtime = JSON.parse(
+    readFileSync(path.join(t3BaseDir(), "userdata", "server-runtime.json"), "utf8"),
+  ) as { origin?: string };
+  if (!runtime.origin)
+    throw new Error("T3 Code is not running on this machine. Open it, then try again.");
+  return new URL(runtime.origin);
+}
+
+/** Where the workspace reaches this machine during a return: the relay (see t3-pipe.ts). */
+const RELAY_ADDRESS = `http://127.0.0.1:${PIPE_PORT}`;
+
+/**
+ * Lets `remote` move threads back to this machine's T3 Code with T3's "Continue on another
+ * machine". If the workspace already links this machine some other way (Tailscale, LAN, a
+ * route the user set up), that link is used as it is. Otherwise a relay in the workspace
+ * carries a link made for this return until `close`, which removes it again. Not over T3
+ * Connect: that would count against the user's T3 Connect machines. `closed` settles if the
+ * relay drops.
+ */
+export async function openReturn(remote: Machine, input: { label?: string } = {}) {
+  const target = localServer();
+  const here = (await fetch(`${target.origin}/.well-known/t3/environment`).then((response) =>
+    response.json(),
+  )) as { environmentId: string; label: string };
+  const { links } = await remote.agent<{
+    links: Array<{ environmentId: string; urls: string[]; status?: string }>;
+  }>(T3_SCRIPT, "links");
+  const relayOrigin = new URL(RELAY_ADDRESS).origin;
+  // GitTerm's own only if every address is the relay's: T3 keeps several per link.
+  const atRelay = (link: { urls: string[] }) =>
+    link.urls.length > 0 &&
+    link.urls.every((item) => URL.canParse(item) && new URL(item).origin === relayOrigin);
+  const existing = links.find(
+    (link) => link.environmentId === here.environmentId && !atRelay(link),
+  );
+  if (existing) {
+    if (existing.status !== "reachable")
+      throw new Error(
+        `The workspace already links ${here.label} at ${existing.urls.join(", ")}, but can't reach it now. Fix that route, or remove that link in T3 Code on the workspace, then try again.`,
+      );
+    return {
+      name: here.label,
+      existing: true,
+      closed: new Promise<void>(() => {}),
+      close: async () => {},
+    };
+  }
+
+  const token = relayToken();
+  const relay = await remote.agent<{ url: string; pid: number }>(T3_SCRIPT, "relay", {
+    source: RELAY_SOURCE,
+    token,
+  });
+  // The relay closes its public port as it stops, and stops by itself once this machine is gone.
+  const stopRelay = async () => {
+    const { portOpen } = await remote.agent<{ portOpen: boolean }>(T3_SCRIPT, "stopRelay", {
+      pid: relay.pid,
+      token,
+      port: RELAY_PORT,
+    });
+    if (portOpen)
+      throw new Error(
+        `The workspace's port ${RELAY_PORT} is still open. Close it in the dashboard, or with \`gitterm ports close ${RELAY_PORT}\` in the workspace.`,
+      );
+  };
+  let pipe: Awaited<ReturnType<typeof openPipe>>;
+  try {
+    pipe = await openPipe(relay.url, token, target);
+  } catch (error) {
+    await stopRelay().catch(() => {});
+    throw error;
+  }
+  let linked = false;
+  /**
+   * Removes the link this return made while the pipe still reaches this machine, so T3 ends
+   * the workspace's session here too, then stops the relay. Reports what it could not undo.
+   */
+  const close = async () => {
+    const problems: string[] = [];
+    if (linked)
+      await remote
+        .agent(T3_SCRIPT, "unlink", { id: here.environmentId })
+        .catch((error: Error) =>
+          problems.push(
+            `Could not unlink ${here.label} in the workspace (${error.message}), so it may still have access here. Revoke it in T3 Code under Settings → Sharing & access.`,
+          ),
+        );
+    pipe.close();
+    await stopRelay().catch((error: Error) => problems.push(error.message));
+    if (problems.length) throw new Error(problems.join("\n"));
+  };
+  try {
+    const created = JSON.parse(
+      await t3([
+        "auth",
+        "pairing",
+        "create",
+        "--json",
+        "--ttl",
+        "10m",
+        "--label",
+        input.label ?? "gitterm",
+        ...pairingScopes(RETURN_ACCESS).flatMap((scope) => ["--scope", scope]),
+      ]),
+    ) as { credential: string };
+    // Links left at the relay's address (an earlier return that did not close) are GitTerm's own.
+    await remote.agent(T3_SCRIPT, "linkBack", {
+      url: RELAY_ADDRESS,
+      pairingCode: created.credential,
+      access: RETURN_ACCESS,
+      replace: links.filter(atRelay).map((link) => link.environmentId),
+    });
+    linked = true;
+  } catch (error) {
+    await close().catch(() => {});
+    throw error;
+  }
+  return { name: here.label, existing: false, closed: pipe.closed, close };
 }
 
 /** Unlinks the environment at url from this machine's T3 Code, if it is linked. */

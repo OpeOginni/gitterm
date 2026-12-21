@@ -15,6 +15,9 @@ let t3Installed = true;
 // The unlink picker: record what it offers and pick the second machine.
 let offered: string[] = [];
 let asked = "";
+let offeredReturn = "";
+let answers: boolean[] | null = null;
+const questions: string[] = [];
 const ended: string[] = [];
 const sdk = await import("@gitterm/sdk");
 const cloud = await import("@gitterm/move/gitterm");
@@ -56,7 +59,14 @@ const fakes = [
   })),
   spyOn(t3, "unpairEnvironment").mockImplementation(async () => {}),
   spyOn(ui, "choose").mockImplementation(async (_question, choices) => ((offered = choices), 1)),
-  spyOn(ui, "confirm").mockImplementation(async (question) => ((asked = question), true)),
+  // Declines to move threads back first and agrees to the rest, unless `answers` is set:
+  // then answers in that order and records the questions.
+  spyOn(ui, "confirm").mockImplementation(async (question) => {
+    if (answers) return (questions.push(question), answers.shift()!);
+    return question.startsWith("Move threads")
+      ? ((offeredReturn = question), false)
+      : ((asked = question), true);
+  }),
 ];
 afterAll(() => fakes.forEach((fake) => fake.mockRestore()));
 const { runT3Link, runT3Unlink, t3LinkSource } = await import("./move.js");
@@ -142,6 +152,7 @@ test("a committed repository without a remote links under its project's name", a
       "  In T3 Code, right-click your thread and choose",
       `  ${chalk.bold("Continue on another machine → lone · GitTerm")}`,
       "",
+      chalk.dim("  Move threads back here: gitterm t3 return"),
       chalk.dim("  Delete workspace: gitterm t3 unlink ws-1"),
     ].join("\n"),
   ]);
@@ -229,9 +240,77 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   }
   expect(offered[0]).toContain("running · github.com/acme/shop · created ");
   expect(offered[1]).toContain("paused · no checkout · created ");
+  expect(offeredReturn).toBe("Move threads on shop · GitTerm · 2 back to this machine first?");
   expect(asked).toStartWith("Delete shop · GitTerm · 2?");
   expect(ended).toEqual(["9a8b7c6d-bbbb"]);
   expect(listed.limit).toBe(100);
+});
+
+test("unlink by id waits until threads are back, then still asks before deleting", async () => {
+  const closed: string[] = [];
+  const way = spyOn(t3, "openReturn").mockImplementation(async () => ({
+    name: "Laptop",
+    existing: false,
+    closed: new Promise<void>(() => {}),
+    close: async () => void closed.push("ws-9"),
+  }));
+  // Move back: yes. Done: not yet, then yes. Delete: no.
+  answers = [true, false, true, false];
+  questions.length = 0;
+  ended.length = 0;
+  const tty = process.stdin.isTTY;
+  process.stdin.isTTY = true;
+  try {
+    await runT3Unlink({ workspaceId: "ws-9" });
+  } finally {
+    process.stdin.isTTY = tty;
+    answers = null;
+    way.mockRestore();
+  }
+  expect(questions).toEqual([
+    "Move threads on ws-9 back to this machine first?",
+    "Done moving threads back?",
+    "Done moving threads back?",
+    "Delete ws-9? Work there that hasn't moved back is lost.",
+  ]);
+  expect(closed).toEqual(["ws-9"]);
+  expect(ended).toEqual([]);
+});
+
+test("unlink by id still asks before deleting when threads stay there", async () => {
+  // Move back: no. Delete: no.
+  answers = [false, false];
+  questions.length = 0;
+  ended.length = 0;
+  const tty = process.stdin.isTTY;
+  process.stdin.isTTY = true;
+  try {
+    await runT3Unlink({ workspaceId: "ws-9" });
+  } finally {
+    process.stdin.isTTY = tty;
+    answers = null;
+  }
+  expect(questions).toEqual([
+    "Move threads on ws-9 back to this machine first?",
+    "Delete ws-9? Work there that hasn't moved back is lost.",
+  ]);
+  expect(ended).toEqual([]);
+});
+
+test("unlink --pause only pauses", async () => {
+  answers = [];
+  questions.length = 0;
+  ended.length = 0;
+  const tty = process.stdin.isTTY;
+  process.stdin.isTTY = true;
+  try {
+    await runT3Unlink({ workspaceId: "ws-9", pause: true });
+  } finally {
+    process.stdin.isTTY = tty;
+    answers = null;
+  }
+  expect(questions).toEqual([]);
+  expect(ended).toEqual(["ws-9"]);
 });
 
 describe("bad link flags stop the real CLI before it creates anything", () => {

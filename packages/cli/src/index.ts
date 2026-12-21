@@ -38,6 +38,7 @@ import {
   runReturn,
   runSetup,
   runT3Link,
+  runT3Return,
   runT3Unlink,
   runUpgrade,
 } from "./cmd/move.js";
@@ -355,6 +356,12 @@ if (workspaceEnvironment) {
               },
             }),
           (argv) => runT3Link(argv),
+        )
+        .command(
+          "return [workspaceId]",
+          "Let a workspace reach this machine's T3 Code, to move threads back",
+          (b) => b.positional("workspaceId", { type: "string" }),
+          (argv) => runT3Return(argv),
         )
         .command(
           "unlink [workspaceId]",
