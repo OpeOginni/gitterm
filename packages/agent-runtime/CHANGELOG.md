@@ -1,5 +1,11 @@
 # @gitterm/agent-runtime
 
+## 0.10.0
+
+### Minor Changes
+
+- 07157dd: Add OAuth token support (`accessToken`, `onAuthExpired`, `onAuthRevoked`, Boat `org`) and `"billing"` / `"scope"` error classification to the Boat and InstaBox sandbox transports, plus `ComputeAccountError` and one-shot `useGittermCredits` on workspace and sandbox creation in the SDK.
+
 ## 0.9.0
 
 ### Minor Changes

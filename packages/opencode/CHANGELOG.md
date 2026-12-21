@@ -1,5 +1,12 @@
 # @gitterm/opencode
 
+## 0.5.0
+
+### Minor Changes
+
+- 0a136ff: OpenCode Desktop and the web app get a GitTerm Sandboxes panel: open it from a session's + menu to see this checkout's live sandboxes as cards, with each one's status, where it runs (GitTerm Cloud or your own provider), when it was created and its running jobs, and links to its previews.
+- 0a136ff: Previews can have a short name, such as "Web app": `sandbox_preview` takes `name` (OpenCode and Pi), `gitterm sandbox preview` takes `--name`, and the SDK's `preview` takes `name`. A preview keeps its name until a new one replaces it; a blank name removes it. The GitTerm Sandboxes panel shows each preview as "Web app :3000", falling back to the first words of the command serving it, or the port alone.
+
 ## 0.4.0
 
 ### Minor Changes

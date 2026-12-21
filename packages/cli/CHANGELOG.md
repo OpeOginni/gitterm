@@ -1,5 +1,12 @@
 # @gitterm/cli
 
+## 0.12.0
+
+### Minor Changes
+
+- 0a136ff: Previews can have a short name, such as "Web app": `sandbox_preview` takes `name` (OpenCode and Pi), `gitterm sandbox preview` takes `--name`, and the SDK's `preview` takes `name`. A preview keeps its name until a new one replaces it; a blank name removes it. The GitTerm Sandboxes panel shows each preview as "Web app :3000", falling back to the first words of the command serving it, or the port alone.
+- 2448d22: T3 Code threads now move with T3 Code's own Continue on another machine instead of `gitterm move` and `gitterm return`. `gitterm t3 link` creates a cloud workspace and links it to your T3 Code to move to, and the `gitterm-cloud` skill tells agents in T3 Code to use T3's move. `gitterm setup` no longer changes T3 Code's settings.
+
 ## 0.11.0
 
 ### Minor Changes
