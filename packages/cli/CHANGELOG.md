@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.13.0
+
+### Minor Changes
+
+- Add an option to leave default connections off when creating a workspace.
+
 ## 0.12.1
 
 ### Patch Changes

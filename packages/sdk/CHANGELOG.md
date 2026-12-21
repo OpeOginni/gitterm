@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.26.0
+
+### Minor Changes
+
+- Add an option to leave default connections off when creating a workspace.
+
 ## 0.25.0
 
 ### Minor Changes
