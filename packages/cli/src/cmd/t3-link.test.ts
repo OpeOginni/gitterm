@@ -15,6 +15,7 @@ let t3Installed = true;
 // The unlink picker: record what it offers and pick the second machine.
 let offered: string[] = [];
 let asked = "";
+let offeredReturn = "";
 const ended: string[] = [];
 const sdk = await import("@gitterm/sdk");
 const cloud = await import("@gitterm/move/gitterm");
@@ -53,10 +54,16 @@ const fakes = [
     environmentId: "env-1",
     environmentName: input.name ?? "",
     projectId: "project-1",
+    linkedBack: false,
   })),
   spyOn(t3, "unpairEnvironment").mockImplementation(async () => {}),
   spyOn(ui, "choose").mockImplementation(async (_question, choices) => ((offered = choices), 1)),
-  spyOn(ui, "confirm").mockImplementation(async (question) => ((asked = question), true)),
+  // Declines to move threads back first; agrees to the rest.
+  spyOn(ui, "confirm").mockImplementation(async (question) =>
+    question.startsWith("Move threads")
+      ? ((offeredReturn = question), false)
+      : ((asked = question), true),
+  ),
 ];
 afterAll(() => fakes.forEach((fake) => fake.mockRestore()));
 const { runT3Link, runT3Unlink, t3LinkSource } = await import("./move.js");
@@ -142,6 +149,8 @@ test("a committed repository without a remote links under its project's name", a
       "  In T3 Code, right-click your thread and choose",
       `  ${chalk.bold("Continue on another machine → lone · GitTerm")}`,
       "",
+      chalk.dim("  To move threads back here too, turn on T3 Connect here (t3 connect)."),
+      "",
       chalk.dim("  Delete workspace: gitterm t3 unlink ws-1"),
     ].join("\n"),
   ]);
@@ -190,6 +199,7 @@ test("--json keeps its fields and adds the name T3 Code shows", async () => {
     environmentId: "env-1",
     environmentName: "T3 Code · GitTerm",
     projectId: "project-1",
+    linkedBack: false,
     url: "https://ws-1.gitterm.dev",
   });
 });
@@ -229,6 +239,7 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   }
   expect(offered[0]).toContain("running · github.com/acme/shop · created ");
   expect(offered[1]).toContain("paused · no checkout · created ");
+  expect(offeredReturn).toBe("Move threads on shop · GitTerm · 2 back to this machine first?");
   expect(asked).toStartWith("Delete shop · GitTerm · 2?");
   expect(ended).toEqual(["9a8b7c6d-bbbb"]);
   expect(listed.limit).toBe(100);

@@ -49,12 +49,22 @@ test("linking names the workspace's T3 environment and returns the name T3 shows
   expect(sent).toEqual([
     {
       op: "pair",
-      input: { access: "full-access", cwd: "/workspace/repo", name: "repo · GitTerm" },
+      input: {
+        scopes: [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "source-control:write",
+        ],
+        cwd: "/workspace/repo",
+        name: "repo · GitTerm",
+      },
     },
   ]);
   expect(linked).toEqual({
     environmentId: "env-1",
     environmentName: "repo · GitTerm",
     projectId: "project-1",
+    linkedBack: false,
   });
 });

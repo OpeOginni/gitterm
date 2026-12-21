@@ -7,7 +7,7 @@ import { loadSandboxSettingsFile } from "@gitterm/sdk/sandbox";
 import chalk from "chalk";
 import { checkoutRoot, git, repositoryUrl } from "@gitterm/move/checkout/snapshot";
 import { AGENTS, agentByKey, currentSession } from "@gitterm/move/agents/index";
-import { pairEnvironment, t3Binary, unpairEnvironment } from "@gitterm/move/agents/t3";
+import { openReturn, pairEnvironment, t3Binary, unpairEnvironment } from "@gitterm/move/agents/t3";
 import { moveToCloud, returnFromCloud } from "@gitterm/move/flows";
 import { gittermCloud } from "@gitterm/move/gitterm";
 import { localMachine } from "@gitterm/move/machine";
@@ -564,6 +564,10 @@ export async function runT3Link(
         "  In T3 Code, right-click your thread and choose",
         `  ${chalk.bold(`Continue on another machine → ${result.environmentName}`)}`,
         "",
+        result.linkedBack
+          ? "  It can move threads back here the same way."
+          : chalk.dim("  To move threads back here too, turn on T3 Connect here (t3 connect)."),
+        "",
         chalk.dim(`  Delete workspace: gitterm t3 unlink ${workspaceId}`),
       ].join("\n"),
     );
@@ -574,39 +578,88 @@ export async function runT3Link(
   }
 }
 
-/** Asks which T3 Code workspace to end, and for a delete, whether to go ahead. */
-async function chooseT3Workspace(pause?: boolean) {
+/** Asks which T3 Code workspace to act on. */
+async function chooseT3Workspace(verb: string) {
   const workspaces = await t3Workspaces(createGittermClient());
   if (!workspaces.length) throw new Error("You have no T3 Code workspaces.");
-  const picked =
-    workspaces[
-      await choose(
-        `Which machine do you want to ${pause ? "pause" : "unlink"}?`,
-        // Told apart by repository and age too (startedAt is set at creation).
-        workspaces.map((workspace) => {
-          const details = [
-            workspace.status,
-            workspace.repositoryUrl?.replace(/^https:\/\//, "") ?? "no checkout",
-            workspace.startedAt &&
-              `created ${new Date(workspace.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`,
-          ];
-          return `${workspace.name ?? workspace.id}  ${chalk.dim(details.filter(Boolean).join(" · "))}`;
-        }),
-      )
-    ]!;
-  if (pause) return picked.id;
-  const sure = await confirm(
-    `Delete ${picked.name ?? picked.id}? Work there that hasn't moved back is lost.`,
-  );
-  return sure ? picked.id : undefined;
+  return workspaces[
+    await choose(
+      `Which machine do you want to ${verb}?`,
+      // Told apart by repository and age too (startedAt is set at creation).
+      workspaces.map((workspace) => {
+        const details = [
+          workspace.status,
+          workspace.repositoryUrl?.replace(/^https:\/\//, "") ?? "no checkout",
+          workspace.startedAt &&
+            `created ${new Date(workspace.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`,
+        ];
+        return `${workspace.name ?? workspace.id}  ${chalk.dim(details.filter(Boolean).join(" · "))}`;
+      }),
+    )
+  ]!;
+}
+
+/**
+ * Lets the workspace reach this machine's T3 Code until the user says their threads are back:
+ * T3's "Continue on another machine" there then lists this machine.
+ */
+async function bringBack(workspaceId: string, name: string) {
+  const cloud = gittermCloud(createGittermClient());
+  const spin = startSpinner("Opening a way back to this machine");
+  try {
+    await cloud.ready(workspaceId);
+    const way = await openReturn(cloud.machine(workspaceId), {
+      access: "full-access",
+      label: name,
+    });
+    spin?.stop();
+    console.log(
+      [
+        "",
+        `  In T3 Code, right-click each thread on ${chalk.bold(name)} and choose`,
+        `  ${chalk.bold(`Continue on another machine → ${way.name}`)}`,
+        "",
+      ].join("\n"),
+    );
+    // Any answer closes it: the question only waits for the user.
+    await confirm("Done moving threads back?", true);
+    await way.close();
+  } finally {
+    spin?.stop();
+  }
+}
+
+export async function runT3Return(args: { workspaceId?: string }) {
+  try {
+    if (!process.stdin.isTTY)
+      throw new Error("gitterm t3 return waits in a terminal while you move threads back.");
+    const picked = args.workspaceId
+      ? { id: args.workspaceId, name: undefined }
+      : await chooseT3Workspace("move threads back from");
+    await bringBack(picked.id, picked.name ?? picked.id);
+    success("Closed the way back.");
+  } catch (err) {
+    handleError(err);
+  }
 }
 
 export async function runT3Unlink(args: JsonArgs & { workspaceId?: string; pause?: boolean }) {
   try {
     if (!args.workspaceId && (args.json || !process.stdin.isTTY))
       throw new Error("Name the workspace: gitterm t3 unlink <workspaceId>.");
-    const workspaceId = args.workspaceId ?? (await chooseT3Workspace(args.pause));
-    if (!workspaceId) return console.log("Kept it.");
+    const picked = args.workspaceId
+      ? undefined
+      : await chooseT3Workspace(args.pause ? "pause" : "unlink");
+    const workspaceId = args.workspaceId ?? picked!.id;
+    const name = picked?.name ?? workspaceId;
+    if (!args.json && (await confirm(`Move threads on ${name} back to this machine first?`, true)))
+      await bringBack(workspaceId, name);
+    if (
+      picked &&
+      !args.pause &&
+      !(await confirm(`Delete ${name}? Work there that hasn't moved back is lost.`))
+    )
+      return console.log("Kept it.");
     const client = createGittermClient();
     const url = await client.workspaces.getRuntimeAccess(workspaceId).then(
       (runtime) => runtime.url,
