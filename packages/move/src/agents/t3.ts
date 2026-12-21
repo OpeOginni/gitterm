@@ -41,13 +41,16 @@ async function get(pathname) {
   return response.json();
 }
 
+// "t3 project add" prints no JSON, so the project id is read back from the API.
 async function projectFor(cwd) {
-  const shell = await get("/api/orchestration/shell");
-  const found = (shell.projects || []).find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const find = async () => ((await get("/api/orchestration/shell")).projects || [])
+    .find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const found = await find();
   if (found) return found.id;
-  const added = /^Added project (\S+) /m.exec(t3("project", "add", cwd));
+  t3("project", "add", cwd);
+  const added = await find();
   if (!added) fail("T3 Code did not create a project for " + cwd + ".");
-  return added[1];
+  return added.id;
 }
 
 const ops = {
@@ -57,6 +60,9 @@ const ops = {
    */
   async pair() {
     if (!fs.existsSync(path.join(input.cwd, ".git"))) cp.execFileSync("git", ["init", "-q", input.cwd]);
+    // The name T3 shows for this machine in "Continue on another machine". T3 before 0.1.17
+    // cannot rename it; then it keeps the machine's host name.
+    if (input.name) try { t3("environment", "name", input.name); } catch {}
     const scopes = input.access === "read-only" ? ["orchestration:read"]
       : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
       : ["orchestration:read", "orchestration:operate"];
@@ -72,7 +78,8 @@ function t3BaseDir(): string {
   return process.env.T3CODE_HOME || path.join(homedir(), ".t3");
 }
 
-function t3Binary(): string {
+/** This machine's `t3` command; throws when T3 Code is not installed. */
+export function t3Binary(): string {
   const candidates = [process.env.T3CODE_CLI_PATH];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter))
     if (dir) candidates.push(path.join(dir, "t3"));
@@ -114,6 +121,7 @@ async function linkedAt(url: string) {
   const origin = new URL(url).origin;
   const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
     environmentId: string;
+    label: string;
     urls: string[];
   }>;
   return linked.find((environment) =>
@@ -127,11 +135,12 @@ async function linkedAt(url: string) {
  */
 export async function pairEnvironment(
   remote: Machine,
-  input: { url: string; cwd: string; access: string },
+  input: { url: string; cwd: string; access: string; name?: string },
 ) {
   const paired = await remote.agent<{ pairingCode: string; projectId: string }>(T3_SCRIPT, "pair", {
     access: input.access,
     cwd: input.cwd,
+    name: input.name,
   });
   await t3([
     "environment",
@@ -144,7 +153,12 @@ export async function pairEnvironment(
   ]);
   const linked = await linkedAt(input.url);
   if (!linked) throw new Error(`Linked ${input.url}, but T3 Code does not list it`);
-  return { environmentId: linked.environmentId, projectId: paired.projectId };
+  return {
+    environmentId: linked.environmentId,
+    /** The machine's name in T3 Code's "Continue on another machine". */
+    environmentName: linked.label,
+    projectId: paired.projectId,
+  };
 }
 
 /** Unlinks the environment at url from this machine's T3 Code, if it is linked. */

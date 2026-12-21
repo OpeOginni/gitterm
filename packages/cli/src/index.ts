@@ -312,9 +312,14 @@ if (workspaceEnvironment) {
               ...jsonOption,
               repo: {
                 type: "string",
-                description: "Repository URL (default: this checkout's origin)",
+                description:
+                  "Repository URL (default: this checkout's origin). --no-repo: a workspace with no checkout",
               },
               ref: { type: "string", description: "Branch to check out" },
+              name: {
+                type: "string",
+                description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
+              },
               access: {
                 choices: [
                   "read-only",
@@ -340,10 +345,10 @@ if (workspaceEnvironment) {
           (argv) => runT3Link(argv),
         )
         .command(
-          "unlink <workspaceId>",
+          "unlink [workspaceId]",
           "Unlink a workspace from T3 Code and delete it",
           (b) =>
-            b.positional("workspaceId", { type: "string", demandOption: true }).options({
+            b.positional("workspaceId", { type: "string" }).options({
               ...jsonOption,
               pause: { type: "boolean", description: "Pause instead of deleting" },
             }),
