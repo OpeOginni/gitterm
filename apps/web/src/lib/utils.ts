@@ -141,10 +141,14 @@ export function getT3PairingUrl(subdomain: string, token: string): string {
   return `https://app.t3.codes/pair?host=${host}#token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * The desktop app's pairing link: `t3code://pair?pairingUrl=…`. It asks to add the workspace
+ * as an environment, so its threads show in the sidebar beside the local ones.
+ */
 export function getT3DesktopPairingUrl(subdomain: string, token: string): string {
   if (!supportsPairingLinks()) throw new Error("T3Code requires subdomain routing");
-  const host = encodeURIComponent(getWorkspaceUrl(subdomain));
-  return `t3code://app/pair?host=${host}#token=${encodeURIComponent(token)}`;
+  const pairingUrl = `${getWorkspaceUrl(subdomain)}/pair#token=${encodeURIComponent(token)}`;
+  return `t3code://pair?${new URLSearchParams({ pairingUrl })}`;
 }
 
 export function getWorkspaceDisplayUrl(subdomain: string): string {
