@@ -382,7 +382,7 @@ export class AwsProvider implements ComputeProvider {
       const record = await getProviderConfigService().getProviderConfigById(
         provider.providerConfigId,
       );
-      if (!record?.isEnabled) throw new Error("AWS provider configuration is disabled");
+      if (!record) throw new Error("AWS provider configuration unavailable");
       const config = normalizeAwsConfig(record.config);
       if (region && config.defaultRegion !== region)
         throw new Error("AWS provider region mismatch");
@@ -404,7 +404,7 @@ export class AwsProvider implements ComputeProvider {
         const configRecord = await getProviderConfigService().getProviderConfigById(
           matched.providerConfigId,
         );
-        if (configRecord && configRecord.isEnabled) {
+        if (configRecord) {
           if (configRecord.config.defaultRegion !== region) {
             throw new Error(
               `AWS provider configuration does not match requested region ${region}.`,
@@ -414,7 +414,7 @@ export class AwsProvider implements ComputeProvider {
         }
       }
       if (matched) {
-        throw new Error(`AWS provider for ${region} is not configured or its config is disabled.`);
+        throw new Error(`AWS provider for ${region} is not configured.`);
       }
     }
 

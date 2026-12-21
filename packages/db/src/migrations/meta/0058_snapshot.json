@@ -1,5 +1,5 @@
 {
-  "id": "17cfa3ff-5768-44a1-a703-37f957ce49a7",
+  "id": "b700edcb-cd11-4a00-bbbf-1b2a4ea4d65c",
   "prevId": "ac457ec9-056b-42d0-8858-d9917ac9acef",
   "version": "7",
   "dialect": "postgresql",
@@ -4718,12 +4718,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "encrypted_credentials": {
           "name": "encrypted_credentials",
           "type": "text",
@@ -4742,20 +4736,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "is_enabled": {
-          "name": "is_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "priority": {
-          "name": "priority",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "created_at": {
           "name": "created_at",

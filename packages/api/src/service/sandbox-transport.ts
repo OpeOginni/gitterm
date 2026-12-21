@@ -212,12 +212,7 @@ export async function managedSandboxTransport(
         ? null
         : await service.getProviderConfigByName("gcp");
     const parsed = validateProviderConfig("gcp", config?.config ?? {});
-    if (
-      !config?.isEnabled ||
-      config.providerType.name !== "gcp" ||
-      !parsed.success ||
-      !env.INTERNAL_API_KEY
-    )
+    if (!config || config.providerType.name !== "gcp" || !parsed.success || !env.INTERNAL_API_KEY)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: "Configure a Google Cloud project, zone and subnet in the provider settings.",

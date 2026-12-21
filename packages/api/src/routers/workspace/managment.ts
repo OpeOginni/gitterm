@@ -880,7 +880,7 @@ async function getConfiguredDefaultRegionIdentifier(
   const providerConfig = await getProviderConfigService().getProviderConfigById(
     provider.providerConfigId,
   );
-  if (!providerConfig?.isEnabled) {
+  if (!providerConfig) {
     return undefined;
   }
 
@@ -2569,7 +2569,7 @@ export const workspaceRouter = router({
             cloudProviderRecord.providerConfigId,
           );
 
-          if (!selectedProviderConfig || !selectedProviderConfig.isEnabled) {
+          if (!selectedProviderConfig) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Selected cloud provider is not configured",

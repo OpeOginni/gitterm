@@ -352,23 +352,14 @@ export default function ProviderSettingsPage() {
   const createProviderConfig = useMutation({
     mutationFn: (params: {
       providerTypeId: string;
-      name: string;
       config: Record<string, any>;
       isDefault: boolean;
     }) => trpcClient.admin.infrastructure.createProviderConfig.mutate(params),
   });
 
   const updateProviderConfig = useMutation({
-    mutationFn: (params: { id: string; name?: string; config?: Record<string, any> }) =>
+    mutationFn: (params: { id: string; config?: Record<string, any> }) =>
       trpcClient.admin.infrastructure.updateProviderConfig.mutate(params),
-  });
-
-  const toggleProviderConfig = useMutation({
-    mutationFn: ({ id, isEnabled }: { id: string; isEnabled: boolean }) =>
-      trpcClient.admin.infrastructure.toggleProviderConfig.mutate({
-        id,
-        isEnabled,
-      }),
   });
 
   const setSetupDefault = useMutation({
@@ -549,7 +540,6 @@ export default function ProviderSettingsPage() {
     createProviderConfig.isPending ||
     updateProviderConfig.isPending ||
     updateProvider.isPending ||
-    toggleProviderConfig.isPending ||
     toggleProvider.isPending;
   const isBootstrappingAws = bootstrapAwsProvider.isPending;
   const isDeletingAwsInfrastructure = deleteAwsInfrastructure.isPending;
@@ -580,7 +570,6 @@ export default function ProviderSettingsPage() {
     providerKey: provider?.providerKey ?? null,
     configId: provider?.providerConfig?.id ?? null,
     configUpdatedAt: provider?.providerConfig?.updatedAt ?? null,
-    configEnabled: provider?.providerConfig?.isEnabled ?? null,
     config: provider?.providerConfig?.config ?? null,
     pinnedAwsRegionIdentifier,
   });
@@ -694,8 +683,6 @@ export default function ProviderSettingsPage() {
       return;
     }
 
-    // One configuration per provider: its name is only a label, never shown.
-    const name = provider.providerConfig?.name ?? `${provider.name} Default`;
     const nextProviderName = providerName.trim() || provider.name;
     const existingConfigId = provider.providerConfig?.id as string | undefined;
     // Drop the mode not chosen; on a saved config, null also clears its stored values.
@@ -712,13 +699,11 @@ export default function ProviderSettingsPage() {
       if (existingConfigId) {
         await updateProviderConfig.mutateAsync({
           id: existingConfigId,
-          name,
           config,
         });
       } else {
         const created = await createProviderConfig.mutateAsync({
           providerTypeId: resolvedProviderTypeId,
-          name,
           config,
           isDefault: true,
         });
@@ -726,11 +711,6 @@ export default function ProviderSettingsPage() {
           id: provider.id,
           providerConfigId: created.id,
         });
-      }
-
-      // "Available to users" is the only switch; saved credentials are always in use.
-      if (existingConfigId && provider.providerConfig?.isEnabled === false) {
-        await toggleProviderConfig.mutateAsync({ id: existingConfigId, isEnabled: true });
       }
 
       if (nextProviderName !== provider.name) {
@@ -1063,6 +1043,9 @@ export default function ProviderSettingsPage() {
         taskRole: awsRoleSelection,
       });
 
+      // Reset hides the provider until setup succeeds; show it again if it was on.
+      if (provider.isEnabled)
+        await toggleProvider.mutateAsync({ id: provider.id, isEnabled: true });
       applyAwsBootstrapState(bootstrapResult);
       setAwsRoleOverride(null);
       setAwsRoleCheck(bootstrapResult.roleCheck ?? null);
@@ -1096,10 +1079,8 @@ export default function ProviderSettingsPage() {
       : status?.state === "setup"
         ? !provider.providerConfig
           ? "Save working credentials below so workspaces can start."
-          : provider.providerConfig.isEnabled
-            ? "Add an API key or an OAuth client below and save."
-            : "Its credentials are turned off. Save settings below to turn them back on."
-        : provider.providerConfig?.isEnabled
+          : "Add an API key or an OAuth client below and save."
+        : provider.providerConfig
           ? "Hidden from users. Turn it on when you're ready."
           : "Hidden from users. Save working credentials before turning it on.";
   const savedSetupScripts = setupDefaults?.filter((entry) => entry.commands.length > 0).length ?? 0;
@@ -1165,7 +1146,7 @@ export default function ProviderSettingsPage() {
               <Switch
                 id="provider-enabled"
                 checked={provider?.isEnabled}
-                disabled={!provider?.isEnabled && !provider?.providerConfig?.isEnabled}
+                disabled={!provider?.isEnabled && !provider?.providerConfig}
                 onCheckedChange={handleToggleProvider}
               />
             </PanelRow>
