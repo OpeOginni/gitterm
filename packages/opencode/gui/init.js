@@ -17,7 +17,6 @@ const STATUS = {
 };
 /** Logos in icons/; other providers get the app's generic cube. */
 const PROVIDER_ICON = {
-  e2b: "e2b",
   daytona: "daytona",
   modal: "modal",
   vercel: "vercel",
