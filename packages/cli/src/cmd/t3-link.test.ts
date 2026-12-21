@@ -91,7 +91,7 @@ test("a committed repository without a remote links under its project's name", a
   await link(dir);
   expect(created).toEqual([expect.objectContaining({ name: "lone · GitTerm", repo: undefined })]);
   expect(out).toEqual([
-    `${chalk.green("✔")} Linked "lone · GitTerm" to your T3 Code (rename with --name).`,
+    `${chalk.green("✔")} Linked "lone · GitTerm" to your T3 Code.`,
     "To move a thread: right-click it → Continue on another machine → lone · GitTerm",
     "Delete it when done: gitterm t3 unlink ws-1",
   ]);

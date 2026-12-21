@@ -506,7 +506,7 @@ export async function runT3Link(
     const result = { workspaceId, ...linked, url };
     if (args.json) return printJson(result);
     const shown = result.environmentName;
-    success(`Linked "${shown}" to your T3 Code${args.name ? "" : " (rename with --name)"}.`);
+    success(`Linked "${shown}" to your T3 Code.`);
     console.log(`To move a thread: right-click it → Continue on another machine → ${shown}`);
     console.log(`Delete it when done: gitterm t3 unlink ${result.workspaceId}`);
   } catch (err) {
