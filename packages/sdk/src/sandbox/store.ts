@@ -6,6 +6,8 @@ import type { SandboxRef, SandboxState } from "./backend.js";
 import type { JobStatus } from "./jobs.js";
 import type { SourceSnapshot } from "./source.js";
 
+export { SANDBOX_PROVIDER_NAMES } from "./types.js";
+
 /**
  * Local, non-secret bookkeeping shared by the CLI and the OpenCode plugin. It never
  * holds credentials, preview access headers, file contents, or command output.

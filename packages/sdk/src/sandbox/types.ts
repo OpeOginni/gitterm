@@ -22,6 +22,25 @@ export type SandboxProviderKey =
   | "gcp"
   | "gitterm";
 
+/** Each provider as people write it. */
+export const SANDBOX_PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
+  e2b: "E2B",
+  daytona: "Daytona",
+  vercel: "Vercel",
+  boat: "Boat",
+  exedev: "exe.dev",
+  modal: "Modal",
+  blaxel: "Blaxel",
+  namespace: "Namespace",
+  boxd: "boxd",
+  instabox: "InstaBox",
+  computesdk: "ComputeSDK",
+  gcp: "Google Cloud",
+  railway: "Railway",
+  aws: "AWS",
+  gitterm: "Gitterm",
+};
+
 export type SandboxCapabilities = {
   /**
    * How an abandoned sandbox ends without the caller: `hard` deleted at the lifetime even

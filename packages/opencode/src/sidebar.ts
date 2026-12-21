@@ -1,4 +1,4 @@
-import type { SandboxRecord } from "@gitterm/sdk/sandbox/store";
+import { SANDBOX_PROVIDER_NAMES, type SandboxRecord } from "@gitterm/sdk/sandbox/store";
 
 export type SidebarRow = {
   id: string;
@@ -6,8 +6,8 @@ export type SidebarRow = {
   detail: string;
   state: SandboxRecord["state"];
   /** The rest is for the desktop app's cards; the terminal shows only `detail`. */
-  repo: string | null;
-  provider: string;
+  /** Where it runs: "GitTerm Cloud", or the provider of the user's own key ("E2B"). */
+  where: string;
   /** Jobs still running. */
   running: number;
   createdAt: string;
@@ -46,8 +46,10 @@ export function sidebarRows(
         title: record.name,
         detail,
         state: record.state,
-        repo: record.repo ?? null,
-        provider: record.provider,
+        where:
+          record.mode === "managed" || record.provider === "gitterm"
+            ? "GitTerm Cloud"
+            : (SANDBOX_PROVIDER_NAMES[record.provider] ?? record.provider),
         running: record.state === "running" ? running : 0,
         createdAt: record.createdAt,
         expiresAt: record.expiresAt,

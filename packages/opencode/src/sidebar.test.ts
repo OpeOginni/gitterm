@@ -42,6 +42,7 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
       record({
         id: "paused",
         name: "Paused",
+        mode: "managed",
         state: "paused",
         jobs: { j1: { status: "running" } as SandboxRecord["jobs"][string] },
         previews: { p: { port: 8080, jobId: null, url: "", public: false } },
@@ -59,8 +60,8 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     title: "Integration tests",
     detail: "1 running · :3000 · :5173 · e2b",
     state: "running",
-    repo: "gitterm",
-    provider: "e2b",
+    // The provider of the user's own key, as people write it.
+    where: "E2B",
     running: 1,
     createdAt: "2026-11-03T11:00:00.000Z",
     expiresAt: null,
@@ -71,7 +72,8 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     ],
   });
   expect(rows[1]!.detail).toBe("paused · :8080 · e2b");
-  expect(rows[1]).toMatchObject({ repo: null, running: 0, previews: [] });
+  // Billed to GitTerm, whichever provider runs it.
+  expect(rows[1]).toMatchObject({ where: "GitTerm Cloud", running: 0, previews: [] });
 });
 
 const job = (command: string) => ({ command }) as SandboxRecord["jobs"][string];

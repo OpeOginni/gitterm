@@ -25,7 +25,7 @@ function relative(i18n, iso) {
   return i18n.RelativeTime(Math.trunc(seconds / per), unit);
 }
 
-/** One sandbox: name and status, repo and provider, running jobs, and its previews. */
+/** One sandbox: name and status, where it runs, running jobs, and its previews. */
 function SandboxCard(row, open, i18n) {
   const status = STATUS[row.state] || STATUS.paused;
   const lines = [
@@ -50,8 +50,7 @@ function SandboxCard(row, open, i18n) {
     ]),
     ui.text(
       [
-        row.repo,
-        row.provider,
+        row.where,
         `created ${relative(i18n, row.createdAt)}`,
         row.expiresAt && `expires ${relative(i18n, row.expiresAt)}`,
       ]
