@@ -2,7 +2,7 @@
 
 import type { TRPCClientErrorLike } from "@trpc/client";
 import type { AppRouter } from "@gitterm/api/routers/index";
-import { AlertTriangle, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ComputeAccountProvider } from "./use-compute-account-sign-in";
 
@@ -10,16 +10,14 @@ export type ComputeAccountErrorData = NonNullable<
   NonNullable<TRPCClientErrorLike<AppRouter>["data"]>["computeAccountError"]
 >;
 
-const FALLBACK_BILLING_URL: Record<ComputeAccountProvider, string> = {
-  boat: "https://boat.dev",
-  instabox: "https://dashboard.instabox.sh/billing",
-};
-
 /** The error message without the `COMPUTE_ACCOUNT_*: ` prefix kept for older SDKs. */
 export const computeAccountErrorText = (message: string) =>
   message.replace(/^COMPUTE_ACCOUNT_[A-Z_]+: /, "");
 
-/** The provider's billing page. The server checks the link too; only https reaches an `href`. */
+/**
+ * The provider's billing page. The server sends one on its own domain with every billing error;
+ * this check only makes sure nothing but https reaches an `href`.
+ */
 export function computeAccountBillingUrl(error: ComputeAccountErrorData) {
   try {
     if (error.billingUrl && new URL(error.billingUrl).protocol === "https:")
@@ -27,7 +25,7 @@ export function computeAccountBillingUrl(error: ComputeAccountErrorData) {
   } catch {
     // Not a URL.
   }
-  return FALLBACK_BILLING_URL[error.provider];
+  return null;
 }
 
 /** Why the user's own Boat or InstaBox account refused a run, and what they can do about it. */
@@ -35,14 +33,16 @@ export function ComputeAccountErrorNotice({
   error,
   onUseGittermCredits,
   onReconnect,
-  isSubmitting = false,
+  disabled = false,
 }: {
   error: ComputeAccountErrorData & { message: string };
   onUseGittermCredits?: () => void;
   onReconnect: (provider: ComputeAccountProvider) => void;
-  isSubmitting?: boolean;
+  /** While a sign-in started here leaves the page. */
+  disabled?: boolean;
 }) {
   const name = error.providerName;
+  const billingUrl = computeAccountBillingUrl(error);
   const heading =
     error.code === "COMPUTE_ACCOUNT_BILLING"
       ? `${name} declined the charge`
@@ -65,17 +65,19 @@ export function ComputeAccountErrorNotice({
         </div>
         <div className="flex flex-wrap gap-2">
           {error.code === "COMPUTE_ACCOUNT_BILLING" ? (
-            <Button asChild size="sm" variant="secondary">
-              <a href={computeAccountBillingUrl(error)} target="_blank" rel="noreferrer">
-                Fix billing on {name}
-                <ExternalLink className="size-3 text-fg-4" />
-              </a>
-            </Button>
+            billingUrl ? (
+              <Button asChild size="sm" variant="secondary">
+                <a href={billingUrl} target="_blank" rel="noreferrer">
+                  Fix billing on {name}
+                  <ExternalLink className="size-3 text-fg-4" />
+                </a>
+              </Button>
+            ) : null
           ) : (
             <Button
               size="sm"
               variant="secondary"
-              disabled={isSubmitting}
+              disabled={disabled}
               onClick={() => onReconnect(error.provider)}
             >
               <RefreshCw className="size-3.5" />
@@ -87,10 +89,9 @@ export function ComputeAccountErrorNotice({
               size="sm"
               variant="ghost"
               className="text-fg-3"
-              disabled={isSubmitting}
+              disabled={disabled}
               onClick={onUseGittermCredits}
             >
-              {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
               Run on GitTerm credits instead
             </Button>
           ) : null}

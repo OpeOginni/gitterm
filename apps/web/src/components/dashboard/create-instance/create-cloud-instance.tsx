@@ -315,20 +315,14 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const billedByAccount =
     selectedCloudProvider?.account?.status === "connected" ? selectedCloudProvider.name : null;
   // The trigger stays compact because the Cloud picker beside it already says "Your account".
-  const triggerMachinePrice = (profile: MachineProfile) =>
-    billedByAccount
-      ? hasMacLease(selectedCloudProvider, profile)
-        ? "24h min lease"
-        : null
-      : profile.priceMicrosPerHour != null
+  const machinePrice = (profile: MachineProfile, compact = false) => {
+    if (!billedByAccount)
+      return profile.priceMicrosPerHour != null
         ? formatHourlyPrice(profile.priceMicrosPerHour)
         : null;
-  const machinePrice = (profile: MachineProfile) =>
-    billedByAccount
-      ? `Billed by ${billedByAccount}${hasMacLease(selectedCloudProvider, profile) ? " · 24h min lease" : ""}`
-      : profile.priceMicrosPerHour != null
-        ? formatHourlyPrice(profile.priceMicrosPerHour)
-        : null;
+    const lease = hasMacLease(selectedCloudProvider, profile) ? "24h min lease" : null;
+    return compact ? lease : [`Billed by ${billedByAccount}`, lease].filter(Boolean).join(" · ");
+  };
 
   // Persistence capability for the selected provider. Some providers cannot keep files
   // between sessions at all.
@@ -813,9 +807,9 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                         <span className="font-mono text-[12.5px] whitespace-nowrap text-fg-4">
                           {formatMachineSize(selectedMachineProfile) ?? selectedMachineProfile.key}
                         </span>
-                        {triggerMachinePrice(selectedMachineProfile) && (
+                        {machinePrice(selectedMachineProfile, true) && (
                           <span className="truncate font-mono text-[12.5px] text-fg-4">
-                            {triggerMachinePrice(selectedMachineProfile)}
+                            {machinePrice(selectedMachineProfile, true)}
                           </span>
                         )}
                       </span>
@@ -1153,7 +1147,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
         <div ref={accountErrorRef} className="scroll-mb-24 pb-3">
           <ComputeAccountErrorNotice
             error={accountError}
-            isSubmitting={isSubmitting || signIn.pendingProvider != null}
+            disabled={signIn.pendingProvider != null}
             onReconnect={(provider) => signIn.start(provider, pathname)}
             onUseGittermCredits={() => handleSubmit({ useGittermCredits: true })}
           />

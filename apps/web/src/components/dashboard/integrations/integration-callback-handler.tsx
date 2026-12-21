@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
 import { toast } from "sonner";
 import { takeReturnTo } from "@/lib/return-to";
-import { queryClient, trpc } from "@/utils/trpc";
 
 /**
  * Client component that handles URL search params for success/error toasts
@@ -36,11 +35,6 @@ export function IntegrationCallbackHandler({
     if (success === "compute_connected" || error === "compute_sign_in") {
       const name = searchParams.get("provider") === "instabox" ? "InstaBox" : "Boat";
       if (success) {
-        void queryClient.invalidateQueries({ queryKey: trpc.computeAccounts.list.queryKey() });
-        void queryClient.invalidateQueries({
-          queryKey: trpc.workspace.listCloudProviders.queryKey(),
-        });
-        void queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
         toast.success(`${name} connected`, {
           description: `New ${name} workspaces bill your ${name} account.`,
         });

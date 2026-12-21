@@ -207,18 +207,16 @@ export function WorkspaceRow({
         if (accountError) {
           // A resume stays on the user's account: never offer GitTerm credits here.
           const name = accountError.providerName;
+          const billingUrl = computeAccountBillingUrl(accountError);
           toast.error(computeAccountErrorText(error.message), {
             action:
               accountError.code === "COMPUTE_ACCOUNT_BILLING"
-                ? {
-                    label: `Fix billing on ${name}`,
-                    onClick: () =>
-                      window.open(
-                        computeAccountBillingUrl(accountError),
-                        "_blank",
-                        "noopener,noreferrer",
-                      ),
-                  }
+                ? billingUrl
+                  ? {
+                      label: `Fix billing on ${name}`,
+                      onClick: () => window.open(billingUrl, "_blank", "noopener,noreferrer"),
+                    }
+                  : undefined
                 : {
                     label: `Reconnect ${name}`,
                     onClick: () => startReconnect(accountError.provider),
