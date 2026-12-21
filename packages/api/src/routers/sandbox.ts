@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { on } from "node:events";
 import z from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, db, desc, eq, gt, inArray, isNotNull, ne, or, sql } from "@gitterm/db";
+import { and, asc, db, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace, workspaceTermination } from "@gitterm/db/schema/workspace";
 import {
@@ -60,12 +60,12 @@ import { computeJobEvents, type SandboxJobFinished } from "../service/compute-ev
 import { ComputeAccountTRPCError } from "../utils/compute-account-error";
 import {
   canUseGittermCreditsFor,
-  getComputeAccountProviderAvailability,
+  noGittermCredits,
   resolveComputeAccountPayer,
   translateComputeAccountError,
+  userComputeAccounts,
 } from "../service/compute-accounts";
 import { isOAuthSandboxProvider } from "@gitterm/schema/provider-registry";
-import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
 
 /**
  * Managed sandboxes: plain provider sandboxes billed as Gitterm workspaces. Each is a
@@ -312,15 +312,18 @@ async function sandboxProviders(userId: string, entitlements: Entitlements) {
         orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
       })
     : [];
-  const accounts = await connectedComputeAccounts(userId, rows);
-  const usable = rows.filter(
-    (row) =>
+  const accounts = await userComputeAccounts(userId, rows);
+  const usable = rows.filter((row) => {
+    const own = accounts.get(row.providerKey);
+    return (
       supportsWorkload(row.providerKey, "sandbox") &&
       // The user's own account bills them directly, so their plan doesn't limit it; an account
-      // GitTerm doesn't host is offered only once connected.
-      (accounts.connected.has(row.providerKey) ||
-        (!accounts.hidden.has(row.providerKey) && canUseProvider(entitlements, row.providerKey))),
-  );
+      // GitTerm doesn't host is offered only once connected. One needing a new sign-in stays
+      // listed, so a create explains how to fix it.
+      (own?.account?.status === "connected" ||
+        (!own?.hidden && canUseProvider(entitlements, row.providerKey)))
+    );
+  });
   const providers = [...new Set(usable.map((row) => row.providerKey as SandboxProviderKey))];
   const preferred = usable.find((row) => row.preferredDefault)?.providerKey as
     | SandboxProviderKey
@@ -334,39 +337,6 @@ async function sandboxProviders(userId: string, entitlements: Entitlements) {
   };
 }
 
-const noGittermCredits = async () => false;
-
-/**
- * Boat and InstaBox providers the user connected their own account to, and those to hide
- * because only users' own accounts run there and the user has none.
- */
-async function connectedComputeAccounts(userId: string, rows: Array<{ providerKey: string }>) {
-  const keys = [...new Set(rows.map((row) => row.providerKey).filter(isOAuthSandboxProvider))];
-  const connected = new Set<string>();
-  const hidden = new Set<string>();
-  if (!keys.length) return { connected, hidden };
-  const connections = await db
-    .select({
-      providerKey: sandboxProviderConnection.providerKey,
-      status: sandboxProviderConnection.status,
-    })
-    .from(sandboxProviderConnection)
-    .where(eq(sandboxProviderConnection.userId, userId));
-  await Promise.all(
-    keys.map(async (key) => {
-      const status = connections.find((row) => row.providerKey === key)?.status;
-      if (status === "connected") connected.add(key);
-      // A connection needing a new sign-in stays listed, so a create explains how to fix it.
-      else if (
-        status !== "needs_reauth" &&
-        (await getComputeAccountProviderAvailability(key)).oauthOnly
-      )
-        hidden.add(key);
-    }),
-  );
-  return { connected, hidden };
-}
-
 /**
  * The machine a sandbox would get on the deployment's own account under the user's plan: the
  * one asked for, else the default. Null when the plan can't use it, undefined when the provider
@@ -374,19 +344,14 @@ async function connectedComputeAccounts(userId: string, rows: Array<{ providerKe
  */
 async function planSandboxMachine(
   provider: typeof cloudProvider.$inferSelect,
+  allProfiles: (typeof machineProfile.$inferSelect)[],
   entitlements: Entitlements,
   wanted: string | undefined,
 ) {
   const instaboxMacs = provider.providerKey === "instabox" && (await instaboxMacsAllowed());
-  const profiles = (
-    await db.query.machineProfile.findMany({
-      orderBy: [asc(machineProfile.vcpus), asc(machineProfile.memoryGb), asc(machineProfile.name)],
-      where: and(
-        eq(machineProfile.cloudProviderId, provider.id),
-        eq(machineProfile.isEnabled, true),
-      ),
-    })
-  ).filter((p) => instaboxMacs || !isInstaboxMacProfile(provider.providerKey, p));
+  const profiles = allProfiles.filter(
+    (p) => instaboxMacs || !isInstaboxMacProfile(provider.providerKey, p),
+  );
   if (!profiles.length) return undefined;
   const selectable = getSelectableMachineProfiles(
     profiles,
@@ -434,10 +399,8 @@ export const sandboxRouter = router({
       // On the user's own account they pay the provider: any size, no GitTerm price, and
       // choosing a Mac accepts its lease.
       const userAccount =
-        isOAuthSandboxProvider(input.provider) &&
-        (await connectedComputeAccounts(ctx.session.user.id, [provider])).connected.has(
-          input.provider,
-        );
+        (await userComputeAccounts(ctx.session.user.id, [provider])).get(input.provider)?.account
+          ?.status === "connected";
       // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease.
       const instaboxMacs =
         input.provider === "instabox" && (userAccount || (await instaboxMacsAllowed()));
@@ -527,13 +490,30 @@ export const sandboxRouter = router({
           message: `This deployment has not enabled managed ${providerKey} sandboxes.`,
         });
 
+      // The sandbox is provisioned at the machine profile it is billed at.
+      const allProfiles = await db.query.machineProfile.findMany({
+        orderBy: [
+          asc(machineProfile.vcpus),
+          asc(machineProfile.memoryGb),
+          asc(machineProfile.name),
+        ],
+        where: and(
+          eq(machineProfile.cloudProviderId, provider.id),
+          eq(machineProfile.isEnabled, true),
+        ),
+      });
       // Whether a create the user's own account refused could run on GitTerm credits instead.
       let canUseGittermCredits = noGittermCredits;
       // The user's own Boat or InstaBox account the sandbox runs on; null for GitTerm's.
       let providerConnectionId: string | null = null;
       if (isOAuthSandboxProvider(providerKey)) {
         canUseGittermCredits = async () => {
-          const machine = await planSandboxMachine(provider, entitlements, input.machine);
+          const machine = await planSandboxMachine(
+            provider,
+            allProfiles,
+            entitlements,
+            input.machine,
+          );
           return canUseGittermCreditsFor({
             userId,
             provider: providerKey,
@@ -586,18 +566,6 @@ export const sandboxRouter = router({
           message: `Snapshot ${snapshot.id} is a cloud workspace snapshot for ${snapshot.repositoryUrl}; sandboxes can't start from it.`,
         });
 
-      // The sandbox is provisioned at the machine profile it is billed at.
-      const allProfiles = await db.query.machineProfile.findMany({
-        orderBy: [
-          asc(machineProfile.vcpus),
-          asc(machineProfile.memoryGb),
-          asc(machineProfile.name),
-        ],
-        where: and(
-          eq(machineProfile.cloudProviderId, provider.id),
-          eq(machineProfile.isEnabled, true),
-        ),
-      });
       // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease. On the
       // user's own account, choosing a Mac accepts it.
       const instaboxMacs =
@@ -1014,8 +982,9 @@ export const sandboxRouter = router({
     }),
 
   /**
-   * Saves a running sandbox as a snapshot in the deployment's provider account, counted
-   * against the plan's snapshot limit. Where saving stops the sandbox (Vercel), it ends.
+   * Saves a running sandbox as a snapshot in the account it runs on. In the deployment's account
+   * it counts against the plan's snapshot limit; in the user's own, it doesn't. Where saving
+   * stops the sandbox (Vercel), it ends.
    */
   saveSnapshot: accountProcedure("workspace:write")
     .input(sandboxIdSchema.extend({ label: z.string().trim().min(1).max(120) }))
@@ -1027,7 +996,10 @@ export const sandboxRouter = router({
           code: "PRECONDITION_FAILED",
           message: `${row.provider} sandboxes can't be snapshotted.`,
         });
-      const { maxSnapshots } = await (await getBilling()).getEntitlements(userId);
+      // GitTerm's plan limits cover only snapshots in its own provider accounts.
+      const maxSnapshots = row.workspace.providerConnectionId
+        ? null
+        : (await (await getBilling()).getEntitlements(userId)).maxSnapshots;
       if (maxSnapshots === 0)
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -1045,6 +1017,7 @@ export const sandboxRouter = router({
             .where(
               and(
                 eq(sandboxSnapshot.userId, userId),
+                isNull(sandboxSnapshot.providerConnectionId),
                 or(
                   isNotNull(sandboxSnapshot.externalSnapshotId),
                   gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),

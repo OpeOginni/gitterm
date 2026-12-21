@@ -249,8 +249,8 @@ export type GittermClient = {
     terminate(sandboxId: string): Promise<void>;
     /**
      * Save a running sandbox as a snapshot new sandboxes can start from (`snapshotId` on
-     * create). Counts against your plan's snapshot limit until deleted. On Vercel, saving
-     * stops the sandbox.
+     * create). Counts against your plan's snapshot limit until deleted, unless the sandbox runs
+     * on your own Boat or InstaBox account. On Vercel, saving stops the sandbox.
      */
     saveSnapshot(sandboxId: string, label: string): Promise<ManagedSandboxSnapshot>;
     listSnapshots(): Promise<ManagedSandboxSnapshot[]>;

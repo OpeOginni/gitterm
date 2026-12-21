@@ -865,7 +865,10 @@ export type ManagedSandboxCreateInput = {
   useGittermCredits?: true;
 };
 
-/** A managed sandbox saved as a snapshot, counted against your plan's snapshot limit. */
+/**
+ * A managed sandbox saved as a snapshot, counted against your plan's snapshot limit unless it is
+ * stored in your own Boat or InstaBox account.
+ */
 export type ManagedSandboxSnapshot = {
   id: string;
   provider: SandboxProviderKey;

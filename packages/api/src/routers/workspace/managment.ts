@@ -153,11 +153,12 @@ import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-err
 import { ComputeAccountTRPCError } from "../../utils/compute-account-error";
 import {
   canUseGittermCreditsFor,
-  getComputeAccountProviderAvailability,
+  noGittermCredits,
   resolveComputeAccountPayer,
   translateComputeAccountError,
+  userComputeAccounts,
+  type ComputeAccountView,
 } from "../../service/compute-accounts";
-import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
 import {
   isOAuthSandboxProvider,
   type OAuthSandboxProviderKey,
@@ -672,7 +673,8 @@ async function resolveWorkspaceCreateIntent(
     const own = accounts.get(candidate.providerKey);
     // Only users' own accounts run there, and this user has none.
     if (own?.hidden) return false;
-    return own?.account?.status === "connected"
+    // One needing a new sign-in stays eligible, so the create says to reconnect it.
+    return own?.account
       ? isProviderImplemented(candidate.providerKey) &&
           supportsWorkload(candidate.providerKey, "workspace")
       : canRunOnProvider(entitlements, candidate.providerKey, "workspace");
@@ -1125,10 +1127,6 @@ async function startPausedWorkspace(
   );
 }
 
-const noGittermCredits = async () => false;
-
-type ComputeAccountView = { status: "connected" | "needs_reauth"; label: string | null };
-
 const computeAccountColumns = {
   columns: { providerKey: true, accountLabel: true, status: true },
 } as const;
@@ -1148,41 +1146,6 @@ function presentComputeAccount(
     // A reconnect in progress keeps the grant it replaces.
     status: connection.status === "needs_reauth" ? "needs_reauth" : "connected",
   };
-}
-
-/**
- * For each Boat or InstaBox provider in `providers`: the user's own account there, and whether
- * to hide the provider because only users' own accounts run there and the user has none.
- */
-async function userComputeAccounts(
-  userId: string,
-  providers: Array<{ providerKey: string }>,
-): Promise<Map<string, { account: ComputeAccountView | null; hidden: boolean }>> {
-  const keys = [
-    ...new Set(providers.map((provider) => provider.providerKey).filter(isOAuthSandboxProvider)),
-  ];
-  const result = new Map<string, { account: ComputeAccountView | null; hidden: boolean }>();
-  if (!keys.length) return result;
-  const rows = await db
-    .select({
-      providerKey: sandboxProviderConnection.providerKey,
-      status: sandboxProviderConnection.status,
-      label: sandboxProviderConnection.accountLabel,
-    })
-    .from(sandboxProviderConnection)
-    .where(eq(sandboxProviderConnection.userId, userId));
-  await Promise.all(
-    keys.map(async (key) => {
-      const row = rows.find((candidate) => candidate.providerKey === key);
-      const account =
-        row && row.status !== "pending"
-          ? { status: row.status as ComputeAccountView["status"], label: row.label }
-          : null;
-      const hidden = !account && (await getComputeAccountProviderAvailability(key)).oauthOnly;
-      result.set(key, { account, hidden });
-    }),
-  );
-  return result;
 }
 
 export const workspaceRouter = router({

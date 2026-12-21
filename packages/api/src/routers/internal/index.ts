@@ -763,7 +763,14 @@ export const internalRouter = router({
         pausedAt: workspace.pausedAt,
       })
       .from(workspace)
-      .where(and(eq(workspace.status, "paused"), eq(workspace.hostingType, "cloud")));
+      .where(
+        and(
+          eq(workspace.status, "paused"),
+          eq(workspace.hostingType, "cloud"),
+          // The user's own compute account keeps its storage on their bill, not GitTerm's.
+          isNull(workspace.providerConnectionId),
+        ),
+      );
 
     // Apply each owner's retention window. A null retention keeps the workspace.
     const entitlements = await billing.getEntitlementsForUsers([

@@ -136,7 +136,8 @@ export async function projectSnapshotStatus(
       ? "agent"
       : !row.repositoryUrl
         ? "repository"
-        : maxSnapshots === 0
+        : // GitTerm's plan limits cover only snapshots in its own provider accounts.
+          !row.providerConnectionId && maxSnapshots === 0
           ? "plan"
           : row.status !== "running" || !row.externalInstanceId
             ? "not_running"
@@ -167,7 +168,9 @@ export async function saveProjectSnapshot(
     throw refuse("Only a workspace with a repository can be saved as a project snapshot.");
   if (row.status !== "running" || !row.externalInstanceId)
     throw refuse("Only a running workspace can be saved as a snapshot.");
-  if (maxSnapshots === 0)
+  // GitTerm's plan limits cover only snapshots in its own provider accounts.
+  const limit = row.providerConnectionId ? null : maxSnapshots;
+  if (limit === 0)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Your plan doesn't include snapshots. Upgrade to save them.",
@@ -177,7 +180,7 @@ export async function saveProjectSnapshot(
 
   const pending = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
-    if (maxSnapshots !== null) {
+    if (limit !== null) {
       // The one this save replaces does not take a second slot.
       const [{ count }] = (await tx
         .select({ count: sql<number>`count(*)::int` })
@@ -185,17 +188,18 @@ export async function saveProjectSnapshot(
         .where(
           and(
             eq(sandboxSnapshot.userId, userId),
+            isNull(sandboxSnapshot.providerConnectionId),
             or(
               isNotNull(sandboxSnapshot.externalSnapshotId),
               gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
             ),
-            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId} and ${sandboxSnapshot.providerConnectionId} is not distinct from ${providerConnectionId})`,
+            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`,
           ),
         )) as [{ count: number }];
-      if (count >= maxSnapshots)
+      if (count >= limit)
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: `You've reached your plan limit of ${maxSnapshots} snapshots. Delete one first.`,
+          message: `You've reached your plan limit of ${limit} snapshots. Delete one first.`,
         });
     }
     const [created] = await tx
