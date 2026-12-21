@@ -88,7 +88,7 @@ jobs:
             echo "OPENCODE_SMOKE_ANY_VERSION=1" >> "$GITHUB_ENV"
           else
             OPENCODE=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
-            T3=0.1.16
+            T3=0.1.17
           fi
           npm install --prefix "$RUNNER_TEMP/agents" "@opencode/cli@$OPENCODE" "t3@$T3" --no-audit --fund=false
           echo "Agents ($CHANNEL): OpenCode $("$RUNNER_TEMP/agents/node_modules/.bin/opencode" --version), $("$RUNNER_TEMP/agents/node_modules/.bin/t3" --version)" >> "$GITHUB_STEP_SUMMARY"

@@ -41,13 +41,16 @@ async function get(pathname) {
   return response.json();
 }
 
+// "t3 project add" prints no JSON, so the project id is read back from the API.
 async function projectFor(cwd) {
-  const shell = await get("/api/orchestration/shell");
-  const found = (shell.projects || []).find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const find = async () => ((await get("/api/orchestration/shell")).projects || [])
+    .find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const found = await find();
   if (found) return found.id;
-  const added = /^Added project (\S+) /m.exec(t3("project", "add", cwd));
+  t3("project", "add", cwd);
+  const added = await find();
   if (!added) fail("T3 Code did not create a project for " + cwd + ".");
-  return added[1];
+  return added.id;
 }
 
 const ops = {
