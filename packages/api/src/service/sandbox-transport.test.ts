@@ -47,7 +47,6 @@ test("a managed InstaBox Mac start sends the lease opt-in only when the admin ac
 
 /** A user's connected account: the provider config, availability and tokens it resolves to. */
 function connectedAccount(options: {
-  enabled?: boolean;
   baseURL?: string | null;
   tokens: Array<string | Error>;
   orgId?: string;
@@ -62,13 +61,9 @@ function connectedAccount(options: {
         if (input.failedToken === "unmarkable") throw new Error("database down");
       },
     ),
-    spyOn(computeAccounts, "getComputeAccountProviderAvailability").mockResolvedValue({
-      enabled: options.enabled ?? true,
-      oauthConfigured: true,
-      gittermHosted: false,
-      oauthOnly: true,
-      oauthClientId: "client",
-      oauthClientSecret: null,
+    spyOn(computeAccounts, "getComputeAccountOAuthClient").mockResolvedValue({
+      clientId: "client",
+      clientSecret: null,
       baseURL: options.baseURL ?? null,
     }),
     spyOn(computeAccounts, "getComputeAccountAccessToken").mockImplementation(
@@ -155,13 +150,6 @@ test("a connection that needs a new sign-in fails before any call", async () => 
   await expect(managedSandboxTransport("boat", undefined, "conn-3")).rejects.toMatchObject({
     computeAccountError: { code: "COMPUTE_ACCOUNT_NEEDS_REAUTH" },
   });
-});
-
-test("a provider an admin turned off still serves the user's existing sandboxes", async () => {
-  const { calls, created } = connectedAccount({ enabled: false, tokens: ["iboa_1"] });
-  await managedSandboxTransport("instabox", undefined, "conn-4");
-  expect(created[0]).toMatchObject({ provider: "instabox" });
-  expect(calls).toEqual([{ id: "conn-4" }]);
 });
 
 test("an OAuth-only provider without a connection asks the user to connect", async () => {

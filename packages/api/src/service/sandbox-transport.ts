@@ -21,7 +21,7 @@ import {
 } from "@gitterm/schema/provider-registry";
 import {
   getComputeAccountAccessToken,
-  getComputeAccountProviderAvailability,
+  getComputeAccountOAuthClient,
   markComputeAccountNeedsReauth,
 } from "./compute-accounts";
 import {
@@ -116,13 +116,14 @@ export const INSTABOX_MAC_LEASE_MESSAGE =
  * request, and a rejected one is refreshed once under the connection's lock.
  *
  * Works even after an admin turns the provider off: the user's sandboxes must still pause,
- * terminate and report status. Creates check the provider is on before they get here.
+ * terminate and report status, so it reads the saved config whether or not the provider is on.
+ * Creates check the provider is on before they get here.
  */
 async function connectedAccountTransport(
   provider: OAuthSandboxProviderKey,
   providerConnectionId: string,
 ): Promise<SandboxTransport> {
-  const availability = await getComputeAccountProviderAvailability(provider);
+  const { baseURL } = await getComputeAccountOAuthClient(provider);
   // Fails fast with a reconnect error when the grant is gone.
   const initial = await getComputeAccountAccessToken(providerConnectionId);
   const accessToken = () =>
@@ -165,7 +166,7 @@ async function connectedAccountTransport(
   return createSandboxTransport({
     provider,
     accessToken,
-    ...(availability.baseURL ? { baseURL: availability.baseURL } : {}),
+    ...(baseURL ? { baseURL } : {}),
     acceptMinimumLease: true,
     onAuthExpired,
     onAuthRevoked,

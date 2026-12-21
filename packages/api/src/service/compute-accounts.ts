@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, db, eq, isNotNull, isNull, lt, ne, or, sql } from "@gitterm/db";
+import { and, db, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "@gitterm/db";
 import {
   sandboxProviderConnection,
   type SandboxProviderConnection,
@@ -115,6 +115,28 @@ export async function getComputeAccountProviderAvailability(
     oauthOnly: oauthConfigured && !gittermHosted,
     oauthClientId,
     oauthClientSecret: text(config?.oauthClientSecret),
+    baseURL: text(config?.baseURL),
+  };
+}
+
+export interface ComputeAccountOAuthClient {
+  clientId: string | null;
+  clientSecret: string | null;
+  baseURL: string | null;
+}
+
+/**
+ * The OAuth app and base URL saved for the provider, even while an admin has it turned off:
+ * existing connections must still refresh, pause, terminate and revoke. Only new sign-ins and
+ * new sandboxes check that the provider is on.
+ */
+export async function getComputeAccountOAuthClient(
+  provider: OAuthSandboxProviderKey,
+): Promise<ComputeAccountOAuthClient> {
+  const config = (await getProviderConfigService().getProviderConfigByName(provider))?.config;
+  return {
+    clientId: text(config?.oauthClientId),
+    clientSecret: text(config?.oauthClientSecret),
     baseURL: text(config?.baseURL),
   };
 }
@@ -262,28 +284,33 @@ async function getJson(url: string, accessToken: string): Promise<any> {
   return response.json();
 }
 
-/** Best effort: a profile failure never fails the sign-in. */
+type ComputeAccountIdentity = { accountId: string; accountLabel: string; orgId?: string };
+
+/**
+ * The account and Boat organization the grant reaches, or null when the provider didn't say:
+ * without them a switch to another account would go unnoticed.
+ */
 async function fetchAccount(
   provider: OAuthSandboxProviderKey,
   accessToken: string,
   baseURL: string | null,
   preferredAccountId: string | null,
-): Promise<{ accountId: string | null; accountLabel: string; orgId?: string }> {
+): Promise<ComputeAccountIdentity | null> {
   if (provider === "boat") {
     const [me, orgs] = await Promise.all([
       getJson(`${BOAT_API_URL}/me`, accessToken).catch(() => null),
       getJson(`${BOAT_API_URL}/orgs`, accessToken).catch(() => null),
     ]);
-    return resolveBoatAccount(
-      me?.user ?? null,
-      Array.isArray(orgs?.orgs) ? orgs.orgs : [],
-      preferredAccountId,
-    );
+    // Without the places, the organization to bill is unknown.
+    if (!Array.isArray(orgs?.orgs)) return null;
+    const account = resolveBoatAccount(me?.user ?? null, orgs.orgs, preferredAccountId);
+    return account.accountId ? { ...account, accountId: account.accountId } : null;
   }
   const me = await getJson(`${instaboxBaseUrl(baseURL)}/v1/me`, accessToken).catch(() => null);
+  if (me?.userId == null) return null;
   return {
-    accountId: me?.userId != null ? String(me.userId) : null,
-    accountLabel: me?.name || me?.login || me?.email || "InstaBox workspace",
+    accountId: String(me.userId),
+    accountLabel: me.name || me.login || me.email || "InstaBox workspace",
   };
 }
 
@@ -436,31 +463,12 @@ export async function completeComputeAccountOAuth(
 ): Promise<{ connectionId: string; accountLabel: string }> {
   const id = input.state.split(".")[0] ?? "";
   if (!z.uuid().safeParse(id).success) throw signInExpired();
-  const [row] = await db
-    .select()
-    .from(sandboxProviderConnection)
-    .where(
-      and(
-        eq(sandboxProviderConnection.id, id),
-        eq(sandboxProviderConnection.userId, userId),
-        eq(sandboxProviderConnection.providerKey, provider),
-      ),
-    );
-  const pending = row && decryptAuth(row).pendingOAuth;
-  if (
-    !row ||
-    !pending ||
-    pending.expiresAt < Date.now() ||
-    pending.state.length !== input.state.length ||
-    !timingSafeEqual(Buffer.from(pending.state), Buffer.from(input.state))
-  )
-    throw signInExpired();
-
+  const name = computeAccountProviderName(provider);
   const availability = await getComputeAccountProviderAvailability(provider);
-  if (!availability.oauthClientId)
+  if (!availability.oauthConfigured || !availability.oauthClientId)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: `Connecting a ${computeAccountProviderName(provider)} account is not set up on this GitTerm.`,
+      message: `Connecting a ${name} account is not set up on this GitTerm.`,
     });
   const endpoints = computeAccountOAuthEndpoints(provider, availability.baseURL);
   if (input.iss && stripSlashes(input.iss) !== stripSlashes(endpoints.issuer))
@@ -468,6 +476,37 @@ export async function completeComputeAccountOAuth(
       code: "BAD_REQUEST",
       message: "The sign-in came back from an unexpected issuer.",
     });
+
+  // Claim the sign-in before the exchange: a callback that arrives twice (a reload, a retry)
+  // must not send the code twice, since a provider may revoke the grant on a reused code.
+  const pending = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(sandboxProviderConnection)
+      .where(
+        and(
+          eq(sandboxProviderConnection.id, id),
+          eq(sandboxProviderConnection.userId, userId),
+          eq(sandboxProviderConnection.providerKey, provider),
+        ),
+      )
+      .for("update");
+    if (!row) return null;
+    const { pendingOAuth, ...auth } = decryptAuth(row);
+    if (
+      !pendingOAuth ||
+      pendingOAuth.expiresAt < Date.now() ||
+      pendingOAuth.state.length !== input.state.length ||
+      !timingSafeEqual(Buffer.from(pendingOAuth.state), Buffer.from(input.state))
+    )
+      return null;
+    await tx
+      .update(sandboxProviderConnection)
+      .set({ encryptedAuth: encryptAuth(row, auth), updatedAt: new Date() })
+      .where(eq(sandboxProviderConnection.id, row.id));
+    return { ...pendingOAuth, accountId: row.accountId };
+  });
+  if (!pending) throw signInExpired();
 
   let result: TokenResult;
   try {
@@ -482,52 +521,62 @@ export async function completeComputeAccountOAuth(
       },
     );
   } catch (error) {
-    console.warn(`[compute-accounts] ${provider} code exchange failed for ${row.id}:`, error);
+    console.warn(`[compute-accounts] ${provider} code exchange failed for ${id}:`, error);
     result = { ok: false, status: 0, error: null };
   }
   if (!result.ok)
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `${computeAccountProviderName(provider)} refused the sign-in. Try again.`,
+      message: `${name} refused the sign-in. Try again.`,
     });
   const tokens = result.tokens;
-  const account: Awaited<ReturnType<typeof fetchAccount>> = await fetchAccount(
+  const account = await fetchAccount(
     provider,
     tokens.accessToken,
     availability.baseURL,
-    row.accountId,
-  ).catch(() => ({
-    accountId: null,
-    accountLabel: `${computeAccountProviderName(provider)} account`,
-  }));
+    pending.accountId,
+  ).catch(() => null);
 
-  await db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select()
       .from(sandboxProviderConnection)
-      .where(eq(sandboxProviderConnection.id, row.id))
+      .where(eq(sandboxProviderConnection.id, id))
       .for("update");
-    if (!locked) throw signInExpired();
+    if (!locked) return { error: signInExpired() };
     const existing = decryptAuth(locked);
-    if (existing.pendingOAuth?.state !== input.state)
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "A newer sign-in replaced this one. Finish that one instead.",
-      });
+    // A reconnect whose account lookup failed keeps the account it had; a first sign-in can't
+    // tell which account it reaches, so it is refused.
+    const identity =
+      account ??
+      (locked.status === "pending"
+        ? null
+        : {
+            accountId: locked.accountId,
+            accountLabel: locked.accountLabel ?? `${name} account`,
+            orgId: existing.orgId,
+          });
+    if (!identity)
+      return {
+        error: new TRPCError({
+          code: "BAD_GATEWAY",
+          message: `Could not read your ${name} account. Try again.`,
+        }),
+      };
     // Sandboxes and snapshots live in the account they were made in, so a reconnect to another
     // account or organization would strand them.
     const switched =
-      (locked.accountId && account.accountId && locked.accountId !== account.accountId) ||
-      (existing.orgId ?? null) !== (account.orgId ?? null);
+      (locked.accountId && identity.accountId && locked.accountId !== identity.accountId) ||
+      (existing.orgId ?? null) !== (identity.orgId ?? null);
     if (locked.status !== "pending" && switched) {
       const blockers = await connectionBlockers(tx, locked.id);
-      if (blockers.length) {
-        const name = computeAccountProviderName(provider);
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: `This sign-in is for a different ${name} account or organization than ${locked.accountLabel ?? "the connected one"}, which still has ${blockers.join(", ")}. Sign in to ${locked.accountLabel ?? "that account"} again, or delete them first.`,
-        });
-      }
+      if (blockers.length)
+        return {
+          error: new TRPCError({
+            code: "CONFLICT",
+            message: `This sign-in is for a different ${name} account or organization than ${locked.accountLabel ?? "the connected one"}, which still has ${blockers.join(", ")}. Sign in to ${locked.accountLabel ?? "that account"} again, or delete them first.`,
+          }),
+        };
     }
     const now = new Date();
     await tx
@@ -538,18 +587,27 @@ export async function completeComputeAccountOAuth(
           refreshToken: tokens.refreshToken,
           expiresAt: tokens.expiresAt,
           scope: tokens.scope,
-          orgId: account.orgId,
+          orgId: identity.orgId,
+          // A sign-in started since this one was claimed can still complete.
+          ...(existing.pendingOAuth ? { pendingOAuth: existing.pendingOAuth } : {}),
         }),
         status: "connected",
-        accountId: account.accountId,
-        accountLabel: account.accountLabel,
+        accountId: identity.accountId,
+        accountLabel: identity.accountLabel,
         connectedAt: now,
         lastRefreshedAt: now,
         updatedAt: now,
       })
-      .where(eq(sandboxProviderConnection.id, row.id));
+      .where(eq(sandboxProviderConnection.id, id));
+    return { replaced: existing, accountLabel: identity.accountLabel };
   });
-  return { connectionId: row.id, accountLabel: account.accountLabel };
+  if ("error" in outcome) {
+    // The new grant is not kept, so nothing may hold it.
+    await revokeGrant(provider, tokens);
+    throw outcome.error;
+  }
+  await revokeGrant(provider, outcome.replaced);
+  return { connectionId: id, accountLabel: outcome.accountLabel };
 }
 
 export interface ComputeAccountAccess {
@@ -592,7 +650,7 @@ export async function getComputeAccountAccessToken(
       return { accessToken: auth.accessToken, orgId: auth.orgId, providerKey: provider };
   }
   // Read before the lock, so the locked transaction never waits for a second pool connection.
-  const availability = await getComputeAccountProviderAvailability(provider);
+  const client = await getComputeAccountOAuthClient(provider);
 
   const outcome = await db.transaction(async (tx) => {
     const [row] = await tx
@@ -632,17 +690,24 @@ export async function getComputeAccountAccessToken(
 
     // The grant is fine; only the deployment's OAuth app is gone. Keep the grant for when an
     // admin restores it, instead of asking for a sign-in that cannot start.
-    if (!availability.oauthClientId)
+    if (!client.clientId)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: `An admin turned off ${computeAccountProviderName(provider)} accounts on this GitTerm, so your sign-in can't be renewed. Ask an admin to turn them back on.`,
+        message: `An admin removed the ${computeAccountProviderName(provider)} OAuth app on this GitTerm, so your sign-in can't be renewed. Ask an admin to restore it.`,
       });
-    const endpoints = computeAccountOAuthEndpoints(provider, availability.baseURL);
-    const result = await requestComputeAccountTokens(
-      endpoints.tokenUrl,
-      { clientId: availability.oauthClientId, clientSecret: availability.oauthClientSecret },
-      { grant_type: "refresh_token", refresh_token: auth.refreshToken },
-    );
+    const endpoints = computeAccountOAuthEndpoints(provider, client.baseURL);
+    let result: TokenResult;
+    try {
+      result = await requestComputeAccountTokens(
+        endpoints.tokenUrl,
+        { clientId: client.clientId, clientSecret: client.clientSecret },
+        { grant_type: "refresh_token", refresh_token: auth.refreshToken },
+      );
+    } catch (error) {
+      // A timeout or network failure: handled as a provider outage below.
+      console.warn(`[compute-accounts] ${provider} refresh request failed for ${row.id}:`, error);
+      result = { ok: false, status: 0, error: null };
+    }
     if (!result.ok) {
       if (result.error && REAUTH_ERRORS.has(result.error)) return markNeedsReauth();
       // A client error is the deployment's OAuth app, not this grant: the refresh token was not
@@ -707,8 +772,13 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const count = () => sql<number>`count(*)::int`;
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** What GitTerm still manages in a connected account, as phrases for a message. */
-async function connectionBlockers(tx: Transaction, connectionId: string): Promise<string[]> {
+type ConnectionResources = { live: number; teardowns: number; snapshots: number };
+
+/** What GitTerm still manages in a connected account. */
+async function connectionResources(
+  tx: Transaction,
+  connectionId: string,
+): Promise<ConnectionResources> {
   const [[live], [teardowns], [snapshots]] = await Promise.all([
     tx
       .select({ n: count() })
@@ -726,18 +796,30 @@ async function connectionBlockers(tx: Transaction, connectionId: string): Promis
       .from(sandboxSnapshot)
       .where(eq(sandboxSnapshot.providerConnectionId, connectionId)),
   ]);
-  return [
-    live?.n ? `${plural(live.n, "sandbox")} still running or paused` : null,
-    teardowns?.n ? `${plural(teardowns.n, "sandbox")} still being deleted` : null,
-    snapshots?.n ? plural(snapshots.n, "snapshot") : null,
-  ].filter((blocker): blocker is string => blocker !== null);
+  return { live: live?.n ?? 0, teardowns: teardowns?.n ?? 0, snapshots: snapshots?.n ?? 0 };
 }
 
-/** Disconnects the user's account once nothing GitTerm manages still lives in it. */
+/** The resources as phrases for a message. */
+const describeResources = ({ live, teardowns, snapshots }: ConnectionResources) =>
+  [
+    live ? `${plural(live, "sandbox")} still running or paused` : null,
+    teardowns ? `${plural(teardowns, "sandbox")} still being deleted` : null,
+    snapshots ? plural(snapshots, "snapshot") : null,
+  ].filter((phrase): phrase is string => phrase !== null);
+
+const connectionBlockers = async (tx: Transaction, connectionId: string) =>
+  describeResources(await connectionResources(tx, connectionId));
+
+/**
+ * Disconnects the user's account once nothing GitTerm manages still lives in it. A connection
+ * that needs a new sign-in can't reach the account any more: it waits only for workspaces the
+ * user can delete in GitTerm, and GitTerm stops tracking its pending deletions and snapshots.
+ */
 export async function disconnectComputeAccount(
   userId: string,
   provider: OAuthSandboxProviderKey,
-): Promise<{ success: true }> {
+): Promise<{ success: true; message?: string }> {
+  const name = computeAccountProviderName(provider);
   const removed = await db.transaction(async (tx) => {
     const [row] = await tx
       .select()
@@ -750,17 +832,38 @@ export async function disconnectComputeAccount(
       )
       .for("update");
     if (!row) return null;
-    const blockers = await connectionBlockers(tx, row.id);
+    const resources = await connectionResources(tx, row.id);
+    const dead = row.status === "needs_reauth";
+    const blockers = describeResources(
+      dead ? { live: resources.live, teardowns: 0, snapshots: 0 } : resources,
+    );
     if (blockers.length)
       throw new TRPCError({
         code: "CONFLICT",
-        message: `Your ${computeAccountProviderName(provider)} account still has ${blockers.join(", ")}. Delete them before disconnecting.`,
+        message: `Your ${name} account still has ${blockers.join(", ")}. Delete them before disconnecting.`,
       });
+    const abandoned = describeResources({ ...resources, live: 0 });
+    if (dead && abandoned.length) {
+      const onConnection = tx
+        .select({ id: workspace.id })
+        .from(workspace)
+        .where(eq(workspace.providerConnectionId, row.id));
+      await tx
+        .delete(workspaceTermination)
+        .where(inArray(workspaceTermination.workspaceId, onConnection));
+      await tx.delete(sandboxSnapshot).where(eq(sandboxSnapshot.providerConnectionId, row.id));
+    }
     await tx.delete(sandboxProviderConnection).where(eq(sandboxProviderConnection.id, row.id));
-    return { auth: decryptAuth(row) };
+    return { auth: decryptAuth(row), abandoned: dead ? abandoned : [] };
   });
-  if (removed) await revokeGrant(provider, removed.auth);
-  return { success: true };
+  if (!removed) return { success: true };
+  await revokeGrant(provider, removed.auth);
+  return removed.abandoned.length
+    ? {
+        success: true,
+        message: `GitTerm no longer manages the ${removed.abandoned.join(" and ")} on your ${name} account. Remove anything left there in ${name}.`,
+      }
+    : { success: true };
 }
 
 /** Best effort: a provider that is down never blocks a disconnect. */
@@ -768,16 +871,16 @@ async function revokeGrant(provider: OAuthSandboxProviderKey, auth: StoredComput
   const token = auth.refreshToken ?? auth.accessToken;
   if (!token) return;
   try {
-    const availability = await getComputeAccountProviderAvailability(provider);
-    if (!availability.oauthClientId) return;
+    const client = await getComputeAccountOAuthClient(provider);
+    if (!client.clientId) return;
     const body = new URLSearchParams({
       token,
       token_type_hint: auth.refreshToken ? "refresh_token" : "access_token",
-      client_id: availability.oauthClientId,
+      client_id: client.clientId,
     });
-    if (availability.oauthClientSecret) body.set("client_secret", availability.oauthClientSecret);
+    if (client.clientSecret) body.set("client_secret", client.clientSecret);
     const response = await fetchImpl(
-      computeAccountOAuthEndpoints(provider, availability.baseURL).revokeUrl,
+      computeAccountOAuthEndpoints(provider, client.baseURL).revokeUrl,
       {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -812,6 +915,7 @@ export async function refreshStaleComputeAccountConnections(
         ),
       ),
     )
+    .orderBy(sql`${sandboxProviderConnection.lastRefreshedAt} asc nulls first`)
     .limit(options.limit ?? 100);
   let refreshed = 0;
   let failed = 0;
@@ -822,6 +926,12 @@ export async function refreshStaleComputeAccountConnections(
     } catch (error) {
       failed++;
       console.warn(`[compute-accounts] Background refresh failed for ${id}:`, error);
+      // Retry in an hour, behind the rest, so failing connections never crowd out the others.
+      await db
+        .update(sandboxProviderConnection)
+        .set({ lastRefreshedAt: new Date(cutoff.getTime() + 60 * 60_000) })
+        .where(eq(sandboxProviderConnection.id, id))
+        .catch(() => undefined);
     }
   }
   return { refreshed, failed };

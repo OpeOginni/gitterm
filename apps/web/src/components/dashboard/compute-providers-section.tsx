@@ -124,9 +124,11 @@ export function ComputeProvidersSection() {
 
   const disconnectMutation = useMutation(
     trpc.computeAccounts.disconnect.mutationOptions({
-      onSuccess: (_result, { provider }) => {
+      onSuccess: (result, { provider }) => {
         setToDisconnect(null);
-        toast.success(`${computeAccountProviderName(provider)} disconnected`);
+        toast.success(`${computeAccountProviderName(provider)} disconnected`, {
+          description: result.message,
+        });
         for (const queryKey of [
           trpc.computeAccounts.list.queryKey(),
           trpc.workspace.listCloudProviders.queryKey(),

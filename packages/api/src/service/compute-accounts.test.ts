@@ -26,6 +26,7 @@ import {
 } from "@gitterm/db/schema/workspace";
 import { ComputeAccountTRPCError } from "../utils/compute-account-error";
 import { getProviderConfigService } from "./config/provider-config";
+import { managedSandboxTransport } from "./sandbox-transport";
 import {
   completeComputeAccountOAuth,
   computeAccountOAuthEndpoints,
@@ -45,6 +46,14 @@ import {
 } from "./compute-accounts";
 
 afterEach(() => setComputeAccountFetch());
+
+/** The saved provider configs the database tests run with. */
+const savedConfig = (name: string): Record<string, string> | null =>
+  name === "boat"
+    ? { oauthClientId: "boatapp_1", oauthClientSecret: "boatsecret" }
+    : name === "instabox"
+      ? { apiKey: "ibk_hosted" }
+      : null;
 
 describe("provider endpoints and helpers", () => {
   test("InstaBox endpoints follow the configured base URL", () => {
@@ -273,12 +282,14 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
     provider = new FakeProvider();
     setComputeAccountFetch(provider.fetch);
     spyOn(getProviderConfigService(), "getProviderConfigForUse").mockImplementation(
-      async (name: string) =>
-        name === "boat"
-          ? { oauthClientId: "boatapp_1", oauthClientSecret: "boatsecret" }
-          : name === "instabox"
-            ? { apiKey: "ibk_hosted" }
-            : null,
+      async (name: string) => savedConfig(name),
+    );
+    // The saved config, which existing connections read even while the provider is off.
+    spyOn(getProviderConfigService(), "getProviderConfigByName").mockImplementation(
+      async (name: string) => {
+        const config = savedConfig(name);
+        return config ? ({ isEnabled: true, config } as never) : null;
+      },
     );
     await db.delete(sandboxProviderConnection).where(eq(sandboxProviderConnection.userId, owner));
   });
@@ -434,7 +445,7 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
 
   test("an unexpired token is read without the provider config or a refresh", async () => {
     const { id } = await connect();
-    const lookups = spyOn(getProviderConfigService(), "getProviderConfigForUse");
+    const lookups = spyOn(getProviderConfigService(), "getProviderConfigByName");
     lookups.mockClear();
     expect((await getComputeAccountAccessToken(id)).accessToken).toBe("access-1");
     expect(lookups).not.toHaveBeenCalled();
@@ -446,13 +457,17 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
 
   test("an admin removing the OAuth app keeps the grant for when it is back", async () => {
     const { id } = await connect();
-    const config = spyOn(getProviderConfigService(), "getProviderConfigForUse");
-    config.mockImplementation(async () => ({ apiKey: "boat_hosted" }));
+    spyOn(getProviderConfigService(), "getProviderConfigForUse").mockImplementation(async () => ({
+      apiKey: "boat_hosted",
+    }));
+    spyOn(getProviderConfigService(), "getProviderConfigByName").mockImplementation(
+      async () => ({ isEnabled: true, config: { apiKey: "boat_hosted" } }) as never,
+    );
     // Unexpired tokens keep working.
     expect((await getComputeAccountAccessToken(id)).accessToken).toBe("access-1");
     await expect(getComputeAccountAccessToken(id, { forceRefresh: true })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
-      message: expect.stringContaining("turned off Boat accounts"),
+      message: expect.stringContaining("removed the Boat OAuth app"),
     });
     expect((await getConnectedAccountForUser(owner, "boat"))!.status).toBe("connected");
     expect(provider.tokenCalls.filter((b) => b.get("grant_type") === "refresh_token")).toEqual([]);
@@ -763,5 +778,161 @@ describe.skipIf(!testDatabase)("compute account OAuth (isolated PostgreSQL)", ()
         ),
       );
     }
+  });
+  test("a provider an admin turned off still refreshes and serves existing connections", async () => {
+    const { id } = await connect();
+    spyOn(getProviderConfigService(), "getProviderConfigForUse").mockImplementation(
+      async () => null,
+    );
+    spyOn(getProviderConfigService(), "getProviderConfigByName").mockImplementation(
+      async (name: string) => ({ isEnabled: false, config: savedConfig(name) }) as never,
+    );
+    const realNow = Date.now;
+    // The access token expired an hour ago.
+    Date.now = () => realNow() + 2 * 60 * 60_000;
+    try {
+      expect((await getComputeAccountAccessToken(id)).accessToken).toBe("access-2");
+      expect(await managedSandboxTransport("boat", undefined, id)).toMatchObject({
+        provider: "boat",
+      });
+    } finally {
+      Date.now = realNow;
+    }
+    expect(Object.fromEntries(provider.tokenCalls.at(-1)!)).toMatchObject({
+      grant_type: "refresh_token",
+      client_id: "boatapp_1",
+    });
+    // New sign-ins and sandboxes still wait for the provider to be on.
+    await expect(startComputeAccountOAuth(owner, "boat")).rejects.toThrow("not set up");
+    await expect(
+      resolveComputeAccountPayer({
+        userId: owner,
+        providerKey: "boat",
+        canUseGittermCredits: async () => false,
+      }),
+    ).rejects.toThrow("Boat is turned off");
+  });
+
+  test("a callback that arrives twice exchanges the code once", async () => {
+    const { authorizeUrl } = await startComputeAccountOAuth(owner, "boat");
+    const approval = provider.approve(authorizeUrl);
+    provider.delayMs = 100;
+    const results = await Promise.allSettled([
+      completeComputeAccountOAuth(owner, "boat", approval),
+      completeComputeAccountOAuth(owner, "boat", approval),
+    ]);
+    expect(results.map((result) => result.status).toSorted()).toEqual(["fulfilled", "rejected"]);
+    expect(
+      provider.tokenCalls.filter((body) => body.get("grant_type") === "authorization_code"),
+    ).toHaveLength(1);
+    expect((await getConnectedAccountForUser(owner, "boat"))!.status).toBe("connected");
+  });
+
+  test("an account that can't be identified fails a first sign-in and keeps a reconnect's", async () => {
+    const realFetch = provider.fetch;
+    const profileDown = async (url: string, init?: RequestInit) =>
+      url.endsWith("/api/v1/orgs") ? new Response("down", { status: 503 }) : realFetch(url, init);
+    setComputeAccountFetch(profileDown);
+    await expect(connect()).rejects.toThrow("Could not read your Boat account");
+    expect(await getConnectedAccountForUser(owner, "boat")).toBeNull();
+    // The tokens it got are not kept, so they are revoked.
+    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1"]);
+
+    setComputeAccountFetch(realFetch);
+    const { id } = await connect();
+    setComputeAccountFetch(profileDown);
+    await connect();
+    expect(await getConnectedAccountForUser(owner, "boat")).toMatchObject({
+      accountId: "team_9",
+      accountLabel: "Acme",
+      status: "connected",
+    });
+    expect(await getComputeAccountAccessToken(id)).toMatchObject({
+      accessToken: "access-3",
+      orgId: "team_9",
+    });
+    // The grant the reconnect replaced is revoked.
+    expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-1", "refresh-2"]);
+  });
+
+  test("a reconnect refused for another account revokes the tokens it got", async () => {
+    const { id } = await connect();
+    const workspaceId = await runningWorkspace(id, providerId);
+    try {
+      provider.orgs = [{ id: "team_7", name: "Other", type: "org", active: true }];
+      await expect(connect()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(provider.revoked.map((body) => body.get("token"))).toEqual(["refresh-2"]);
+      expect((await getComputeAccountAccessToken(id)).accessToken).toBe("access-1");
+    } finally {
+      await db.delete(workspace).where(eq(workspace.id, workspaceId));
+    }
+  });
+
+  test("a connection that needs a new sign-in disconnects once its workspaces are deleted", async () => {
+    const { id } = await connect();
+    const live = await runningWorkspace(id, providerId);
+    const deleting = await runningWorkspace(id, providerId);
+    await db.update(workspace).set({ status: "terminated" }).where(eq(workspace.id, deleting));
+    await db.insert(workspaceTermination).values({ workspaceId: deleting });
+    await db
+      .insert(sandboxSnapshot)
+      .values({ userId: owner, cloudProviderId: providerId, label: "s", providerConnectionId: id });
+    try {
+      await markComputeAccountNeedsReauth(id);
+      // Workspaces can still be deleted in GitTerm, so they block it.
+      await expect(disconnectComputeAccount(owner, "boat")).rejects.toThrow(
+        "1 sandbox still running or paused. Delete them",
+      );
+      await db.update(workspace).set({ status: "terminated" }).where(eq(workspace.id, live));
+      const result = await disconnectComputeAccount(owner, "boat");
+      expect(result.message).toContain(
+        "GitTerm no longer manages the 1 sandbox still being deleted and 1 snapshot",
+      );
+      expect(await getConnectedAccountForUser(owner, "boat")).toBeNull();
+      expect(
+        await db
+          .select()
+          .from(workspaceTermination)
+          .where(eq(workspaceTermination.workspaceId, deleting)),
+      ).toHaveLength(0);
+      expect(
+        await db.select().from(sandboxSnapshot).where(eq(sandboxSnapshot.userId, owner)),
+      ).toHaveLength(0);
+    } finally {
+      await db.delete(workspace).where(inArray(workspace.id, [live, deleting]));
+    }
+  });
+
+  test("a refresh that can't reach the provider is a provider outage", async () => {
+    const { id } = await connect();
+    const realFetch = provider.fetch;
+    setComputeAccountFetch(async (url, init) => {
+      if (url.endsWith("/oauth2/token")) throw new TypeError("fetch failed");
+      return realFetch(url, init);
+    });
+    await expect(getComputeAccountAccessToken(id, { forceRefresh: true })).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: expect.stringContaining("Could not refresh"),
+    });
+    expect((await getConnectedAccountForUser(owner, "boat"))!.status).toBe("connected");
+  });
+
+  test("a failed background refresh is retried later, behind the others", async () => {
+    const { id } = await connect();
+    const old = new Date(Date.now() - 20 * 24 * 60 * 60_000);
+    await db
+      .update(sandboxProviderConnection)
+      .set({ lastRefreshedAt: old })
+      .where(eq(sandboxProviderConnection.id, id));
+    provider.failRefreshWith = "server_error";
+    await refreshStaleComputeAccountConnections();
+    const [row] = await db
+      .select()
+      .from(sandboxProviderConnection)
+      .where(eq(sandboxProviderConnection.id, id));
+    // Not stale now, so the next pass skips it; stale again in an hour.
+    const cutoff = Date.now() - 14 * 24 * 60 * 60_000;
+    expect(row!.lastRefreshedAt!.getTime()).toBeGreaterThan(cutoff);
+    expect(row!.lastRefreshedAt!.getTime()).toBeLessThan(cutoff + 61 * 60_000);
   });
 });
