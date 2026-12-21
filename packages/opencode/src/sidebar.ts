@@ -10,6 +10,8 @@ export type SidebarRow = {
   provider: string;
   /** Jobs still running. */
   running: number;
+  createdAt: string;
+  expiresAt: string | null;
   /** Previews with a URL to open, and what to call each: see `previewLabel`. */
   previews: { port: number; url: string; label: string | null; public: boolean }[];
 };
@@ -47,6 +49,8 @@ export function sidebarRows(
         repo: record.repo ?? null,
         provider: record.provider,
         running: record.state === "running" ? running : 0,
+        createdAt: record.createdAt,
+        expiresAt: record.expiresAt,
         previews: Object.values(record.previews)
           .filter((preview) => preview.url)
           .map((preview) => ({

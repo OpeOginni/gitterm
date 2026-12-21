@@ -62,7 +62,9 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     repo: "gitterm",
     provider: "e2b",
     running: 1,
-    // Each preview says whether it is public, for the desktop app's access icon.
+    createdAt: "2026-11-03T11:00:00.000Z",
+    expiresAt: null,
+    // Each preview says whether it is public, shown when hovering its chip.
     previews: [
       { port: 3000, url: "https://3000-tests.example", label: null, public: true },
       { port: 5173, url: "https://5173-tests.example", label: null, public: false },

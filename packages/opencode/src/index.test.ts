@@ -154,6 +154,8 @@ test("the desktop app's Sandboxes panel gets this checkout's sandboxes from the 
         repo: null,
         provider: "e2b",
         running: 0,
+        createdAt: "2026-11-03T10:00:00.000Z",
+        expiresAt: null,
         previews: [{ port: 3000, url: "https://3000-here.example", label: null, public: true }],
       },
     ],
