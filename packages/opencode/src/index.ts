@@ -366,7 +366,7 @@ export const GittermPlugin = Plugin.define({
     const project = allowed(ctx.location.directory);
     const sandboxOn = sandbox !== false && project.sandbox;
     const cloudOn = cloudOption !== false && project.cloud;
-    // The desktop app's Sandboxes panel lists this checkout's sandboxes, as the terminal sidebar does.
+    // Feeds the GUI Sandboxes panel (gui/init.js).
     await ctx.rpc.register(SANDBOXES_RPC, {
       list: async () => {
         const directory = ctx.location.directory;

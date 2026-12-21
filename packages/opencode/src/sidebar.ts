@@ -8,11 +8,10 @@ export type SidebarRow = {
   /** The rest is for the desktop app's cards; the terminal shows only `detail`. */
   /** Where it runs: "GitTerm Cloud", or the provider of the user's own key ("E2B"). */
   where: string;
-  /** Jobs still running. */
   running: number;
   createdAt: string;
   expiresAt: string | null;
-  /** Previews with a URL to open, and what to call each: see `previewLabel`. */
+  /** Previews with a URL; see `previewLabel`. */
   previews: { port: number; url: string; label: string | null; public: boolean }[];
 };
 
@@ -91,10 +90,7 @@ export function truncate(text: string, width: number): string {
   return text.length > width ? `${text.slice(0, width - 1)}…` : text;
 }
 
-/**
- * How the desktop app reads the same rows: its Sandboxes panel (gui/init.js) asks the server
- * plugin of the session's checkout, which reads the local records.
- */
+/** The RPC the GUI panel (gui/init.js) reads these rows through. */
 export const SANDBOXES_RPC = {
   id: "gitterm.sandboxes",
   methods: {

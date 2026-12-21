@@ -60,7 +60,6 @@ test("lists this checkout's live sandboxes, newest first, with how they are doin
     title: "Integration tests",
     detail: "1 running · :3000 · :5173 · E2B",
     state: "running",
-    // The provider of the user's own key, as people write it.
     where: "E2B",
     running: 1,
     createdAt: "2026-11-03T11:00:00.000Z",

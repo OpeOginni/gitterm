@@ -1,6 +1,5 @@
-// This checkout's live sandboxes, in a session panel of OpenCode Desktop and the web app: the rows
-// the terminal sidebar shows (src/sidebar.ts), read through the server plugin. It never calls a
-// provider.
+// GitTerm Sandboxes panel for OpenCode Desktop and the web app. Rows come from the server
+// plugin's `gitterm.sandboxes` RPC (src/sidebar.ts).
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -25,13 +24,11 @@ function relative(i18n, iso) {
   return i18n.RelativeTime(Math.trunc(seconds / per), unit);
 }
 
-/** One sandbox: name and status, where it runs, running jobs, and its previews. */
 function SandboxCard(row, open, i18n) {
   const status = STATUS[row.state] || STATUS.paused;
   const lines = [
     ui.row({ w: "full", gap: 8, align: "center" }, [
       ui.row({ w: 10, h: 10, align: "center", justify: "center" }, [
-        // The app's spinner while it is being created or deleted, else a dot.
         status.busy
           ? ui.loader({ size: 10 })
           : ui.box({ w: 6, h: 6, radius: 3, fill: status.color }),
@@ -97,7 +94,6 @@ function SandboxCard(row, open, i18n) {
               onPress: open(preview.url),
             },
             [
-              // "Web app :3000", or ":3000" for a preview with nothing to call it by.
               Boolean(preview.label) &&
                 ui.text(preview.label, { size: 12, color: "text-interactive", noWrap: true }),
               ui.text(`:${preview.port}`, {
