@@ -16,7 +16,7 @@ const T3_SCRIPT = agentScript(String.raw`
 const base = process.env.T3CODE_HOME || path.join(home, ".t3");
 
 function findT3() {
-  const candidates = [input.t3, process.env.T3CODE_CLI_PATH];
+  const candidates = [process.env.T3CODE_CLI_PATH];
   for (const dir of (process.env.PATH || "").split(path.delimiter)) if (dir) candidates.push(path.join(dir, "t3"));
   candidates.push(path.join(home, ".t3", "bin", "t3"), path.join(home, ".local", "bin", "t3"));
   for (const candidate of candidates) {
@@ -60,7 +60,7 @@ const ops = {
     const scopes = input.access === "read-only" ? ["orchestration:read"]
       : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
       : ["orchestration:read", "orchestration:operate"];
-    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", input.label || "gitterm", ...scopes.flatMap((scope) => ["--scope", scope])));
+    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", "gitterm", ...scopes.flatMap((scope) => ["--scope", scope])));
     return { pairingCode: created.credential, projectId: await projectFor(input.cwd) };
   },
 };
@@ -109,30 +109,16 @@ function t3(args: string[]): Promise<string> {
   );
 }
 
-type LinkedEnvironment = {
-  environmentId: string;
-  label: string;
-  urls: string[];
-  status: string;
-};
-
-async function linkedEnvironments(): Promise<LinkedEnvironment[]> {
-  return JSON.parse(await t3(["environment", "list", "--json"])) as LinkedEnvironment[];
-}
-
-/** Links the environment at url to this machine's T3 Code, so its agents can work there. */
-async function linkEnvironment(url: string, pairingCode: string, access: string) {
-  await t3(["environment", "link", url, "--pairing-code", pairingCode, "--access", access]);
+/** The environment linked here at url's origin, if any. */
+async function linkedAt(url: string) {
   const origin = new URL(url).origin;
-  const linked = (await linkedEnvironments()).find((environment) =>
+  const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
+    environmentId: string;
+    urls: string[];
+  }>;
+  return linked.find((environment) =>
     environment.urls.some((item) => URL.canParse(item) && new URL(item).origin === origin),
   );
-  if (!linked) throw new Error(`Linked ${url}, but T3 Code does not list it`);
-  return linked;
-}
-
-async function unlinkEnvironment(environmentId: string) {
-  await t3(["environment", "unlink", environmentId]);
 }
 
 /**
@@ -147,15 +133,22 @@ export async function pairEnvironment(
     access: input.access,
     cwd: input.cwd,
   });
-  const linked = await linkEnvironment(input.url, paired.pairingCode, input.access);
+  await t3([
+    "environment",
+    "link",
+    input.url,
+    "--pairing-code",
+    paired.pairingCode,
+    "--access",
+    input.access,
+  ]);
+  const linked = await linkedAt(input.url);
+  if (!linked) throw new Error(`Linked ${input.url}, but T3 Code does not list it`);
   return { environmentId: linked.environmentId, projectId: paired.projectId };
 }
 
 /** Unlinks the environment at url from this machine's T3 Code, if it is linked. */
 export async function unpairEnvironment(url: string) {
-  const origin = new URL(url).origin;
-  const linked = (await linkedEnvironments().catch(() => [])).find((environment) =>
-    environment.urls.some((item) => URL.canParse(item) && new URL(item).origin === origin),
-  );
-  if (linked) await unlinkEnvironment(linked.environmentId);
+  const linked = await linkedAt(url).catch(() => undefined);
+  if (linked) await t3(["environment", "unlink", linked.environmentId]);
 }
