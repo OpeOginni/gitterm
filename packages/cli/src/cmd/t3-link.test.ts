@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -234,10 +234,12 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   expect(listed.limit).toBe(100);
 });
 
-test("bad link flags stop the real CLI before it creates anything", () => {
+describe("bad link flags stop the real CLI before it creates anything", () => {
   const cli = path.join(import.meta.dir, "..", "index.ts");
   // An unreachable server: if a check let one through, it could not create a workspace.
   const env = { ...process.env, GITTERM_SERVER_URL: "http://127.0.0.1:9", GITTERM_API_TOKEN: "x" };
+  const run = (...args: string[]) =>
+    spawnSync("bun", [cli, "t3", ...args], { cwd: root, env, encoding: "utf8" });
   const cases: Array<[string[], string]> = [
     [["--repo"], "--repo needs a repository URL"],
     [["--name"], "--name needs a name"],
@@ -246,22 +248,17 @@ test("bad link flags stop the real CLI before it creates anything", () => {
     [["--name", "x".repeat(65)], "at most 64 characters"],
   ];
   for (const [flags, message] of cases) {
-    const run = spawnSync("bun", [cli, "t3", "link", ...flags], {
-      cwd: root,
-      env,
-      encoding: "utf8",
+    test(message, () => {
+      const result = run("link", ...flags);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(message);
     });
-    expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain(message);
   }
-  // With --json the error is JSON too.
-  const json = spawnSync("bun", [cli, "t3", "link", "--json", "--name"], {
-    cwd: root,
-    env,
-    encoding: "utf8",
+  test("--json reports the error as JSON", () => {
+    const json = run("link", "--json", "--name");
+    expect(JSON.parse(json.stderr).error.message).toBe("--name needs a name.");
   });
-  expect(JSON.parse(json.stderr).error.message).toBe("--name needs a name.");
-  // Unlink without an id only asks in a terminal.
-  const unlink = spawnSync("bun", [cli, "t3", "unlink"], { cwd: root, env, encoding: "utf8" });
-  expect(unlink.stderr).toContain("gitterm t3 unlink <workspaceId>");
+  test("unlink without an id only asks in a terminal", () => {
+    expect(run("unlink").stderr).toContain("gitterm t3 unlink <workspaceId>");
+  });
 });
