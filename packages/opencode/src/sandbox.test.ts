@@ -520,6 +520,24 @@ test("where the account pushes job completions, the event sends the message at o
   }
 });
 
+test("a sandbox from a snapshot is approved for the machine the snapshot starts on", async () => {
+  const { realpath } = await import("node:fs/promises");
+  const project = await realpath(process.cwd());
+  const record = { snapshotId: "cuda", label: "cuda", project, note: "", createdAt: "2026-12-23" };
+  setupSnapshots = [{ record: { ...record, machine: "gpu-t4" }, changed: [] }];
+  try {
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:gpu-t4"]);
+    expect((await createSandbox({ snapshots: true }, { machine: " " })).resources).toEqual([
+      "e2b:e2b:gpu-t4",
+    ]);
+    expect((await createSandbox({ snapshots: true }, { snapshot: "none" })).resources).toEqual([
+      "e2b:e2b",
+    ]);
+  } finally {
+    setupSnapshots = [];
+  }
+});
+
 test("with snapshots on, a sandbox starts from the checkout's newest snapshot unless told otherwise", async () => {
   const { realpath } = await import("node:fs/promises");
   const here = await realpath(process.cwd());

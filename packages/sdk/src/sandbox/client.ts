@@ -370,8 +370,16 @@ export function createSandboxClient(options: {
           ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
+      // A snapshot starts on the machine it was saved on.
+      const machine =
+        input.machine ??
+        (input.snapshot
+          ? (await setupSnapshots.list(identity)).find((item) => item.snapshotId === input.snapshot)
+              ?.machine
+          : undefined);
       const record: SandboxRecord = {
         ...recordFrom(info, null),
+        ...(machine ? { machine } : {}),
         // The server may have cleaned up the requested name, or picked one.
         name: info.name || name || info.id,
         purpose: input.purpose ?? "",
@@ -765,7 +773,7 @@ export function createSandboxClient(options: {
           )
         : undefined;
       if (input.replace && !previous) throw new Error(`No saved snapshot ${input.replace}.`);
-      await running(ref);
+      const { machine } = await running(ref);
       const project = input.project ?? null;
       const fingerprint = project ? await setupFingerprint(project) : {};
       const snapshotId = await backend.snapshots.create(
@@ -780,6 +788,7 @@ export function createSandboxClient(options: {
         note: input.note?.slice(0, 500) ?? "",
         fingerprint,
         sandboxId: ref.id,
+        ...(machine ? { machine } : {}),
         createdAt: new Date().toISOString(),
       };
       await setupSnapshots.put(record);

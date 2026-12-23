@@ -12,6 +12,7 @@ export { loginWithDeviceCode } from "./device-login.js";
 export {
   approveProject,
   assertProjectAllows,
+  projectApproves,
   projectSettings,
   resetProject,
   projectsFilePath,

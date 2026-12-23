@@ -44,6 +44,8 @@ export type ArtifactRecord = {
 
 export type SandboxRecord = SandboxRef & {
   macOS?: boolean;
+  /** The machine it was created on by name; absent for the account's default. */
+  machine?: string;
   name: string;
   purpose: string;
   /** Local checkout the sandbox serves, when known. */

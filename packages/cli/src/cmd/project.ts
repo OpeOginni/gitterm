@@ -24,6 +24,12 @@ export const projectRoot = (dir = process.cwd()) =>
     () => dir,
   );
 
+/** What an "Always" covers, such as `gitterm/gpu-t4`, for people. */
+export const describeScope = (scope: string) =>
+  scope === "*"
+    ? "any account's default machine"
+    : scope.replace(/\/default$/, "'s default machine");
+
 /** Shows what this project allows on this machine. */
 export async function runProjectStatus(args: { json?: boolean }) {
   try {
@@ -35,7 +41,7 @@ export async function runProjectStatus(args: { json?: boolean }) {
       );
     if (settings.sandbox)
       console.log(
-        `Sandbox steps: ${settings.approved ? "approved, they don't ask (Always in this project)" : "ask before creating, syncing and applying"}`,
+        `Sandbox steps: ask before creating, syncing and applying${settings.approved.length ? `, except on ${settings.approved.map(describeScope).join(", ")}` : ""}`,
       );
     if (settings.root) console.log(chalk.dim(`Set for ${settings.root} in ${projectsFilePath()}`));
   } catch (error) {

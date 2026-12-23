@@ -170,7 +170,7 @@ function describeJob(view, sandboxId) {
 }
 
 const describeRecord = (record, sessionId) =>
-  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" +
+  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" + (record.machine ? " on " + record.machine : "") +
   (record.sessionId === sessionId ? " (this session)" : "") +
   "; expires " + (record.expiresAt || "unknown") +
   "; previews " + (Object.keys(record.previews || {}).join(", ") || "none");
@@ -363,7 +363,9 @@ export default function (pi) {
       const { question, always } = result.error;
       if (!ctx?.hasUI)
         throw new Error("Needs the user's approval: " + question + " This Pi run cannot ask them, so it was not done.");
-      const choice = await ctx.ui.select(question, always ? ["Yes", "Always in this project", "No"] : ["Yes", "No"]);
+      // CLIs before 0.15 answer true instead of saying what "Always" covers.
+      const label = always === true ? "Always in this project" : always;
+      const choice = await ctx.ui.select(question, label ? ["Yes", label, "No"] : ["Yes", "No"]);
       if (!choice || choice === "No") throw new Error("The user did not approve this.");
       result = await gitterm(["sandbox", ...args, choice === "Yes" ? "--yes" : "--always"], { signal });
     }

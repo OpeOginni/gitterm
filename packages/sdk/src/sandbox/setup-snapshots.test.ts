@@ -122,3 +122,45 @@ test("a checkout keeps several setup snapshots that go stale, are replaced, and 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a sandbox started from a snapshot is on the machine the snapshot was saved on", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gitterm-setup-"));
+  const identity = { mode: "managed" as const, provider: "gitterm" as const, account: "gitterm" };
+  let count = 0;
+  const info = (id: string): SandboxInfo => ({
+    ...identity,
+    id,
+    state: "running",
+    name: id,
+    createdAt: new Date().toISOString(),
+    expiresAt: null,
+    labels: {},
+  });
+  const client = createSandboxClient({
+    backend: {
+      identity,
+      home: "/home/user",
+      capabilities: {},
+      create: async () => info(`sbx${++count}`),
+      get: async (id: string) => info(id),
+      list: async () => [],
+      run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      snapshots: { effect: "pauses", create: async () => `snap${++count}`, delete: async () => {} },
+    } as unknown as SandboxBackend,
+    store: createFileSandboxStore(path.join(root, "state")),
+    setupSnapshots: createFileSetupSnapshotStore(path.join(root, "state", "setup")),
+  });
+  try {
+    const gpu = await client.create({ machine: "gpu-t4" });
+    expect(gpu.machine).toBe("gpu-t4");
+    const { record } = await client.saveSetupSnapshot(gpu, { label: "cuda" });
+    expect(record.machine).toBe("gpu-t4");
+    const again = await client.create({ snapshot: record.snapshotId });
+    expect(again.machine).toBe("gpu-t4");
+    // It survives a refresh from the provider, which doesn't name machines.
+    expect((await client.get(again)).machine).toBe("gpu-t4");
+    expect((await client.create({})).machine).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
