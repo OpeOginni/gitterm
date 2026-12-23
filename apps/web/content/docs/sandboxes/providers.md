@@ -67,11 +67,22 @@ Direct sandboxes are never paused or resumed.
 
 On a managed account, `sandbox_list` and `gitterm sandbox account` list the machines you can pick, with their operating system, CPU architecture, GPU and hourly price. The agent passes one as `machine` to `sandbox_create` (or `gitterm sandbox create --machine <key>`), and you approve it. Leave it out for your account's default, which is always an ordinary Linux machine. If you set `size` on the account, that machine is the only one.
 
+A name means the same on every provider. Each one has some of these:
+
+| Name                                                     | Machine                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `micro`, `small`, `medium`, `large`, `xlarge`, `2xlarge` | Linux with 1, 2, 4, 8, 16 or 32 vCPU, and 2 GB of memory per vCPU or more |
+| `arm-` or `windows-` and a size, such as `windows-large` | The same sizes on Linux ARM64 or Windows                                  |
+| `mac`, `mac-m4`, `mac-m4pro-24gb`, `mac-m4pro-48gb`      | A Mac                                                                     |
+| `gpu-` and a model, such as `gpu-t4` or `gpu-rtx4090`    | A Linux machine with that GPU                                             |
+
+`linux` is the default machine, and `windows` or `arm` the smallest one your account has. `gpu` and `mac` work when there is only one to choose from. An admin of a self-hosted server can add machines under other names.
+
 | Machine               | Providers                | Notes                                                                                                                                                                                                                          |
 | --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | macOS (M4)            | Daytona                  | Needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`.                                                                                                |
 | macOS (Apple Silicon) | InstaBox                 | A dedicated Mac with 24 GiB memory, 256 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and `"acceptMinimumLease": true`: each Mac is billed for at least 24 hours. The project lives in `/Users/Shared/gitterm`. |
-| Windows               | Daytona, Modal           | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots.                                                                      |
+| Windows               | Daytona, Modal, InstaBox | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots.                                                                      |
 | GPU                   | Daytona, Modal, InstaBox | Daytona GPU sandboxes can't pause or save snapshots, and are deleted at their lifetime. On InstaBox, set `gpu`, such as `l4` or `l4:2`.                                                                                        |
 | Linux ARM64           | Namespace                |                                                                                                                                                                                                                                |
 | Larger Linux          | Most providers           | Up to 32 vCPU, depending on the provider.                                                                                                                                                                                      |

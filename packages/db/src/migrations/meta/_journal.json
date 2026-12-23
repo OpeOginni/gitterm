@@ -414,6 +414,13 @@
       "when": 1797869011964,
       "tag": "0058_default_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798034557750,
+      "tag": "0059_machine_names",
+      "breakpoints": true
     }
   ]
 }

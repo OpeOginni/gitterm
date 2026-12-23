@@ -5,6 +5,7 @@ import path from "node:path";
 
 const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
+let offers: unknown[] = [];
 let jobStatus = "running";
 let jobExitCode: number | null | undefined;
 let jobOomKilled: boolean | undefined;
@@ -72,6 +73,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     return realResolve(...args);
   },
   createSandboxBackend: () => ({}),
+  listSandboxMachines: async () => offers,
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     home: "/home/sandbox",
@@ -521,6 +523,21 @@ test("where the account pushes job completions, the event sends the message at o
     expect(pushed).toBeUndefined();
   } finally {
     pushes = false;
+  }
+});
+
+test("a short machine name is approved and created as the machine it stands for", async () => {
+  offers = [
+    { key: "windows-large", vcpus: 8 },
+    { key: "windows-medium", vcpus: 4 },
+  ];
+  try {
+    const result = await createSandbox({}, { machine: "windows" });
+    expect(result.resources).toEqual(["e2b:e2b:windows-medium"]);
+    expect(created[0]).toMatchObject({ machine: "windows-medium" });
+    await expect(createSandbox({}, { machine: "gpu" })).rejects.toThrow("unavailable");
+  } finally {
+    offers = [];
   }
 });
 

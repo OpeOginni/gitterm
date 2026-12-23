@@ -1,6 +1,6 @@
 # Machine names and accounts
 
-Status: step 1 of the [build order](#build-order) is built, the rest is design. Provider facts were read from each provider's docs and the SDK
+Status: steps 1 and 2 of the [build order](#build-order) are built, the rest is design. Provider facts were read from each provider's docs and the SDK
 versions we install on Dec 23, 2026. Nothing here was tested against a live provider account.
 
 It covers three things:
@@ -108,7 +108,7 @@ vCPU / GB. A dash means the provider has no machine that keeps the name's promis
 | Daytona      | 1/2   | 2/4            | 4/8    | 8/16 raised limit | 16/32 raised limit | -                | `windows-micro` to `-medium`, three Macs, seven GPU models                   |
 | Vercel       | 1/2   | 2/4            | 4/8    | 8/16 Pro          | 16/32 Enterprise   | 32/64 Enterprise | `arm-*` after an SDK upgrade                                                 |
 | Boat         | -     | 2/4            | 4/8    | 8/16 larger plan  | 16/32 larger plan  | -                | None                                                                         |
-| exe.dev      | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | 32/64            | None                                                                         |
+| exe.dev      | 1/2   | 2/4            | 4/8    | later             | later              | later            | None                                                                         |
 | Modal        | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | 32/64            | `windows-*`, eleven GPU models                                               |
 | Blaxel       | 1/2   | 2/4            | 4/8    | -                 | -                  | -                | None                                                                         |
 | Namespace    | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | 32/64            | `arm-*`. It also sells Windows and Macs, which our transport can't start yet |
@@ -118,7 +118,8 @@ vCPU / GB. A dash means the provider has no machine that keeps the name's promis
 | Google Cloud | -     | 2/8            | 4/16   | 8/32              | 16/64              | -                | None                                                                         |
 | AWS          | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | -                | `arm-*`                                                                      |
 
-Railway is deprecated and gets no names.
+Railway is deprecated and gets no names. exe.dev gets its larger sizes once we create sandboxes
+with `new --sandbox`, which aren't limited by the user's plan.
 
 ## The flow for each provider
 
@@ -172,23 +173,6 @@ don't depend on the plan.
   the provider is out of stock or over quota. That refusal creates nothing, and we turn it into a
   plain message that names the machines that would work.
 
-## Wrong today
-
-Found while reading the providers' docs, and still to fix with the names:
-
-| Provider     | Today                                                 | Should be                                                                                   |
-| ------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Modal        | The seeded sizes call `cpu: 2` 2 vCPU                 | It is 2 physical cores, so 4 vCPU                                                           |
-| Modal        | `gpu-a10g`; no B300 or RTX PRO 6000                   | Modal's docs list `A10`, `B300` and `RTX-PRO-6000`, and no `A10G`                           |
-| Daytona      | `cpu-8` and `cpu-16` offered to everyone              | Refused unless Daytona raised the org's limit                                               |
-| E2B          | `large` is 8 vCPU with 8 GB                           | The same memory as `medium`, so it can't fix an out-of-memory build. Rename it `cpu-large`  |
-| E2B, own key | The default is `base`, 2 vCPU and 512 MB              | Too little for most builds. Default to `medium`                                             |
-| InstaBox     | Three GPUs, with fixed templates; RTX 4090 with 20 GB | Seven: L4, H100, RTX PRO 6000, A100, RTX 5090, RTX 4090, T4. The RTX 4090 machine has 24 GB |
-| InstaBox     | One Windows size                                      | Three: 4, 8 and 16 vCPU                                                                     |
-
-Already fixed: Daytona's 3 GB disk, InstaBox's Mac size, ComputeSDK's disk field, and Vercel's
-5-hour cap.
-
 ## `gitterm sandbox run`
 
 ```sh
@@ -232,15 +216,16 @@ change, so gitterm.dev's prices and billing history don't either.
 - **`small` and `large` change meaning** on Daytona, Vercel, Namespace, Blaxel, exe.dev, ComputeSDK,
   boxd and Google Cloud. They can't be aliased, so this goes in the release notes. It affects
   self-hosted servers only.
-- **The migration must run before the new seed.** The seed updates rows by key, so the other order
-  would resize machines in place. Production migrations don't run on deploy.
-- A row an admin added under a name we now need keeps its name, and ours is skipped.
+- The seed only adds missing machines now, so it can't resize one. It still has to run after the
+  migration: otherwise our own machine gets the suffix below.
+- A machine an admin added under a name we now need keeps it, and ours gets a few characters of its
+  id added. A machine an admin resized keeps its old name.
 
 ## Build order
 
 1. **Approval per machine**, and `machine` on the local sandbox and snapshot records. Built.
-2. **Shared catalog** in `@gitterm/schema`, used by the seed and the SDK, with the fixes and the
-   migration.
+2. **Shared catalog** in `packages/schema/src/machines.ts`, used by the seed and the SDK, with the
+   fixes and migration 0059. Built.
 3. **All accounts at once:** `enabled`, `machines`, name lookup, `gitterm sandbox machines`, and the
    new `sandbox_list`. `gitterm sandbox setup` adds an account and asks which is the default,
    instead of replacing the selected one.

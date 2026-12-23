@@ -36,6 +36,7 @@ export {
   createSandboxBackend,
   CREDENTIAL_REFERENCE,
   describeSandboxAccount,
+  findSandboxMachine,
   listSandboxMachines,
   isOwnKey,
   loadSandboxSettingsFile,

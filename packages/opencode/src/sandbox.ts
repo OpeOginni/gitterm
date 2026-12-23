@@ -8,6 +8,7 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  findSandboxMachine,
   listSandboxMachines,
   projectDir,
   resolveSandboxAccount,
@@ -487,9 +488,7 @@ export async function registerSandboxTools(
             ? ((await current.snapshotMachine(fromSnapshot)) ?? fromSnapshot)
             : ACCOUNT_DEFAULT);
         const offer =
-          startsOn === ACCOUNT_DEFAULT
-            ? undefined
-            : (await machines()).find((m) => m.key === startsOn);
+          startsOn === ACCOUNT_DEFAULT ? undefined : findSandboxMachine(await machines(), startsOn);
         if (machine && !offer)
           throw new Error(
             `Machine "${machine}" is unavailable for this account. Check sandbox_list for eligible machines.`,
@@ -497,7 +496,7 @@ export async function registerSandboxTools(
         const permission =
           startsOn === ACCOUNT_DEFAULT
             ? `${account}:${provider}`
-            : `${account}:${provider}:${startsOn}`;
+            : `${account}:${provider}:${offer?.key ?? startsOn}`;
         const lifetimeMinutes =
           optionalNumber(args.lifetimeMinutes) ?? current.limits.defaultLifetimeMinutes;
         const { chargedTo } = await summary();
@@ -521,7 +520,7 @@ export async function registerSandboxTools(
         const record = await current
           .create({
             name: typeof args.name === "string" && args.name ? args.name : undefined,
-            ...(machine ? { machine } : {}),
+            ...(machine ? { machine: offer!.key } : {}),
             purpose: typeof args.purpose === "string" ? args.purpose : "",
             project: directory,
             sessionId: context.sessionID,

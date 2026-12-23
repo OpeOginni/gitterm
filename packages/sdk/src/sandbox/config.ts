@@ -3,8 +3,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createSandboxTransport } from "@gitterm/agent-runtime/sandbox/index";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
+import { findMachine } from "@gitterm/schema/machines";
 import { createGittermClient, type GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
+import type { MachineOffer } from "../types.js";
 import {
   createDirectSandboxBackend,
   createManagedSandboxBackend,
@@ -558,10 +560,20 @@ function describeMachine(account: SandboxAccount): string {
   }
 }
 
+/**
+ * The listed machine a name stands for: its key, or a short form such as `windows`. Undefined when
+ * there is none, or when `gpu` or `mac` could mean several.
+ */
+export const findSandboxMachine = (
+  machines: MachineOffer[],
+  name: string,
+): MachineOffer | undefined => findMachine(machines, name);
+
 export async function listSandboxMachines(account: SandboxAccount) {
   if (account.ownKey) return [];
   const offers = await account.client.sandboxes.machines(account.provider);
-  return offers.filter((m) => !account.config.size || account.config.size === m.key);
+  const { size } = account.config;
+  return size ? offers.filter((offer) => offer === findMachine(offers, size)) : offers;
 }
 
 export function describeSandboxAccount(account: SandboxAccount): SandboxAccountSummary {

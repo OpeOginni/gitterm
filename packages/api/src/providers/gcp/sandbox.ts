@@ -13,7 +13,8 @@ import {
   type SandboxProviderInfo,
   type SandboxTransport,
 } from "@gitterm/agent-runtime/sandbox/types";
-import { GCP_MACHINE_PROFILES, providerMachineOptionsSchemas } from "@gitterm/schema";
+import { providerMachineOptionsSchemas } from "@gitterm/schema";
+import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { GCP_EXEC_ENV_FILE, GCP_EXEC_PORT, GCP_FIREWALL_TAG, gcpStartup } from "./startup";
 
 /** `projectId`, `zone` and `subnet` are checked by the provider config schema. */
@@ -38,7 +39,9 @@ type Instance = {
 type Operation = { name: string; status: string; error?: { errors?: { code: string }[] } };
 
 const PROFILE = SANDBOX_PROVIDER_PROFILES.gcp;
-const DEFAULT_MACHINE = GCP_MACHINE_PROFILES[0].providerOptions;
+const DEFAULT_MACHINE = providerMachineOptionsSchemas.gcp.parse(
+  PROVIDER_MACHINES.gcp![0]!.providerOptions,
+);
 const SOURCE_IMAGE = "projects/cos-cloud/global/images/family/cos-133-lts";
 const DEFAULT_IMAGE = "node:24-bookworm";
 const INSTANCE_NAME = /^gt-[a-f0-9]{32}$/;

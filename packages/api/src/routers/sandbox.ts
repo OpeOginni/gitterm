@@ -13,6 +13,7 @@ import {
   type SandboxProviderKey,
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { Entitlements } from "@gitterm/schema/billing";
+import { findMachine } from "@gitterm/schema/machines";
 import { supportsWorkload } from "@gitterm/schema";
 import { accountProcedure, router } from "../index";
 import { COMPUTE_PROVIDER_KEY } from "../service/compute-provider";
@@ -356,11 +357,7 @@ async function planSandboxMachine(
     provider.machineSelectionPolicy.mode,
     entitlements.machineAccess,
   );
-  return (
-    (wanted
-      ? selectable.find((candidate) => candidate.key === wanted)
-      : getDefaultMachineProfile(selectable)) ?? null
-  );
+  return (wanted ? findMachine(selectable, wanted) : getDefaultMachineProfile(selectable)) ?? null;
 }
 
 export const sandboxRouter = router({
@@ -574,7 +571,8 @@ export const sandboxRouter = router({
         const wantedMac = allProfiles.find(
           (p) =>
             !profiles.includes(p) &&
-            (p.key === input.machine || p.id === snapshot?.machineProfileId),
+            (p === (input.machine && findMachine(allProfiles, input.machine)) ||
+              p.id === snapshot?.machineProfileId),
         );
         if (wantedMac)
           throw new TRPCError({ code: "BAD_REQUEST", message: INSTABOX_MAC_LEASE_MESSAGE });
@@ -588,14 +586,18 @@ export const sandboxRouter = router({
       const snapshotProfile = snapshot?.machineProfileId
         ? profiles.find((candidate) => candidate.id === snapshot.machineProfileId)
         : undefined;
-      if (snapshotProfile && input.machine && input.machine !== snapshotProfile.key)
+      if (
+        snapshotProfile &&
+        input.machine &&
+        findMachine(profiles, input.machine) !== snapshotProfile
+      )
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: `Snapshot ${snapshot!.id} was saved on a ${snapshotProfile.key} machine and starts at that size; leave out machine.`,
         });
       const wanted = snapshotProfile?.key ?? input.machine;
       const profile = wanted
-        ? selectable.find((candidate) => candidate.key === wanted)
+        ? findMachine(selectable, wanted)
         : getDefaultMachineProfile(selectable);
       if (!wanted && profiles.length && !profile)
         throw new TRPCError({
@@ -609,9 +611,7 @@ export const sandboxRouter = router({
         });
       if (input.machine && !profile)
         throw new TRPCError({
-          code: profiles.some((candidate) => candidate.key === input.machine)
-            ? "FORBIDDEN"
-            : "BAD_REQUEST",
+          code: findMachine(profiles, input.machine) ? "FORBIDDEN" : "BAD_REQUEST",
           message: `Machine "${input.machine}" isn't available for ${provider.name} sandboxes on your plan. Choose one of: ${selectable.map((candidate) => candidate.key).join(", ")}.`,
         });
 

@@ -26,6 +26,7 @@ import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
 import { COMPUTE_PROVIDER_KEY } from "../../service/compute-provider";
 import type { Entitlements } from "@gitterm/schema/billing";
+import { findMachine } from "@gitterm/schema/machines";
 import {
   getProviderByCloudProviderId,
   isProviderImplemented,
@@ -736,10 +737,9 @@ async function resolveWorkspaceCreateIntent(
   const requestedMachine = providerSelection?.machine;
   const selectedMachine =
     requestedMachine?.type === "profile"
-      ? selectedProvider.machineProfiles.find(
-          (candidate) =>
-            candidate.key === requestedMachine.key || candidate.id === requestedMachine.key,
-        )
+      ? (selectedProvider.machineProfiles.find(
+          (candidate) => candidate.id === requestedMachine.key,
+        ) ?? findMachine(selectedProvider.machineProfiles, requestedMachine.key))
       : undefined;
   if (requestedMachine?.type === "profile" && !selectedMachine) {
     throw new TRPCError({

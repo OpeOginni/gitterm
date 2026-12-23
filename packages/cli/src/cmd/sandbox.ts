@@ -18,6 +18,7 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  findSandboxMachine,
   listSandboxMachines,
   isOwnKey,
   loadSandboxSettingsFile,
@@ -220,6 +221,10 @@ export async function runSandboxCreate(
     allowed(args.dir);
     const { client, settings, account } = await clientFor(args);
     const summary = describeSandboxAccount(account);
+    // `windows` becomes `windows-medium`, so what the user approves is one machine.
+    const named = args.machine
+      ? (findSandboxMachine(await listSandboxMachines(account), args.machine)?.key ?? args.machine)
+      : undefined;
     // Where previews are always private there is nothing to approve.
     const publicPreviews =
       (args.public ?? settings.publicPreviews) === true &&
@@ -240,7 +245,7 @@ export async function runSandboxCreate(
         `No setup snapshot ${args.snapshot} for this checkout. See \`gitterm sandbox snapshot list\`, or pass --snapshot none.`,
       );
     const startFrom =
-      args.snapshot === "none" || (args.machine && !args.snapshot)
+      args.snapshot === "none" || (named && !args.snapshot)
         ? null
         : (args.snapshot ??
           snapshots.find((item) => item.record.project === project)?.record.snapshotId ??
@@ -248,7 +253,7 @@ export async function runSandboxCreate(
     // A snapshot starts on the machine it was saved on. When nobody knows which, the user approves
     // that one snapshot, never a machine.
     const machine =
-      args.machine || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
+      named || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
     const what = !machine
       ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
       : machine === ACCOUNT_DEFAULT
@@ -268,7 +273,7 @@ export async function runSandboxCreate(
         const record = await client
           .create({
             name: args.name,
-            ...(args.machine ? { machine: args.machine } : {}),
+            ...(named ? { machine: named } : {}),
             purpose: args.purpose,
             project,
             sessionId: args.session ?? null,
