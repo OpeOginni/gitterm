@@ -148,6 +148,8 @@ export function createDirectSandboxBackend(options: {
   transport: SandboxTransport;
   /** Required for providers that never delete an abandoned sandbox on their own. */
   allowUnboundedLifetime?: boolean;
+  /** The provider's options for the machine to use, when the account's settings choose none. */
+  machine?: Record<string, unknown>;
 }): SandboxBackend {
   const account = validateAccountName(options.account);
   const { transport } = options;
@@ -219,6 +221,7 @@ export function createDirectSandboxBackend(options: {
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
           publicPreviews: input.publicPreviews,
+          ...(options.machine ? { machine: options.machine } : {}),
           ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         }),
       );

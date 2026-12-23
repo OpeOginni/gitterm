@@ -102,7 +102,7 @@ Previews on Vercel are always public, so also turn on `publicPreviews` or approv
 | `teamId`    | Yes      | None     | The Vercel team ID, `team_…`                                                                   |
 | `projectId` | Yes      | None     | The Vercel project ID, `prj_…`                                                                 |
 | `runtime`   | No       | `node24` | `node26`, `node24`, `node22` or `python3.13`                                                   |
-| `vcpus`     | No       | `2`      | vCPUs: 1, or an even number up to your Vercel plan's maximum. Each vCPU comes with 2 GB memory |
+| `vcpus`     | No       | `4`      | vCPUs: 1, or an even number up to your Vercel plan's maximum. Each vCPU comes with 2 GB memory |
 | `snapshot`  | No       | None     | A Vercel snapshot ID every sandbox starts from, instead of `runtime`                           |
 
 Settings that apply to every account, such as `limits`, `snapshots` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).

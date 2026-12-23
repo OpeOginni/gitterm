@@ -3,7 +3,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createSandboxTransport } from "@gitterm/agent-runtime/sandbox/index";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
-import { findMachine } from "@gitterm/schema/machines";
+import {
+  DEFAULT_MACHINE,
+  findMachine,
+  PROVIDER_MACHINES,
+  type CatalogMachine,
+} from "@gitterm/schema/machines";
 import { createGittermClient, type GittermClient } from "../client.js";
 import { ACCOUNT_DEFAULT } from "../project.js";
 import { GittermError } from "../errors.js";
@@ -46,7 +51,7 @@ export type OwnKeyAccountConfig =
       provider: "e2b";
       /**
        * Template ID or name. E2B fixes CPU and memory when a template is built, so this is
-       * also the machine size. Defaults to `base` (2 vCPU, 512 MB, no agent).
+       * also the machine size. Defaults to GitTerm's public one (4 vCPU, 8 GB, no agent).
        */
       template?: string;
       /** A snapshot every sandbox starts from; it keeps the size it was saved at. */
@@ -60,7 +65,7 @@ export type OwnKeyAccountConfig =
       target?: "us" | "eu";
       /** Daytona snapshot name. A snapshot carries its own size, so it excludes `resources`. */
       snapshot?: string;
-      /** vCPUs and GiB of memory and disk. Defaults to 1 vCPU, 1 GiB, 10 GiB. */
+      /** vCPUs and GiB of memory and disk. Defaults to 4 vCPU, 8 GiB, 10 GiB. */
       resources?: { cpu?: number; memory?: number; disk?: number };
     } & OwnKey)
   | ({
@@ -68,7 +73,7 @@ export type OwnKeyAccountConfig =
       teamId: string;
       projectId: string;
       runtime?: "node26" | "node24" | "node22" | "python3.13";
-      /** 1 to 8; Vercel gives 2 GB of memory per vCPU. Defaults to 2. */
+      /** 1 to 32, as your Vercel plan allows, with 2 GB of memory each. Defaults to 4. */
       vcpus?: number;
       /** A snapshot id every sandbox starts from instead of `runtime`. */
       snapshot?: string;
@@ -486,18 +491,61 @@ export function describeLimitations(provider: SandboxProviderKey, mode: SandboxM
   ];
 }
 
+/** Account fields that choose a machine. An account that sets none gets `medium`. */
+const MACHINE_FIELDS = [
+  "template",
+  "snapshot",
+  "size",
+  "vcpus",
+  "vcpu",
+  "cpu",
+  "memory",
+  "memoryMb",
+  "memoryMiB",
+  "memMiB",
+  "disk",
+  "resources",
+  "gpu",
+  "windows",
+  "macOS",
+  "macModel",
+];
+
+/**
+ * Providers whose own default stays. `medium` can be more than an exe.dev plan's capacity or a
+ * free Blaxel account's memory limit, and Modal bills a requested size while it is idle but lets
+ * one without a size grow past `medium`.
+ */
+const KEEPS_ITS_DEFAULT = ["exedev", "blaxel", "modal"];
+
+/**
+ * E2B sets a machine's size in its template. This public one is E2B's `base` at `medium`'s size.
+ * The `:1` is RUNTIME_IMAGE_MAJOR in packages/db/src/runtime-image.ts.
+ */
+const E2B_MEDIUM_TEMPLATE = "brightoginni123/gitterm-sandbox:1";
+
+/** The machine of an own-key account that doesn't choose one, or undefined when it does. */
+function defaultMachine(config: OwnKeyAccountConfig): CatalogMachine | undefined {
+  if (KEEPS_ITS_DEFAULT.includes(config.provider)) return undefined;
+  if (MACHINE_FIELDS.some((field) => (config as Record<string, unknown>)[field])) return undefined;
+  // ComputeSDK's image can be a template that already has a size.
+  if (config.provider === "computesdk" && config.image) return undefined;
+  return PROVIDER_MACHINES[config.provider]?.find((machine) => machine.key === DEFAULT_MACHINE);
+}
+
 function describeMachine(account: SandboxAccount): string {
   if (!account.ownKey)
     return account.config.size
       ? `Gitterm machine profile "${account.config.size}".`
       : "Your Gitterm account's default machine.";
   const { config } = account;
+  const machine = defaultMachine(config);
+  if (machine)
+    return `${machine.vcpus} vCPU, ${machine.memoryGb} GB memory (${machine.key}, the default).`;
   switch (config.provider) {
     case "e2b":
       if (config.snapshot) return `E2B snapshot "${config.snapshot}" (sized as when it was saved).`;
-      return config.template
-        ? `E2B template "${config.template}" (its size is fixed when the template is built).`
-        : "E2B base template: 2 vCPU, 512 MB memory.";
+      return `E2B template "${config.template}" (its size is fixed when the template is built).`;
     case "daytona": {
       if (config.macModel) return `macOS ${config.macModel} on an existing Daytona reservation.`;
       if (config.windows)
@@ -653,13 +701,19 @@ export function createSandboxBackend(account: SandboxAccount): SandboxBackend {
       `Sandbox account ${name}: a Daytona snapshot carries its own size, so set "snapshot" or "resources", not both.`,
     );
   const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, allowUnboundedLifetime, ...options } = config;
+  const machine = defaultMachine(config);
   // `mode` from configs written before it went away.
   delete (options as { mode?: unknown }).mode;
   return withHint(
     createDirectSandboxBackend({
       account: name,
       allowUnboundedLifetime,
-      transport: createSandboxTransport({ ...options, apiKey: credential.value }),
+      transport: createSandboxTransport({
+        ...options,
+        ...(machine && config.provider === "e2b" ? { template: E2B_MEDIUM_TEMPLATE } : {}),
+        apiKey: credential.value,
+      }),
+      machine: machine?.providerOptions,
     }),
     (error) => isSandboxProviderError(error) && error.code === "auth",
     `This is your own ${PROVIDER_NAMES[provider]} key, not Gitterm's: check sandbox account "${name}" in your settings.`,

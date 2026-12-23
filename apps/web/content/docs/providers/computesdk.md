@@ -86,7 +86,7 @@ For OpenCode, the same object under `sandbox` in the `@gitterm/opencode` plugin 
 | `provider`      | Yes      | None                          | `computesdk`                                                                                                                                   |
 | `apiKey`        | Yes      | None                          | Your ComputeSDK API key, as `{env:VAR}` or `{file:path}`                                                                                       |
 | `providerOrder` | No       | Your saved routing            | Providers to try, in order, such as `["e2b", "daytona"]`, with your connected provider keys. Bypasses the saved routing and ComputeSDK credits |
-| `size`          | No       | The router's default          | `small`, `medium`, `large`, `xlarge`, `2xlarge` or `3xlarge`                                                                                   |
+| `size`          | No       | 4 vCPU and 8 GB               | `small`, `medium`, `large`, `xlarge`, `2xlarge` or `3xlarge`                                                                                   |
 | `image`         | No       | The chosen provider's default | A provider-specific image or template                                                                                                          |
 
 Settings that apply to every account, such as `limits` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).

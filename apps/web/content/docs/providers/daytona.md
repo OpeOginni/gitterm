@@ -92,7 +92,7 @@ For a specialty machine, add one of `macModel`, `windows` or `gpu`:
 | `apiKey`    | No, if you ran `daytona login --api-key` | The Daytona CLI login             | Your Daytona API key, as `{env:VAR}` or `{file:path}`                                               |
 | `target`    | No                                       | Daytona's default                 | Region: `us` or `eu`                                                                                |
 | `snapshot`  | No                                       | None                              | A Daytona snapshot every sandbox starts from, instead of the default image. It carries its own size |
-| `resources` | No                                       | 1 vCPU, 1 GiB memory, 10 GiB disk | `{ "cpu": 2, "memory": 4, "disk": 10 }`: vCPUs, and GiB of memory and disk. Not with `snapshot`     |
+| `resources` | No                                       | 4 vCPU, 8 GiB memory, 10 GiB disk | `{ "cpu": 2, "memory": 4, "disk": 10 }`: vCPUs, and GiB of memory and disk. Not with `snapshot`     |
 | `macModel`  | No                                       | None                              | macOS on your Daytona Mac reservation: `m4-10c-16g`, `m4pro-12c-24g` or `m4pro-12c-48g`             |
 | `windows`   | No                                       | None                              | Windows: `windows-small`, `windows-medium` or `windows-large`                                       |
 | `gpu`       | No                                       | None                              | A Daytona GPU type, such as `H100`                                                                  |
@@ -154,7 +154,7 @@ See [Direct provider mode](/docs/reference/sdk#direct-provider-mode).
 ## Things to know
 
 - Daytona deletes a direct sandbox when its lifetime ends, even while a command is running.
-- Each sandbox gets a 10 GiB disk unless you set `disk`. Daytona's Tier 1 has 30 GiB in total, and stopped sandboxes count toward it, so set a smaller `disk` there to keep more than three.
+- Daytona's Tier 1 has 10 GiB of memory and 30 GiB of disk for all sandboxes together, and stopped ones still count toward the disk. The default size fits one running sandbox and three in total. To run more, set a smaller `resources`, such as `{ "cpu": 2, "memory": 4, "disk": 5 }`.
 - Previews can be private (they need an access header, which Gitterm's local proxy adds) or public. Choose when the sandbox is created. With a managed account, Gitterm serves the preview, so a private one opens in your browser when you're signed in. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 - On Daytona Tier 1 and 2 organizations, sandboxes can reach only Daytona's [essential services](https://www.daytona.io/docs/en/network-limits/). This applies to your own key too.
 - **macOS** needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`. macOS uses Daytona's v2 API: on a self-hosted Daytona, set `DAYTONA_V2_API_URL`.

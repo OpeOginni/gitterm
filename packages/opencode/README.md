@@ -159,8 +159,9 @@ reads the local sandbox records.
 
 #### Machine size
 
-You choose the size per account; the agent can't change it. If a build runs out of memory,
-pick a bigger size:
+With your own key, sandboxes get 4 vCPU and 8 GB of memory (16 GB on boxd). exe.dev, Blaxel and
+Modal keep their own defaults. If a build runs out of memory, or you want something cheaper, set
+the size on the account:
 
 ```jsonc
 { "size": "medium" }
@@ -171,9 +172,9 @@ pick a bigger size:
 { "provider": "exedev", "apiKey": "{env:EXEDEV_API_KEY}", "cpu": 4, "memory": "8GB", "allowUnboundedLifetime": true }
 ```
 
-E2B's default `base` template has 512 MB of memory, too little for most builds. E2B sets
-memory when a template is built, so build your own once
-(`e2b template build --cpu-count 4 --memory-mb 8192`) and put its name in `template`.
+E2B sets a sandbox's size when its template is built. The default is GitTerm's public copy of E2B's
+`base` template at 4 vCPU and 8 GB. For another size or more tools, build your own
+(`e2b template build --cpu-count 2 --memory-mb 4096`) and put its name in `template`.
 
 `publicPreviews: true` makes every preview URL open to anyone who has it, with no
 prompt. With your own key it works on E2B and Daytona. Boat, exe.dev, and Railway are

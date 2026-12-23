@@ -1,9 +1,10 @@
-import { describe, expect, mock, test } from "bun:test";
+import { spyOn, describe, expect, mock, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MachineOffer } from "../types";
+import type { SandboxSettings } from "./config";
 import { gunzipSync } from "node:zlib";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
@@ -25,6 +26,7 @@ const sandboxes = new Map<string, FakeSandbox>();
 const VALID_KEYS = new Set(["key-team-1", "key-team-2"]);
 let failSetup = false;
 const calls: string[] = [];
+const templates: string[] = [];
 
 function auth(apiKey: string) {
   calls.push(`auth:${apiKey}`);
@@ -55,8 +57,9 @@ mock.module("e2b", () => ({
   RateLimitError,
   TimeoutError,
   Sandbox: {
-    async create(_template: string, options: { apiKey: string; metadata: Record<string, string> }) {
+    async create(template: string, options: { apiKey: string; metadata: Record<string, string> }) {
       auth(options.apiKey);
+      templates.push(template);
       const sandbox: FakeSandbox = {
         id: `sbx${sandboxes.size + 1}`,
         key: options.apiKey,
@@ -215,6 +218,72 @@ describe("sandbox account isolation", () => {
     );
     await expect(backendFor("missing")).rejects.toThrow(/not configured/);
     await expect(resolveSandboxAccount({ accounts: {} })).rejects.toThrow(/No sandbox accounts/);
+  });
+
+  test("an own-key account runs a medium machine unless its settings choose one", async () => {
+    const machine = async (config: object) =>
+      describeSandboxAccount(
+        await resolveSandboxAccount({ apiKey: "k", ...config } as SandboxSettings),
+      ).machine;
+    const vercel = { provider: "vercel", teamId: "t", projectId: "p" };
+    for (const config of [
+      { provider: "e2b" },
+      { provider: "daytona", target: "eu" },
+      vercel,
+      { provider: "boat" },
+      { provider: "namespace", arch: "arm64" },
+      { provider: "instabox" },
+      { provider: "computesdk" },
+    ])
+      expect(await machine(config)).toStartWith("4 vCPU, 8 GB memory (medium, the default).");
+    expect(await machine({ provider: "boxd" })).toStartWith("4 vCPU, 16 GB memory (medium");
+
+    // Settings that choose a machine are kept.
+    expect(await machine({ ...vercel, vcpus: 2 })).toStartWith("2 vCPU, 4 GB memory.");
+    expect(await machine({ provider: "daytona", resources: { cpu: 1 } })).toContain("1 vCPU");
+    expect(await machine({ provider: "instabox", gpu: "l4" })).toContain("GPU (l4)");
+    // These providers keep their own default.
+    expect(await machine({ provider: "modal", tokenId: "i" })).toContain("Modal's default");
+    expect(await machine({ provider: "blaxel", workspace: "w" })).toContain("4096 MB");
+    expect(await machine({ provider: "exedev" })).toContain("exe.dev's default");
+
+    templates.length = 0;
+    const request = { lifetimeMs: 600_000, labels: {}, publicPreviews: false };
+    const create = async (config: object) =>
+      createSandboxBackend(
+        await resolveSandboxAccount({
+          provider: "e2b",
+          apiKey: "key-team-1",
+          ...config,
+        } as SandboxSettings),
+      ).create(request);
+    await create({});
+    await create({ template: "mine" });
+    expect(templates).toEqual(["brightoginni123/gitterm-sandbox:1", "mine"]);
+
+    // The size reaches the provider's create call.
+    const sent: { shape?: unknown }[] = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+      _url: string,
+      init: RequestInit,
+    ) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response("{}", { status: 500 });
+    }) as never);
+    try {
+      for (const config of [{}, { vcpus: 2 }])
+        await expect(
+          createSandboxBackend(
+            await resolveSandboxAccount({ provider: "namespace", apiKey: "k", ...config }),
+          ).create(request),
+        ).rejects.toThrow();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    expect(sent.map((body) => body.shape)).toMatchObject([
+      { virtualCpu: 4, memoryMegabytes: 8192 },
+      { virtualCpu: 2, memoryMegabytes: 4096 },
+    ]);
   });
 
   test("an own key needs no Gitterm login", async () => {

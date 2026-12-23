@@ -104,7 +104,7 @@ For an Arm machine in Namespace's EU region:
 | `apiKey`   | Yes      | None               | Your Namespace token, as `{env:VAR}` or `{file:path}`      |
 | `region`   | No       | `us`               | Namespace API region: `us` or `eu`                         |
 | `image`    | No       | `node:22-bookworm` | The registry image sandboxes run                           |
-| `vcpus`    | No       | `2`                | vCPUs                                                      |
+| `vcpus`    | No       | `4`                | vCPUs                                                      |
 | `memoryMb` | No       | 2048 MB per vCPU   | Memory in MB. Namespace sizes Linux machines in 2 GB steps |
 | `arch`     | No       | `amd64`            | `amd64`, or `arm64` for a Linux ARM64 machine              |
 
