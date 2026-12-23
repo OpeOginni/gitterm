@@ -237,9 +237,11 @@ export function createComputeSdkSandboxTransport(config: {
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const machine = input.machine ?? {};
       const resources = Object.fromEntries(
-        (["cpus", "memoryMb", "diskMb"] as const).flatMap((key) =>
-          typeof machine[key] === "number" ? [[key, machine[key]]] : [],
-        ),
+        Object.entries({
+          cpus: machine.cpus,
+          memoryMb: machine.memoryMb,
+          ephemeralDiskMb: machine.diskMb,
+        }).filter(([, value]) => typeof value === "number"),
       );
       const size = (machine.size as string | undefined) ?? config.size;
       let id: string;

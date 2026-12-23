@@ -168,7 +168,7 @@ Set these under `sandbox.limits`. Any field you leave out uses its default.
 | `defaultLifetimeMinutes` | `30`    | Lifetime when the agent does not set one.                                                                                                                                   |
 | `maxJobMinutes`          | `30`    | Longest job timeout. Jobs default to 10 minutes or this, whichever is less. Preview servers run until the sandbox's lifetime ends, or this long where the sandbox has none. |
 
-Providers also cap the lifetime: 24 hours, or 5 hours on Vercel.
+Providers also cap the lifetime at 24 hours, or less on some plans: 45 minutes on Vercel's Hobby plan, 1 hour on E2B's.
 
 ## Environment variables
 

@@ -71,7 +71,7 @@ test("create places a sandbox on the pinned providers and keeps the owner in its
   const info = await transport.create({
     labels: { gitterm_account: "me@example.com", gitterm_workspace: "ws1" },
     timeoutMs: 30 * 60_000,
-    machine: { cpus: 2, memoryMb: 4096 },
+    machine: { cpus: 2, memoryMb: 4096, diskMb: 20_480 },
     env: { FOO: "bar baz" },
   });
   const create = calls.find((call) => call.method === "POST" && call.path === "/sandboxes")!;
@@ -79,7 +79,7 @@ test("create places a sandbox on the pinned providers and keeps the owner in its
   expect(create.body).toMatchObject({
     label: `gitterm-${accountHash("me@example.com")}-ws1`,
     timeoutMs: 30 * 60_000,
-    resources: { cpus: 2, memoryMb: 4096 },
+    resources: { cpus: 2, memoryMb: 4096, ephemeralDiskMb: 20_480 },
     providerOrder: ["e2b", "daytona"],
   });
   expect(create.body.size).toBeUndefined();

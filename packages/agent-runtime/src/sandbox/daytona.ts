@@ -17,6 +17,8 @@ import {
 } from "./types";
 
 const profile = SANDBOX_PROVIDER_PROFILES.daytona;
+/** The most a new organization may give one sandbox. Daytona's own default, 3, fills up on install. */
+const DISK_GIB = 10;
 /** Daytona's default snapshots ship coding agent CLIs; sandboxes use a plain image instead. */
 export const DEFAULT_DAYTONA_SANDBOX_IMAGE = "node:22-bookworm-slim";
 const failure = (error: unknown, action: string) => classifyFailure("Daytona", error, action);
@@ -128,8 +130,10 @@ export function createDaytonaSandboxTransport(config: {
           "provider",
           "Choose an available Daytona GPU for an ephemeral sandbox. GPU machines cannot pause.",
         );
-      const resources =
-        (input.machine?.resources as typeof config.resources | undefined) ?? config.resources;
+      const resources = {
+        disk: DISK_GIB,
+        ...((input.machine?.resources as typeof config.resources | undefined) ?? config.resources),
+      };
       let sandbox: Sandbox;
       try {
         sandbox = await client.create(
@@ -141,11 +145,7 @@ export function createDaytonaSandboxTransport(config: {
                     "sleep",
                     "infinity",
                   ]),
-                  ...(gpuType
-                    ? { resources: { gpu: 1, gpuType } }
-                    : resources
-                      ? { resources }
-                      : {}),
+                  resources: gpuType ? { gpu: 1, gpuType } : resources,
                 }),
             labels: {
               ...input.labels,

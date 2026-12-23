@@ -131,7 +131,7 @@ Railway is deprecated and gets no names.
 | --------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Gitterm         | Asks: the server's machine list, with prices                                          | By name                                                                                                                                  | Pause                                              |
 | E2B             | Asks: the team's templates, each with its CPU and memory                              | From a template per size. Own keys use GitTerm's public templates, or the account's `template`                                           | Pause                                              |
-| Daytona Linux   | Asks: the largest sandbox allowed. Normally 4 vCPU, 8 GB and 10 GB of disk            | `resources`, always with a 10 GB disk                                                                                                    | Stop, files kept                                   |
+| Daytona Linux   | Asks: the largest sandbox allowed. Normally 4 vCPU, 8 GB and 10 GB of disk            | `resources`, with a 10 GB disk unless set                                                                                                | Stop, files kept                                   |
 | Daytona GPU     | Asks: allowed GPU types, and `gpu-capacity` for what is free now                      | `gpu` and `gpuType`                                                                                                                      | Delete: it can't pause                             |
 | Daytona Mac     | Asks: `macModels` and active reservations                                             | Only on a reservation the user already has. Never buys one                                                                               | Stop, files kept                                   |
 | Daytona Windows | Asks: the limits for the Windows class. Needs Tier 3 and access from support          | Daytona's `windows-small`, `-medium` and `-large` are our `windows-micro`, `-small` and `-medium`                                        | Stop, files kept                                   |
@@ -174,21 +174,20 @@ don't depend on the plan.
 
 ## Wrong today
 
-Found while reading the providers' docs. Each is worth fixing whatever happens to the names.
+Found while reading the providers' docs, and still to fix with the names:
 
-| Provider     | Today                                                       | Should be                                                                                   |
-| ------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Modal        | `cpu: 2` is labelled 2 vCPU                                 | It is 2 physical cores, so 4 vCPU. Every Modal size has twice the CPU we show               |
-| Modal        | `gpu-a10g`; no B300 or RTX PRO 6000                         | Modal's docs list `A10`, `B300` and `RTX-PRO-6000`, and no `A10G`                           |
-| Daytona      | We set CPU and memory but no disk                           | The default disk is 3 GB, small for a project with dependencies. Ask for 10 GB              |
-| Daytona      | `cpu-8` and `cpu-16` offered to everyone                    | Refused unless Daytona raised the org's limit                                               |
-| E2B          | `large` is 8 vCPU with 8 GB                                 | The same memory as `medium`, so it can't fix an out-of-memory build. Rename it `cpu-large`  |
-| E2B, own key | The default is `base`, 2 vCPU and 512 MB                    | Too little for most builds. Default to `medium`                                             |
-| InstaBox     | Mac shown as 16 GB and 128 GB of disk                       | 24 GB and 256 GB                                                                            |
-| InstaBox     | Three GPUs, with fixed templates; RTX 4090 shown with 20 GB | Seven: L4, H100, RTX PRO 6000, A100, RTX 5090, RTX 4090, T4. The RTX 4090 machine has 24 GB |
-| InstaBox     | One Windows size                                            | Three: 4, 8 and 16 vCPU                                                                     |
-| ComputeSDK   | We send a disk size as `diskMb`                             | Its API calls it `ephemeralDiskMb`. No seeded machine sets one, so nothing is affected yet  |
-| Vercel       | We cap a sandbox at 5 hours                                 | 45 minutes on Hobby, 24 hours on Pro and Enterprise                                         |
+| Provider     | Today                                                 | Should be                                                                                   |
+| ------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Modal        | The seeded sizes call `cpu: 2` 2 vCPU                 | It is 2 physical cores, so 4 vCPU                                                           |
+| Modal        | `gpu-a10g`; no B300 or RTX PRO 6000                   | Modal's docs list `A10`, `B300` and `RTX-PRO-6000`, and no `A10G`                           |
+| Daytona      | `cpu-8` and `cpu-16` offered to everyone              | Refused unless Daytona raised the org's limit                                               |
+| E2B          | `large` is 8 vCPU with 8 GB                           | The same memory as `medium`, so it can't fix an out-of-memory build. Rename it `cpu-large`  |
+| E2B, own key | The default is `base`, 2 vCPU and 512 MB              | Too little for most builds. Default to `medium`                                             |
+| InstaBox     | Three GPUs, with fixed templates; RTX 4090 with 20 GB | Seven: L4, H100, RTX PRO 6000, A100, RTX 5090, RTX 4090, T4. The RTX 4090 machine has 24 GB |
+| InstaBox     | One Windows size                                      | Three: 4, 8 and 16 vCPU                                                                     |
+
+Already fixed: Daytona's 3 GB disk, InstaBox's Mac size, ComputeSDK's disk field, and Vercel's
+5-hour cap.
 
 ## `gitterm sandbox run`
 

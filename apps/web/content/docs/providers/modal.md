@@ -103,7 +103,7 @@ For a GPU, add `"gpu": "L4"`. For Windows Server 2025, add `"windows": true`.
 | `environment` | No       | Your default       | The Modal environment sandboxes run in                                              |
 | `image`       | No       | `node:22-bookworm` | A public registry image sandboxes start from                                        |
 | `snapshot`    | No       | None               | A Modal image id every sandbox starts from                                          |
-| `cpu`         | No       | Modal's default    | CPU cores                                                                           |
+| `cpu`         | No       | Modal's default    | Physical CPU cores; 1 core is 2 vCPU                                                |
 | `memoryMiB`   | No       | Modal's default    | Memory in MiB                                                                       |
 | `gpu`         | No       | None               | A GPU type, such as `L4` or `H100:2`                                                |
 | `windows`     | No       | `false`            | `true` for Windows Server 2025. Can't be combined with `gpu`, `image` or `snapshot` |
@@ -154,16 +154,16 @@ const direct = createDirectGittermClient({
 });
 ```
 
-| Field                  | Required | Default                         | What it does                                 |
-| ---------------------- | -------- | ------------------------------- | -------------------------------------------- |
-| `tokenId`              | Yes      | None                            | Your Modal token id                          |
-| `tokenSecret`          | Yes      | None                            | Your Modal token secret, as the value        |
-| `environment`          | No       | Your default                    | The Modal environment                        |
-| `image`                | No       | Gitterm's OpenCode server image | The image sandboxes start from               |
-| `cpu`, `memoryMiB`     | No       | Modal's default                 | CPU cores and memory in MiB                  |
-| `gpu`                  | No       | None                            | A GPU type, such as `L4` or `H100:2`         |
-| `timeoutMs`            | No       | 1 hour                          | How long the sandbox lives, at most 24 hours |
-| `runtimeSetupCommands` | No       | None                            | Commands run before the agent starts         |
+| Field                  | Required | Default                         | What it does                                            |
+| ---------------------- | -------- | ------------------------------- | ------------------------------------------------------- |
+| `tokenId`              | Yes      | None                            | Your Modal token id                                     |
+| `tokenSecret`          | Yes      | None                            | Your Modal token secret, as the value                   |
+| `environment`          | No       | Your default                    | The Modal environment                                   |
+| `image`                | No       | Gitterm's OpenCode server image | The image sandboxes start from                          |
+| `cpu`, `memoryMiB`     | No       | Modal's default                 | Physical CPU cores (1 core is 2 vCPU) and memory in MiB |
+| `gpu`                  | No       | None                            | A GPU type, such as `L4` or `H100:2`                    |
+| `timeoutMs`            | No       | 1 hour                          | How long the sandbox lives, at most 24 hours            |
+| `runtimeSetupCommands` | No       | None                            | Commands run before the agent starts                    |
 
 See [Direct provider mode](/docs/reference/sdk#direct-provider-mode).
 
