@@ -382,6 +382,10 @@ test("'Always' is for one machine: another one, such as a GPU, asks again", asyn
     // Uploading to that account is covered too.
     await runSandboxSync({ sandboxId: "sbx", dir, json: true });
 
+    // A machine an admin named `default` isn't the account's default one.
+    expect((await questionOf({ dir, machine: "default" }, errors))?.always).toBe(
+      "Always on e2b/default in this project",
+    );
     const gpu = await questionOf({ dir, machine: "gpu-t4" }, errors);
     expect(gpu?.question).toContain("on gpu-t4 charged to");
     expect(gpu?.always).toBe("Always on e2b/gpu-t4 in this project");

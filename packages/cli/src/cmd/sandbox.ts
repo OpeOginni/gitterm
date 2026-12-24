@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import {
+  ACCOUNT_DEFAULT,
   approveProject,
   assertProjectAllows,
   createGittermClient,
@@ -247,10 +248,10 @@ export async function runSandboxCreate(
     // A snapshot starts on the machine it was saved on. When nobody knows which, the user approves
     // that one snapshot, never a machine.
     const machine =
-      args.machine || (startFrom ? await client.snapshotMachine(startFrom) : "default");
+      args.machine || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
     const what = !machine
       ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
-      : machine === "default"
+      : machine === ACCOUNT_DEFAULT
         ? ""
         : ` on ${machine}`;
     // Public previews ask every time, so that question replaces the routine one.
@@ -311,7 +312,7 @@ export async function runSandboxList(args: Common) {
         const label = record.repo ?? (record.project && path.basename(record.project));
         const repo = label ? `  ${chalk.dim(label)}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine && record.machine !== "default" ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine && record.machine !== ACCOUNT_DEFAULT ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },

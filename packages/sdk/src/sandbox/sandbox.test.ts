@@ -1138,6 +1138,8 @@ describe("sandbox names", () => {
     const offers = [
       { id: "p-medium", key: "medium", isDefault: true },
       { id: "p-gpu", key: "gpu-t4", isDefault: false },
+      // An admin can call any machine this.
+      { id: "p-named", key: "default", isDefault: false },
     ];
     const backend = backendModule.createManagedSandboxBackend({
       account: "hosted",
@@ -1148,6 +1150,7 @@ describe("sandbox names", () => {
           listSnapshots: async () => [
             { id: "gpu", machineProfileId: "p-gpu" },
             { id: "deps", machineProfileId: "p-medium" },
+            { id: "named", machineProfileId: "p-named" },
             { id: "retired", machineProfileId: "p-gone" },
             { id: "old", machineProfileId: null },
           ],
@@ -1157,7 +1160,8 @@ describe("sandbox names", () => {
     const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
     const client = createSandboxClient({ backend, store });
     expect(await client.snapshotMachine("gpu")).toBe("gpu-t4");
-    expect(await client.snapshotMachine("deps")).toBe("default");
+    expect(await client.snapshotMachine("deps")).toBe("@default");
+    expect(await client.snapshotMachine("named")).toBe("default");
     for (const id of ["retired", "old", "missing"])
       expect(await client.snapshotMachine(id)).toBeUndefined();
   });

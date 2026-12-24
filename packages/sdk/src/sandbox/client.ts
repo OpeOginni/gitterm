@@ -1,5 +1,6 @@
 import path from "node:path";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import {
   SandboxAccountError,
   type SandboxBackend,
@@ -363,7 +364,7 @@ export function createSandboxClient(options: {
       const repo = input.project ? await checkoutName(input.project) : null;
       // Before creating: a failure after it would leave the sandbox billing and untracked.
       const machine =
-        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : "default");
+        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : ACCOUNT_DEFAULT);
       const info = await backend.create({
         machine: input.machine,
         name: input.name,
@@ -754,7 +755,7 @@ export function createSandboxClient(options: {
     },
 
     /**
-     * The machine a sandbox started from this snapshot runs on: a key, `default`, or undefined
+     * The machine a sandbox started from this snapshot runs on: a key, `ACCOUNT_DEFAULT`, or undefined
      * when nobody knows. A Gitterm account asks the server; other accounts have the local record.
      */
     async snapshotMachine(snapshotId: string): Promise<string | undefined> {

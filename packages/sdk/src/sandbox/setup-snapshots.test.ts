@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SandboxBackend, SandboxInfo } from "./backend.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import { createSandboxClient } from "./client.js";
 import { createFileSetupSnapshotStore } from "./setup-snapshots.js";
 import { createFileSandboxStore } from "./store.js";
@@ -161,9 +162,9 @@ test("a sandbox started from a snapshot is on the machine the snapshot was saved
     expect((await client.get(again)).machine).toBe("gpu-t4");
     expect(await client.snapshotMachine(record.snapshotId)).toBe("gpu-t4");
     const plain = await client.create({});
-    expect(plain.machine).toBe("default");
+    expect(plain.machine).toBe(ACCOUNT_DEFAULT);
     const deps = await client.saveSetupSnapshot(plain, { label: "deps" });
-    expect(await client.snapshotMachine(deps.record.snapshotId)).toBe("default");
+    expect(await client.snapshotMachine(deps.record.snapshotId)).toBe(ACCOUNT_DEFAULT);
 
     // A sandbox made elsewhere could be on any machine, and so could its snapshots.
     const found = await client.get({ ...identity, id: "made-elsewhere" });

@@ -540,8 +540,11 @@ test("a sandbox from a snapshot is approved for the machine the snapshot starts 
     // Without a record of its machine, the default's approval doesn't cover it.
     setupSnapshots = [{ record, changed: [] }];
     expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:cuda"]);
-    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    setupSnapshots = [{ record: { ...record, machine: "@default" }, changed: [] }];
     expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b"]);
+    // A machine an admin named `default` isn't the account's default one.
+    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:default"]);
   } finally {
     setupSnapshots = [];
   }

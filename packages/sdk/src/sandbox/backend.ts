@@ -10,6 +10,7 @@ import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import type {
   SandboxCapabilities,
   SandboxCommandResult,
@@ -59,7 +60,7 @@ export type SandboxSnapshotSupport = {
   /** Returns the id new sandboxes start from. */
   create(id: string, name: string): Promise<string>;
   delete(snapshotId: string): Promise<void>;
-  /** The machine it starts on, where the account knows: a key, or `default`. */
+  /** The machine it starts on, where the account knows: a key, or `ACCOUNT_DEFAULT`. */
   machine?(snapshotId: string): Promise<string | undefined>;
 };
 
@@ -419,7 +420,7 @@ export function createManagedSandboxBackend(options: {
               ]);
               const saved = snapshots.find((snapshot) => snapshot.id === snapshotId);
               const offer = offers.find(({ id }) => id === saved?.machineProfileId);
-              return offer?.isDefault ? "default" : offer?.key;
+              return offer?.isDefault ? ACCOUNT_DEFAULT : offer?.key;
             },
           } satisfies SandboxSnapshotSupport,
         }

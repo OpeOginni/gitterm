@@ -7,7 +7,7 @@ import path from "node:path";
  * `~/.config/gitterm/projects.json`, keyed by the checkout's root:
  *
  * ```json
- * { "/Users/me/code/shop": { "cloud": false, "approved": ["gitterm/default", "modal"] } }
+ * { "/Users/me/code/shop": { "cloud": false, "approved": ["gitterm/@default", "modal"] } }
  * ```
  *
  * `approved` is what the user chose "Always" for; see `projectApproves`.
@@ -33,6 +33,12 @@ type Saved = Record<
   string,
   Partial<Record<ProjectFeature, boolean>> & { approved?: true | string[] }
 >;
+
+/**
+ * Stands for an account's default machine where a machine is named. Machine names have no `@`, so
+ * one that is itself called `default` is never taken for it.
+ */
+export const ACCOUNT_DEFAULT = "@default";
 
 /** An approval saved before approvals named a machine. */
 const ANY_DEFAULT = "*";
@@ -109,13 +115,13 @@ export const setProjectFeatures = (root: string, features: ProjectFeature[], on:
 
 /**
  * Whether the user chose "Always" for `scope` in this project. `<account>/<machine>` creates
- * that machine, with `default` for the account's default one. `<account>` alone uploads to and
+ * that machine, with `ACCOUNT_DEFAULT` for the account's default one. `<account>` alone uploads to and
  * applies files from that account's sandboxes, which approving any of its machines also covers.
  */
 export const projectApproves = ({ approvals }: ProjectSettings, scope: string) =>
   approvals.some((saved) => {
     const creates = scope.includes("/");
-    if (saved === ANY_DEFAULT) return !creates || scope.endsWith("/default");
+    if (saved === ANY_DEFAULT) return !creates || scope.endsWith(`/${ACCOUNT_DEFAULT}`);
     return saved === scope || (!creates && saved.startsWith(`${scope}/`));
   });
 

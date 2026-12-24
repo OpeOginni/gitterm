@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  ACCOUNT_DEFAULT,
   projectSettings,
   projectsFilePath,
   resetProject,
@@ -28,7 +29,7 @@ export const projectRoot = (dir = process.cwd()) =>
 export const describeScope = (scope: string) =>
   scope === "*"
     ? "any account's default machine"
-    : scope.replace(/\/default$/, "'s default machine");
+    : scope.replace(`/${ACCOUNT_DEFAULT}`, "'s default machine");
 
 /** Shows what this project allows on this machine. */
 export async function runProjectStatus(args: { json?: boolean }) {

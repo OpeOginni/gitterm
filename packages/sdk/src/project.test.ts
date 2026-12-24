@@ -26,37 +26,41 @@ afterEach(() => {
 const approves = (scope: string) => projectApproves(projectSettings(checkout), scope);
 
 test("approving a machine covers that machine and uploads to its account, nothing else", () => {
-  expect(approves("gitterm/default")).toBe(false);
-  approveProject(checkout, "gitterm/default");
-  expect(approves("gitterm/default")).toBe(true);
+  expect(approves("gitterm/@default")).toBe(false);
+  approveProject(checkout, "gitterm/@default");
+  expect(approves("gitterm/@default")).toBe(true);
   expect(approves("gitterm")).toBe(true);
   expect(approves("gitterm/gpu-t4")).toBe(false);
-  expect(approves("modal/default")).toBe(false);
+  expect(approves("modal/@default")).toBe(false);
   expect(approves("modal")).toBe(false);
   // An account whose name starts the same is another account.
   expect(approves("gitterm-eu")).toBe(false);
 
-  approveProject(checkout, "gitterm/gpu-t4");
-  approveProject(checkout, "gitterm/gpu-t4");
-  expect(projectSettings(checkout).approvals).toEqual(["gitterm/default", "gitterm/gpu-t4"]);
-  resetProject(checkout);
+  // A machine an admin named `default` isn't the account's default one.
   expect(approves("gitterm/default")).toBe(false);
+
+  approveProject(checkout, "gitterm/gpu-t4");
+  approveProject(checkout, "gitterm/gpu-t4");
+  expect(projectSettings(checkout).approvals).toEqual(["gitterm/@default", "gitterm/gpu-t4"]);
+  resetProject(checkout);
+  expect(approves("gitterm/@default")).toBe(false);
 });
 
 test("approving uploads to an account never creates a machine there", () => {
   approveProject(checkout, "modal");
   expect(approves("modal")).toBe(true);
-  expect(approves("modal/default")).toBe(false);
+  expect(approves("modal/@default")).toBe(false);
 });
 
 test("an approval from before machines were named covers default machines only, and is kept", () => {
   mkdirSync(path.dirname(projectsFilePath()), { recursive: true });
   const { root } = approveProject(checkout, "x");
   writeFileSync(projectsFilePath(), JSON.stringify({ [root!]: { approved: true } }));
-  expect(approves("gitterm/default")).toBe(true);
+  expect(approves("gitterm/@default")).toBe(true);
   expect(approves("gitterm")).toBe(true);
   expect(approves("gitterm/gpu-t4")).toBe(false);
+  expect(approves("gitterm/default")).toBe(false);
   approveProject(checkout, "gitterm/gpu-t4");
   expect(approves("gitterm/gpu-t4")).toBe(true);
-  expect(approves("gitterm/default")).toBe(true);
+  expect(approves("gitterm/@default")).toBe(true);
 });
