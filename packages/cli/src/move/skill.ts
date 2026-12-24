@@ -5,19 +5,21 @@ import path from "node:path";
 /**
  * How an agent moves its own session: every supported agent reads skills, so one skill works
  * for all of them. It runs the `gitterm` CLI, which finds the session from the agent's
- * environment.
+ * environment. OpenCode uses its plugin's `gitterm_cloud` tool instead.
  */
 export const SKILL = `---
 name: gitterm-cloud
-description: Move this coding session to a GitTerm cloud workspace and back. Use when the user asks to continue in the cloud, move or send this session to GitTerm, or bring it back from the cloud.
+description: Move this coding session to a GitTerm cloud workspace and back. Use when the user asks to continue in the cloud or on their phone, move or send this session to GitTerm, or bring it back from the cloud.
 ---
 
 # GitTerm cloud
 
+In T3 Code or OpenCode, follow only that section below to move or return the session.
+
 Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli@latest\`
 instead. If a command says the user is not signed in, ask them to run \`gitterm login\` and stop.
 If it says moving is turned off for this project, tell the user and stop.
-In OpenCode and Pi, their \`/cloud\` and \`/cloud-return\` commands do the same.
+In Pi, the \`/cloud\` and \`/cloud-return\` commands do the same.
 
 ## In T3 Code
 
@@ -32,6 +34,21 @@ If \`T3CODE_THREAD_ID\` is set, you run in T3 Code, which moves threads itself. 
    a card.
 
 To bring it back, the user chooses Continue on another machine in the cloud thread.
+
+## In OpenCode
+
+If \`T3CODE_THREAD_ID\` is set, follow the T3 Code section instead. Never run \`gitterm move\` or
+\`gitterm return\` in OpenCode.
+
+When the user explicitly asks to continue on their phone or in the cloud, call the
+\`gitterm_cloud\` tool with no arguments. Then end your turn with a brief message: approve the
+move, wait until the cloud session is ready, then scan the QR code inside the OpenCode app or open the
+connection link in the form. \`/cloud\` shows a fresh QR code. Do no more work here: the move
+starts after your turn ends, this finished turn moves too, and the cloud session waits for the
+user's next prompt.
+
+If you don't have the tool, ask the user to type \`/cloud\`. To bring the session back, ask
+them to type \`/cloud-return\` here on their machine; only the user can run it.
 
 ## Move this session to the cloud
 

@@ -50,7 +50,10 @@ Both kinds of workspace run the same steps, `provisionWorkspace` in
    transport as `machine`. Without a template, the transport uses its default image.
 2. Run `setupCommands`, which install the agent on a plain image, unless the workspace starts
    from a project snapshot.
-3. Clone the repository into `<workspaceRoot>/<repo>` and write the agent's files.
+3. Clone the repository into `<workspaceRoot>/<repo>` and write the agent's files. On a
+   server, unless the machine starts from a snapshot, files in the agents' own directories
+   (`AGENT_DIRECTORIES`) are written during the clone, so a transport must allow concurrent
+   `run` and `writeFile` calls on one sandbox.
    `workspaceRoot` is in the provider's profile; `resolveProjectDirectory` reads it too.
    `~/` in an agent file means the sandbox user's
    `$HOME`, which an image can set apart from the provider's default (Daytona runs the

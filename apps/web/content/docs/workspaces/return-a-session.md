@@ -6,7 +6,7 @@ description: Use /cloud-return to bring a session and the cloud's commits, chang
 
 `/cloud-return` is the way back from [`/cloud`](/docs/workspaces/move-a-session). It brings the cloud's new commits, its uncommitted changes and its conversation to your local checkout and session, then ends the cloud workspace. Use it when the cloud agent has finished and you want to continue on your machine.
 
-The command appears in OpenCode only while a session of this checkout is in the cloud.
+Use the same command after asking the agent to move your session to your phone. Type it yourself in the original local session.
 
 ## Bring the session back
 

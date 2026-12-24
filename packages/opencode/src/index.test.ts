@@ -112,12 +112,12 @@ const moved = (changes: Partial<MoveRecord>) =>
     ...changes,
   });
 
-test("signed out, no sandbox account: /cloud (it signs in), /cloud-return, its hooks and channel, no tools", async () => {
+test("signed out, no sandbox account: commands and the phone handoff can sign in", async () => {
   expect(await setup()).toMatchObject({
     commands: ["cloud", "cloud-return"],
     hooks: ["prompt", "fork"],
     rpc: ["gitterm.sandboxes: list", "gitterm.cloud: cancel"],
-    tools: [],
+    tools: ["gitterm_cloud"],
   });
 });
 
@@ -231,9 +231,10 @@ test("the gitterm CLI's sandbox settings count when the plugin has no sandbox op
 test("the options can turn each part off, as a project's own opencode.json does", async () => {
   const signedIn = { serverUrl: "http://127.0.0.1:9", token: "test-token" };
   const noSandbox = await setup({ ...signedIn, sandbox: false });
-  expect(noSandbox.tools).toEqual([]);
+  expect(noSandbox.tools).toEqual(["gitterm_cloud"]);
   expect(noSandbox.commands).toEqual(["cloud", "cloud-return"]);
   const noCloud = await setup({ ...signedIn, cloud: false });
   expect(noCloud.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
+  expect(noCloud.tools).not.toContain("gitterm_cloud");
   expect(noCloud.commands).toEqual([]);
 });

@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
+import type { FormInfo } from "@opencode/client";
 import { Plugin, usePlugin } from "@opencode/plugin/tui";
 import { openUrl } from "@opencode/util/open";
 import { renderUnicodeCompact } from "@opencode/util/qr";
 import type { RGBA } from "@opentui/core";
-import { useKeyboard } from "@opentui/solid";
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { createSignal, onCleanup, Show } from "solid-js";
 import {
   CLOUD_KEY,
@@ -64,10 +65,32 @@ function useCloud(sessionID: () => string) {
   };
 }
 
+/** Dark on light in every theme: not every scanner reads the inverse. */
+function QrCode(props: { code: string }) {
+  return (
+    <box alignItems="center">
+      <text fg="#ffffff" bg="#000000" flexShrink={0} wrapMode="none">
+        {props.code}
+      </text>
+    </box>
+  );
+}
+
 function CloudConnectDialog(props: { url: string; title: string }) {
   const context = usePlugin();
   const theme = () => context.theme as unknown as Theme;
+  const dimensions = useTerminalDimensions();
   const paired = props.url.includes("/auth/connect/");
+  const code = renderUnicodeCompact(props.url, { border: 2 });
+  const qr = code.split("\n");
+  // The large dialog is 88 columns, or the terminal less 2, with 2 of padding on each side.
+  const width = () => Math.min(88, dimensions().width - 2) - 4;
+  // Title, link, keys and the host's top padding.
+  const needed = () => qr.length + Math.ceil(props.url.length / Math.max(1, width())) + 3;
+  // On a short terminal the keys still open and copy the link.
+  const roomy = () => dimensions().height >= needed() + 10;
+  const fits = () => dimensions().height >= qr.length + 2 && width() >= qr[0]!.length;
+  const compact = () => fits() && dimensions().height < needed();
   const open = () => void openUrl(props.url).catch(() => {});
   useKeyboard((key) => {
     if (key.ctrl || key.meta) return;
@@ -78,28 +101,48 @@ function CloudConnectDialog(props: { url: string; title: string }) {
     }
   });
   return (
-    <box flexDirection="column" gap={1} paddingLeft={2} paddingRight={2} paddingBottom={1}>
-      <text fg={theme().text.base}>
-        <b>{props.title}</b>
-      </text>
-      <box alignItems="center">
-        <text fg={theme().text.base}>{renderUnicodeCompact(props.url, { border: 1 })}</text>
-      </box>
+    <box
+      flexDirection="column"
+      gap={roomy() ? 1 : 0}
+      paddingLeft={2}
+      paddingRight={2}
+      paddingBottom={roomy() ? 1 : 0}
+    >
+      <Show when={!compact()}>
+        <text fg={theme().text.base}>
+          <b>{paired && !roomy() ? "Scan in the OpenCode app" : props.title}</b>
+        </text>
+      </Show>
+      <Show
+        when={fits()}
+        fallback={<text fg={theme().text.muted}>Make the terminal larger to see the QR code.</text>}
+      >
+        <QrCode code={code} />
+      </Show>
       <box flexDirection="column">
-        <text fg={theme().text.muted}>
-          {paired
-            ? "Scan it with your phone, or open the link on this computer."
-            : "Open the link and sign in with the workspace credential from your GitTerm dashboard."}
-        </text>
-        <text fg={theme().text.base} onMouseUp={open}>
-          <a href={props.url}>{props.url}</a>
-        </text>
-        <Show when={paired}>
-          <text fg={theme().text.muted}>Works once, for 5 minutes. /cloud makes a new one.</text>
+        <Show when={roomy()}>
+          <text fg={theme().text.muted}>
+            {paired
+              ? "Scan in the OpenCode app, or use your phone’s camera to open in a browser."
+              : "Open the link and sign in with the workspace credential from your GitTerm dashboard."}
+          </text>
         </Show>
-        <text fg={theme().text.muted}>Billed while it runs. /cloud-return brings it back.</text>
+        <Show when={!compact()}>
+          <text fg={theme().text.base} onMouseUp={open}>
+            <a href={props.url}>{props.url}</a>
+          </text>
+        </Show>
+        <Show when={roomy()}>
+          <Show when={paired}>
+            <text fg={theme().text.muted}>Works once, for 5 minutes. /cloud makes a new one.</text>
+          </Show>
+          <text fg={theme().text.muted}>Billed while it runs. /cloud-return brings it back.</text>
+        </Show>
       </box>
       <text fg={theme().text.muted}>
+        <Show when={compact() && paired && width() >= 62}>
+          <b>{"Scan in the OpenCode app    "}</b>
+        </Show>
         <span style={{ fg: theme().text.base }}>enter</span>
         {" open    "}
         <span style={{ fg: theme().text.base }}>c</span>
@@ -138,9 +181,7 @@ function SignInDialog(props: { url: string }) {
           <b>{code}</b>
         </text>
       </box>
-      <box alignItems="center">
-        <text fg={theme().text.base}>{renderUnicodeCompact(props.url, { border: 1 })}</text>
-      </box>
+      <QrCode code={renderUnicodeCompact(props.url, { border: 2 })} />
       <box flexDirection="column">
         <text fg={theme().text.base} onMouseUp={open}>
           <a href={props.url}>{props.url}</a>
@@ -225,7 +266,10 @@ export default Plugin.define({
       viewing = route.sessionID;
       switched = Date.now();
     };
-    const timer = setInterval(remember, 500);
+    const timer = setInterval(() => {
+      remember();
+      showMissedForm();
+    }, 500);
     const replaced = new Map<string, { at: number; viewed: boolean }>();
     const deleted = context.data.on("session.deleted", (event) => {
       const { sessionID } = event.data;
@@ -304,9 +348,9 @@ export default Plugin.define({
     };
 
     let connect: { sessionID: string; formID: string } | undefined;
-    const formCreated = context.data.on("form.created", (event) => {
-      const form = event.data.form;
-      hideProgress(form.sessionID);
+    const shownForms = new Set<string>();
+    const showForm = (form: FormInfo) => {
+      if (shownForms.has(form.id)) return;
       const field = form.fields.find(
         (item) =>
           (item.key === CONNECT_KEY || item.key === SIGN_IN_KEY) && item.type === "external",
@@ -314,6 +358,7 @@ export default Plugin.define({
       if (!field || !("url" in field)) return;
       const route = context.ui.router.current();
       if (route.type !== "session" || route.sessionID !== form.sessionID) return;
+      shownForms.add(form.id);
       const shown = { sessionID: form.sessionID, formID: form.id };
       connect = shown;
       const signIn = field.key === SIGN_IN_KEY;
@@ -339,8 +384,19 @@ export default Plugin.define({
           ).catch(() => {});
         },
       );
-      context.ui.dialog.set({ size: "large" });
+      context.ui.dialog.set({ size: "large", centered: !signIn });
+    };
+    const formCreated = context.data.on("form.created", (event) => {
+      hideProgress(event.data.form.sessionID);
+      showForm(event.data.form);
     });
+    // A form created while another session was open shows once the user is back in its session,
+    // unless a dialog is open: showing ours would close it.
+    const showMissedForm = () => {
+      const route = context.ui.router.current();
+      if (route.type !== "session" || context.keymap.mode.current() === "modal") return;
+      context.data.session.form.list(route.sessionID)?.forEach(showForm);
+    };
     const formEnded = (event: { data: { id: string; sessionID: string } }) => {
       showProgress(event.data.sessionID);
       if (!connect || connect.formID !== event.data.id) return;
