@@ -157,6 +157,85 @@ test("a workspace started from a project snapshot refreshes its clone instead of
   expect(commands.some((entry) => entry.command.includes("opencode serve --port 4096"))).toBe(true);
 });
 
+test("agent files are written during the clone, but after it on a machine from any snapshot", async () => {
+  const { transport } = recorder("daytona", "/home/daytona");
+  const order: string[] = [];
+  const run = transport.run;
+  transport.run = async (id, command) => {
+    if (!command.includes("git clone")) return run(id, command);
+    await Bun.sleep(20);
+    order.push("cloned");
+    return run(id, command);
+  };
+  transport.writeFile = async () => void order.push("written");
+  const provider = new TransportWorkspaceProvider("daytona", { label: "Daytona" });
+  const input = config();
+  input.provisioningSpec!.agent.files = [
+    { path: "~/.claude/settings.json", contentBase64: "e30=" },
+  ];
+  try {
+    for (const [snapshot, prebuilt, expected] of [
+      [undefined, undefined, ["written", "cloned"]],
+      ["project-snap", undefined, ["cloned", "written"]],
+      [undefined, "admin-snap", ["cloned", "written"]],
+    ] as const) {
+      order.length = 0;
+      await provider.createWorkspace({
+        ...input,
+        snapshot,
+        imageProviderMetadata: {
+          daytona: { image: "img", ...(prebuilt ? { snapshot: prebuilt } : {}) },
+        },
+      });
+      expect(order).toEqual([...expected]);
+    }
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("a pinned commit the clone already has is checked out without a fetch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "gitterm-pin-"));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+  try {
+    const source = join(root, "source.git");
+    execFileSync("git", ["init", "-q", "-b", "main", source]);
+    for (const message of ["one", "two", "three"])
+      git(source, "commit", "-q", "--allow-empty", "-m", message);
+    const pinned = git(source, "rev-parse", "HEAD~1");
+    // On no branch, so the clone does not bring it and it has to be fetched.
+    const unreachable = git(source, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "detached");
+    git(source, "config", "uploadpack.allowAnySHA1InWant", "true");
+
+    for (const [baseCommit, history, fetches] of [
+      [pinned, "2", false],
+      [unreachable, "1", true],
+    ] as const) {
+      const input = config();
+      input.provisioningSpec!.repo = { url: `file://${source}`, name: "app", baseCommit };
+      commands.length = 0;
+      await gittermProvider.createWorkspace(input);
+      const { command } = commands.find((entry) => entry.command.includes("git clone"))!;
+      const checkout = await mkdtemp(join(root, "checkout-"));
+      const trace = join(root, `trace-${baseCommit}`);
+      execFileSync("sh", ["-c", command], {
+        cwd: checkout,
+        env: { ...process.env, GIT_TRACE: trace },
+        stdio: "ignore",
+      });
+      expect(git(checkout, "rev-parse", "HEAD")).toBe(baseCommit);
+      expect(git(checkout, "rev-list", "--count", "HEAD")).toBe(history);
+      expect((await readFile(trace, "utf8")).includes("built-in: git fetch ")).toBe(fetches);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("one managed exec writes agent files in order with their requested modes", async () => {
   const home = await mkdtemp(join(tmpdir(), "gitterm-batch-"));
   const input = config();

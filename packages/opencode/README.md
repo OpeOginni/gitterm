@@ -263,7 +263,12 @@ In a Git repository, type `/cloud` in OpenCode. The workspace is billed while it
 
 The agent doesn't have to be idle. If it is working, `/cloud` stops it here and it picks up
 where it left off in the cloud. Text after the command is sent to the cloud agent:
-`/cloud finish the migration and run the tests`.
+`/cloud finish the migration and run the tests`. Without text, it continues the current task.
+
+You can also ask the agent: _"Let me continue this on my phone."_ It uses the `gitterm_cloud`
+tool. Approve the move, wait until the cloud session is ready, then scan the terminal's QR
+code inside the OpenCode app. Select the conversation if prompted. The agent's finished reply moves too, and the cloud
+session waits for your next prompt.
 
 Run `/cloud` again later to reconnect to the same workspace, with or without a message.
 **Pause or delete the workspace in GitTerm when you are done**, or bring the session back.
@@ -278,10 +283,7 @@ Checking this does not keep the workspace awake: an idle workspace still pauses 
 If you send a message in that session locally, OpenCode asks first, because the cloud session
 would not see it.
 
-`/cloud-return` appears in the command list only while a session of this checkout is in the
-cloud.
-
-When the cloud agent has stopped, type `/cloud-return` in the local session.
+When the cloud agent has stopped, type `/cloud-return` yourself in the original local session.
 
 The cloud's new commits, its uncommitted changes and its conversation replace the local ones.
 

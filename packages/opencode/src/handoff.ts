@@ -9,7 +9,7 @@ import { CLOUD_KEY, CONNECT_KEY, type CloudMarker } from "./marker.js";
 import { opencodeAgent, opencodeMachine } from "@gitterm/move/agents/opencode";
 import { moveToCloud } from "@gitterm/move/flows";
 import { gittermCloud } from "@gitterm/move/gitterm";
-import { runtimeClient } from "@gitterm/move/agents/opencode-session";
+import { runtimeClient, wakes } from "@gitterm/move/agents/opencode-session";
 import type { MoveRecord } from "@gitterm/move/records";
 
 export type HandoffOptions = {
@@ -30,6 +30,7 @@ export type HandoffDependencies = {
   local: OpenCodeClient;
   gitterm: GittermClient;
   options: HandoffOptions;
+  phone?: boolean;
   signal: AbortSignal;
   progress(text: string): Promise<void>;
 };
@@ -73,9 +74,10 @@ export async function askForm(
   title: string,
   fields: FormFields,
   signal: AbortSignal,
+  timeout = 10 * 60_000,
 ): Promise<Record<string, string | number | boolean | readonly string[]>> {
   const form = await client.session.form.create({ sessionID, title, fields }, { signal });
-  const deadline = Date.now() + 10 * 60_000;
+  const deadline = Date.now() + timeout;
   try {
     while (Date.now() < deadline) {
       const detail = await client.session.form.get({ sessionID, formID: form.id }, { signal });
@@ -92,8 +94,18 @@ export async function askForm(
   }
 }
 
-/** Refuses what cannot move to the cloud: running processes, and messages waiting to be sent. */
-async function assertMovable(client: OpenCodeClient, sessionID: string, signal: AbortSignal) {
+/**
+ * Refuses what cannot move to the cloud: running processes, and messages waiting to be sent.
+ * /cloud stops running subagents, but a phone move does not, so it refuses them too, before
+ * the user is asked to approve it.
+ */
+async function assertMovable(
+  client: OpenCodeClient,
+  sessionID: string,
+  phone: boolean,
+  signal: AbortSignal,
+) {
+  const retry = phone ? "ask to continue on your phone again" : "run /cloud again";
   const jobs = await client.experimental.job.list(
     { sessionID, status: "running", descendants: true },
     { signal },
@@ -102,13 +114,19 @@ async function assertMovable(client: OpenCodeClient, sessionID: string, signal: 
     throw new HandoffRefused(
       "This session has background commands running. Let them finish or stop them first; running processes cannot move to the cloud.",
     );
-  if (
-    (await client.session.inbox.list({ sessionID }, { signal })).some(
-      (item) => item.type === "user",
-    )
-  )
+  if (phone && jobs.length > 0)
     throw new HandoffRefused(
-      "This session has a message waiting to be sent. Let it run or remove it, then run /cloud again.",
+      `This session has subagents running. Let them finish or stop them, then ${retry}.`,
+    );
+  const inbox = await client.session.inbox.list({ sessionID }, { signal });
+  if (inbox.some((item) => item.type === "user"))
+    throw new HandoffRefused(
+      `This session has a message waiting to be sent. Let it run or remove it, then ${retry}.`,
+    );
+  // Such as a subagent's report, which is about to start the agent again.
+  if (phone && inbox.some(wakes))
+    throw new HandoffRefused(
+      `This session still has work waiting to run. Let it finish, then ${retry}.`,
     );
 }
 
@@ -157,8 +175,8 @@ export async function handoffSession(
   deps: HandoffDependencies,
   message = "",
 ): Promise<{ workspaceID: string }> {
-  const { local, gitterm, options, signal } = deps;
-  await assertMovable(local, sessionID, signal);
+  const { local, gitterm, options, signal, phone } = deps;
+  await assertMovable(local, sessionID, Boolean(phone), signal);
   const sourceDirectory = await realpath(
     (await local.session.get({ sessionID }, { signal })).location.directory,
   );
@@ -166,7 +184,9 @@ export async function handoffSession(
   const environmentVariables = await readEnvFiles(root, options.envFiles);
 
   let includeChanges = false;
-  if (await hasChanges(root)) {
+  const dirty = await hasChanges(root);
+  let warning: string | undefined;
+  if (dirty) {
     const active = await local.session.active({ signal });
     const activeSessions = await Promise.all(
       Object.keys(active)
@@ -178,25 +198,53 @@ export async function handoffSession(
       sessionID,
       activeSessions.filter((item) => item !== undefined),
     );
+    warning = changePrompt(shared.length);
+  }
+  if (dirty || phone) {
+    const choices = [
+      {
+        value: "no",
+        label: !phone
+          ? "No (starts from your last commit)"
+          : dirty
+            ? "Move committed files only"
+            : "Move to GitTerm",
+      },
+    ];
+    if (dirty)
+      choices.unshift({
+        value: "yes",
+        label: phone ? "Move with uncommitted changes" : "Yes (copies your edited and new files)",
+      });
+    if (phone) choices.push({ value: "cancel", label: "Stay here" });
     const choice = await askForm(
       local,
       sessionID,
-      "Move to the cloud",
+      phone ? "Continue on your phone?" : "Move to the cloud",
       [
         {
           key: "changes",
           type: "string",
-          title: "Bring your uncommitted changes to the cloud?",
-          description: changePrompt(shared.length),
-          options: [
-            { value: "yes", label: "Yes (copies your edited and new files)" },
-            { value: "no", label: "No (starts from your last commit)" },
-          ],
+          title: phone
+            ? "Copy this conversation and checkout to GitTerm?"
+            : "Bring your uncommitted changes to the cloud?",
+          description: phone
+            ? [
+                "The workspace is billed while it runs.",
+                options.envFiles?.length && "Configured environment variables go with it.",
+                warning,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : warning,
+          options: choices,
           required: true,
         },
       ],
       signal,
     );
+    if (choice.changes !== "no" && !(dirty && choice.changes === "yes"))
+      throw new HandoffCancelled();
     includeChanges = choice.changes === "yes";
   }
 
@@ -225,7 +273,8 @@ export async function handoffSession(
         message,
         changes: includeChanges,
         fromSession: false,
-        stopIfBusy: true,
+        stopIfBusy: !phone,
+        waitForPrompt: phone,
         name: options.name,
         created: async (id) => {
           workspaceID = id;
@@ -248,7 +297,7 @@ export async function handoffSession(
           ? ` ${error.message}`
           : "";
     const deleted = workspaceID ? " The cloud workspace was deleted." : "";
-    throw new Error(
+    throw new HandoffRefused(
       `Moving to the cloud failed while ${step}.${reason}${deleted} Local files and sessions are unchanged; run /cloud to try again.`,
     );
   }
@@ -315,5 +364,6 @@ export async function showConnection(
       },
     ],
     signal,
+    paired ? 5 * 60_000 : undefined,
   );
 }

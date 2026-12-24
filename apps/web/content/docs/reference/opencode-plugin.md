@@ -202,16 +202,18 @@ With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `s
 | `sandbox_destroy`  | Deletes a sandbox                                                 |
 | `sandbox_snapshot` | Saves or deletes a setup snapshot (with `snapshots`)              |
 
-Which tools ask for approval, and how to pre-approve them: [Approvals](/docs/sandboxes/setup#approvals).
+With `/cloud` on, the plugin also adds `gitterm_cloud`, with or without a sandbox account. The agent uses it when you ask to continue on your phone or in the cloud. It takes no arguments, and you approve the move. The cloud session waits for your next prompt. See [Ask the agent instead](/docs/workspaces/move-a-session#ask-the-agent-instead).
+
+Which sandbox tools ask for approval, and how to pre-approve them: [Approvals](/docs/sandboxes/setup#approvals).
 
 ## Commands
 
-| Command         | What it does                                                                                                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/cloud`        | Moves this session into a cloud workspace. Run again in the same session to reconnect, or to retry a move that failed. See [Move a session](/docs/workspaces/move-a-session).         |
-| `/cloud-return` | Brings the session, and the cloud's commits, changes and conversation, back to this checkout, then ends the workspace. See [Bring a session back](/docs/workspaces/return-a-session). |
+| Command         | What it does                                                                                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/cloud`        | Moves this session into a cloud workspace, where the agent continues. Run again in the same session to reconnect, or to retry a move that failed. See [Move a session](/docs/workspaces/move-a-session). |
+| `/cloud-return` | Brings the session, and the cloud's commits, changes and conversation, back to this checkout, then ends the workspace. See [Bring a session back](/docs/workspaces/return-a-session).                    |
 
-`/cloud-return` appears only while a session of the checkout is in the cloud. It needs a Gitterm server that includes cloud return (managed Gitterm does); against an older self-hosted server, `/cloud` fails until the server is updated.
+Run `/cloud-return` yourself in the original local session. It needs a Gitterm server that includes cloud return (managed Gitterm does); against an older self-hosted server, `/cloud` fails until the server is updated.
 
 ## In the OpenCode terminal
 

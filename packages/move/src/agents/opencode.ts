@@ -203,10 +203,14 @@ function sessionOps(machine: OpenCodeMachine): SessionOps {
       return { ref: id };
     },
 
-    /** The notice becomes a session instruction (it outlasts compaction); its last line starts the turn. */
-    async notify({ ref, message }) {
+    /**
+     * The notice becomes a session instruction (it outlasts compaction); its last line starts
+     * the turn. With `waitForPrompt` all of it is the instruction, and no turn starts.
+     */
+    async notify({ ref, message, waitForPrompt }) {
       const opencode = await client();
       const lines = message.trim().split("\n");
+      if (waitForPrompt) return tellMoved(opencode, ref, lines, true, signal());
       const next = lines.pop() ?? "";
       if (lines.some((line) => line.trim())) await tellMoved(opencode, ref, lines, true, signal());
       await opencode.session.synthetic(
@@ -260,6 +264,7 @@ async function updatePlugin(): Promise<{ line: string } | { error: string }> {
 export const opencodeAgent: AgentAdapter = {
   key: "opencode",
   label: "OpenCode",
+  canWaitForPrompt: true,
   installed: () => runs("opencode", ["--version"]),
   howToMove: "Type /cloud in a session; /cloud-return brings it back.",
   /** Installs GitTerm's plugin into OpenCode's global configuration, or updates it if it's there. */
@@ -294,6 +299,8 @@ export const opencodeAgent: AgentAdapter = {
   },
   // OpenCode gives its shell commands the session they run in.
   currentSession: (env) => env.OPENCODE_SESSION_ID,
+  insideReturn:
+    "Only the user can bring this session back: ask them to type /cloud-return here in OpenCode, or to run `gitterm return` in a terminal outside OpenCode.",
   sentSince(exported: ExportedSession, mark: number) {
     const messages = (exported.payload as unknown as Exported).messages as ReadonlyArray<{
       type: string;

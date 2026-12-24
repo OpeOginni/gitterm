@@ -34,11 +34,23 @@ While the session is in the cloud, nothing syncs: later local edits are not uplo
 
 The agent doesn't have to be idle. If it is working, `/cloud` stops it here, and it continues where it left off in the cloud.
 
-You should see your conversation in the cloud workspace, on the same branch name as your local checkout, with your checkout restored. The agent there is told the session moved, so it doesn't mistake earlier answers about your machine for errors. Without a message, and if the agent wasn't working, nothing runs until you send something. Your local files and sessions are unchanged.
+You should see your conversation in the cloud workspace, on the same branch name as your local checkout, with your checkout restored. The agent there is told the session moved, so it doesn't mistake earlier answers about your machine for errors. Without a message, it continues the task it was working on, or says briefly that it is done. Your local files and sessions are unchanged.
 
 `/cloud` refuses to move a session with background commands running or a message waiting to be sent. Let them finish, or stop them, first.
 
 If you kept a [project snapshot](#start-from-a-project-snapshot) for this repository, the workspace starts from it.
+
+### Ask the agent instead
+
+You can also ask in plain words: "Let me continue this on my phone." The agent uses the plugin's `gitterm_cloud` tool and ends its reply.
+
+1. Approve the move.
+2. Wait until the cloud session is ready.
+3. Scan the terminal's QR code **inside the OpenCode app**. Choose the conversation if the app shows a list. Using your phone's camera opens the browser and uses up the one-time link. Run `/cloud` for a fresh code.
+
+The agent's finished reply moves with the conversation. The cloud agent waits for your next prompt. The workspace is billed while it runs.
+
+To bring the session back, type [`/cloud-return`](/docs/workspaces/return-a-session) in the original session on your computer.
 
 ## What transfers
 
