@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
@@ -166,6 +175,14 @@ test.skipIf(!withOpencode)(
       password: cloud.password,
     });
     // GitTerm's checkout transfer works through OpenCode alone.
+    const stage = path.join(cloud.repo, ".gitterm-handoff-abc");
+    mkdirSync(stage, { mode: 0o700 });
+    const file = path.join(stage, "snapshot.bin");
+    writeFileSync(file, "", { mode: 0o600 });
+    const data = randomBytes(1024 * 1024);
+    await remote.writeFile(file, data);
+    expect(readFileSync(file).equals(data)).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
     await remote.writeFile(path.join(cloud.repo, "probe.bin"), Buffer.from("through opencode"));
     expect((await remote.readFile(path.join(cloud.repo, "probe.bin"))).toString()).toBe(
       "through opencode",

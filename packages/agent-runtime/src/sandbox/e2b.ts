@@ -93,9 +93,10 @@ export function createE2BSandboxTransport(config: {
   /**
    * Connecting extends a running sandbox's timeout when the requested value is longer,
    * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
+   * `resuming` is the info a resume has just read, so it isn't read twice.
    */
-  async function connect(id: string, resuming = false): Promise<Sandbox> {
-    const current = await info(id);
+  async function connect(id: string, resuming?: SandboxProviderInfo): Promise<Sandbox> {
+    const current = resuming ?? (await info(id));
     if (current.state === "terminated")
       throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
     const remaining = Date.parse(current.expiresAt ?? "") - Date.now();
@@ -144,8 +145,14 @@ export function createE2BSandboxTransport(config: {
         throw failure(error, "create a sandbox");
       }
       try {
-        await sandbox.commands.run("true", { timeoutMs: 30_000 });
-        return infoFrom(await Sandbox.getInfo(sandbox.sandboxId, opts));
+        // Read while the probe runs. Both settle before a failure deletes the sandbox.
+        const [probe, details] = await Promise.allSettled([
+          sandbox.commands.run("true", { timeoutMs: 30_000 }),
+          Sandbox.getInfo(sandbox.sandboxId, opts),
+        ]);
+        if (probe.status === "rejected") throw probe.reason;
+        if (details.status === "rejected") throw details.reason;
+        return infoFrom(details.value);
       } catch (error) {
         // Never leave a billable sandbox behind when setup after creation fails.
         return discardFailedCreate(
@@ -198,8 +205,9 @@ export function createE2BSandboxTransport(config: {
     async resume(id) {
       try {
         // connect() preserves the direct sandbox's remaining lifetime.
-        if ((await info(id)).labels[EXPIRES_LABEL]) {
-          await connect(id, true);
+        const current = await info(id);
+        if (current.labels[EXPIRES_LABEL]) {
+          await connect(id, current);
           return;
         }
         await Sandbox.connect(id, opts);

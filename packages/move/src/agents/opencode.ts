@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { OpenCode, type OpenCodeClient } from "@opencode/client";
+import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client";
 import {
   conversationDigest,
   importPayload,
@@ -312,7 +312,25 @@ export const opencodeAgent: AgentAdapter = {
       headers: runtime.headers,
       password: runtime.password,
     } as Parameters<typeof runtimeClient>[0]);
-    return Object.assign(remoteMachine(opencodeExec(opencode, runtime.directory)), { opencode });
+    const machine = remoteMachine(opencodeExec(opencode, runtime.directory));
+    const upload = machine.writeFile;
+    machine.writeFile = async (file, data) => {
+      if (!/\/\.gitterm-handoff-[a-f0-9-]+\/snapshot\.bin$/.test(file)) return upload(file, data);
+      try {
+        await opencode.experimental.file.write(
+          { location: { directory: runtime.directory }, path: file, payload: data },
+          { signal: AbortSignal.timeout(300_000) },
+        );
+      } catch (error) {
+        // A proxy can reject a large request. Never race a pending write after a timeout.
+        if (
+          !(error instanceof ClientError && /^UnexpectedStatus: (404|405|413)$/.test(error.message))
+        )
+          throw error;
+        await upload(file, data);
+      }
+    };
+    return Object.assign(machine, { opencode });
   },
 };
 
