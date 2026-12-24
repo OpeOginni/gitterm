@@ -17,7 +17,7 @@ let setupSnapshots: {
   record: { snapshotId: string; project: string; machine?: string };
   changed: string[];
 }[] = [];
-let offers: { key: string; vcpus: number }[] = [];
+let offers: { key: string; vcpus: number; memoryGb: number }[] = [];
 const machines: unknown[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
@@ -408,16 +408,24 @@ test("'Always' is for one machine: another one, such as a GPU, asks again", asyn
 test("a short machine name asks for, and creates, the machine it stands for", async () => {
   await inProject(async (dir, errors) => {
     offers = [
-      { key: "windows-large", vcpus: 8 },
-      { key: "windows-medium", vcpus: 4 },
+      { key: "windows-large", vcpus: 8, memoryGb: 16 },
+      { key: "windows-medium", vcpus: 4, memoryGb: 8 },
     ];
     machines.length = 0;
     try {
       const asked = await questionOf({ dir, machine: "windows" }, errors);
-      expect(asked?.question).toContain("on windows-medium charged to");
+      expect(asked?.question).toContain("on windows-medium (4vcpu-8gb) charged to");
       expect(await questionOf({ dir, machine: "windows", always: true }, errors)).toBeNull();
       expect(await questionOf({ dir, machine: "windows-medium" }, errors)).toBeNull();
       expect(machines).toEqual(["windows-medium", "windows-medium"]);
+      // The same name on a bigger machine is another approval.
+      offers = [{ key: "windows-medium", vcpus: 8, memoryGb: 16 }];
+      expect(await questionOf({ dir, machine: "windows-medium" }, errors)).not.toBeNull();
+      // So is a machine an admin named `default`, once the account's default one is approved.
+      offers = [{ key: "default", vcpus: 16, memoryGb: 32 }];
+      expect(await questionOf({ dir, always: true }, errors)).toBeNull();
+      const named = await questionOf({ dir, machine: "default" }, errors);
+      expect(named?.always).toBe("Always on e2b/default (16vcpu-32gb) in this project");
     } finally {
       offers = [];
     }

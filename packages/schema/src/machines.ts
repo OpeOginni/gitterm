@@ -302,17 +302,30 @@ const RENAMED: Record<string, string> = {
 type Named = { key: string; vcpus: number | null; isDefault?: boolean };
 
 /**
+ * Whether a name asks for the default machine: `linux`, or `standard`, every provider's default
+ * before sizes were shared. A machine with that exact name wins.
+ */
+export const meansDefault = (machines: Named[], name: string) =>
+  (name === "linux" || name === "standard") && !machines.some((machine) => machine.key === name);
+
+/**
  * The machine a name stands for among the ones an account has: its exact name, else a short form.
  * `linux` is the default machine, and `windows` and `arm` the smallest one. `gpu` and `mac` work
- * only when there is one to choose from, since picking for the user could be expensive.
+ * only when there is one to choose from, since picking for the user could be expensive. Pass
+ * `defaultMachine` where a plan allows less than the machine marked as the default.
  */
-export function findMachine<T extends Named>(machines: T[], name: string): T | undefined {
+export function findMachine<T extends Named>(
+  machines: T[],
+  name: string,
+  defaultMachine?: T,
+): T | undefined {
   const exact = (key: string | undefined) => machines.find((machine) => machine.key === key);
   const found = exact(name) ?? exact(RENAMED[name]);
   if (found) return found;
-  // `standard` was every provider's default size.
-  if (name === "linux" || name === "standard")
-    return machines.find((machine) => machine.isDefault) ?? exact(DEFAULT_MACHINE);
+  if (meansDefault(machines, name))
+    return (
+      defaultMachine ?? machines.find((machine) => machine.isDefault) ?? exact(DEFAULT_MACHINE)
+    );
   const family = machines
     .filter((machine) => machine.key.startsWith(`${name}-`))
     .toSorted((a, b) => (a.vcpus ?? Infinity) - (b.vcpus ?? Infinity));

@@ -729,6 +729,16 @@ export async function seedDatabase(): Promise<void> {
     const cloudProviderId = providerMap.get(provider.name);
     const machines = PROVIDER_MACHINES[provider.providerKey];
     if (!cloudProviderId || !machines) continue;
+    const [hasDefault] = await db
+      .select({ id: machineProfile.id })
+      .from(machineProfile)
+      .where(
+        and(
+          eq(machineProfile.cloudProviderId, cloudProviderId),
+          eq(machineProfile.isDefault, true),
+        ),
+      )
+      .limit(1);
     // Only adds what is missing: names, sizes, defaults and enablement are the admin's after that.
     await db
       .insert(machineProfile)
@@ -736,7 +746,7 @@ export async function seedDatabase(): Promise<void> {
         machines.map((machine) => ({
           ...machine,
           cloudProviderId,
-          isDefault: machine.key === DEFAULT_MACHINE,
+          isDefault: !hasDefault && machine.key === DEFAULT_MACHINE,
         })),
       )
       .onConflictDoNothing();

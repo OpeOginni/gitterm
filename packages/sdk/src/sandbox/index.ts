@@ -38,6 +38,7 @@ export {
   describeSandboxAccount,
   findSandboxMachine,
   listSandboxMachines,
+  machineApproval,
   isOwnKey,
   loadSandboxSettingsFile,
   resolveSandboxAccount,

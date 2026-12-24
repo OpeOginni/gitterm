@@ -91,7 +91,8 @@ your names: ci = gitterm/medium · train = modal H100 x2
 ### Approval
 
 "Always" is saved per account and machine, not per project, in `~/.config/gitterm/projects.json`
-(`projectApproves` in `packages/sdk/src/project.ts`). `gitterm/gpu-t4` creates that machine,
+(`projectApproves` in `packages/sdk/src/project.ts`). `gitterm/large@8vcpu-16gb` creates that
+machine, and asks again when the name comes to mean another size,
 `gitterm/@default` the account's default one, and `gitterm` alone only uploads to that account and
 applies files from it. An approval from before this counts for default machines only. A sandbox
 started from a setup snapshot is approved as the machine the snapshot was saved on. A Gitterm

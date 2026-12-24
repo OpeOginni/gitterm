@@ -528,12 +528,12 @@ test("where the account pushes job completions, the event sends the message at o
 
 test("a short machine name is approved and created as the machine it stands for", async () => {
   offers = [
-    { key: "windows-large", vcpus: 8 },
-    { key: "windows-medium", vcpus: 4 },
+    { key: "windows-large", vcpus: 8, memoryGb: 16 },
+    { key: "windows-medium", vcpus: 4, memoryGb: 8 },
   ];
   try {
     const result = await createSandbox({}, { machine: "windows" });
-    expect(result.resources).toEqual(["e2b:e2b:windows-medium"]);
+    expect(result.resources).toEqual(["e2b:e2b:windows-medium@4vcpu-8gb"]);
     expect(created[0]).toMatchObject({ machine: "windows-medium" });
     await expect(createSandbox({}, { machine: "gpu" })).rejects.toThrow("unavailable");
   } finally {

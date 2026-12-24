@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { MachineOffer } from "../types";
 import { gunzipSync } from "node:zlib";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
@@ -111,7 +112,7 @@ mock.module("e2b", () => ({
   },
 }));
 
-const { createSandboxBackend, describeSandboxAccount, resolveSandboxAccount } =
+const { createSandboxBackend, describeSandboxAccount, machineApproval, resolveSandboxAccount } =
   await import("./config");
 const { createSandboxClient } = await import("./client");
 const backendModule = await import("./backend");
@@ -1133,6 +1134,48 @@ describe("sandbox names", () => {
     const ref = { ...backend.identity, id: "sbx1" };
     return { client, ref, sandbox, renames, creates, store, locked };
   }
+
+  test("an account pinned by a short name takes the machine it stands for, and no other", async () => {
+    const offers = [
+      { id: "1", key: "medium", vcpus: 4, memoryGb: 8, isDefault: true },
+      { id: "2", key: "windows-micro", vcpus: 1, memoryGb: 4, isDefault: false },
+      { id: "3", key: "windows-small", vcpus: 2, memoryGb: 8, isDefault: false },
+    ];
+    const created: (string | undefined)[] = [];
+    const backend = backendModule.createManagedSandboxBackend({
+      account: "hosted",
+      provider: "e2b",
+      machine: "windows",
+      client: {
+        sandboxes: {
+          machines: async () => offers,
+          create: async ({ machine }: { machine?: string }) => {
+            created.push(machine);
+            return { id: "sbx", provider: "e2b", status: "running", metadata: {} };
+          },
+        },
+      } as never,
+    });
+    const request = { lifetimeMs: 600_000, labels: {}, publicPreviews: false };
+    await backend.create(request);
+    await backend.create({ ...request, machine: "windows-micro" });
+    expect(created).toEqual(["windows", "windows-micro"]);
+    for (const machine of ["windows-small", "medium", "gone"])
+      await expect(backend.create({ ...request, machine })).rejects.toThrow("pinned to windows");
+  });
+
+  test("an approval names the machine's size, so a name that moves to another asks again", () => {
+    const offer = (key: string, vcpus: number | null, memoryGb: number | null, isDefault = false) =>
+      ({ key, vcpus, memoryGb, isDefault }) as MachineOffer;
+    const before = [offer("small", 2, 4, true), offer("large", 4, 8), offer("mac-m4", null, null)];
+    expect(machineApproval(before, "large")).toBe("large@4vcpu-8gb");
+    expect(machineApproval([offer("large", 8, 16)], "large")).toBe("large@8vcpu-16gb");
+    expect(machineApproval(before, "small")).toBe("@default");
+    expect(machineApproval(before, "mac-m4")).toBe("mac-m4");
+    expect(machineApproval([], "large")).toBe("large");
+    // An admin can name any machine `default`: that isn't approving the account's default one.
+    expect(machineApproval([offer("default", 16, 32)], "default")).toBe("default@16vcpu-32gb");
+  });
 
   test("a snapshot's machine comes from the server, not from this computer's records", async () => {
     const offers = [

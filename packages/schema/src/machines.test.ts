@@ -75,6 +75,12 @@ test("a short name finds one machine, and never guesses between GPUs or Macs", (
   expect(findMachine([machine("windows"), machine("windows-small", 2)], "windows")?.key).toBe(
     "windows",
   );
+  // A plan that allows only `small` has it as its default, whatever the provider's is.
+  const small = machine("small", 2);
+  expect(findMachine([small], "standard")).toBeUndefined();
+  expect(findMachine([small], "standard", small)).toBe(small);
+  // An admin's own machine called `standard` is that machine.
+  expect(findMachine([machine("standard", 3), small], "standard", small)?.vcpus).toBe(3);
   // Without a marked default, `linux` is the standard default.
   expect(findMachine([machine("small", 2), machine("medium", 4)], "linux")?.key).toBe("medium");
 });

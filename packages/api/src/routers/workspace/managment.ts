@@ -26,7 +26,7 @@ import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
 import { COMPUTE_PROVIDER_KEY } from "../../service/compute-provider";
 import type { Entitlements } from "@gitterm/schema/billing";
-import { findMachine } from "@gitterm/schema/machines";
+import { findMachine, meansDefault } from "@gitterm/schema/machines";
 import {
   getProviderByCloudProviderId,
   isProviderImplemented,
@@ -734,7 +734,12 @@ async function resolveWorkspaceCreateIntent(
   }
 
   // Translate the requested machine; resolveMachineSelection enforces policy and plan.
-  const requestedMachine = providerSelection?.machine;
+  // It also picks the default, which can be smaller on some plans, when a name asks for that.
+  const requestedMachine =
+    providerSelection?.machine &&
+    !meansDefault(selectedProvider.machineProfiles, providerSelection.machine.key)
+      ? providerSelection.machine
+      : undefined;
   const selectedMachine =
     requestedMachine?.type === "profile"
       ? (selectedProvider.machineProfiles.find(

@@ -1374,6 +1374,17 @@ integration("the caller chooses a machine profile within the plan", async () => 
     await expect(
       caller(userId).create({ name: "denied", lifetimeMinutes: 5, machine: "cpu-large" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("small") });
+    // `linux` is this plan's default, not the provider's larger one.
+    for (const machine of ["linux", "standard"]) {
+      const { id } = await caller(userId).create({ name: machine, lifetimeMinutes: 5, machine });
+      const [named] = await db
+        .select({ key: machineProfile.key })
+        .from(workspace)
+        .innerJoin(machineProfile, eq(workspace.machineProfileId, machineProfile.id))
+        .where(eq(workspace.id, id));
+      expect(named!.key).toBe("small");
+      await terminateAll(userId);
+    }
   } finally {
     machineAccess = "any";
   }

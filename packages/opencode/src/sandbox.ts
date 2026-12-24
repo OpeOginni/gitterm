@@ -10,6 +10,7 @@ import {
   describeSandboxAccount,
   findSandboxMachine,
   listSandboxMachines,
+  machineApproval,
   projectDir,
   resolveSandboxAccount,
   sourceLimitBytes,
@@ -487,16 +488,17 @@ export async function registerSandboxTools(
           (fromSnapshot
             ? ((await current.snapshotMachine(fromSnapshot)) ?? fromSnapshot)
             : ACCOUNT_DEFAULT);
-        const offer =
-          startsOn === ACCOUNT_DEFAULT ? undefined : findSandboxMachine(await machines(), startsOn);
+        const offers = startsOn === ACCOUNT_DEFAULT ? [] : await machines();
+        const offer = findSandboxMachine(offers, startsOn);
         if (machine && !offer)
           throw new Error(
             `Machine "${machine}" is unavailable for this account. Check sandbox_list for eligible machines.`,
           );
+        const approval = machineApproval(offers, offer?.key ?? startsOn);
         const permission =
-          startsOn === ACCOUNT_DEFAULT
+          approval === ACCOUNT_DEFAULT
             ? `${account}:${provider}`
-            : `${account}:${provider}:${offer?.key ?? startsOn}`;
+            : `${account}:${provider}:${approval}`;
         const lifetimeMinutes =
           optionalNumber(args.lifetimeMinutes) ?? current.limits.defaultLifetimeMinutes;
         const { chargedTo } = await summary();

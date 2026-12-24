@@ -357,7 +357,8 @@ async function planSandboxMachine(
     provider.machineSelectionPolicy.mode,
     entitlements.machineAccess,
   );
-  return (wanted ? findMachine(selectable, wanted) : getDefaultMachineProfile(selectable)) ?? null;
+  const preferred = getDefaultMachineProfile(selectable);
+  return (wanted ? findMachine(selectable, wanted, preferred) : preferred) ?? null;
 }
 
 export const sandboxRouter = router({
@@ -582,6 +583,7 @@ export const sandboxRouter = router({
         provider.machineSelectionPolicy.mode,
         userAccount ? "any" : entitlements.machineAccess,
       );
+      const preferred = getDefaultMachineProfile(selectable);
       // A snapshot keeps the size it was saved at, so the sandbox is billed at that size.
       const snapshotProfile = snapshot?.machineProfileId
         ? profiles.find((candidate) => candidate.id === snapshot.machineProfileId)
@@ -589,16 +591,14 @@ export const sandboxRouter = router({
       if (
         snapshotProfile &&
         input.machine &&
-        findMachine(profiles, input.machine) !== snapshotProfile
+        findMachine(profiles, input.machine, preferred) !== snapshotProfile
       )
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: `Snapshot ${snapshot!.id} was saved on a ${snapshotProfile.key} machine and starts at that size; leave out machine.`,
         });
       const wanted = snapshotProfile?.key ?? input.machine;
-      const profile = wanted
-        ? findMachine(selectable, wanted)
-        : getDefaultMachineProfile(selectable);
+      const profile = wanted ? findMachine(selectable, wanted, preferred) : preferred;
       if (!wanted && profiles.length && !profile)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",

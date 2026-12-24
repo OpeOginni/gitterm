@@ -20,6 +20,7 @@ import {
   describeSandboxAccount,
   findSandboxMachine,
   listSandboxMachines,
+  machineApproval,
   isOwnKey,
   loadSandboxSettingsFile,
   sandboxSettingsPath,
@@ -221,10 +222,11 @@ export async function runSandboxCreate(
     allowed(args.dir);
     const { client, settings, account } = await clientFor(args);
     const summary = describeSandboxAccount(account);
+    let listed: ReturnType<typeof listSandboxMachines> | undefined;
+    const offers = () => (listed ??= listSandboxMachines(account));
     // `windows` becomes `windows-medium`, so what the user approves is one machine.
-    const named = args.machine
-      ? (findSandboxMachine(await listSandboxMachines(account), args.machine)?.key ?? args.machine)
-      : undefined;
+    const named =
+      args.machine && (findSandboxMachine(await offers(), args.machine)?.key ?? args.machine);
     // Where previews are always private there is nothing to approve.
     const publicPreviews =
       (args.public ?? settings.publicPreviews) === true &&
@@ -254,17 +256,23 @@ export async function runSandboxCreate(
     // that one snapshot, never a machine.
     const machine =
       named || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
+    const approval =
+      machine === ACCOUNT_DEFAULT
+        ? machine
+        : machine
+          ? machineApproval(await offers(), machine)
+          : startFrom!;
     const what = !machine
       ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
-      : machine === ACCOUNT_DEFAULT
+      : approval === ACCOUNT_DEFAULT
         ? ""
-        : ` on ${machine}`;
+        : ` on ${describeScope(approval)}`;
     // Public previews ask every time, so that question replaces the routine one.
     const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
     await approve(
       args,
       `Create a billable sandbox${what} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
-      askPublic ? undefined : `${account.name}/${machine ?? startFrom}`,
+      askPublic ? undefined : `${account.name}/${approval}`,
     );
     await guarded(
       args,
