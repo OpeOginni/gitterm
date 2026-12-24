@@ -85,7 +85,8 @@ the user and stop: don't work around it.
 A sandbox is billed while it exists. Run \`create\`, \`sync\` and \`apply\` without \`--yes\`
 first: in a project the user already approved, they just run. If one fails with
 \`NEEDS_APPROVAL\`, ask the user: yes once, always in this project, or no. Then run it again
-with \`--yes\` (once) or \`--always\` (no more asking here). \`gitterm sandbox account\` shows
+with \`--yes\` (once) or \`--always\` (no more asking here for that machine; another one asks
+again). \`gitterm sandbox account\` shows
 who is charged.
 
 ## Run something

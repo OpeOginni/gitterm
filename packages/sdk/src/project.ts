@@ -7,10 +7,10 @@ import path from "node:path";
  * `~/.config/gitterm/projects.json`, keyed by the checkout's root:
  *
  * ```json
- * { "/Users/me/code/shop": { "sandbox": false, "cloud": false, "approved": true } }
+ * { "/Users/me/code/shop": { "cloud": false, "approved": ["gitterm/@default", "modal"] } }
  * ```
  *
- * `approved` is "Always in this project": creating, syncing and applying no longer ask there.
+ * `approved` is what the user chose "Always" for; see `projectApproves`.
  *
  * Every GitTerm integration honours it: the CLI, the OpenCode plugin, Pi's extension and the
  * skills. `gitterm project disable|enable` changes it.
@@ -22,13 +22,28 @@ export type ProjectSettings = {
   sandbox: boolean;
   /** Moving sessions to cloud workspaces. On unless turned off. */
   cloud: boolean;
-  /** The user chose "Always in this project": routine sandbox steps don't ask there. */
-  approved: boolean;
+  /** What the user chose "Always" for there; see `projectApproves`. */
+  approvals: string[];
   /** The project root the switches are saved for, or null when none are. */
   root: string | null;
 };
 
-type Saved = Record<string, Partial<Record<ProjectFeature | "approved", boolean>>>;
+/** `approved: true` is from before approvals named a machine. */
+type Saved = Record<
+  string,
+  Partial<Record<ProjectFeature, boolean>> & { approved?: true | string[] }
+>;
+
+/**
+ * Stands for an account's default machine where a machine is named. Machine names have no `@`, so
+ * one that is itself called `default` is never taken for it.
+ */
+export const ACCOUNT_DEFAULT = "@default";
+
+/** An approval saved before approvals named a machine. */
+const ANY_DEFAULT = "*";
+const savedApprovals = (entry: Saved[string]) =>
+  entry.approved === true ? [ANY_DEFAULT] : (entry.approved ?? []);
 
 export function projectsFilePath(): string {
   return path.join(process.env.HOME || homedir(), ".config", "gitterm", "projects.json");
@@ -69,11 +84,10 @@ export function projectSettings(directory: string): ProjectSettings {
       return {
         sandbox: entry.sandbox !== false,
         cloud: entry.cloud !== false,
-        approved: entry.approved === true,
+        approvals: savedApprovals(entry),
         root: dir,
       };
-    if (path.dirname(dir) === dir)
-      return { sandbox: true, cloud: true, approved: false, root: null };
+    if (path.dirname(dir) === dir) return { sandbox: true, cloud: true, approvals: [], root: null };
   }
 }
 
@@ -99,10 +113,22 @@ export const setProjectFeatures = (root: string, features: ProjectFeature[], on:
     }
   });
 
-/** "Always in this project": routine sandbox steps stop asking at `root`. */
-export const approveProject = (root: string) =>
+/**
+ * Whether the user chose "Always" for `scope` in this project. `<account>/<machine>` creates
+ * that machine, with `ACCOUNT_DEFAULT` for the account's default one. `<account>` alone uploads to and
+ * applies files from that account's sandboxes, which approving any of its machines also covers.
+ */
+export const projectApproves = ({ approvals }: ProjectSettings, scope: string) =>
+  approvals.some((saved) => {
+    const creates = scope.includes("/");
+    if (saved === ANY_DEFAULT) return !creates || scope.endsWith(`/${ACCOUNT_DEFAULT}`);
+    return saved === scope || (!creates && saved.startsWith(`${scope}/`));
+  });
+
+/** Saves "Always" for `scope` (see `projectApproves`) in the project at `root`. */
+export const approveProject = (root: string, scope: string) =>
   update(root, (entry) => {
-    entry.approved = true;
+    entry.approved = [...new Set([...savedApprovals(entry), scope])];
   });
 
 /** Forgets everything saved for the project at `root`: all on, and asking again. */

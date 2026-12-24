@@ -10,6 +10,7 @@ import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import type {
   SandboxCapabilities,
   SandboxCommandResult,
@@ -59,6 +60,8 @@ export type SandboxSnapshotSupport = {
   /** Returns the id new sandboxes start from. */
   create(id: string, name: string): Promise<string>;
   delete(snapshotId: string): Promise<void>;
+  /** The machine it starts on, where the account knows: a key, or `ACCOUNT_DEFAULT`. */
+  machine?(snapshotId: string): Promise<string | undefined>;
 };
 
 /** The primitives a provider account offers. Jobs, sync, and artifacts are built on these. */
@@ -410,6 +413,15 @@ export function createManagedSandboxBackend(options: {
               | "stops",
             create: async (id, name) => (await client.sandboxes.saveSnapshot(id, name)).id,
             delete: (snapshotId) => client.sandboxes.deleteSnapshot(snapshotId),
+            async machine(snapshotId) {
+              const [snapshots, offers] = await Promise.all([
+                client.sandboxes.listSnapshots(),
+                client.sandboxes.machines(provider),
+              ]);
+              const saved = snapshots.find((snapshot) => snapshot.id === snapshotId);
+              const offer = offers.find(({ id }) => id === saved?.machineProfileId);
+              return offer?.isDefault ? ACCOUNT_DEFAULT : offer?.key;
+            },
           } satisfies SandboxSnapshotSupport,
         }
       : {}),

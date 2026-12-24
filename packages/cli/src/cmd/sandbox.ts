@@ -2,11 +2,13 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import {
+  ACCOUNT_DEFAULT,
   approveProject,
   assertProjectAllows,
   createGittermClient,
   DEFAULT_GITTERM_SERVER_URL,
   loadConfig,
+  projectApproves,
   projectSettings,
 } from "@gitterm/sdk";
 import {
@@ -42,7 +44,7 @@ import {
   warn,
 } from "../ui.js";
 import { signIn } from "./auth.js";
-import { projectRoot } from "./project.js";
+import { describeScope, projectRoot } from "./project.js";
 
 type Common = { json?: boolean; account?: string };
 
@@ -118,33 +120,34 @@ async function guarded<T>(
 
 /**
  * Asks before a step that costs money or shares the checkout. Routine steps (create, sync,
- * apply) don't ask in a project the user approved with "Always in this project"; secrets and
- * public previews ask every time. `--yes` approves once; `--always` also approves the project.
- * Without a terminal, a step that needs asking fails with NEEDS_APPROVAL, carrying the question,
- * so an agent or plugin asks the user. A command asks at most one question, so `--yes` answers
- * only what was asked.
+ * apply) pass the `scope` an "Always" is saved for in this project (see `projectApproves`), and
+ * don't ask once it is; secrets and public previews have none and ask every time. `--yes`
+ * approves once; `--always` also saves the scope. Without a terminal, a step that needs asking
+ * fails with NEEDS_APPROVAL, carrying the question, so an agent or plugin asks the user. A
+ * command asks at most one question, so `--yes` answers only what was asked.
  */
 async function approve(
   args: Common & { yes?: boolean; always?: boolean; dir?: string },
   question: string,
-  routine = true,
+  scope?: string,
 ) {
   const root = await projectRoot(args.dir);
-  if (routine && args.always) return void approveProject(root);
-  if (args.yes || (routine && projectSettings(root).approved)) return;
+  if (scope && args.always) return void approveProject(root, scope);
+  if (args.yes || (scope && projectApproves(projectSettings(root), scope))) return;
+  const always = scope ? `Always on ${describeScope(scope)} in this project` : false;
   if (args.json || !process.stdin.isTTY)
     throw Object.assign(
       new Error(
-        `Needs the user's approval: ${question} Ask them, then run again with --yes${routine ? ", or with --always to stop asking in this project" : ""}.`,
+        `Needs the user's approval: ${question} Ask them, then run again with --yes${scope ? `, or with --always to stop asking on ${describeScope(scope)} in this project` : ""}.`,
       ),
-      { code: "NEEDS_APPROVAL", details: { question, always: routine } },
+      { code: "NEEDS_APPROVAL", details: { question, always } },
     );
-  const answer = routine
-    ? await choose(question, ["Yes", "Always in this project", "No"])
+  const answer = always
+    ? await choose(question, ["Yes", always, "No"])
     : (await confirm(question))
       ? 0
       : 2;
-  if (answer === 1) approveProject(root);
+  if (scope && answer === 1) approveProject(root, scope);
   if (answer === 2) throw new Error("Not approved.");
 }
 
@@ -222,13 +225,6 @@ export async function runSandboxCreate(
       (args.public ?? settings.publicPreviews) === true &&
       client.capabilities.previews !== "private" &&
       client.capabilities.previews !== "none";
-    // Public previews ask every time, so that question replaces the routine one.
-    const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
-    await approve(
-      args,
-      `Create a billable sandbox${args.machine ? ` on ${args.machine}` : ""} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
-      !askPublic,
-    );
     const project = await checkout(args.dir);
     // A sandbox starts from the newest setup snapshot saved for this checkout, unless told
     // which one, or `none`.
@@ -249,6 +245,22 @@ export async function runSandboxCreate(
         : (args.snapshot ??
           snapshots.find((item) => item.record.project === project)?.record.snapshotId ??
           null);
+    // A snapshot starts on the machine it was saved on. When nobody knows which, the user approves
+    // that one snapshot, never a machine.
+    const machine =
+      args.machine || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
+    const what = !machine
+      ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
+      : machine === ACCOUNT_DEFAULT
+        ? ""
+        : ` on ${machine}`;
+    // Public previews ask every time, so that question replaces the routine one.
+    const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
+    await approve(
+      args,
+      `Create a billable sandbox${what} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
+      askPublic ? undefined : `${account.name}/${machine ?? startFrom}`,
+    );
     await guarded(
       args,
       "Creating sandbox...",
@@ -300,7 +312,7 @@ export async function runSandboxList(args: Common) {
         const label = record.repo ?? (record.project && path.basename(record.project));
         const repo = label ? `  ${chalk.dim(label)}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine && record.machine !== ACCOUNT_DEFAULT ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },
@@ -328,7 +340,11 @@ export async function runSandboxSync(
       for (const item of snapshot.excluded)
         console.error(chalk.dim(`excluded ${item.path} (${item.reason})`));
     }
-    await approve(args, `Upload this checkout to sandbox ${args.sandboxId}?`);
+    await approve(
+      args,
+      `Upload this checkout to sandbox ${args.sandboxId}?`,
+      client.identity.account,
+    );
     await guarded(
       args,
       "Uploading...",
@@ -366,7 +382,6 @@ export async function runSandboxExec(
       await approve(
         args,
         `Pass ${names.join(", ")} from this machine to sandbox ${args.sandboxId}?`,
-        false,
       );
       for (const name of names) {
         const value = process.env[name];
@@ -456,11 +471,7 @@ export async function runSandboxPreview(
     allowed(args.dir);
     const { client, settings } = await clientFor(args);
     if (args.public === true && !settings.publicPreviews)
-      await approve(
-        args,
-        `Make port ${args.port} of this sandbox public to anyone with its URL?`,
-        false,
-      );
+      await approve(args, `Make port ${args.port} of this sandbox public to anyone with its URL?`);
     const spin = startSpinner("Waiting for the preview...", args.json);
     const preview = await client
       .preview(refOf(client, args.sandboxId), {
@@ -533,6 +544,7 @@ export async function runSandboxApply(
             await approve(
               { ...args, dir: plan.root },
               `Write ${plan.target} in ${plan.root} (from job ${plan.jobId})?`,
+              client.identity.account,
             );
           },
         }),

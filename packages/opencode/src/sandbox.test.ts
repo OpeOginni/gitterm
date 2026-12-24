@@ -104,6 +104,10 @@ mock.module("@gitterm/sdk/sandbox", () => ({
       return { id: ref.id, state: "paused", jobs: { job1: { id: "job1", status: "running" } } };
     },
     setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      (setupSnapshots as { record: { snapshotId: string; machine?: string } }[]).find(
+        ({ record }) => record.snapshotId === id,
+      )?.record.machine,
     store: { list: async () => saved },
     get onJobFinished() {
       return pushes
@@ -517,6 +521,32 @@ test("where the account pushes job completions, the event sends the message at o
     expect(pushed).toBeUndefined();
   } finally {
     pushes = false;
+  }
+});
+
+test("a sandbox from a snapshot is approved for the machine the snapshot starts on", async () => {
+  const { realpath } = await import("node:fs/promises");
+  const project = await realpath(process.cwd());
+  const record = { snapshotId: "cuda", label: "cuda", project, note: "", createdAt: "2026-12-23" };
+  setupSnapshots = [{ record: { ...record, machine: "gpu-t4" }, changed: [] }];
+  try {
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:gpu-t4"]);
+    expect((await createSandbox({ snapshots: true }, { machine: " " })).resources).toEqual([
+      "e2b:e2b:gpu-t4",
+    ]);
+    expect((await createSandbox({ snapshots: true }, { snapshot: "none" })).resources).toEqual([
+      "e2b:e2b",
+    ]);
+    // Without a record of its machine, the default's approval doesn't cover it.
+    setupSnapshots = [{ record, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:cuda"]);
+    setupSnapshots = [{ record: { ...record, machine: "@default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b"]);
+    // A machine an admin named `default` isn't the account's default one.
+    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:default"]);
+  } finally {
+    setupSnapshots = [];
   }
 });
 
