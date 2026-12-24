@@ -2,12 +2,15 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import type { Plugin } from "@opencode/plugin";
+import { ACCOUNT_DEFAULT } from "@gitterm/sdk";
 import {
   captureSource,
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  findSandboxMachine,
   listSandboxMachines,
+  machineApproval,
   projectDir,
   resolveSandboxAccount,
   sourceLimitBytes,
@@ -104,7 +107,7 @@ function ageText(from: string | null): string {
 function describeRecord(record: SandboxRecord, sessionID?: string): string {
   const running = Object.values(record.jobs).filter((job) => job.status === "running").length;
   return [
-    `- ${record.id} "${record.name}" [${record.state}] ${record.account} (${record.provider})${record.sessionId === sessionID ? " (this session)" : ""}`,
+    `- ${record.id} "${record.name}" [${record.state}] ${record.account} (${record.provider})${record.machine && record.machine !== ACCOUNT_DEFAULT ? ` on ${record.machine}` : ""}${record.sessionId === sessionID ? " (this session)" : ""}`,
     `  wall-clock age ${ageText(record.createdAt)}; expires ${record.expiresAt ?? "unknown"}`,
     `  ${record.mode === "direct" ? `Billed by ${record.provider} to your own ${record.provider} account while it exists.` : "Billed by Gitterm for active (unpaused) time; pauses when idle."}`,
     `  snapshot ${record.snapshot ? `${record.snapshot.id} synced ${record.snapshot.syncedAt}` : "none"}; ${running} running job(s); previews ${Object.keys(record.previews).join(", ") || "none"}`,
@@ -460,12 +463,42 @@ export async function registerSandboxTools(
         const current = await sandbox();
         const { account, provider } = current.identity;
         const machine = typeof args.machine === "string" ? args.machine.trim() : undefined;
-        const offer = machine ? (await machines()).find((m) => m.key === machine) : undefined;
+        const directory = await sessionDirectory(context);
+        const effect = await snapshotsNow();
+        const snapshots = effect ? await current.setupSnapshots(directory) : [];
+        const wanted = typeof args.snapshot === "string" ? args.snapshot : undefined;
+        if (
+          wanted &&
+          wanted !== "none" &&
+          !snapshots.some((item) => item.record.snapshotId === wanted)
+        )
+          throw new Error(
+            `No setup snapshot ${wanted} for this checkout. Pick one from sandbox_list, or 'none'.`,
+          );
+        const fromSnapshot =
+          wanted === "none" || (machine && !wanted)
+            ? null
+            : (wanted ??
+              snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
+              null);
+        // A snapshot starts on the machine it was saved on, so that is the one to approve. When
+        // nobody knows which, the approval is for that one snapshot.
+        const startsOn =
+          machine ||
+          (fromSnapshot
+            ? ((await current.snapshotMachine(fromSnapshot)) ?? fromSnapshot)
+            : ACCOUNT_DEFAULT);
+        const offers = startsOn === ACCOUNT_DEFAULT ? [] : await machines();
+        const offer = findSandboxMachine(offers, startsOn);
         if (machine && !offer)
           throw new Error(
             `Machine "${machine}" is unavailable for this account. Check sandbox_list for eligible machines.`,
           );
-        const permission = machine ? `${account}:${provider}:${machine}` : `${account}:${provider}`;
+        const approval = machineApproval(offers, offer?.key ?? startsOn);
+        const permission =
+          approval === ACCOUNT_DEFAULT
+            ? `${account}:${provider}`
+            : `${account}:${provider}:${approval}`;
         const lifetimeMinutes =
           optionalNumber(args.lifetimeMinutes) ?? current.limits.defaultLifetimeMinutes;
         const { chargedTo } = await summary();
@@ -486,28 +519,10 @@ export async function registerSandboxTools(
           await assert(context, "gitterm.sandbox.public", [`${account}`], [], {
             warning: "Every port of this sandbox will be reachable by anyone with its URL.",
           });
-        const directory = await sessionDirectory(context);
-        const effect = await snapshotsNow();
-        const snapshots = effect ? await current.setupSnapshots(directory) : [];
-        const wanted = typeof args.snapshot === "string" ? args.snapshot : undefined;
-        if (
-          wanted &&
-          wanted !== "none" &&
-          !snapshots.some((item) => item.record.snapshotId === wanted)
-        )
-          throw new Error(
-            `No setup snapshot ${wanted} for this checkout. Pick one from sandbox_list, or 'none'.`,
-          );
-        const fromSnapshot =
-          wanted === "none" || (machine && !wanted)
-            ? null
-            : (wanted ??
-              snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
-              null);
         const record = await current
           .create({
             name: typeof args.name === "string" && args.name ? args.name : undefined,
-            ...(machine ? { machine } : {}),
+            ...(machine ? { machine: offer!.key } : {}),
             purpose: typeof args.purpose === "string" ? args.purpose : "",
             project: directory,
             sessionId: context.sessionID,

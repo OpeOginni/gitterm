@@ -25,7 +25,7 @@ This page compares the providers that can run a sandbox for your local agent. Us
 
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
 - **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
-- **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours on every provider except Vercel, where it is 5 hours.
+- **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours. The provider's own plan can allow less: 45 minutes on Vercel's Hobby plan, 1 hour on E2B's.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
 - **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, boxd, and InstaBox previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 
@@ -67,11 +67,22 @@ Direct sandboxes are never paused or resumed.
 
 On a managed account, `sandbox_list` and `gitterm sandbox account` list the machines you can pick, with their operating system, CPU architecture, GPU and hourly price. The agent passes one as `machine` to `sandbox_create` (or `gitterm sandbox create --machine <key>`), and you approve it. Leave it out for your account's default, which is always an ordinary Linux machine. If you set `size` on the account, that machine is the only one.
 
+A name means the same on every provider. Each one has some of these:
+
+| Name                                                     | Machine                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `micro`, `small`, `medium`, `large`, `xlarge`, `2xlarge` | Linux with 1, 2, 4, 8, 16 or 32 vCPU, and 2 GB of memory per vCPU or more |
+| `arm-` or `windows-` and a size, such as `windows-large` | The same sizes on Linux ARM64 or Windows                                  |
+| `mac`, `mac-m4`, `mac-m4pro-24gb`, `mac-m4pro-48gb`      | A Mac                                                                     |
+| `gpu-` and a model, such as `gpu-t4` or `gpu-rtx4090`    | A Linux machine with that GPU                                             |
+
+`linux` is the default machine, and `windows` or `arm` the smallest one your account has. `gpu` and `mac` work when there is only one to choose from. An admin of a self-hosted server can add machines under other names.
+
 | Machine               | Providers                | Notes                                                                                                                                                                                                                          |
 | --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | macOS (M4)            | Daytona                  | Needs an active Daytona Mac reservation with a free slot. Gitterm never buys one. The project lives in `/Users/Shared/gitterm`.                                                                                                |
-| macOS (Apple Silicon) | InstaBox                 | A dedicated Mac with 16 GiB memory, 128 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and `"acceptMinimumLease": true`: each Mac is billed for at least 24 hours. The project lives in `/Users/Shared/gitterm`. |
-| Windows               | Daytona, Modal           | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots.                                                                      |
+| macOS (Apple Silicon) | InstaBox                 | A dedicated Mac with 24 GiB memory, 256 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and `"acceptMinimumLease": true`: each Mac is billed for at least 24 hours. The project lives in `/Users/Shared/gitterm`. |
+| Windows               | Daytona, Modal, InstaBox | Daytona needs Windows access (Tier 3 or higher). Commands run in Bash through Cygwin; `powershell.exe` and Windows programs work too. No setup snapshots.                                                                      |
 | GPU                   | Daytona, Modal, InstaBox | Daytona GPU sandboxes can't pause or save snapshots, and are deleted at their lifetime. On InstaBox, set `gpu`, such as `l4` or `l4:2`.                                                                                        |
 | Linux ARM64           | Namespace                |                                                                                                                                                                                                                                |
 | Larger Linux          | Most providers           | Up to 32 vCPU, depending on the provider.                                                                                                                                                                                      |

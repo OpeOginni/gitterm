@@ -322,6 +322,7 @@ export type ModalDirectProviderConfig = {
   environment?: string;
   /** Optional. Defaults to the public Gitterm OpenCode server image. */
   image?: string;
+  /** Physical cores: 1 core is 2 vCPU. */
   cpu?: number;
   memoryMiB?: number;
   /** A GPU type such as `L4` or `H100:2`. */

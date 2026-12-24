@@ -10,8 +10,10 @@ export {
 export type { CliConfig } from "./config.js";
 export { loginWithDeviceCode } from "./device-login.js";
 export {
+  ACCOUNT_DEFAULT,
   approveProject,
   assertProjectAllows,
+  projectApproves,
   projectSettings,
   resetProject,
   projectsFilePath,

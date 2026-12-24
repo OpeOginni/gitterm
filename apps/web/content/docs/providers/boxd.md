@@ -97,8 +97,8 @@ For a 4 vCPU machine in New York:
 | `baseURL`  | No       | boxd's hosted API         | Your cluster's endpoint, for self-hosted boxd                                            |
 | `image`    | No       | Ubuntu 24.04              | A boxd image name                                                                        |
 | `snapshot` | No       | None                      | A named boxd snapshot every sandbox starts from. The agent then doesn't manage snapshots |
-| `vcpu`     | No       | `2`                       | Size class: `1`, `2`, `4` or `8`. boxd gives 4 GB of memory per vCPU                     |
-| `memory`   | No       | `"8G"`                    | Size class by memory: `"4G"`, `"8G"`, `"16G"` or `"32G"`                                 |
+| `vcpu`     | No       | `4`                       | Size class: `1`, `2`, `4` or `8`. boxd gives 4 GB of memory per vCPU                     |
+| `memory`   | No       | `"16G"`                   | Size class by memory: `"4G"`, `"8G"`, `"16G"` or `"32G"`                                 |
 
 A sandbox started from a snapshot keeps the snapshot's size, so `vcpu` and `memory` don't apply then.
 

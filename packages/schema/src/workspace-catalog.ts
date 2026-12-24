@@ -1,3 +1,4 @@
+import { DAYTONA_GPUS, DAYTONA_MACS } from "./machines";
 import { z } from "zod";
 
 export const PROVIDER_KEYS = [
@@ -74,25 +75,6 @@ export const GCP_CLOUD_PROVIDER = {
   terminationSettlement: "immediate",
 } as const;
 
-export const GCP_MACHINE_PROFILES = [
-  {
-    key: "standard",
-    name: "Standard",
-    vcpus: 2,
-    memoryGb: 8,
-    providerOptions: { machineType: "e2-standard-2", diskGb: 20 },
-    isDefault: true,
-  },
-  {
-    key: "large",
-    name: "Large",
-    vcpus: 4,
-    memoryGb: 16,
-    providerOptions: { machineType: "e2-standard-4", diskGb: 40 },
-    isDefault: false,
-  },
-] as const;
-
 export const AGENT_PROVISIONER_KEYS = ["opencode", "t3code", "pi"] as const;
 export const agentProvisionerKeySchema = z.enum(AGENT_PROVISIONER_KEYS);
 export type AgentProvisionerKey = z.infer<typeof agentProvisionerKeySchema>;
@@ -101,32 +83,6 @@ export const BUILT_IN_AGENT_KEYS = ["opencode-ttyd", "opencode", "t3code", "pi"]
 export type BuiltInAgentKey = (typeof BUILT_IN_AGENT_KEYS)[number];
 
 const positiveResourceSchema = z.number().positive();
-export const DAYTONA_MACS = {
-  "m4-10c-16g": "Apple M4",
-  "m4pro-12c-24g": "Apple M4 Pro (24 GiB host)",
-  "m4pro-12c-48g": "Apple M4 Pro (48 GiB host)",
-} as const;
-export const DAYTONA_GPUS = [
-  "H100",
-  "H200",
-  "B300",
-  "RTX-PRO-6000",
-  "RTX-4090",
-  "RTX-5090",
-  "MI355X",
-] as const;
-export const MODAL_GPUS = [
-  "T4",
-  "L4",
-  "A10G",
-  "L40S",
-  "A100-40GB",
-  "A100-80GB",
-  "H100",
-  "H200",
-  "B200",
-] as const;
-
 export const providerMachineOptionsSchemas = {
   railway: z.object({}).strict(),
   aws: z

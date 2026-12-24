@@ -8,13 +8,18 @@ import {
   terminated,
   type SandboxCreateInput,
 } from "@gitterm/agent-runtime/sandbox/types";
+import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import * as transportModule from "../service/sandbox-transport";
 import * as timeouts from "../service/workspace-timeouts";
 import type { WorkspaceConfig } from "./compute";
 import { getProviderByCloudProviderId } from ".";
 import { imageSupportsProvider } from "./image-compat";
 import { inspectWorkspaceAgentExit, withSandboxHandles } from "./sandbox-handles";
-import { gittermProvider, TransportWorkspaceProvider } from "./transport-workspace";
+import {
+  gittermProvider,
+  TransportWorkspaceProvider,
+  userAccountMetadata,
+} from "./transport-workspace";
 
 const created: SandboxCreateInput[] = [];
 const commands: { command: string; cwd?: string; env?: Record<string, string> }[] = [];
@@ -710,4 +715,12 @@ test("on the user's own account, a billing refusal reaches the router as the pro
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }
+});
+
+test("every machine starts as itself on the user's own Boat or InstaBox account", () => {
+  for (const { providerOptions } of [...PROVIDER_MACHINES.boat!, ...PROVIDER_MACHINES.instabox!])
+    expect(userAccountMetadata(providerOptions)).toEqual(providerOptions);
+  // An admin's own template is in the deployment's account, so it is left out.
+  const custom: Record<string, unknown> = { template: "our-image", vcpus: 8 };
+  expect(userAccountMetadata(custom)).toEqual({ vcpus: 8 });
 });

@@ -104,7 +104,12 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
   ],
   vercel: [{ path: "vcpus", label: "vCPUs", type: "number", placeholder: "2" }],
   boat: [
-    { path: "size", label: "Box size", type: "select", options: ["small", "default", "large"] },
+    {
+      path: "size",
+      label: "Box size",
+      type: "select",
+      options: ["small", "default", "large", "xlarge"],
+    },
   ],
   gcp: [
     { path: "machineType", label: "Compute Engine machine type", placeholder: "e2-standard-2" },
@@ -117,7 +122,7 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
   ],
   blaxel: [{ path: "memory", label: "Memory (MB)", type: "number", placeholder: "4096" }],
   modal: [
-    { path: "cpu", label: "CPU cores", type: "number", placeholder: "2" },
+    { path: "cpu", label: "Physical cores (1 = 2 vCPU)", type: "number", placeholder: "2" },
     { path: "memoryMiB", label: "Memory (MiB)", type: "number", placeholder: "4096" },
     { path: "gpu", label: "GPU", placeholder: "L4" },
   ],

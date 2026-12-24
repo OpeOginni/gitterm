@@ -86,12 +86,12 @@ For OpenCode, the same object under `sandbox` in the `@gitterm/opencode` plugin 
 
 ### Account fields
 
-| Field      | Required | Default   | What it does                                                                 |
-| ---------- | -------- | --------- | ---------------------------------------------------------------------------- |
-| `provider` | Yes      | None      | `boat`                                                                       |
-| `apiKey`   | Yes      | None      | Your Boat API key, as `{env:VAR}` or `{file:path}`                           |
-| `size`     | No       | `default` | `small` (2 vCPU), `default` (4 vCPU), `large` (8 vCPU) or `xlarge` (16 vCPU) |
-| `snapshot` | No       | None      | A named Boat snapshot every sandbox starts from                              |
+| Field      | Required | Default   | What it does                                                                                      |
+| ---------- | -------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `provider` | Yes      | None      | `boat`                                                                                            |
+| `apiKey`   | Yes      | None      | Your Boat API key, as `{env:VAR}` or `{file:path}`                                                |
+| `size`     | No       | `default` | `small` (2 vCPU), `default` (4 vCPU), `large` (8 vCPU) or `xlarge` (16 vCPU)                      |
+| `snapshot` | No       | None      | A named Boat snapshot every sandbox starts from, at the size it was saved at unless `size` is set |
 
 Settings that apply to every account, such as `limits`, `snapshots` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).
 

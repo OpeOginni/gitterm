@@ -54,7 +54,7 @@ async function load(name: string, pathEnv: string, respond: (args: string[]) => 
   return { tools, calls };
 }
 
-const needsApproval = (question: string, always: boolean): Exec => ({
+const needsApproval = (question: string, always: boolean | string): Exec => ({
   stdout: "",
   stderr: JSON.stringify({
     error: { code: "NEEDS_APPROVAL", message: "Needs approval", question, always },
@@ -112,6 +112,23 @@ test("Pi asks the CLI's question and runs again with the answer", async () => {
     tools.sandbox_sync!.execute("2", { sandboxId: "sbx" }, undefined, undefined, ctx("No")),
   ).rejects.toThrow(/did not approve/);
   expect(calls).toHaveLength(3);
+});
+
+test("Pi says what 'Always' covers when the CLI does", async () => {
+  asked.length = 0;
+  const always = "Always on gitterm/gpu-t4 in this project";
+  const { tools, calls } = await load("scope", "/nonexistent", (args) =>
+    args.includes("--always") ? cliAsks(args) : needsApproval("Create on gpu-t4?", always),
+  );
+  await tools.sandbox_create!.execute(
+    "1",
+    { machine: "gpu-t4" },
+    undefined,
+    undefined,
+    ctx(always),
+  );
+  expect(asked[0]!.options).toEqual(["Yes", always, "No"]);
+  expect(calls.at(-1)).toContain("--always");
 });
 
 test("Pi runs gitterm from PATH, or through npx when setup ran from npx", async () => {

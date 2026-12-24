@@ -207,6 +207,7 @@ For a project with a slow setup, let the agent save a sandbox once dependencies 
 - A project can have several snapshots, such as one with dependencies and one with dependencies and a database. New sandboxes start from the project's newest one unless the agent picks another.
 - When a lockfile changed since a snapshot, the agent is told. It can then save a replacement, which deletes the old one. Until it does, the old one is still used.
 - On Vercel, saving a snapshot ends the sandbox it was saved from.
+- On E2B, Daytona, Boat, boxd and InstaBox, a snapshot keeps the size of the sandbox it was saved from. After you change the account's size, save a new snapshot to get it. Boat is the exception: with your own key, a `size` on the account applies to its snapshots too.
 - Snapshots stay in the provider account until deleted. On a Gitterm account they are listed under **Snapshots** in the dashboard, where you can delete them.
 
 To start every sandbox from a snapshot you made yourself, set `snapshot` on the account instead. The agent then does not manage snapshots for that account.
@@ -221,16 +222,16 @@ To start every sandbox from a snapshot you made yourself, set `snapshot` on the 
 
 OpenCode asks you before each of these actions. The resource is what a saved rule matches.
 
-| Action                      | Resource                    | Asked when                                                                                                |
-| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `gitterm.sandbox.provision` | `<account>:<provider>`      | Creating a sandbox                                                                                        |
-| `gitterm.sandbox.public`    | `<account>`                 | Creating with public previews. "Always" is not offered. Not asked when the `publicPreviews` option is on. |
-| `gitterm.sandbox.upload`    | `<account>:<checkout root>` | Syncing. The prompt lists modified, untracked, deleted, and excluded files.                               |
-| `gitterm.sandbox.exec`      | `<account>:<sandbox id>`    | Running a command or starting a preview server. "Always" saves `<account>:*`.                             |
-| `gitterm.sandbox.secret`    | Variable names              | Passing local environment variables with `secretEnv`                                                      |
-| `gitterm.sandbox.browser`   | `<account>:<id>:<port>`     | Creating a loopback proxy for a private preview                                                           |
-| `gitterm.sandbox.apply`     | Target path                 | Writing an artifact into the checkout. "Always" is not offered.                                           |
-| `gitterm.sandbox.snapshot`  | `<account>:<checkout root>` | Saving or deleting a setup snapshot. Only with the `snapshots` option.                                    |
+| Action                      | Resource                                                                                           | Asked when                                                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitterm.sandbox.provision` | `<account>:<provider>`, plus the machine and its size for a named one, such as `:large@8vcpu-16gb` | Creating a sandbox. Each machine is approved on its own, also when a setup snapshot starts on it. To allow one at any size, end the rule with `:large*`. |
+| `gitterm.sandbox.public`    | `<account>`                                                                                        | Creating with public previews. "Always" is not offered. Not asked when the `publicPreviews` option is on.                                                |
+| `gitterm.sandbox.upload`    | `<account>:<checkout root>`                                                                        | Syncing. The prompt lists modified, untracked, deleted, and excluded files.                                                                              |
+| `gitterm.sandbox.exec`      | `<account>:<sandbox id>`                                                                           | Running a command or starting a preview server. "Always" saves `<account>:*`.                                                                            |
+| `gitterm.sandbox.secret`    | Variable names                                                                                     | Passing local environment variables with `secretEnv`                                                                                                     |
+| `gitterm.sandbox.browser`   | `<account>:<id>:<port>`                                                                            | Creating a loopback proxy for a private preview                                                                                                          |
+| `gitterm.sandbox.apply`     | Target path                                                                                        | Writing an artifact into the checkout. "Always" is not offered.                                                                                          |
+| `gitterm.sandbox.snapshot`  | `<account>:<checkout root>`                                                                        | Saving or deleting a setup snapshot. Only with the `snapshots` option.                                                                                   |
 
 These need no approval: `sandbox_list`, `sandbox_job` (including cancelling a job), `sandbox_artifact` (it downloads to a staging directory only), and `sandbox_destroy`. A denied action stops before anything is uploaded, created, or written.
 
@@ -250,13 +251,20 @@ The `publicPreviews` option skips the public-previews prompt, so a `deny` rule f
 
 ### Pi
 
-Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask once per project: **Yes**, **Always in this project**, or **No**. After **Always**, they stop asking in that checkout. Passing a secret with `secretEnv` and making a preview public ask every time. A Pi run that can't show a question (print mode) does none of these steps until the project is approved, and the agent is told why.
+Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask: **Yes**, **Always on** that machine or account **in this project**, or **No**. After **Always**, [those steps](#what-always-covers) stop asking in that checkout. Passing a secret with `secretEnv` and making a preview public ask every time. A Pi run that can't show a question (print mode) does none of these steps until you have approved them, and the agent is told why.
 
 ### Codex, Claude Code and other agents
 
-The `gitterm` CLI decides when to ask. Creating, syncing and applying need your approval once per project: the command fails with `NEEDS_APPROVAL`, the `gitterm-sandbox` skill has the agent ask you (yes once, always in this project, or no), and it runs again with `--yes` or `--always`. After **Always**, those steps just run in that checkout. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm sandbox` command as well.
+The `gitterm` CLI decides when to ask. Creating, syncing and applying need your approval: the command fails with `NEEDS_APPROVAL`, the `gitterm-sandbox` skill has the agent ask you (yes once, always, or no), and it runs again with `--yes` or `--always`. After **Always**, [those steps](#what-always-covers) just run in that checkout. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm sandbox` command as well.
 
-"Always in this project" is saved on this machine only, for the whole checkout. `gitterm project` shows it, and `gitterm project reset` makes the project ask again.
+### What "Always" covers
+
+In Pi and the `gitterm` CLI:
+
+- **Creating a sandbox:** that machine on that account, or the account's default machine. Another machine, such as a GPU, asks again, and so does the same name when it becomes a different size. A sandbox started from a setup snapshot counts as the machine the snapshot was saved on. If that isn't known, as with a snapshot from an older version, you approve that one snapshot. Approving the default machine covers whatever size the default is, also when you change it in the settings or an update makes it bigger.
+- **Syncing and applying:** every sandbox on that account. Approving one of its machines covers this too.
+
+It is saved on your computer only, for the whole checkout. `gitterm project` shows what you approved, and `gitterm project reset` makes the project ask again. An "Always" from before version 0.15 of the CLI now covers default machines only.
 
 ## The CLI
 

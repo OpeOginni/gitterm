@@ -11,6 +11,7 @@ import { awsTaskRoleNameSchema } from "../../providers/aws/task-role";
 import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { getProviderConfigService } from "../../service/config/provider-config";
 import { awsRoleSelectionSchema } from "@gitterm/schema";
+import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { prepareAwsTaskRole, inspectAwsTaskRole } from "../../providers/aws/iam";
 import { getAwsAccessProfiles } from "../../providers/aws/access-profiles";
 import { buildAwsDeploymentPolicy } from "../../providers/aws/deployment-policy";
@@ -373,11 +374,7 @@ export const awsRouter = router({
 
       await db.insert(machineProfile).values({
         cloudProviderId: created.id,
-        key: "standard",
-        name: "Standard",
-        vcpus: 1,
-        memoryGb: 2,
-        providerOptions: { cpu: 1024, memory: 2048 },
+        ...PROVIDER_MACHINES.aws![0]!,
         isDefault: true,
         isEnabled: true,
       });

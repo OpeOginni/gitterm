@@ -84,7 +84,7 @@ The `--lifetime` and `--timeout` defaults are the built-in sandbox limits; limit
 
 `exec` and `job` exit with the job's exit code when it fails, or 1 when it timed out or was cancelled, so scripts and CI see the failure.
 
-`create`, `sync` and `apply` ask for approval once per project: **Yes**, **Always in this project**, or **No**. `--yes` approves once, and `--always` approves and stops asking in this checkout, on this machine. `exec --secret-env` and `preview --public` ask every time. Without a terminal, or with `--json`, a step that needs approval fails with the code `NEEDS_APPROVAL` instead of prompting.
+`create`, `sync` and `apply` ask for approval: **Yes**, **Always**, or **No**. `--yes` approves once. `--always` also stops asking in this checkout, for that machine or account only: see [What "Always" covers](/docs/sandboxes/setup#what-always-covers). `exec --secret-env` and `preview --public` ask every time. Without a terminal, or with `--json`, a step that needs approval fails with the code `NEEDS_APPROVAL` instead of prompting.
 
 `--session` saves the agent session a sandbox or job is for, and `--dir` is the checkout (default: the current directory). Pi's tools pass both.
 

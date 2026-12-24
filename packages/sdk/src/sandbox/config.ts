@@ -3,8 +3,18 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createSandboxTransport } from "@gitterm/agent-runtime/sandbox/index";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
+import {
+  DEFAULT_MACHINE,
+  MACHINE_SIZES,
+  E2B_SANDBOX_TEMPLATE,
+  findMachine,
+  PROVIDER_MACHINES,
+  type CatalogMachine,
+} from "@gitterm/schema/machines";
 import { createGittermClient, type GittermClient } from "../client.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import { GittermError } from "../errors.js";
+import type { MachineOffer } from "../types.js";
 import {
   createDirectSandboxBackend,
   createManagedSandboxBackend,
@@ -43,7 +53,7 @@ export type OwnKeyAccountConfig =
       provider: "e2b";
       /**
        * Template ID or name. E2B fixes CPU and memory when a template is built, so this is
-       * also the machine size. Defaults to `base` (2 vCPU, 512 MB, no agent).
+       * also the machine size. Defaults to GitTerm's public one (4 vCPU, 8 GB, no agent).
        */
       template?: string;
       /** A snapshot every sandbox starts from; it keeps the size it was saved at. */
@@ -57,7 +67,7 @@ export type OwnKeyAccountConfig =
       target?: "us" | "eu";
       /** Daytona snapshot name. A snapshot carries its own size, so it excludes `resources`. */
       snapshot?: string;
-      /** vCPUs and GiB of memory and disk. Defaults to Daytona's 1 vCPU, 1 GiB, 3 GiB. */
+      /** vCPUs and GiB of memory and disk. Defaults to 4 vCPU, 8 GiB, 10 GiB. */
       resources?: { cpu?: number; memory?: number; disk?: number };
     } & OwnKey)
   | ({
@@ -65,7 +75,7 @@ export type OwnKeyAccountConfig =
       teamId: string;
       projectId: string;
       runtime?: "node26" | "node24" | "node22" | "python3.13";
-      /** 1 to 8; Vercel gives 2 GB of memory per vCPU. Defaults to 2. */
+      /** 1 to 32, as your Vercel plan allows, with 2 GB of memory each. Defaults to 4. */
       vcpus?: number;
       /** A snapshot id every sandbox starts from instead of `runtime`. */
       snapshot?: string;
@@ -95,6 +105,7 @@ export type OwnKeyAccountConfig =
       image?: string;
       /** A snapshot (Modal image id) every sandbox starts from. */
       snapshot?: string;
+      /** Physical cores: 1 core is 2 vCPU. */
       cpu?: number;
       memoryMiB?: number;
       /** A GPU type such as `L4` or `H100:2`. */
@@ -170,7 +181,7 @@ export type OwnKeyAccountConfig =
       providerOrder?: string[];
       /** A provider-specific image or template. */
       image?: string;
-      /** `small` to `3xlarge`; depends on the provider. */
+      /** ComputeSDK's `small` to `3xlarge`. Defaults to 4 vCPU and 8 GB unless `image` is set. */
       size?: "small" | "medium" | "large" | "xlarge" | "2xlarge" | "3xlarge";
     } & OwnKey)
   | ({
@@ -325,9 +336,10 @@ export async function resolveSandboxAccount(
   settings: SandboxSettings,
   accountName?: string,
 ): Promise<SandboxAccount> {
-  const { name, config } = selected(settings, accountName);
+  const { name, config: chosen } = selected(settings, accountName);
   validateAccountName(name);
-  if (isOwnKey(config)) {
+  if (isOwnKey(chosen)) {
+    const config = fillSize(chosen);
     if (!(OWN_KEY_PROVIDERS as readonly string[]).includes(config.provider))
       throw new Error(
         `Sandbox account ${name}: "provider" must be one of ${OWN_KEY_PROVIDERS.join(", ")} with your own key.`,
@@ -346,8 +358,8 @@ export async function resolveSandboxAccount(
     return { name, provider: config.provider, ownKey: true, config };
   }
   // `machine` is the old name of `size`.
-  const legacy = config as GittermAccountConfig & { machine?: string };
-  const gitterm: GittermAccountConfig = { ...config, size: config.size ?? legacy.machine };
+  const legacy = chosen as GittermAccountConfig & { machine?: string };
+  const gitterm: GittermAccountConfig = { ...chosen, size: chosen.size ?? legacy.machine };
   if (gitterm.provider && !Object.hasOwn(SANDBOX_PROVIDER_PROFILES, gitterm.provider))
     throw new Error(
       `Sandbox account ${name} uses provider ${JSON.stringify(gitterm.provider)}, which does not support sandboxes.`,
@@ -482,33 +494,93 @@ export function describeLimitations(provider: SandboxProviderKey, mode: SandboxM
   ];
 }
 
+type ConfigOf<P> = Extract<OwnKeyAccountConfig, { provider: P }>;
+
+/**
+ * The settings that choose a machine, per provider. An account with none of them gets `medium`.
+ * A snapshot chooses one where it keeps the size it was saved at, which only Vercel's don't.
+ * Providers left out keep their own default: `medium` can be more than an exe.dev plan or a free
+ * Blaxel account allows, and Modal bills a requested size while it is idle but lets a sandbox
+ * without one grow past `medium`.
+ */
+const CHOOSES_MACHINE: {
+  [P in OwnKeyAccountConfig["provider"]]?: (keyof ConfigOf<P>)[];
+} = {
+  e2b: ["template", "snapshot"],
+  daytona: ["resources", "snapshot", "macModel", "windows", "gpu"],
+  vercel: ["vcpus"],
+  boat: ["size", "snapshot"],
+  namespace: ["vcpus", "memoryMb"],
+  boxd: ["vcpu", "memory", "snapshot"],
+  instabox: ["vcpus", "memMiB", "gpu", "template", "snapshot", "windows", "macOS"],
+  computesdk: ["size", "image"],
+};
+
+/** The machine of an own-key account that doesn't choose one, or undefined when it does. */
+function defaultMachine(config: OwnKeyAccountConfig): CatalogMachine | undefined {
+  const chooses: readonly string[] | undefined = CHOOSES_MACHINE[config.provider];
+  if (!chooses || Object.entries(config).some(([key, value]) => value && chooses.includes(key)))
+    return undefined;
+  return PROVIDER_MACHINES[config.provider]?.find((machine) => machine.key === DEFAULT_MACHINE);
+}
+
+/** Takes the part of a size the settings leave out from `medium`, not from the provider. */
+function fillSize(config: OwnKeyAccountConfig): OwnKeyAccountConfig {
+  const vcpus = MACHINE_SIZES[DEFAULT_MACHINE];
+  if (config.provider === "daytona" && config.resources) {
+    const { cpu = vcpus, memory = vcpus * 2 } = config.resources;
+    return { ...config, resources: { ...config.resources, cpu, memory } };
+  }
+  // With only `vcpus`, Namespace's memory follows from them.
+  if (config.provider === "namespace" && config.memoryMb)
+    return { ...config, vcpus: config.vcpus ?? vcpus };
+  return config;
+}
+
+/** What the settings add to the CPU and memory: disk, architecture, region, providers, snapshot. */
+function describeDetails(config: OwnKeyAccountConfig): string {
+  const region =
+    "region" in config ? config.region : config.provider === "daytona" && config.target;
+  const details = [
+    config.provider === "daytona" && `${config.resources?.disk ?? 10} GiB disk`,
+    config.provider === "namespace" && (config.arch ?? "amd64"),
+    region && `in ${region}`,
+    config.provider === "computesdk" &&
+      `on ${config.providerOrder?.join(", then ") || "whichever provider the router picks"}`,
+    "snapshot" in config && config.snapshot && `from snapshot "${config.snapshot}"`,
+  ];
+  return `${details
+    .filter(Boolean)
+    .map((detail) => `, ${detail}`)
+    .join("")}.`;
+}
+
 function describeMachine(account: SandboxAccount): string {
   if (!account.ownKey)
     return account.config.size
       ? `Gitterm machine profile "${account.config.size}".`
       : "Your Gitterm account's default machine.";
   const { config } = account;
+  const details = describeDetails(config);
+  const machine = defaultMachine(config);
+  if (machine)
+    return `${machine.vcpus} vCPU, ${machine.memoryGb} GB memory (${machine.key}, the default)${details}`;
   switch (config.provider) {
     case "e2b":
       if (config.snapshot) return `E2B snapshot "${config.snapshot}" (sized as when it was saved).`;
-      return config.template
-        ? `E2B template "${config.template}" (its size is fixed when the template is built).`
-        : "E2B base template: 2 vCPU, 512 MB memory.";
+      return `E2B template "${config.template}" (its size is fixed when the template is built).`;
     case "daytona": {
       if (config.macModel) return `macOS ${config.macModel} on an existing Daytona reservation.`;
       if (config.windows)
         return `Native Windows (${config.windows}), Bash with PowerShell available.`;
       if (config.gpu) return `Linux with ${config.gpu} GPU. Ephemeral, no pause or snapshots.`;
       if (config.snapshot) return `Daytona snapshot "${config.snapshot}" (sized by the snapshot).`;
-      const { cpu = 1, memory = 1, disk = 3 } = config.resources ?? {};
-      return `${cpu} vCPU, ${memory} GiB memory, ${disk} GiB disk.`;
+      return `${config.resources!.cpu} vCPU, ${config.resources!.memory} GiB memory${details}`;
     }
-    case "vercel": {
-      const vcpus = config.vcpus ?? 2;
-      return `${vcpus} vCPU, ${vcpus * 2} GB memory${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
-    }
+    case "vercel":
+      return `${config.vcpus} vCPU, ${config.vcpus! * 2} GB memory${details}`;
     case "boat":
-      return `Boat size "${config.size ?? "default"}"${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+      return `${config.size ? `Boat size "${config.size}"` : "The size its snapshot was saved at"}${details}`;
     case "exedev":
       return config.cpu || config.memory || config.disk
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memory && `${config.memory} memory`, config.disk && `${config.disk} disk`].filter(Boolean).join(", ")}.`
@@ -516,51 +588,68 @@ function describeMachine(account: SandboxAccount): string {
     case "modal":
       if (config.windows) return "Windows Server 2025 (Bash with PowerShell available).";
       return config.cpu || config.memoryMiB || config.gpu
-        ? `${[config.cpu && `${config.cpu} vCPU`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
-        : `Modal's default sandbox size${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        ? `${[config.cpu && `${config.cpu * 2} vCPU (${config.cpu} cores)`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${details}`
+        : `Grows as needed (Modal's default)${details}`;
     case "blaxel":
-      return `${config.memory ?? 4096} MB memory (one vCPU per 2 GB; files are kept in memory).`;
-    case "namespace": {
-      const vcpus = config.vcpus ?? 2;
-      return `${vcpus} vCPU, ${config.memoryMb ?? vcpus * 2048} MB memory, ${config.arch ?? "amd64"}.`;
-    }
-    case "boxd": {
-      const size = config.vcpu
-        ? `${config.vcpu} vCPU, ${config.vcpu * 4} GB memory`
-        : config.memory
-          ? `${config.memory} memory`
-          : "boxd's default size (2 vCPU, 8 GB memory)";
-      return `${size}${config.region ? ` in ${config.region}` : ""}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
-    }
+      return `${config.memory ?? 4096} MB memory (one vCPU per 2 GB; files are kept in memory)${details}`;
+    case "namespace":
+      return `${config.vcpus} vCPU, ${config.memoryMb ?? config.vcpus! * 2048} MB memory${details}`;
+    case "boxd":
+      if (config.snapshot) return `The size its snapshot was saved at${details}`;
+      return `${config.vcpu ? `${config.vcpu} vCPU, ${config.vcpu * 4} GB` : config.memory} memory${details}`;
     case "instabox": {
       if (config.macOS === true || config.template === "macos") {
-        return `macOS on a dedicated InstaBox Apple Silicon Mac (16 GiB RAM, 128 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        return `macOS on a dedicated InstaBox Apple Silicon Mac (24 GiB RAM, 256 GiB disk, 24-hour minimum lease)${details}`;
       }
       if (config.windows === true || config.template === "windows") {
         const size =
           config.vcpus || config.memMiB
             ? `${config.vcpus ?? 4} vCPU, ${config.memMiB ? `${Math.round(config.memMiB / 1024)} GiB` : "default"} memory`
             : "default size (4 vCPU, 8 GiB memory)";
-        return `Windows on InstaBox (${size})${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        return `Windows on InstaBox (${size})${details}`;
       }
+      if (config.snapshot) return `The size its snapshot was saved at${details}`;
       const size = config.gpu
         ? `GPU (${config.gpu})`
         : config.vcpus || config.memMiB
           ? `${config.vcpus ?? 4} vCPU, ${config.memMiB ? `${Math.round(config.memMiB / 1024)} GiB` : "default"} memory`
           : "InstaBox's default size (4 vCPU, 8 GiB memory)";
-      return `${size}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+      return `${size}${details}`;
     }
     case "computesdk":
-      return `${config.size ? `The ${config.size} size` : "The router's default size"}${config.providerOrder?.length ? ` on ${config.providerOrder.join(", then ")}` : ", on whichever provider the router picks"}.`;
+      return `${config.size ? `The ${config.size} size` : `Whatever size the provider gives image "${config.image}"`}${details}`;
     case "railway":
       return "Railway's per-service limits for your Railway plan.";
   }
 }
 
+/**
+ * The listed machine a name stands for: its key, or a short form such as `windows`. Undefined when
+ * there is none, or when `gpu` or `mac` could mean several.
+ */
+export const findSandboxMachine = (
+  machines: MachineOffer[],
+  name: string,
+): MachineOffer | undefined => findMachine(machines, name);
+
+/**
+ * What approving a machine covers: `ACCOUNT_DEFAULT`, or the machine with its size, such as
+ * `large@8vcpu-16gb`. When a name comes to mean another size, it has to be approved again.
+ */
+export function machineApproval(machines: MachineOffer[], key: string): string {
+  const offer = machines.find((machine) => machine.key === key);
+  if (offer?.isDefault) return ACCOUNT_DEFAULT;
+  const size = [offer?.vcpus && `${offer.vcpus}vcpu`, offer?.memoryGb && `${offer.memoryGb}gb`]
+    .filter(Boolean)
+    .join("-");
+  return size ? `${key}@${size}` : key;
+}
+
 export async function listSandboxMachines(account: SandboxAccount) {
   if (account.ownKey) return [];
   const offers = await account.client.sandboxes.machines(account.provider);
-  return offers.filter((m) => !account.config.size || account.config.size === m.key);
+  const { size } = account.config;
+  return size ? offers.filter((offer) => offer === findMachine(offers, size)) : offers;
 }
 
 export function describeSandboxAccount(account: SandboxAccount): SandboxAccountSummary {
@@ -626,13 +715,19 @@ export function createSandboxBackend(account: SandboxAccount): SandboxBackend {
       `Sandbox account ${name}: a Daytona snapshot carries its own size, so set "snapshot" or "resources", not both.`,
     );
   const { apiKey: _apiKey, apiKeyEnv: _apiKeyEnv, allowUnboundedLifetime, ...options } = config;
+  const machine = defaultMachine(config);
   // `mode` from configs written before it went away.
   delete (options as { mode?: unknown }).mode;
   return withHint(
     createDirectSandboxBackend({
       account: name,
       allowUnboundedLifetime,
-      transport: createSandboxTransport({ ...options, apiKey: credential.value }),
+      transport: createSandboxTransport({
+        ...options,
+        ...(machine && config.provider === "e2b" ? { template: E2B_SANDBOX_TEMPLATE } : {}),
+        apiKey: credential.value,
+      }),
+      machine: machine?.providerOptions,
     }),
     (error) => isSandboxProviderError(error) && error.code === "auth",
     `This is your own ${PROVIDER_NAMES[provider]} key, not Gitterm's: check sandbox account "${name}" in your settings.`,

@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setProjectFeatures } from "@gitterm/sdk";
@@ -13,6 +13,12 @@ let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
 const woke: string[] = [];
 const renames: unknown[] = [];
 let listed: unknown[] = [];
+let setupSnapshots: {
+  record: { snapshotId: string; project: string; machine?: string };
+  changed: string[];
+}[] = [];
+let offers: { key: string; vcpus: number; memoryGb: number }[] = [];
+const machines: unknown[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
   state: {
@@ -34,6 +40,7 @@ const execs: {
 }[] = [];
 mock.module("@gitterm/sdk/sandbox", () => ({
   ...actual,
+  listSandboxMachines: async () => offers,
   captureSource: async (directory: string, options: Parameters<typeof actual.captureSource>[1]) => {
     captures.push(options);
     return {
@@ -55,8 +62,16 @@ mock.module("@gitterm/sdk/sandbox", () => ({
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     capabilities: { previews: "either" },
-    create: async () => (woke.push("create"), { id: "sbx", account: "e2b", expiresAt: null }),
+    create: async (input: { machine?: string }) => (
+      woke.push("create"),
+      machines.push(input.machine),
+      { id: "sbx", account: "e2b", expiresAt: null }
+    ),
     list: async () => listed,
+    snapshotEffect: "pauses",
+    setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      setupSnapshots.find(({ record }) => record.snapshotId === id)?.record.machine,
     rename: async (ref: { id: string }, input: unknown) => (
       renames.push(input),
       { id: ref.id, name: typeof input === "string" ? input : "renamed" }
@@ -316,7 +331,10 @@ test("sync asks once per project: NEEDS_APPROVAL, then --always, then no more as
 });
 
 /** Runs `run` in a throwaway HOME and checkout, catching the CLI's exit and its errors. */
-async function inProject(run: (checkout: string, errors: string[]) => Promise<void>) {
+async function inProject(
+  run: (checkout: string, errors: string[]) => Promise<void>,
+  settings: Record<string, unknown> = {},
+) {
   const home = await mkdtemp(path.join(tmpdir(), "gitterm-home-"));
   const checkout = await mkdtemp(path.join(tmpdir(), "gitterm-checkout-"));
   const previousHome = process.env.HOME;
@@ -328,7 +346,7 @@ async function inProject(run: (checkout: string, errors: string[]) => Promise<vo
   const error = spyOn(console, "error").mockImplementation((text) => void errors.push(text));
   const log = spyOn(console, "log").mockImplementation(() => {});
   try {
-    await withSettings({}, () => run(checkout, errors));
+    await withSettings(settings, () => run(checkout, errors));
   } finally {
     process.env.HOME = previousHome;
     log.mockRestore();
@@ -350,6 +368,107 @@ test("with sandboxes off for the project, nothing wakes a sandbox; pausing still
     await runSandboxPause(base);
     expect(woke).toEqual(["pause"]);
   });
+});
+
+/** The CLI's NEEDS_APPROVAL question for `create`, or null when it created without asking. */
+async function questionOf(args: Parameters<typeof runSandboxCreate>[0], errors: string[]) {
+  woke.length = 0;
+  await runSandboxCreate({ ...args, json: true }).catch(() => {});
+  if (woke.length) return null;
+  return JSON.parse(errors.at(-1)!).error as { code: string; question: string; always: string };
+}
+
+test("'Always' is for one machine: another one, such as a GPU, asks again", async () => {
+  await inProject(async (dir, errors) => {
+    expect(await questionOf({ dir }, errors)).toMatchObject({
+      code: "NEEDS_APPROVAL",
+      always: "Always on e2b's default machine in this project",
+    });
+    expect(await questionOf({ dir, always: true }, errors)).toBeNull();
+    expect(await questionOf({ dir }, errors)).toBeNull();
+    // Uploading to that account is covered too.
+    await runSandboxSync({ sandboxId: "sbx", dir, json: true });
+
+    // A machine an admin named `default` isn't the account's default one.
+    expect((await questionOf({ dir, machine: "default" }, errors))?.always).toBe(
+      "Always on e2b/default in this project",
+    );
+    const gpu = await questionOf({ dir, machine: "gpu-t4" }, errors);
+    expect(gpu?.question).toContain("on gpu-t4 charged to");
+    expect(gpu?.always).toBe("Always on e2b/gpu-t4 in this project");
+    // Approving it once doesn't approve it for good; "Always" does.
+    expect(await questionOf({ dir, machine: "gpu-t4", yes: true }, errors)).toBeNull();
+    expect(await questionOf({ dir, machine: "gpu-t4" }, errors)).not.toBeNull();
+    expect(await questionOf({ dir, machine: "gpu-t4", always: true }, errors)).toBeNull();
+    expect(await questionOf({ dir, machine: "gpu-t4" }, errors)).toBeNull();
+    expect(await questionOf({ dir, machine: "gpu-h100" }, errors)).not.toBeNull();
+  });
+});
+
+test("a short machine name asks for, and creates, the machine it stands for", async () => {
+  await inProject(async (dir, errors) => {
+    offers = [
+      { key: "windows-large", vcpus: 8, memoryGb: 16 },
+      { key: "windows-medium", vcpus: 4, memoryGb: 8 },
+    ];
+    machines.length = 0;
+    try {
+      const asked = await questionOf({ dir, machine: "windows" }, errors);
+      expect(asked?.question).toContain("on windows-medium (4vcpu-8gb) charged to");
+      expect(await questionOf({ dir, machine: "windows", always: true }, errors)).toBeNull();
+      expect(await questionOf({ dir, machine: "windows-medium" }, errors)).toBeNull();
+      expect(machines).toEqual(["windows-medium", "windows-medium"]);
+      // The same name on a bigger machine is another approval.
+      offers = [{ key: "windows-medium", vcpus: 8, memoryGb: 16 }];
+      expect(await questionOf({ dir, machine: "windows-medium" }, errors)).not.toBeNull();
+      // So is a machine an admin named `default`, once the account's default one is approved.
+      offers = [{ key: "default", vcpus: 16, memoryGb: 32 }];
+      expect(await questionOf({ dir, always: true }, errors)).toBeNull();
+      const named = await questionOf({ dir, machine: "default" }, errors);
+      expect(named?.always).toBe("Always on e2b/default (16vcpu-32gb) in this project");
+    } finally {
+      offers = [];
+    }
+  });
+});
+
+test("'Always' for an upload doesn't approve creating sandboxes", async () => {
+  await inProject(async (dir, errors) => {
+    await runSandboxSync({ sandboxId: "sbx", dir, json: true, always: true });
+    expect(await questionOf({ dir }, errors)).not.toBeNull();
+  });
+});
+
+test("a sandbox from a snapshot asks for the machine the snapshot starts on", async () => {
+  await inProject(
+    async (dir, errors) => {
+      const project = await realpath(dir);
+      setupSnapshots = [
+        { record: { snapshotId: "cuda", project, machine: "gpu-t4" }, changed: [] },
+      ];
+      try {
+        expect(await questionOf({ dir, snapshot: "none", always: true }, errors)).toBeNull();
+        // The project's newest snapshot is used without being named, so it must be asked about.
+        for (const args of [{ dir }, { dir, snapshot: "cuda" }, { dir, machine: "" }])
+          expect((await questionOf(args, errors))?.question).toContain("on gpu-t4 charged to");
+
+        // Without a record of its machine, the default's approval doesn't cover it.
+        const old = (snapshotId: string) => ({ record: { snapshotId, project }, changed: [] });
+        setupSnapshots = [old("old"), old("older")];
+        const asked = await questionOf({ dir }, errors);
+        expect(asked?.question).toContain(
+          "from setup snapshot old, on the machine it was saved on",
+        );
+        expect(asked?.always).toBe("Always on e2b/old in this project");
+        expect(await questionOf({ dir, always: true }, errors)).toBeNull();
+        expect(await questionOf({ dir }, errors)).toBeNull();
+        expect(await questionOf({ dir, snapshot: "older" }, errors)).not.toBeNull();
+      } finally {
+        setupSnapshots = [];
+      }
+    },
+    { snapshots: true },
+  );
 });
 
 test("create with public previews asks one question that --always cannot answer", async () => {

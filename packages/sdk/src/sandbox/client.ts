@@ -1,5 +1,6 @@
 import path from "node:path";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import {
   SandboxAccountError,
   type SandboxBackend,
@@ -341,6 +342,10 @@ export function createSandboxClient(options: {
     return api.wait(ref, id, input.waitMs ?? 0);
   }
 
+  const recordedMachine = async (snapshotId: string) =>
+    (await setupSnapshots.list(identity)).find((record) => record.snapshotId === snapshotId)
+      ?.machine;
+
   const api = {
     identity,
     /** Home directory of the command user; the synced project is `projectDir(home)`. */
@@ -359,9 +364,11 @@ export function createSandboxClient(options: {
         throw new Error(
           `Lifetime ${lifetimeMinutes} min exceeds the approved limit of ${limits.maxLifetimeMinutes} min`,
         );
-      const [existing, repo] = await Promise.all([
+      const [existing, repo, machine] = await Promise.all([
         backend.list(),
         input.project ? checkoutName(input.project) : null,
+        // Before creating: a failure after it would leave the sandbox billing and untracked.
+        input.machine ?? (input.snapshot ? recordedMachine(input.snapshot) : ACCOUNT_DEFAULT),
       ]);
       const live = existing.filter((item) => item.state !== "terminated");
       if (live.length >= limits.maxSandboxes)
@@ -384,6 +391,7 @@ export function createSandboxClient(options: {
       });
       const record: SandboxRecord = {
         ...recordFrom(info, null),
+        ...(machine ? { machine } : {}),
         // The server may have cleaned up the requested name, or picked one.
         name: info.name || name || info.id,
         purpose: input.purpose ?? "",
@@ -759,6 +767,17 @@ export function createSandboxClient(options: {
     },
 
     /**
+     * The machine a sandbox started from this snapshot runs on: a key, `ACCOUNT_DEFAULT`, or undefined
+     * when nobody knows. A Gitterm account asks the server; other accounts have the local record.
+     */
+    async snapshotMachine(snapshotId: string): Promise<string | undefined> {
+      const { snapshots } = backend;
+      return snapshots?.machine
+        ? snapshots.machine(snapshotId).catch(() => undefined)
+        : recordedMachine(snapshotId);
+    },
+
+    /**
      * Snapshots the sandbox. `project` ties it to a checkout, whose dependency files are then
      * watched for changes; `replace` names a snapshot to delete once this one is saved. Where
      * the provider stops the sandbox to snapshot it (Vercel), the sandbox is gone after.
@@ -778,7 +797,7 @@ export function createSandboxClient(options: {
           )
         : undefined;
       if (input.replace && !previous) throw new Error(`No saved snapshot ${input.replace}.`);
-      await running(ref);
+      const { machine } = await running(ref);
       const project = input.project ?? null;
       const fingerprint = project ? await setupFingerprint(project) : {};
       const snapshotId = await backend.snapshots.create(
@@ -793,6 +812,7 @@ export function createSandboxClient(options: {
         note: input.note?.slice(0, 500) ?? "",
         fingerprint,
         sandboxId: ref.id,
+        ...(machine ? { machine } : {}),
         createdAt: new Date().toISOString(),
       };
       await setupSnapshots.put(record);

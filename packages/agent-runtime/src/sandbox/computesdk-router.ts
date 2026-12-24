@@ -103,8 +103,8 @@ function infoFrom(sandbox: RouterSandbox): SandboxProviderInfo {
 
 /**
  * Sandboxes placed by ComputeSDK's Sandbox Router, on whichever provider its order picks. All
- * calls go to its REST API: no SDK, no global router. The router has no pause and no
- * snapshots, so these run sandboxes only, never workspaces. Every provider behind it lays out
+ * calls go to its REST API: no SDK, no global router. The router has no pause, so these run
+ * sandboxes only, never workspaces. Its snapshots aren't used here. Every provider behind it lays out
  * its machine differently, so Gitterm keeps its files under `/tmp/gitterm`, writable
  * everywhere. Port URLs are public. Without `providerOrder`, sandboxes follow the
  * organization's saved routing in ComputeSDK Settings, ComputeSDK credits included. A
@@ -237,9 +237,11 @@ export function createComputeSdkSandboxTransport(config: {
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const machine = input.machine ?? {};
       const resources = Object.fromEntries(
-        (["cpus", "memoryMb", "diskMb"] as const).flatMap((key) =>
-          typeof machine[key] === "number" ? [[key, machine[key]]] : [],
-        ),
+        Object.entries({
+          cpus: machine.cpus,
+          memoryMb: machine.memoryMb,
+          ephemeralDiskMb: machine.diskMb,
+        }).filter(([, value]) => typeof value === "number"),
       );
       const size = (machine.size as string | undefined) ?? config.size;
       let id: string;

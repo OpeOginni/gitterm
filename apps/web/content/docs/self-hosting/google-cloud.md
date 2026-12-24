@@ -27,7 +27,7 @@ Each VM's metadata holds the key for its command service. Anyone who can view in
 
 1. In **Admin → Providers**, open **Google Cloud**. If it is missing, update GitTerm and run its database seed.
 2. Enter **Google Cloud project ID**, **Compute Engine zone** (for example `us-central1-a`) and **VPC subnet name** (for example `sandbox-subnet`). The zone fixes where all new workspaces on this configuration run. Save and enable the provider.
-3. **Optional:** Two machine profiles come preset: **Standard** (default), `e2-standard-2` with 2 vCPU, 8 GiB RAM and a 20 GiB balanced boot disk, and **Large**, `e2-standard-4` with 4 vCPU, 16 GiB RAM and 40 GiB. Edit them or add your own. Machine types must be from the E2, N1, N2, N2D, T2D, C3 or C3D series, which boot from a balanced Persistent Disk. Bare metal types aren't supported, and pause only works up to 208 GB of RAM.
+3. **Optional:** Four machines come preset, `small` to `xlarge`: `e2-standard-2`, `-4`, `-8` and `-16`, with 4 GiB of RAM per vCPU. `medium` (4 vCPU) is the default on a new installation. Edit them or add your own. Machine types must be from the E2, N1, N2, N2D, T2D, C3 or C3D series, which boot from a balanced Persistent Disk. Bare metal types aren't supported, and pause only works up to 208 GB of RAM.
 
 To offer a second project or zone for workspaces, use **Admin → Providers → Add provider** with implementation key `gcp` and a distinct name. Add its own project, zone and subnet. Keep existing provider configurations in place while their workspaces still exist. Plain sandboxes created with `"provider": "gcp"` use the oldest enabled Google Cloud entry.
 

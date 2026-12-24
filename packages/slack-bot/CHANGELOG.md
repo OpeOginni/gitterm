@@ -1,5 +1,16 @@
 # @gitterm/slack-bot
 
+## 0.3.13
+
+### Patch Changes
+
+- Updated dependencies [b74fd42]
+- Updated dependencies [1c2c3a3]
+- Updated dependencies [122ebbe]
+- Updated dependencies [1ac8596]
+  - @gitterm/sdk@0.27.0
+  - @gitterm/bot@0.4.10
+
 ## 0.3.12
 
 ### Patch Changes

@@ -5,6 +5,7 @@ import path from "node:path";
 
 const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
+let offers: unknown[] = [];
 let jobStatus = "running";
 let jobExitCode: number | null | undefined;
 let jobOomKilled: boolean | undefined;
@@ -72,6 +73,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     return realResolve(...args);
   },
   createSandboxBackend: () => ({}),
+  listSandboxMachines: async () => offers,
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     home: "/home/sandbox",
@@ -104,6 +106,10 @@ mock.module("@gitterm/sdk/sandbox", () => ({
       return { id: ref.id, state: "paused", jobs: { job1: { id: "job1", status: "running" } } };
     },
     setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      (setupSnapshots as { record: { snapshotId: string; machine?: string } }[]).find(
+        ({ record }) => record.snapshotId === id,
+      )?.record.machine,
     store: { list: async () => saved },
     get onJobFinished() {
       return pushes
@@ -517,6 +523,47 @@ test("where the account pushes job completions, the event sends the message at o
     expect(pushed).toBeUndefined();
   } finally {
     pushes = false;
+  }
+});
+
+test("a short machine name is approved and created as the machine it stands for", async () => {
+  offers = [
+    { key: "windows-large", vcpus: 8, memoryGb: 16 },
+    { key: "windows-medium", vcpus: 4, memoryGb: 8 },
+  ];
+  try {
+    const result = await createSandbox({}, { machine: "windows" });
+    expect(result.resources).toEqual(["e2b:e2b:windows-medium@4vcpu-8gb"]);
+    expect(created[0]).toMatchObject({ machine: "windows-medium" });
+    await expect(createSandbox({}, { machine: "gpu" })).rejects.toThrow("unavailable");
+  } finally {
+    offers = [];
+  }
+});
+
+test("a sandbox from a snapshot is approved for the machine the snapshot starts on", async () => {
+  const { realpath } = await import("node:fs/promises");
+  const project = await realpath(process.cwd());
+  const record = { snapshotId: "cuda", label: "cuda", project, note: "", createdAt: "2026-12-23" };
+  setupSnapshots = [{ record: { ...record, machine: "gpu-t4" }, changed: [] }];
+  try {
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:gpu-t4"]);
+    expect((await createSandbox({ snapshots: true }, { machine: " " })).resources).toEqual([
+      "e2b:e2b:gpu-t4",
+    ]);
+    expect((await createSandbox({ snapshots: true }, { snapshot: "none" })).resources).toEqual([
+      "e2b:e2b",
+    ]);
+    // Without a record of its machine, the default's approval doesn't cover it.
+    setupSnapshots = [{ record, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:cuda"]);
+    setupSnapshots = [{ record: { ...record, machine: "@default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b"]);
+    // A machine an admin named `default` isn't the account's default one.
+    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:default"]);
+  } finally {
+    setupSnapshots = [];
   }
 });
 

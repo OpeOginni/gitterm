@@ -24,10 +24,10 @@ import {
   agentProvisionerKeySchema,
   getAllProviderDefinitions,
   GCP_CLOUD_PROVIDER,
-  GCP_MACHINE_PROFILES,
   parseProviderMachineOptions,
   providerKeySchema,
 } from "@gitterm/schema";
+import { DEFAULT_MACHINE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { providerType } from "@gitterm/db/schema/provider-config";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceSetupCommandDefault } from "@gitterm/db/schema/workspace-setup";
@@ -296,9 +296,10 @@ export const infrastructureRouter = router({
         .returning();
       if (isGcp && newProvider)
         await tx.insert(machineProfile).values(
-          GCP_MACHINE_PROFILES.map((profile) => ({
+          PROVIDER_MACHINES.gcp!.map((machine) => ({
             cloudProviderId: newProvider.id,
-            ...profile,
+            ...machine,
+            isDefault: machine.key === DEFAULT_MACHINE,
           })),
         );
       return newProvider;

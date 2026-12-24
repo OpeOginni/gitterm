@@ -16,7 +16,7 @@ description: Give OpenCode, Pi, Codex and Claude Code remote Vercel sandboxes wi
 | Previews            | Always public                                          |
 | Setup snapshots     | Yes. Saving one ends the sandbox it was saved from     |
 | Abandoned sandbox   | Vercel stops it at its lifetime and discards its files |
-| Longest lifetime    | 5 hours                                                |
+| Longest lifetime    | 24 hours on Pro and Enterprise, 45 minutes on Hobby    |
 | CLI login supported | No                                                     |
 
 ## Get a Vercel token, team ID and project ID
@@ -102,7 +102,7 @@ Previews on Vercel are always public, so also turn on `publicPreviews` or approv
 | `teamId`    | Yes      | None     | The Vercel team ID, `team_…`                                                                   |
 | `projectId` | Yes      | None     | The Vercel project ID, `prj_…`                                                                 |
 | `runtime`   | No       | `node24` | `node26`, `node24`, `node22` or `python3.13`                                                   |
-| `vcpus`     | No       | `2`      | vCPUs: 1, or an even number up to your Vercel plan's maximum. Each vCPU comes with 2 GB memory |
+| `vcpus`     | No       | `4`      | vCPUs: 1, or an even number up to your Vercel plan's maximum. Each vCPU comes with 2 GB memory |
 | `snapshot`  | No       | None     | A Vercel snapshot ID every sandbox starts from, instead of `runtime`                           |
 
 Settings that apply to every account, such as `limits`, `snapshots` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).
@@ -162,7 +162,7 @@ const direct = createDirectGittermClient({
 | `image`                | No       | None              | An image in Vercel Container Registry, used instead of `runtime`    |
 | `vcpus`                | No       | `2`               | vCPUs. Each comes with 2 GB memory                                  |
 | `runtimeSetupCommands` | No       | Installs OpenCode | Commands run when the sandbox starts. With `image`, none by default |
-| `timeoutMs`            | No       | 10 minutes        | How long the sandbox runs before Vercel stops it. At most 5 hours   |
+| `timeoutMs`            | No       | 10 minutes        | How long the sandbox runs before Vercel stops it. At most 24 hours  |
 
 The token field is `apiToken` here, not `apiKey`. Without `image`, OpenCode is installed each time a workspace is created, so the first start is slower. A stopped workspace keeps its files and resumes with OpenCode already installed.
 
@@ -172,7 +172,7 @@ See [Direct provider mode](/docs/reference/sdk#direct-provider-mode).
 
 - Previews are always public URLs. Anyone with the URL can open the port. Create the sandbox with public previews, approved when the agent asks or by the `publicPreviews` option, or `sandbox_preview` fails. Don't use Vercel for services without their own login. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 - A sandbox can expose up to 15 ports. After a paused sandbox resumes, its preview URLs change.
-- Gitterm caps a Vercel sandbox's lifetime at 5 hours. Vercel's own plan limits also apply: on the Hobby plan a session lasts at most 45 minutes and uses at most 4 vCPUs. See [Vercel Sandbox pricing and quotas](https://vercel.com/docs/vercel-sandbox/pricing).
+- Vercel's plan limits apply: on the Hobby plan a session lasts at most 45 minutes and uses at most 4 vCPUs. See [Vercel Sandbox pricing and quotas](https://vercel.com/docs/vercel-sandbox/pricing).
 - A direct sandbox is stopped at its lifetime and its files are discarded.
 - [Setup snapshots](/docs/sandboxes/setup#setup-snapshots) work with your own token and on a server. Saving one ends the sandbox it was saved from.
 - A Vercel sandbox allows five tags, so the purpose and session labels may be dropped.

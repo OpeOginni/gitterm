@@ -293,7 +293,14 @@ export class TransportWorkspaceProvider implements ComputeProvider {
 }
 
 /** InstaBox's own templates, which every account has; the machine profiles pick them. */
-const INSTABOX_PUBLIC_TEMPLATES = new Set(["gpu", "gpu-metal", "macos", "windows"]);
+const INSTABOX_PUBLIC_TEMPLATES = new Set([
+  "gpu",
+  "gpu-metal",
+  "macos",
+  "windows",
+  "android",
+  "omarchy",
+]);
 
 /**
  * Image metadata for a sandbox on the user's own account. Admin-chosen snapshots, images and

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { npmInstallCommand, runTogether } from "@gitterm/schema/agent-install";
-import { keepPrebuilt, seedImages, seedMachineProfiles } from "./seed";
+import { E2B_SANDBOX_TEMPLATE } from "@gitterm/schema/machines";
+import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
+import { keepPrebuilt, seedImages } from "./seed";
 
 test("reseeding preserves the image registered by compute:setup", () => {
   const gitterm = { image: "gitterm-opencode-server" };
@@ -9,11 +11,8 @@ test("reseeding preserves the image registered by compute:setup", () => {
   expect(keepPrebuilt({ gitterm }, seeded)).toEqual({ ...seeded, gitterm });
 });
 
-test("an extra profile marked default stays the provider's default", () => {
-  const instabox = seedMachineProfiles.filter((profile) => profile.providerName === "InstaBox");
-  expect(instabox.filter((profile) => profile.isDefault).map((profile) => profile.key)).toEqual([
-    "standard",
-  ]);
+test("sandboxes start from the template of this runtime version", () => {
+  expect(E2B_SANDBOX_TEMPLATE).toEndWith(`/gitterm-sandbox:${RUNTIME_IMAGE_MAJOR}`);
 });
 
 test("Pi workspaces get the gitterm CLI its instructions name", () => {

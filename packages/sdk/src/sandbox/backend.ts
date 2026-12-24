@@ -8,8 +8,10 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
+import { findMachine } from "@gitterm/schema/machines";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import { mapLimit } from "./source.js";
 import type {
   SandboxCapabilities,
@@ -60,6 +62,8 @@ export type SandboxSnapshotSupport = {
   /** Returns the id new sandboxes start from. */
   create(id: string, name: string): Promise<string>;
   delete(snapshotId: string): Promise<void>;
+  /** The machine it starts on, where the account knows: a key, or `ACCOUNT_DEFAULT`. */
+  machine?(snapshotId: string): Promise<string | undefined>;
 };
 
 /** The primitives a provider account offers. Jobs, sync, and artifacts are built on these. */
@@ -151,6 +155,8 @@ export function createDirectSandboxBackend(options: {
   transport: SandboxTransport;
   /** Required for providers that never delete an abandoned sandbox on their own. */
   allowUnboundedLifetime?: boolean;
+  /** The provider's options for the machine to use, when the account's settings choose none. */
+  machine?: Record<string, unknown>;
 }): SandboxBackend {
   const account = validateAccountName(options.account);
   const { transport } = options;
@@ -239,6 +245,9 @@ export function createDirectSandboxBackend(options: {
           `${transport.provider} never deletes an abandoned sandbox, so a crashed caller would leave it running and billing. Set "allowUnboundedLifetime": true on account ${account} to accept that and clean up with destroy, or use a managed account (the Gitterm worker enforces lifetimes).`,
         );
       const name = input.name ?? formatAgentActivity(input.activity);
+      // A snapshot starts at the size it was saved at. Only Vercel's have none.
+      const machine =
+        input.snapshot && transport.provider !== "vercel" ? undefined : options.machine;
       const info = await transport.create({
         labels: {
           ...input.labels,
@@ -249,6 +258,7 @@ export function createDirectSandboxBackend(options: {
         timeoutMs: input.lifetimeMs,
         onTimeout: "kill",
         publicPreviews: input.publicPreviews,
+        ...(machine ? { machine } : {}),
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
       });
       remember(info.id, info);
@@ -359,8 +369,13 @@ export function createManagedSandboxBackend(options: {
     home: SANDBOX_PROVIDER_PROFILES[provider].home,
     capabilities: managedCapabilities(provider),
     async create(input) {
-      if (options.machine && input.machine && options.machine !== input.machine)
-        throw new SandboxAccountError(`This account is pinned to ${options.machine}.`);
+      if (options.machine && input.machine && options.machine !== input.machine) {
+        // Either can be a short name, such as `windows` for `windows-medium`.
+        const offers = await client.sandboxes.machines(provider);
+        const pinned = findMachine(offers, options.machine);
+        if (!pinned || findMachine(offers, input.machine) !== pinned)
+          throw new SandboxAccountError(`This account is pinned to ${options.machine}.`);
+      }
       if (input.snapshot && input.machine)
         throw new SandboxAccountError(
           "A snapshot sets its own machine. Select a machine or a snapshot.",
@@ -456,6 +471,15 @@ export function createManagedSandboxBackend(options: {
               | "stops",
             create: async (id, name) => (await client.sandboxes.saveSnapshot(id, name)).id,
             delete: (snapshotId) => client.sandboxes.deleteSnapshot(snapshotId),
+            async machine(snapshotId) {
+              const [snapshots, offers] = await Promise.all([
+                client.sandboxes.listSnapshots(),
+                client.sandboxes.machines(provider),
+              ]);
+              const saved = snapshots.find((snapshot) => snapshot.id === snapshotId);
+              const offer = offers.find(({ id }) => id === saved?.machineProfileId);
+              return offer?.isDefault ? ACCOUNT_DEFAULT : offer?.key;
+            },
           } satisfies SandboxSnapshotSupport,
         }
       : {}),

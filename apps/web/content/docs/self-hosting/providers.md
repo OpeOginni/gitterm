@@ -71,7 +71,7 @@ You should see Daytona listed as **Configured**. Users can then pick it for sand
 
 Daytona's organization tier decides what a workspace can reach. On Tier 1 and 2, a sandbox can reach only Daytona's essential services (GitHub, npm, PyPI and others), not your Gitterm server. Workspaces still run, and setup status is polled instead. The `gitterm` CLI inside the workspace doesn't work, and OpenCode workspaces with a ChatGPT, OpenCode console or SuperGrok subscription can't be created. On Tier 3 and higher, turn on **Tier 3+ organization** and everything works.
 
-The seed adds Small, Standard and Large machines (1, 2 and 4 vCPU), 8 and 16 vCPU Linux machines, and macOS, Windows and GPU machines. The specialty machines need the matching access on your Daytona organization. See the [Daytona provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/daytona/README.md).
+The seed adds `micro` to `xlarge` machines, and macOS, Windows and GPU machines. `large` and `xlarge` are above Daytona's usual limit of 4 vCPU per sandbox, so turn them off unless Daytona raised yours. The specialty machines need the matching access on your Daytona organization. See the [Daytona provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/daytona/README.md).
 
 ## Vercel
 
@@ -88,7 +88,7 @@ The seed adds Small, Standard and Large machines (1, 2 and 4 vCPU), 8 and 16 vCP
 
 You should see Vercel Sandbox listed as **Configured**. Users can then pick it for sandboxes (`"provider": "vercel"` on a managed account) and for cloud workspaces.
 
-The seed adds Small, Standard and Large machines (1, 2 and 4 vCPU) and 8, 16 and 32 vCPU machines. A size above your Vercel plan's vCPU limit fails to start. The seeded agents run on Vercel's Node runtimes and install the agent when a workspace starts. For faster starts, give an agent image a custom image from Vercel Container Registry. See the [Vercel provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/vercel/README.md).
+The seed adds `micro` to `2xlarge` machines. A size above your Vercel plan's vCPU limit fails to start. The seeded agents run on Vercel's Node runtimes and install the agent when a workspace starts. For faster starts, give an agent image a custom image from Vercel Container Registry. See the [Vercel provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/vercel/README.md).
 
 ## Boat
 
@@ -110,7 +110,7 @@ The seed adds Small, Standard and Large machines (1, 2 and 4 vCPU) and 8, 16 and
 
 You should see Boat listed as **Configured**. Users can then pick it for sandboxes (`"provider": "boat"` on a managed account) and for cloud workspaces.
 
-The seed adds Small, Standard, Large and Extra large machines (2, 4, 8 and 16 vCPU). Boat runs its own VM images, not Docker images, so each agent is installed by setup commands when a workspace starts. The workspace is ready once the install finishes. See the [Boat provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/boat/README.md).
+The seed adds `small` to `xlarge` machines. Boat runs its own VM images, not Docker images, so each agent is installed by setup commands when a workspace starts. The workspace is ready once the install finishes. See the [Boat provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/boat/README.md).
 
 ## exe.dev
 
@@ -146,7 +146,7 @@ Modal can't pause a sandbox, so a Gitterm server runs sandboxes on it but not cl
 
 You should see Modal listed as **Configured**. Users can then pick it for sandboxes (`"provider": "modal"` on a managed account). It isn't offered for cloud workspaces.
 
-The seed adds Modal machines for each size, Windows Server 2025 with 2, 4 or 8 vCPU, and GPUs (`T4`, `L4`, `A10G`, `L40S`, `A100-40GB`, `A100-80GB`, `H100`, `H200` and `B200`). Users pick one as `machine` when creating a sandbox. See [Machines](/docs/sandboxes/providers#machines).
+The seed adds `micro` to `2xlarge` machines, Windows Server 2025 from `windows-small` to `windows-xlarge`, and every Modal GPU. Users pick one as `machine` when creating a sandbox. See [Machines](/docs/sandboxes/providers#machines).
 
 ## Blaxel
 
@@ -181,7 +181,7 @@ Namespace can't pause an instance, so a Gitterm server runs sandboxes on it but 
 
 You should see Namespace listed as **Configured**. Users can then pick it for sandboxes (`"provider": "namespace"` on a managed account). It isn't offered for cloud workspaces.
 
-The seed adds Linux ARM64 machines with 2, 4 and 8 vCPU (`arm64-2`, `arm64-4`, `arm64-8`) next to the usual sizes. Users pick one as `machine` when creating a sandbox. See [Machines](/docs/sandboxes/providers#machines).
+The seed adds `micro` to `2xlarge` machines, and Linux ARM64 from `arm-small` to `arm-large`. Users pick one as `machine` when creating a sandbox. See [Machines](/docs/sandboxes/providers#machines).
 
 ## ComputeSDK
 
@@ -201,7 +201,7 @@ ComputeSDK's Sandbox Router places each sandbox on one of many providers through
 
 You should see ComputeSDK listed as **Configured**. Users can then pick it for sandboxes (`"provider": "computesdk"` on a managed account). It isn't offered for cloud workspaces, and the default workspace provider can't be set to it.
 
-Each provider behind the router lays out its machine, tools and ports differently, so route sandboxes, in ComputeSDK Settings or with the provider order, to providers you've tried. Choose providers that open ports on demand if users need previews: Modal and Vercel open only the ports declared at creation, so previews don't work on them through the router. The seed adds Small, Standard and Large machines as raw resources (1, 2 and 4 vCPU), which every provider understands. An idle ComputeSDK sandbox is deleted, not paused.
+Each provider behind the router lays out its machine, tools and ports differently, so route sandboxes, in ComputeSDK Settings or with the provider order, to providers you've tried. Choose providers that open ports on demand if users need previews: Modal and Vercel open only the ports declared at creation, so previews don't work on them through the router. The seed adds `micro` to `2xlarge` machines as raw CPU and memory, which every provider understands. An idle ComputeSDK sandbox is deleted, not paused.
 
 ## boxd
 
@@ -219,7 +219,7 @@ Each provider behind the router lays out its machine, tools and ports differentl
 
 You should see boxd listed as **Configured**. Users can then pick it for sandboxes (`"provider": "boxd"` on a managed account) and for cloud workspaces.
 
-The seed adds machine sizes from 1 to 8 vCPU, with 4 GB of memory per vCPU, including **Extra large** (8 vCPU, 32 GB).
+The seed adds `micro` to `large` machines, with 4 GB of memory per vCPU.
 
 ## InstaBox
 
@@ -244,11 +244,13 @@ The seed adds machine sizes from 1 to 8 vCPU, with 4 GB of memory per vCPU, incl
 
 You should see InstaBox listed as **Configured**. Users can then pick it for sandboxes (`"provider": "instabox"` on a managed account) and for cloud workspaces.
 
-The seed adds three machines:
+The seed adds these machines. All but `medium`, `android` and `omarchy` need a paid InstaBox plan:
 
-- **Standard** (the default): InstaBox's Linux microVM, 4 vCPU, 8 GiB memory, 20 GiB disk.
-- **Large**: 8 vCPU, 16 GiB memory. Needs an InstaBox Pro plan or higher.
-- **macOS · Apple Silicon**: a dedicated Mac with 16 GiB memory, 128 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and **Allow macOS boxes**.
+- **`small` to `2xlarge`**: Linux microVMs. `medium` is the default.
+- **`windows-medium` to `windows-xlarge`**: Windows Server 2025, for sandboxes only.
+- **GPUs**: every InstaBox GPU, for sandboxes only.
+- **`android` and `omarchy`**: Linux with Android 14, and Arch Linux with the Omarchy desktop.
+- **`mac`**: a dedicated Mac with 24 GiB memory, 256 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and **Allow macOS boxes**.
 
 > [!WARNING]
 > InstaBox leases each Mac for at least 24 hours and bills the whole lease, even if the workspace or sandbox is stopped or deleted sooner. With **Allow macOS boxes** off, starting a Mac fails instead of leasing one. Turn it on only if users may run up that cost.
