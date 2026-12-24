@@ -238,6 +238,20 @@ test("a clean checkout moves without a question and stores no credentials", asyn
   expect(f.terminates()).toBe(0);
 });
 
+test("phone moves require consent even on a clean checkout and wait for the next prompt", async () => {
+  const cloud = cloudServer();
+  const f = fixture([{ changes: "cancel" }, { changes: "no" }]);
+  const move = () => handoffSession("ses_test", { ...f.deps, phone: true });
+  await expect(move()).rejects.toBeInstanceOf(HandoffCancelled);
+  expect(f.forms[0]?.fields[0]?.description).toContain("billed");
+  expect(f.creates()).toBe(0);
+  await move();
+  expect(f.creates()).toBe(1);
+  expect(cloud.entry).toContain(`(checkout ${root})`);
+  expect(cloud.notes.some((note) => note.resume)).toBe(false);
+  expect(cloud.prompts).toEqual([]);
+});
+
 test("uncommitted changes are asked about and go along when the user says so", async () => {
   await writeFile(path.join(root, "file.txt"), "local edit\n");
   cloudServer();

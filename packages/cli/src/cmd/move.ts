@@ -290,7 +290,11 @@ export async function runMove(
     for (const [label, link] of Object.entries(result.links)) console.log(`${label}: ${link}`);
     console.log(`Workspace: ${result.workspaceId}`);
     for (const warning of result.warnings) console.log(chalk.yellow(`Warning: ${warning}`));
-    console.log(chalk.dim("Bring it back later with: gitterm return"));
+    console.log(
+      chalk.dim(
+        `Bring it back later with: ${fromSession && agent.insideReturn ? "/cloud-return" : "gitterm return"}`,
+      ),
+    );
   } catch (err) {
     reporter.stop();
     handleError(err, args.json);
@@ -340,7 +344,8 @@ export async function runReturn(
     reporter = progressReporter(args.json || args.detached);
     const agent = agentByKey(record.agent);
     const local = localMachine();
-    const inside = record.localRef === currentSession()?.ref;
+    // Asked of the record's own agent: one agent started from another has both their session ids.
+    const inside = record.localRef === agent.currentSession(process.env);
     if (inside && agent.insideReturn) throw new Error(agent.insideReturn);
 
     // Run from the session it returns to, it waits for the session's reply to end: a session

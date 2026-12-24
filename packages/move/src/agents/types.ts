@@ -31,8 +31,16 @@ export interface SessionOps {
     cwd: string;
     ref?: string;
   }): Promise<{ ref: string }>;
-  /** Starts the agent on the message, without waiting. */
-  notify(input: { ref: string; message: string; where: "cloud" | "local" }): Promise<void>;
+  /**
+   * Starts the agent on the message, without waiting. With `waitForPrompt` (only for agents
+   * that set `canWaitForPrompt`) it keeps the message for the agent and starts nothing.
+   */
+  notify(input: {
+    ref: string;
+    message: string;
+    where: "cloud" | "local";
+    waitForPrompt?: boolean;
+  }): Promise<void>;
   status(input: { ref: string }): Promise<{ busy: boolean }>;
   /** Stops a working session and waits until it stays stopped. Returns whether anything ran. */
   stop?(input: { ref: string }): Promise<boolean>;
@@ -75,6 +83,8 @@ export interface AgentAdapter {
   label: string;
   /** The script behind `session`, for agents whose operations run as one (`agentScript`). */
   script?: string;
+  /** Whether `notify` can leave the session idle (`waitForPrompt`). */
+  canWaitForPrompt?: boolean;
   /** The agent's session operations on a machine (see `scriptSession` for script agents). */
   session(machine: Machine): SessionOps;
   /**

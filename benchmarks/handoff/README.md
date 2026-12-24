@@ -25,6 +25,26 @@ This does not measure workspace creation, network uploads, or conversation impor
 move and return between two real OpenCode servers, run `GITTERM_OPENCODE_TESTS=1 bun test
 ./src/agents/opencode.test.ts` in `packages/move` with `opencode` installed.
 
+## Rehearse a move
+
+`packages/opencode/scripts/rehearse.ts` runs a move and return with two real OpenCode servers, a scripted model and a
+fake GitTerm API. It needs `opencode` on your PATH. It bills nothing, and it uses separate HOME
+folders, so your logins and OpenCode settings are not read.
+
+```bash
+bun packages/opencode/scripts/rehearse.ts --source              # uncommitted changes, moved too
+bun packages/opencode/scripts/rehearse.ts committed --source    # uncommitted changes, left here
+bun packages/opencode/scripts/rehearse.ts clean --source        # nothing uncommitted
+bun packages/opencode/scripts/rehearse.ts stay --source         # "Stay here"
+bun packages/opencode/scripts/rehearse.ts interrupted --source  # interrupted after the tool call
+bun packages/opencode/scripts/rehearse.ts command --source      # /cloud instead of the tool
+```
+
+`--source` builds the working tree in a temporary folder. Without it, the rehearsal tests
+`packages/opencode/dist` as last built. `--no-tui` skips the terminal and its QR code, and
+`--keep` keeps the temporary folder. A failed check exits nonzero and prints the model calls and
+server logs.
+
 ## Compare runs
 
 Use the same machine and record the commit, Bun, Node, and Git versions alongside the

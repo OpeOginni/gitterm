@@ -9,6 +9,7 @@ import { createFileSandboxStore } from "@gitterm/sdk/sandbox/store";
 import {
   handoffSession,
   HandoffCancelled,
+  HandoffRefused,
   markCloudSession,
   sendToCloud,
   showConnection,
@@ -96,6 +97,15 @@ async function assertSupported(local: OpenCodeClient, signal: AbortSignal) {
 async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   const controller = new AbortController();
   const busy = new Set<string>();
+  const connections = new Map<string, AbortController>();
+  const requested = new Map<string, symbol>();
+  function begin(sessionID: string) {
+    requested.delete(sessionID);
+    if (busy.has(sessionID))
+      throw new Error("A cloud handoff is already in progress for this session.");
+    busy.add(sessionID);
+    connections.get(sessionID)?.abort();
+  }
   const gitterm = () => createGittermClient({ serverUrl: options.serverUrl, token: options.token });
 
   const here = await checkoutRoot(ctx.location.directory).catch(() => undefined);
@@ -184,75 +194,149 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
     }
   }
 
+  async function move(
+    sessionID: Parameters<typeof ctx.session.get>[0]["sessionID"],
+    message: string,
+    phone = false,
+  ) {
+    begin(sessionID);
+    const connection = new AbortController();
+    try {
+      if (process.env.WORKSPACE_ID)
+        throw new Error("This session is already running in a GitTerm workspace.");
+      const local = await localClient(options);
+      await assertSupported(local, controller.signal);
+      const source = await ctx.session.get({ sessionID });
+      const connected = await local.session.get({ sessionID }, { signal: controller.signal });
+      if (
+        connected.location.directory !== source.location.directory ||
+        connected.time.created !== source.time.created
+      ) {
+        throw new Error(
+          "/cloud can't reach the OpenCode server holding this session (opencode --standalone uses a private one). Run `opencode serve --port 4096`, open it with `opencode --server http://127.0.0.1:4096`, and set the plugin's localServerUrl to that address.",
+        );
+      }
+      const client = await signedIn(local, sessionID, options, controller.signal);
+      const previous = await moveOf(sessionID);
+      let workspaceID: string;
+      let working: boolean;
+      if (previous && !(await workspaceGone(client, previous.workspaceId))) {
+        if (phone)
+          throw new HandoffRefused(
+            "This session already moved. Run /cloud to reconnect to the cloud copy. Later local messages stay here.",
+          );
+        const woken = await withProgress(sessionID, TO_CLOUD, (progress, signal) =>
+          progress("Starting the cloud workspace").then(async () => {
+            await client.workspaces.ensureRunning(previous.workspaceId, { signal });
+            if (message) await sendToCloud(client, previous, message, signal);
+          }),
+        );
+        if (woken === CANCELLED) return;
+        workspaceID = previous.workspaceId;
+        working = Boolean(message);
+      } else {
+        if (previous) await closeMove(previous);
+        await suggestModels(local, client, sessionID, controller.signal);
+        const moved = await withProgress(sessionID, TO_CLOUD, (progress, signal) =>
+          handoffSession(
+            sessionID,
+            { local, gitterm: client, options, signal, progress, phone },
+            message,
+          ),
+        );
+        if (moved === CANCELLED) return;
+        await refresh();
+        workspaceID = moved.workspaceID;
+        working = !phone;
+      }
+      // The move is complete. A reconnect or return can dismiss the old QR immediately.
+      busy.delete(sessionID);
+      connections.set(sessionID, connection);
+      await showConnection(
+        local,
+        client,
+        sessionID,
+        workspaceID,
+        AbortSignal.any([controller.signal, connection.signal]),
+        working,
+      );
+    } catch (error) {
+      if (!connection.signal.aborted && !(error instanceof HandoffCancelled)) throw error;
+    } finally {
+      if (!connection.signal.aborted) busy.delete(sessionID);
+      if (connections.get(sessionID) === connection) connections.delete(sessionID);
+    }
+  }
+
+  if (!process.env.WORKSPACE_ID) {
+    async function startPhoneMove(sessionID: Parameters<typeof move>[0]) {
+      const request = Symbol();
+      requested.set(sessionID, request);
+      try {
+        await ctx.session.wait({ sessionID });
+        const session = await ctx.session.get({ sessionID });
+        if (
+          controller.signal.aborted ||
+          requested.get(sessionID) !== request ||
+          session.outcome !== "succeeded"
+        )
+          return;
+        await move(sessionID, "", true);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const moved = await moveOf(sessionID);
+        const description = moved
+          ? "Your session is in GitTerm. The workspace is billed while running. Run /cloud to reconnect or /cloud-return to bring it back."
+          : error instanceof HandoffRefused
+            ? error.message
+            : "Run /cloud to retry and see what went wrong.";
+        // Before OpenCode 2.5 only the HTTP client exposes forms.
+        const form = ctx.session.form ?? (await localClient(options)).session.form;
+        await form.create({
+          sessionID,
+          title: moved
+            ? "Session moved, but the connection failed"
+            : "Couldn't move the session to your phone",
+          fields: [{ key: "done", type: "boolean", title: "Dismiss", default: true, description }],
+        });
+      } finally {
+        if (requested.get(sessionID) === request) requested.delete(sessionID);
+      }
+    }
+
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: "gitterm_cloud",
+        options: { codemode: false },
+        description:
+          "When the user explicitly asks to continue this session on their phone or move it to GitTerm, request a billed cloud workspace and a QR code. End your turn immediately afterward. To bring it back, the user runs /cloud-return locally.",
+        input: { type: "object", properties: {}, additionalProperties: false },
+        async execute(_, { sessionID }) {
+          if ((await ctx.session.get({ sessionID })).parentID)
+            return { content: "Only the main session can request a move." };
+          if (busy.has(sessionID)) return { content: "A handoff is already in progress." };
+          if (await moveOf(sessionID))
+            return { content: "Already moved. Tell the user to run /cloud to reconnect." };
+          // Waiting inside the tool would block the very reply we want to copy.
+          void startPhoneMove(sessionID).catch((error) =>
+            console.error("GitTerm could not show the handoff error", error),
+          );
+          return {
+            content:
+              "End your turn now. Tell the user to approve the move after this reply, then scan the terminal QR code inside the OpenCode app or open the link in the form. The session will wait for their next message. Use /cloud-return here later.",
+          };
+        },
+      });
+    });
+  }
+
   await ctx.command.transform((editor) => {
     editor.add({
       name: "cloud",
       description:
         "Continue in a GitTerm cloud workspace (billed while it runs). Text after it is sent there",
       async execute({ sessionID, prompt }) {
-        if (busy.has(sessionID))
-          throw new Error("A cloud handoff is already in progress for this session.");
-        busy.add(sessionID);
-        try {
-          if (process.env.WORKSPACE_ID)
-            throw new Error("This session is already running in a GitTerm workspace.");
-          const local = await localClient(options);
-          await assertSupported(local, controller.signal);
-          const source = await ctx.session.get({ sessionID });
-          const connected = await local.session.get({ sessionID }, { signal: controller.signal });
-          if (
-            connected.location.directory !== source.location.directory ||
-            connected.time.created !== source.time.created
-          ) {
-            throw new Error(
-              "/cloud can't reach the OpenCode server holding this session (opencode --standalone uses a private one). Run `opencode serve --port 4096`, open it with `opencode --server http://127.0.0.1:4096`, and set the plugin's localServerUrl to that address.",
-            );
-          }
-          const client = await signedIn(local, sessionID, options, controller.signal);
-          const message = prompt.text.trim();
-          const previous = await moveOf(sessionID);
-          if (previous && !(await workspaceGone(client, previous.workspaceId))) {
-            const woken = await withProgress(sessionID, TO_CLOUD, (progress, signal) =>
-              progress("Starting the cloud workspace").then(async () => {
-                await client.workspaces.ensureRunning(previous.workspaceId, { signal });
-                if (message) await sendToCloud(client, previous, message, signal);
-              }),
-            );
-            if (woken === CANCELLED) return;
-            await showConnection(
-              local,
-              client,
-              sessionID,
-              previous.workspaceId,
-              controller.signal,
-              Boolean(message),
-            );
-            return;
-          }
-          if (previous) await closeMove(previous);
-          await suggestModels(local, client, sessionID, controller.signal);
-          const moved = await withProgress(sessionID, TO_CLOUD, (progress, signal) =>
-            handoffSession(
-              sessionID,
-              { local, gitterm: client, options, signal, progress },
-              message,
-            ),
-          );
-          if (moved === CANCELLED) return;
-          await refresh();
-          await showConnection(
-            local,
-            client,
-            sessionID,
-            moved.workspaceID,
-            controller.signal,
-            true,
-          );
-        } catch (error) {
-          if (!(error instanceof HandoffCancelled)) throw error;
-        } finally {
-          busy.delete(sessionID);
-        }
+        await move(sessionID, prompt.text.trim());
       },
     });
     // Commands are listed once per project; a CLI move may happen later.
@@ -260,9 +344,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
       name: "cloud-return",
       description: "Bring this session and its changes back from its GitTerm cloud workspace",
       async execute({ sessionID }) {
-        if (busy.has(sessionID))
-          throw new Error("A cloud handoff is already in progress for this session.");
-        busy.add(sessionID);
+        begin(sessionID);
         try {
           const previous = await moveOf(sessionID);
           if (!previous)
@@ -307,9 +389,11 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   // While a session lives in the cloud, a message sent here would fork the conversation.
   // Ask first. /cloud and /cloud-return are commands and do not pass through this hook.
   await ctx.session.hook("prompt", async ({ sessionID }) => {
+    requested.delete(sessionID);
+    if (busy.has(sessionID)) throw new Error("Wait for the move to finish or cancel it first.");
     await refresh().catch(() => {});
     const record = await moveOf(sessionID).catch(() => undefined);
-    if (!record || busy.has(sessionID)) return;
+    if (!record) return;
     // If the question cannot be asked, let the message through rather than lock the session.
     const local = await localClient(options).catch(() => undefined);
     if (!local) return;

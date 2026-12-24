@@ -161,12 +161,22 @@ export async function moveToCloud(
     fromSession: boolean;
     /** Stop a working session first (where the agent can), instead of refusing. */
     stopIfBusy?: boolean;
+    /**
+     * Leave the session idle in the cloud until the user's next prompt, instead of starting a
+     * turn. The agent still learns it moved. Can't be combined with `message`, and throws for
+     * agents without `canWaitForPrompt`.
+     */
+    waitForPrompt?: boolean;
     /** The workspace's name, locked against agent renames; the session's title by default. */
     name?: string;
     /** Called once the workspace exists, before anything else happens in it. */
     created?(workspaceId: string): Promise<void>;
   },
 ) {
+  if (options.waitForPrompt && !deps.agent.canWaitForPrompt)
+    throw new Error(`${deps.agent.label} can't wait for a prompt after a move.`);
+  if (options.waitForPrompt && options.message?.trim())
+    throw new Error("A move that waits for a prompt can't start with a message.");
   // One workspace per session: a second move would bill a second one, so a move in flight
   // anywhere on this machine holds the session until its record is saved.
   const release = await claimMove(deps.agent.key, options.ref);
@@ -290,10 +300,15 @@ async function move(
       );
 
     signal?.throwIfAborted();
-    await progress("Starting the agent in the cloud");
+    await progress(
+      options.waitForPrompt
+        ? "Preparing the agent in the cloud"
+        : "Starting the agent in the cloud",
+    );
     await agent.session(remote).notify({
       ref: imported.ref,
       where: "cloud",
+      ...(options.waitForPrompt ? { waitForPrompt: true } : {}),
       message: [
         `[GitTerm] This conversation moved from the user's machine (checkout ${root}) to a GitTerm cloud workspace. The working directory is now ${cloudCwd}.`,
         "Earlier messages ran on the user's machine: paths, processes and tool output in them describe that machine, and the command that moved you ended there.",
@@ -305,9 +320,13 @@ async function move(
               "GitTerm could not reach the repository's remote, so this checkout has none: git push and pull won't work here.",
             ]
           : []),
-        "",
-        options.message?.trim() ||
-          "Continue the task you were working on. If it is done, say so briefly and wait.",
+        ...(options.waitForPrompt
+          ? []
+          : [
+              "",
+              options.message?.trim() ||
+                "Continue the task you were working on. If it is done, say so briefly and wait.",
+            ]),
       ].join("\n"),
     });
 

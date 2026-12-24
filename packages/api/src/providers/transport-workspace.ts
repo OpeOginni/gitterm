@@ -200,7 +200,14 @@ export class TransportWorkspaceProvider implements ComputeProvider {
           ? []
           : setupCommands,
       name: repo?.name ?? "workspace",
-      ...(repo ? { checkout: checkout(repo, ref, config.snapshot) } : {}),
+      ...(repo
+        ? {
+            checkout: {
+              ...checkout(repo, ref, config.snapshot),
+              filesDuringClone: !(config.snapshot ?? snapshot),
+            },
+          }
+        : {}),
       files: spec?.agent.files ?? [],
       beforeAgent: spec?.beforeAgentCommand,
       accessCredentialCommand: spec?.agent.serve?.accessCredentialCommand,
@@ -325,7 +332,8 @@ function checkout(
   const url = repo.url.endsWith(".git") ? repo.url : `${repo.url}.git`;
   const inlineAuth = inlineGitAuthCommands(repo);
   const base = repo.baseCommit
-    ? ` && GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin ${repo.baseCommit} && git checkout --detach ${repo.baseCommit}`
+    ? // The clone nearly always has it, so the fetch, another round trip, is only a fallback.
+      ` && { git cat-file -e ${repo.baseCommit}^{commit} 2>/dev/null || GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin ${repo.baseCommit}; } && git checkout --detach ${repo.baseCommit}`
     : "";
   return {
     auth: inlineAuth?.configure ?? (repo.authToken ? GITHUB_APP_CREDENTIAL_HELPER : undefined),
