@@ -176,3 +176,26 @@ test("a sandbox started from a snapshot is on the machine the snapshot was saved
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an unreadable snapshot list stops before a sandbox is created", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gitterm-setup-"));
+  let created = 0;
+  const client = createSandboxClient({
+    backend: {
+      identity: { mode: "direct", provider: "e2b", account: "mine" },
+      list: async () => [],
+      create: async () => created++,
+    } as unknown as SandboxBackend,
+    store: createFileSandboxStore(path.join(root, "state")),
+    setupSnapshots: {
+      ...createFileSetupSnapshotStore(path.join(root, "state", "setup")),
+      list: async () => Promise.reject(new Error("unreadable")),
+    },
+  });
+  try {
+    await expect(client.create({ snapshot: "snap1" })).rejects.toThrow("unreadable");
+    expect(created).toBe(0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

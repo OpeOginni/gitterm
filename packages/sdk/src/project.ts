@@ -23,7 +23,7 @@ export type ProjectSettings = {
   /** Moving sessions to cloud workspaces. On unless turned off. */
   cloud: boolean;
   /** What the user chose "Always" for there; see `projectApproves`. */
-  approved: string[];
+  approvals: string[];
   /** The project root the switches are saved for, or null when none are. */
   root: string | null;
 };
@@ -36,7 +36,7 @@ type Saved = Record<
 
 /** An approval saved before approvals named a machine. */
 const ANY_DEFAULT = "*";
-const approvals = (entry: Saved[string]) =>
+const savedApprovals = (entry: Saved[string]) =>
   entry.approved === true ? [ANY_DEFAULT] : (entry.approved ?? []);
 
 export function projectsFilePath(): string {
@@ -78,10 +78,10 @@ export function projectSettings(directory: string): ProjectSettings {
       return {
         sandbox: entry.sandbox !== false,
         cloud: entry.cloud !== false,
-        approved: approvals(entry),
+        approvals: savedApprovals(entry),
         root: dir,
       };
-    if (path.dirname(dir) === dir) return { sandbox: true, cloud: true, approved: [], root: null };
+    if (path.dirname(dir) === dir) return { sandbox: true, cloud: true, approvals: [], root: null };
   }
 }
 
@@ -112,8 +112,8 @@ export const setProjectFeatures = (root: string, features: ProjectFeature[], on:
  * that machine, with `default` for the account's default one. `<account>` alone uploads to and
  * applies files from that account's sandboxes, which approving any of its machines also covers.
  */
-export const projectApproves = ({ approved }: ProjectSettings, scope: string) =>
-  approved.some((saved) => {
+export const projectApproves = ({ approvals }: ProjectSettings, scope: string) =>
+  approvals.some((saved) => {
     const creates = scope.includes("/");
     if (saved === ANY_DEFAULT) return !creates || scope.endsWith("/default");
     return saved === scope || (!creates && saved.startsWith(`${scope}/`));
@@ -122,7 +122,7 @@ export const projectApproves = ({ approved }: ProjectSettings, scope: string) =>
 /** Saves "Always" for `scope` (see `projectApproves`) in the project at `root`. */
 export const approveProject = (root: string, scope: string) =>
   update(root, (entry) => {
-    entry.approved = [...new Set([...approvals(entry), scope])];
+    entry.approved = [...new Set([...savedApprovals(entry), scope])];
   });
 
 /** Forgets everything saved for the project at `root`: all on, and asking again. */

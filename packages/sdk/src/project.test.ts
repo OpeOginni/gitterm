@@ -38,7 +38,7 @@ test("approving a machine covers that machine and uploads to its account, nothin
 
   approveProject(checkout, "gitterm/gpu-t4");
   approveProject(checkout, "gitterm/gpu-t4");
-  expect(projectSettings(checkout).approved).toEqual(["gitterm/default", "gitterm/gpu-t4"]);
+  expect(projectSettings(checkout).approvals).toEqual(["gitterm/default", "gitterm/gpu-t4"]);
   resetProject(checkout);
   expect(approves("gitterm/default")).toBe(false);
 });

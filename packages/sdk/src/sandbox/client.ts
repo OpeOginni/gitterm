@@ -361,6 +361,9 @@ export function createSandboxClient(options: {
         );
       const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
       const repo = input.project ? await checkoutName(input.project) : null;
+      // Before creating: a failure after it would leave the sandbox billing and untracked.
+      const machine =
+        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : "default");
       const info = await backend.create({
         machine: input.machine,
         name: input.name,
@@ -374,8 +377,6 @@ export function createSandboxClient(options: {
           ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
-      const machine =
-        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : "default");
       const record: SandboxRecord = {
         ...recordFrom(info, null),
         ...(machine ? { machine } : {}),

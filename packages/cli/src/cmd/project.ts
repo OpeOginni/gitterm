@@ -41,7 +41,7 @@ export async function runProjectStatus(args: { json?: boolean }) {
       );
     if (settings.sandbox)
       console.log(
-        `Sandbox steps: ask before creating, syncing and applying${settings.approved.length ? `, except on ${settings.approved.map(describeScope).join(", ")}` : ""}`,
+        `Sandbox steps: ask before creating, syncing and applying${settings.approvals.length ? `, except on ${settings.approvals.map(describeScope).join(", ")}` : ""}`,
       );
     if (settings.root) console.log(chalk.dim(`Set for ${settings.root} in ${projectsFilePath()}`));
   } catch (error) {
