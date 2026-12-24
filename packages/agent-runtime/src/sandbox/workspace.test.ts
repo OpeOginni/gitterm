@@ -265,7 +265,7 @@ describe("provisionWorkspace", () => {
     create: { labels: {}, timeoutMs: 60_000 },
     name: "app",
     setupCommands: ["npm install -g agent"],
-    checkout: { auth: "sign-in", command: "git clone url ." },
+    checkout: { auth: "sign-in", command: "git clone url .", filesDuringClone: true },
     files: [],
     serve: { command: "serve", port: 4096 },
   };
@@ -367,6 +367,69 @@ describe("provisionWorkspace", () => {
     expect(await cloneWaits(pi)).toBe(false);
   });
 
+  test("no file is written before the clone ends unless the machine is known to be new", async () => {
+    const { filesDuringClone: _, ...checkout } = plan.checkout!;
+    const files = [{ path: "~/.claude/settings.json", contentBase64: "" }];
+    const cases: Record<string, Partial<WorkspacePlan>> = {
+      "not asked for": { checkout },
+      "asked not to": { checkout: { ...checkout, filesDuringClone: false } },
+      "from a snapshot": { create: { ...plan.create, snapshot: "snap" } },
+      "borrowed sandbox": { existingId: "vm" },
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      const { transport, events, runs } = sandbox("daytona", undefined, /git clone/);
+      await provisionWorkspace(transport, { ...plan, files, ...change });
+      expect([name, events.filter((event) => /^(clone|write)/.test(event))]).toEqual([
+        name,
+        ["clone:start", "clone:end", "write:start", "write:end"],
+      ]);
+      expect(targets(runs)).toContain("settings.json");
+      // The preview needn't wait.
+      expect(events.indexOf("preview")).toBeLessThan(events.indexOf("clone:end"));
+    }
+  });
+
+  test("on a new machine only files in agents' own directories are written during the clone", async () => {
+    const { transport, events, runs } = sandbox("daytona", undefined, /git clone/);
+    const early = ["~/.claude/a", "~/.config/opencode/b", "/run/gitterm/c"];
+    const late = ["~/.gitconfig", "~/.claude/../app/d", "~/.config/e"];
+    await provisionWorkspace(transport, {
+      ...plan,
+      files: [...early, ...late].map((name) => ({ path: name, contentBase64: "" })),
+    });
+    expect(events.filter((event) => /^(clone|write)/.test(event))).toEqual([
+      "clone:start",
+      "write:start",
+      "write:end",
+      "clone:end",
+      "write:start",
+      "write:end",
+    ]);
+    const [first, second] = runs.filter(({ env }) => env).map(({ command }) => command);
+    for (const name of [...early, "~/.gitterm/resume.sh"])
+      expect(first).toContain(name.replace("~", ""));
+    for (const name of late) {
+      expect(first).not.toContain(name.replace("~", ""));
+      expect(second).toContain(name.replace("~", ""));
+    }
+  });
+
+  test("a checkout in the home can take an agent directory's name", async () => {
+    // Boat clones into the home directory. macOS ignores case.
+    for (const name of [".claude", ".Claude"]) {
+      const { transport, runs } = sandbox("boat", undefined, /git clone/);
+      await provisionWorkspace(transport, {
+        ...plan,
+        name,
+        files: [{ path: "~/.claude/settings.json", contentBase64: "" }],
+      });
+      const [first, second] = runs.filter(({ env }) => env).map(({ command }) => command);
+      expect(first).toContain("resume.sh");
+      expect(first).not.toContain("settings.json");
+      expect(second).toContain("settings.json");
+    }
+  });
+
   test("files inside the checkout wait for the clone, however their path is written", async () => {
     const file = (name: string, more = {}) => ({ path: name, contentBase64: "", ...more });
     const { transport, runs } = sandbox();
@@ -377,7 +440,7 @@ describe("provisionWorkspace", () => {
         file("/workspace/app/absolute"),
         // The image's home may be /workspace, so this can be the checkout.
         file("~/app/home"),
-        file("~/.config/outside"),
+        file("~/.config/opencode/outside"),
       ],
     });
     const clone = runs.findIndex(({ command }) => command.includes("git clone"));
@@ -432,6 +495,7 @@ describe("provisionWorkspace", () => {
     };
     await provisionWorkspace(transport, {
       ...plan,
+      checkout: { command: "git clone url ." },
       files: [
         { path: "~/a", contentBase64: encode("a") },
         { path: "~/b", contentBase64: encode("b"), mode: 0o600 },

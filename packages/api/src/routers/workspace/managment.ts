@@ -134,6 +134,7 @@ import {
 import { getWorkspaceRouteAccess } from "../../service/workspace-route-access";
 import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
+import { notBeingCreated } from "../../service/workspace-lifecycle";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
 import {
@@ -3698,20 +3699,22 @@ export const workspaceRouter = router({
           };
           return workspaceCreateLogger.step(
             `provision-workspace provider=${providerKey} persistent=${effectivePersistent}`,
-            // Held while the provider works: its handle may be published before it finishes.
             () =>
-              holdWorkspaceOperation(workspaceId, () =>
-                effectivePersistent
-                  ? computeProvider.createPersistentWorkspace({
-                      ...config,
-                      persistent: effectivePersistent,
-                    })
-                  : computeProvider.createWorkspace(config),
-              ),
+              effectivePersistent
+                ? computeProvider.createPersistentWorkspace({
+                    ...config,
+                    persistent: effectivePersistent,
+                  })
+                : computeProvider.createWorkspace(config),
           );
         };
-        const workspaceInfo = await provision(startSnapshot?.externalSnapshotId ?? undefined).catch(
-          async (error: unknown) => {
+        // Held while the provider works: its handle may be published before it finishes. One hold
+        // covers the snapshot's machine, its removal and the fresh one that replaces it, so the
+        // provider reporting the first one gone doesn't end the workspace in between.
+        const workspaceInfo = await holdWorkspaceOperation(workspaceId, async () => {
+          try {
+            return await provision(startSnapshot?.externalSnapshotId ?? undefined);
+          } catch (error) {
             // A caller that asked for the snapshot is told, and decides. One that didn't can't
             // know to turn it off, so a snapshot that no longer starts is left out here.
             if (!startSnapshot || input.useProjectSnapshot || !mayStartFresh(error)) throw error;
@@ -3722,24 +3725,38 @@ export const workspaceRouter = router({
               })
               .from(workspace)
               .where(eq(workspace.id, workspaceId));
-            // Deleted meanwhile, or the failed machine can't be confirmed gone: stop, so that
-            // its handle stays on the row for the cleanup queue.
+            // Deleted meanwhile: its handle stays on the row for the cleanup queue.
             if (current?.status !== "pending") throw error;
-            if (current.externalInstanceId)
-              await computeProvider.terminateWorkspace(current.externalInstanceId).catch(() => {
+            const failedMachine = current.externalInstanceId;
+            // Off the row before it is deleted, so a late event about it matches nothing.
+            const [released] = await db
+              .update(workspace)
+              .set({ externalInstanceId: "", snapshotId: null, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(workspace.id, workspaceId),
+                  eq(workspace.status, "pending"),
+                  eq(workspace.externalInstanceId, failedMachine),
+                ),
+              )
+              .returning({ id: workspace.id });
+            if (!released) throw error;
+            if (failedMachine)
+              await computeProvider.terminateWorkspace(failedMachine).catch(async () => {
+                // Not confirmed gone: stop, with its handle back for the cleanup queue.
+                await db
+                  .update(workspace)
+                  .set({ externalInstanceId: failedMachine, updatedAt: new Date() })
+                  .where(eq(workspace.id, workspaceId));
                 throw error;
               });
             workspaceCreateLogger.log(
               `project-snapshot-failed snapshotId=${startSnapshot.id}; starting fresh`,
             );
-            await db
-              .update(workspace)
-              .set({ externalInstanceId: "", snapshotId: null, updatedAt: new Date() })
-              .where(eq(workspace.id, workspaceId));
             startSnapshot = undefined;
             return provision(undefined);
-          },
-        );
+          }
+        });
 
         // SDK providers may have captured the agent's own access credential
         // (e.g. a T3 pairing token); it takes the server password's place.
@@ -4254,7 +4271,13 @@ export const workspaceRouter = router({
         const now = new Date();
         const stopped = live.status === "paused" || live.status === "terminated";
         const [reconciled] = await updateWorkspaceStatusAndInvalidate(
-          and(eq(workspace.id, workspaceRecord.id), eq(workspace.status, workspaceRecord.status)),
+          and(
+            eq(workspace.id, workspaceRecord.id),
+            eq(workspace.status, workspaceRecord.status),
+            // A create may have replaced the machine just asked about, or be about to.
+            eq(workspace.externalInstanceId, workspaceRecord.externalInstanceId),
+            live.status === "terminated" ? notBeingCreated(now) : undefined,
+          ),
           {
             status: live.status,
             updatedAt: now,

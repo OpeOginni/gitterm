@@ -512,14 +512,18 @@ const SANDBOX_HANDLE_TTL_MS = 60_000;
  * be used; `usable` is checked again each time a remembered handle is about to be used.
  *
  * A sandbox paused or deleted by another process can stay remembered until the TTL. Every
- * failure on a remembered handle is therefore checked against a new lookup, so it is reported
- * as it would have been without the memory. Boxd and Blaxel wake a paused sandbox for any
- * request, so there a request within the TTL succeeds and wakes it instead of failing.
+ * failure on a remembered handle is therefore checked against the provider, so it is reported
+ * as it would have been without the memory. That must never wake the sandbox: where a lookup
+ * could, `check` only reads whether the sandbox can be used, and rejects like `lookup`.
+ *
+ * Boxd and Blaxel wake a paused sandbox for any request, so there a request within the TTL
+ * succeeds and wakes it instead of failing.
  */
 export function sandboxHandles<T>(
   lookup: (id: string) => Promise<T>,
-  usable: (handle: T) => boolean = () => true,
+  options: { usable?: (handle: T) => boolean; check?: (id: string) => Promise<unknown> } = {},
 ) {
+  const { usable = () => true, check = (id: string) => look(id).handle } = options;
   type Entry = { handle: Promise<T>; until: number };
   const entries = new Map<string, Entry>();
 
@@ -579,14 +583,13 @@ export function sandboxHandles<T>(
       try {
         return await attempt(id, entry, action);
       } catch (error) {
-        const current = look(id);
-        const gone = await current.handle.then(
+        const gone = await check(id).then(
           () => undefined,
           (reason: unknown) => reason,
         );
         if (gone instanceof SandboxProviderError && gone.code === "not_found") throw gone;
         if (gone || !neverStarted(error)) throw error;
-        return attempt(id, current, action);
+        return attempt(id, known(id) ?? look(id), action);
       }
     },
 

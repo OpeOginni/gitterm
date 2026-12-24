@@ -39,7 +39,10 @@ const failure = (error: unknown, action: string) => {
   });
 };
 
-/** E2B refused the request itself: the sandbox is gone or paused, or its access token changed. */
+/**
+ * The connection was refused: the sandbox is gone or paused, or its access token changed. It
+ * doesn't prove that a command never started, so only file requests are repeated after it.
+ */
 const refused = (error: unknown) =>
   error instanceof AuthenticationError ||
   (error instanceof NotFoundError && error.name !== "FileNotFoundError");
@@ -100,30 +103,51 @@ export function createE2BSandboxTransport(config: {
     }
   }
 
-  /**
-   * Connecting extends a running sandbox's timeout when the requested value is longer,
-   * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
-   * `resuming` is the info a resume has just read, so it isn't read twice.
-   */
-  async function connect(id: string, resuming?: SandboxProviderInfo): Promise<Connection> {
-    const current = resuming ?? (await info(id));
+  /** When a sandbox that can still be used ends. */
+  function deadline(current: SandboxProviderInfo): number {
     if (current.state === "terminated")
       throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
     const expiresAt = Date.parse(current.expiresAt ?? "");
-    const remaining = expiresAt - Date.now();
-    if (!(remaining > 1_000))
+    if (!(expiresAt - Date.now() > 1_000))
       throw new SandboxProviderError("not_found", "The sandbox has reached its lifetime limit.");
-    try {
-      return { sandbox: await Sandbox.connect(id, { ...opts, timeoutMs: remaining }), expiresAt };
-    } catch (error) {
-      throw resuming ? resumeFailure(error) : failure(error, "connect to the sandbox");
-    }
+    return expiresAt;
   }
 
-  // A connection is reused only while the sandbox has lifetime left, as connect() requires.
+  /** Reads a sandbox that work can be sent to. Never connects, which resumes a paused one. */
+  async function running(id: string): Promise<SandboxProviderInfo> {
+    const current = await info(id);
+    if (current.state === "paused")
+      throw new SandboxProviderError("not_found", "The E2B sandbox is paused.");
+    deadline(current);
+    return current;
+  }
+
+  /**
+   * Connecting extends a running sandbox's timeout when the requested value is longer,
+   * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
+   * `current` is the info just read. Connecting resumes a paused sandbox, so only `resume`
+   * passes one.
+   */
+  async function connect(id: string, current: SandboxProviderInfo): Promise<Connection> {
+    const expiresAt = deadline(current);
+    const timeoutMs = expiresAt - Date.now();
+    return { sandbox: await Sandbox.connect(id, { ...opts, timeoutMs }), expiresAt };
+  }
+
   const connections = sandboxHandles<Connection>(
-    connect,
-    ({ expiresAt }) => expiresAt - Date.now() > 1_000,
+    async (id) => {
+      const current = await running(id);
+      try {
+        return await connect(id, current);
+      } catch (error) {
+        throw failure(error, "connect to the sandbox");
+      }
+    },
+    {
+      // A connection is reused only while the sandbox has lifetime left, as connect() requires.
+      usable: ({ expiresAt }) => expiresAt - Date.now() > 1_000,
+      check: running,
+    },
   );
 
   return {
@@ -285,24 +309,28 @@ export function createE2BSandboxTransport(config: {
 
     async run(id, command, options = {}) {
       try {
-        return await connections.use(
-          id,
-          async ({ sandbox }) => {
-            try {
-              const { exitCode, stdout, stderr } = await sandbox.commands.run(command, {
-                cwd: options.cwd,
-                envs: options.env,
-                timeoutMs: options.timeoutMs ?? 60_000,
-              });
-              return { exitCode, stdout, stderr };
-            } catch (error) {
-              if (!(error instanceof CommandExitError)) throw error;
-              return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
-            }
-          },
-          refused,
-        );
+        // Never repeated: no error proves that the command didn't start.
+        return await connections.use(id, async ({ sandbox }) => {
+          try {
+            const { exitCode, stdout, stderr } = await sandbox.commands.run(command, {
+              cwd: options.cwd,
+              envs: options.env,
+              timeoutMs: options.timeoutMs ?? 60_000,
+            });
+            return { exitCode, stdout, stderr };
+          } catch (error) {
+            if (!(error instanceof CommandExitError)) throw error;
+            return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
+          }
+        });
       } catch (error) {
+        // `use` already reported a sandbox that is gone or paused. Callers stop on `not_found`
+        // and `auth`, but the next command gets a new connection.
+        if (refused(error))
+          throw new SandboxProviderError(
+            "provider",
+            "The connection to the E2B sandbox was lost before the command finished. Run it again.",
+          );
         throw failure(error, "run a command");
       }
     },

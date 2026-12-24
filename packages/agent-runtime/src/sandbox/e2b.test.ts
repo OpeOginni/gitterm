@@ -3,6 +3,7 @@ import {
   AuthenticationError,
   CommandExitError,
   FileNotFoundError,
+  NotFoundError,
   Sandbox,
   SandboxNotFoundError,
   TimeoutError,
@@ -52,8 +53,10 @@ const sandbox = {
   trafficAccessToken: "tok",
   getHost: (port: number) => `${port}-sbx1.e2b.app`,
 };
+/** Reads the sandbox's state without connecting, which would resume a paused one. */
+const CHECK = ["getInfo", "gotInfo"];
 /** What one lookup costs. */
-const LOOKUP = ["getInfo", "gotInfo", "connect"];
+const LOOKUP = [...CHECK, "connect"];
 const ran = (command: string) => [`run ${command}`, `ran ${command}`];
 
 /**
@@ -106,6 +109,8 @@ function isolated() {
       ) => {
         calls.push("connect");
         connectTimeouts.push(options.timeoutMs);
+        // As E2B does: connecting resumes a paused sandbox.
+        live.state = "running";
         return sandbox;
       }) as never),
       spyOn(Sandbox, "kill").mockImplementation((async () => {
@@ -280,9 +285,31 @@ function isolated() {
     await transport.run("sbx1", "a");
     live.state = "paused";
     await transport.info("sbx1");
+    live.state = "running";
     calls.length = 0;
     await transport.run("sbx1", "b");
     expect(calls).toEqual([...LOOKUP, ...ran("b")]);
+  });
+
+  test("no work wakes a paused sandbox: only resume does", async () => {
+    live.state = "paused";
+    // Past the end E2B gave it, as a sandbox that paused at its timeout is.
+    live.endAt = new Date(Date.now() - 1_000);
+    const work: (() => Promise<unknown>)[] = [
+      () => transport.run("sbx1", "a"),
+      () => transport.writeFile("sbx1", "/f", new Uint8Array()),
+      () => transport.writeFiles!("sbx1", [{ path: "/f", data: new Uint8Array() }]),
+      () => transport.readFile("sbx1", "/f"),
+      () => transport.preview("sbx1", 3000),
+    ];
+    for (const attempt of work) {
+      calls.length = 0;
+      await expect(attempt()).rejects.toMatchObject({
+        code: "not_found",
+        message: "The E2B sandbox is paused.",
+      });
+      expect(calls).toEqual(CHECK);
+    }
   });
 
   test("a non-zero exit is a result and keeps the connection", async () => {
@@ -306,13 +333,50 @@ function isolated() {
   };
 
   for (const error of [new SandboxNotFoundError("gone"), new AuthenticationError("old token")])
-    test(`a command a stale connection refused (${error.name}) runs once more`, async () => {
+    test(`a command refused (${error.name}) by a running sandbox is not repeated`, async () => {
       await transport.run("sbx1", "a");
       calls.length = 0;
       probe = once(error);
+      // It may have started, so the caller decides. Not `not_found`: the sandbox is running.
+      await expect(transport.run("sbx1", "b")).rejects.toMatchObject({
+        code: "provider",
+        message: expect.stringContaining("Run it again"),
+      });
+      expect(calls).toEqual(["run b", ...CHECK]);
+      calls.length = 0;
       expect((await transport.run("sbx1", "b")).exitCode).toBe(0);
-      expect(calls).toEqual(["run b", ...LOOKUP, ...ran("b")]);
+      expect(calls).toEqual([...LOOKUP, ...ran("b")]);
     });
+
+  for (const error of [new NotFoundError("404"), new SandboxNotFoundError("gone")])
+    test(`a sandbox paused elsewhere stays paused after a command fails (${error.name})`, async () => {
+      await transport.run("sbx1", "a");
+      live.state = "paused";
+      calls.length = 0;
+      probe = once(error);
+      await expect(transport.run("sbx1", "b")).rejects.toMatchObject({
+        code: "not_found",
+        message: "The E2B sandbox is paused.",
+      });
+      expect(calls).toEqual(["run b", ...CHECK]);
+      expect(live.state).toBe("paused");
+    });
+
+  test("a file request on a sandbox paused elsewhere is not repeated", async () => {
+    for (const attempt of [
+      () => transport.writeFile("sbx1", "/f", new Uint8Array()),
+      () => transport.readFile("sbx1", "/f"),
+    ]) {
+      live.state = "running";
+      await transport.run("sbx1", "a");
+      live.state = "paused";
+      calls.length = 0;
+      write = once(new TimeoutError("502"));
+      await expect(attempt()).rejects.toMatchObject({ code: "not_found" });
+      expect(calls.slice(1)).toEqual(CHECK);
+    }
+    expect(live.state).toBe("paused");
+  });
 
   test("a command that may have started is never repeated", async () => {
     await transport.run("sbx1", "a");
@@ -327,12 +391,12 @@ function isolated() {
     }
   });
 
-  test("an upload a stopped sandbox timed out on is repeated on a new connection", async () => {
+  test("an upload that timed out on a running sandbox is repeated on a new connection", async () => {
     await transport.run("sbx1", "a");
     calls.length = 0;
     write = once(new TimeoutError("502"));
     await transport.writeFile("sbx1", "/f", new Uint8Array());
-    expect(calls).toEqual(["write /f", ...LOOKUP, "write /f"]);
+    expect(calls).toEqual(["write /f", ...CHECK, ...LOOKUP, "write /f"]);
   });
 
   test("a missing file is not a stale connection", async () => {

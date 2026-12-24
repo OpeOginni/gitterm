@@ -8,7 +8,12 @@ import {
   providerConfig as providerConfigTable,
   providerType,
 } from "@gitterm/db/schema/provider-config";
-import { sandboxSnapshot, usageSession, workspace } from "@gitterm/db/schema/workspace";
+import {
+  sandboxSnapshot,
+  usageSession,
+  workspace,
+  workspaceTermination,
+} from "@gitterm/db/schema/workspace";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { UNLIMITED_ENTITLEMENTS } from "@gitterm/schema/billing";
 import { TRPCError } from "@trpc/server";
@@ -22,6 +27,7 @@ import * as githubConfig from "../../service/github/config";
 import * as catalog from "../../service/integrations/catalog";
 import * as mcp from "../../service/integrations/mcp";
 import * as proxyCache from "../../service/proxy-cache";
+import { settleProviderLifecycleEvent } from "../../service/workspace-lifecycle";
 import { workspaceRouter } from "./managment";
 
 /**
@@ -51,7 +57,12 @@ let provisioned: Record<string, any>[] = [];
 let provisionedAt = 0;
 /** Why the provider can't start a machine with this config, when it can't. */
 let refuse: (config: Record<string, any>) => Error | undefined = () => undefined;
+/** Runs while the provider sets up a machine whose handle is recorded, and while it deletes one. */
+let settingUp: (handle: string, config: Record<string, any>) => Promise<unknown> = async () => {};
+let terminating: (handle: string) => Promise<unknown> = async () => {};
 const terminated: string[] = [];
+/** The handle of a refused machine. New for each test: cleanup of an earlier one may still run. */
+let broken = "";
 let allowed = true;
 /** Overrides GitHub's response for a request. */
 let github: (request: { method: string; path: string; body: any }) => Response | undefined;
@@ -75,6 +86,42 @@ async function create(input: Record<string, unknown> = {}) {
   } as never);
 }
 
+/** The provider reports a machine gone, as Compute's event stream and webhooks do. */
+const reportGone = (handle: string) =>
+  settleProviderLifecycleEvent({
+    where: eq(workspace.externalInstanceId, handle),
+    kind: "terminated",
+    eventDate: new Date(),
+  });
+
+const workspaceRow = async (id: string) =>
+  (await db.select().from(workspace).where(eq(workspace.id, id)))[0]!;
+
+/** Runs with a kept project snapshot for the repository, which creates start from by default. */
+async function withProjectSnapshot(run: (snapshotId: string) => Promise<void>) {
+  const [agent] = await db.select().from(agentType).where(eq(agentType.key, "opencode"));
+  const [catalogImage] = await db.select().from(image).where(eq(image.agentTypeId, agent!.id));
+  const plain = (await create()).workspace;
+  const [snapshot] = await db
+    .insert(sandboxSnapshot)
+    .values({
+      userId,
+      cloudProviderId: plain.cloudProviderId,
+      machineProfileId: plain.machineProfileId,
+      imageId: catalogImage!.id,
+      label: "acme/app",
+      repositoryUrl: plain.repositoryUrl,
+      externalSnapshotId: "snap-1",
+    })
+    .returning();
+  provisioned = [];
+  try {
+    await run(snapshot!.id);
+  } finally {
+    await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, snapshot!.id));
+  }
+}
+
 beforeAll(async () => {
   if (!testUrl) return;
   const { privateKey } = generateKeyPairSync("rsa", {
@@ -88,11 +135,15 @@ beforeAll(async () => {
     provisioned.push(config);
     const refusal = refuse(config);
     if (refusal) {
-      await config.onProvisioned({ externalServiceId: "sandbox:e2b:broken" });
+      await config.onProvisioned({ externalServiceId: broken });
+      await settingUp(broken, config);
       throw refusal;
     }
+    const externalServiceId = `sandbox:e2b:${randomUUID()}`;
+    await config.onProvisioned({ externalServiceId });
+    await settingUp(externalServiceId, config);
     return {
-      externalServiceId: `sandbox:e2b:${randomUUID()}`,
+      externalServiceId,
       upstreamUrl: "https://4096-fake.e2b.app",
       domain: "",
       serviceCreatedAt: new Date(),
@@ -125,7 +176,11 @@ beforeAll(async () => {
     spyOn(providers, "getProviderByCloudProviderId").mockResolvedValue({
       createWorkspace: provision,
       createPersistentWorkspace: provision,
-      terminateWorkspace: async (id: string) => void terminated.push(id),
+      terminateWorkspace: async (id: string) => {
+        terminated.push(id);
+        await terminating(id);
+      },
+      getStatus: async () => ({ status: "terminated" }),
     } as never),
     spyOn(proxyCache, "invalidateProxyCacheForWorkspace").mockResolvedValue(),
     spyOn(proxyCache, "invalidateAllProxyRouteAccessCache").mockResolvedValue(),
@@ -222,7 +277,10 @@ beforeEach(() => {
   allowed = true;
   github = () => undefined;
   refuse = () => undefined;
+  settingUp = async () => {};
+  terminating = async () => {};
   terminated.length = 0;
+  broken = `sandbox:e2b:broken-${randomUUID()}`;
 });
 
 afterAll(async () => {
@@ -301,24 +359,8 @@ integration("lists the user's connections once, and logs how long each step took
 });
 
 integration("a kept project snapshot is used by default, but never decides a create", async () => {
-  const [agent] = await db.select().from(agentType).where(eq(agentType.key, "opencode"));
-  const [catalogImage] = await db.select().from(image).where(eq(image.agentTypeId, agent!.id));
-  const [plain] = [(await create()).workspace];
-  const [snapshot] = await db
-    .insert(sandboxSnapshot)
-    .values({
-      userId,
-      cloudProviderId: plain!.cloudProviderId,
-      machineProfileId: plain!.machineProfileId,
-      imageId: catalogImage!.id,
-      label: "acme/app",
-      repositoryUrl: plain!.repositoryUrl,
-      externalSnapshotId: "snap-1",
-    })
-    .returning();
-  try {
-    provisioned = [];
-    expect((await create()).workspace.snapshotId).toBe(snapshot!.id);
+  await withProjectSnapshot(async (snapshotId) => {
+    expect((await create()).workspace.snapshotId).toBe(snapshotId);
     await create({ useProjectSnapshot: true });
     expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1", "snap-1"]);
 
@@ -336,9 +378,9 @@ integration("a kept project snapshot is used by default, but never decides a cre
         : undefined;
     const fresh = await create();
     expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1", undefined]);
-    expect(terminated).toEqual(["sandbox:e2b:broken"]);
+    expect(terminated).toEqual([broken]);
     expect(fresh.workspace).toMatchObject({ status: "running", snapshotId: null });
-    expect(fresh.workspace.externalInstanceId).not.toBe("sandbox:e2b:broken");
+    expect(fresh.workspace.externalInstanceId).not.toBe(broken);
 
     // A caller that asked for it is told instead.
     provisioned = [];
@@ -357,9 +399,96 @@ integration("a kept project snapshot is used by default, but never decides a cre
       await expect(create()).rejects.toThrow(message);
       expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1"]);
     }
-  } finally {
-    await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, snapshot!.id));
-  }
+  });
+});
+
+const brokenCheckout = (config: Record<string, any>) =>
+  config.snapshot
+    ? new WorkspaceProvisionError(
+        "INTERNAL_SERVER_ERROR",
+        "Couldn't refresh the project snapshot's checkout: Unable to create '.git/index.lock'",
+      )
+    : undefined;
+
+integration(
+  "losing the snapshot's machine doesn't end the workspace that replaces it",
+  async () => {
+    await withProjectSnapshot(async () => {
+      refuse = brokenCheckout;
+      const settled: unknown[] = [];
+      let polled: unknown;
+      // While the first attempt deletes its machine, whose handle the workspace still has.
+      settingUp = async (_handle, config) => {
+        if (config.snapshot) {
+          settled.push(await reportGone(broken));
+          // A client waiting for the workspace asks the provider, which says the same.
+          polled = await caller()
+            .ensureRunning({ workspaceId: config.workspaceId, timeoutMs: 1_000 })
+            .catch((error: unknown) => error);
+        } else {
+          expect((await workspaceRow(config.workspaceId)).operationLeaseUntil).not.toBeNull();
+          settled.push(await reportGone(broken));
+        }
+      };
+      // While the fallback makes sure it is gone.
+      terminating = async (handle) => settled.push(await reportGone(handle));
+      const { workspace: fresh } = await create();
+      // And once the workspace runs on the fresh machine.
+      settled.push(await reportGone(broken));
+
+      expect(settled).toEqual([[], [], [], []]);
+      expect(String(polled)).toContain("WORKSPACE_START_TIMEOUT");
+      expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1", undefined]);
+      expect(terminated.filter((handle) => handle === broken)).toHaveLength(1);
+      const row = await workspaceRow(fresh.id);
+      expect(row).toMatchObject({
+        status: "running",
+        snapshotId: null,
+        terminatedAt: null,
+        operationLeaseUntil: null,
+        externalInstanceId: fresh.externalInstanceId,
+      });
+      expect(row.externalInstanceId).not.toBe(broken);
+
+      // Its own machine going still ends it.
+      expect(await reportGone(row.externalInstanceId)).toHaveLength(1);
+      expect((await workspaceRow(fresh.id)).status).toBe("terminated");
+    });
+  },
+  15_000,
+);
+
+integration("a snapshot's machine that can't be deleted stays queued for cleanup", async () => {
+  await withProjectSnapshot(async () => {
+    refuse = brokenCheckout;
+    terminating = async () => {
+      throw new Error("E2B is unavailable");
+    };
+    await expect(create()).rejects.toThrow("Couldn't refresh the project snapshot's checkout");
+    expect(provisioned).toHaveLength(1);
+    const { workspaceId } = provisioned[0]!;
+    expect(await workspaceRow(workspaceId)).toMatchObject({
+      status: "terminated",
+      externalInstanceId: broken,
+    });
+    expect(
+      await db
+        .select()
+        .from(workspaceTermination)
+        .where(eq(workspaceTermination.workspaceId, workspaceId)),
+    ).toHaveLength(1);
+  });
+});
+
+integration("deleting the workspace while its snapshot fails starts no fresh machine", async () => {
+  await withProjectSnapshot(async () => {
+    refuse = brokenCheckout;
+    settingUp = (_handle, config) => caller().deleteWorkspace({ workspaceId: config.workspaceId });
+    await expect(create()).rejects.toThrow();
+    expect(provisioned).toHaveLength(1);
+    expect(terminated.filter((handle) => handle === broken)).toHaveLength(1);
+    expect((await workspaceRow(provisioned[0]!.workspaceId)).status).toBe("terminated");
+  });
 });
 
 integration(

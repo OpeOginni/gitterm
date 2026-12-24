@@ -199,7 +199,15 @@ export class TransportWorkspaceProvider implements ComputeProvider {
           ? []
           : setupCommands,
       name: repo?.name ?? "workspace",
-      ...(repo ? { checkout: checkout(repo, ref, config.snapshot) } : {}),
+      ...(repo
+        ? {
+            checkout: {
+              ...checkout(repo, ref, config.snapshot),
+              // A snapshot's disk may hold symlinks from the agent's folders into the checkout.
+              filesDuringClone: !(config.snapshot ?? snapshot),
+            },
+          }
+        : {}),
       files: spec?.agent.files ?? [],
       beforeAgent: spec?.beforeAgentCommand,
       accessCredentialCommand: spec?.agent.serve?.accessCredentialCommand,
@@ -223,6 +231,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         ref,
         port: plan.serve.port,
         userAccount: Boolean(config.providerConnectionId),
+        fromSnapshot: Boolean(config.snapshot),
       });
     });
     return {
@@ -348,6 +357,21 @@ function checkout(
 /** Failures the user fixes on their own compute account; the router explains them. */
 const ACCOUNT_FAILURES = new Set(["billing", "scope", "auth"]);
 
+/** Git saying the repository is missing or refuses the credentials, over HTTPS or SSH. */
+const REPOSITORY_REFUSED =
+  /authentication failed|could not read (username|password)|invalid username or (password|token)|permission denied \(publickey|permission to \S+ denied|returned error: 40[13]\b|access to repository not granted|correct access rights|repository not found|repository '[^']*' not found|project you were looking for could not be found/i;
+/** Git saying the requested branch, tag or commit does not exist; its wording varies by version. */
+const REF_MISSING =
+  /couldn't find remote ref|remote branch .* not found|pathspec '[^']*' did not match|invalid reference:|does not take a path argument/i;
+
+/**
+ * Whether refreshing a project snapshot's clone failed for a reason a fresh clone shares. Any
+ * other failure (a stale lock, a damaged index) may be the snapshot's own, so it isn't blamed
+ * on the repository: a fresh machine is tried, and that one's clone reports what is left.
+ */
+const repositoryAtFault = (output: string, ref: string | undefined) =>
+  REPOSITORY_REFUSED.test(output) || (Boolean(ref) && REF_MISSING.test(output));
+
 /** A failed step as a message the user can act on. */
 function userFacing(
   error: unknown,
@@ -359,6 +383,8 @@ function userFacing(
     port: number;
     /** On the user's own account, billing and sign-in failures go up as they are. */
     userAccount?: boolean;
+    /** Started from a project snapshot, whose clone is refreshed instead of made. */
+    fromSnapshot?: boolean;
   },
 ): unknown {
   if (!(error instanceof WorkspaceSetupError)) return error;
@@ -384,6 +410,11 @@ function userFacing(
         `Installing the agent on ${label} failed: ${error.output}`,
       );
     case "clone":
+      if (context.fromSnapshot && !repositoryAtFault(error.output, ref))
+        return new WorkspaceProvisionError(
+          "INTERNAL_SERVER_ERROR",
+          `Couldn't refresh the project snapshot's checkout of ${repoUrl}: ${error.output} Save the project snapshot again, or create the workspace without it.`,
+        );
       return new WorkspaceProvisionError(
         "BAD_REQUEST",
         `Couldn't clone ${repoUrl}${ref ? ` (branch ${ref})` : ""}: ${error.output} Check the URL and branch, and that Gitterm can access the repository.`,

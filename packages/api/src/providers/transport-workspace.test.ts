@@ -1,6 +1,6 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   terminated,
   type SandboxCreateInput,
 } from "@gitterm/agent-runtime/sandbox/types";
+import * as sandboxWorkspace from "@gitterm/agent-runtime/sandbox/workspace";
 import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import * as transportModule from "../service/sandbox-transport";
 import * as timeouts from "../service/workspace-timeouts";
@@ -120,9 +121,11 @@ test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox ha
   expect(clone).toStartWith("mkdir -p '/home/user/workspace/app' || exit\n");
   expect(clone).toContain("cd '/home/user/workspace/app' || exit\n");
   expect(clone).toContain("credential.helper");
-  const batch = commands.find(({ command }) => command.includes("sudo -n mkdir -p '/run/gitterm'"));
-  expect(batch?.command).toContain(`"$HOME"'/.config/agent.json'`);
-  expect(batch?.env).toMatchObject({ GITTERM_FILE_0: "e30=", GITTERM_FILE_1: "cw==" });
+  // Contents travel in the env, in one batch or, when some wait for the clone, two.
+  const contentsWith = (part: string) =>
+    Object.values(commands.find(({ command }) => command.includes(part))?.env ?? {});
+  expect(contentsWith("sudo -n mkdir -p '/run/gitterm'")).toContain("cw==");
+  expect(contentsWith(`"$HOME"'/.config/agent.json'`)).toContain("e30=");
   expect(ran.some((command) => command.includes("nohup setsid bash -lc"))).toBe(true);
 
   expect(info).toMatchObject({
@@ -246,6 +249,190 @@ test("a failed clone says why and removes the sandbox", async () => {
     expect(destroyed).toEqual(["sbx1"]);
   } finally {
     failOn = undefined;
+  }
+});
+
+/** Runs `check` with git commands run for real, in a directory standing in for the checkout. */
+async function withRealGit(
+  check: (machine: {
+    git: (...args: string[]) => string;
+    checkout: string;
+    origin: string;
+    /** Creates a workspace from the origin, on what `checkout` holds. */
+    create: (input: { snapshot?: string; branch?: string }) => Promise<unknown>;
+  }) => Promise<void>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "gitterm-checkout-"));
+  const origin = join(root, "app.git");
+  const checkout = join(root, "machine");
+  const env = { ...process.env, HOME: root, GIT_CONFIG_GLOBAL: join(root, ".gitconfig") };
+  const gitIn = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    async run(id: string, command: string) {
+      if (!command.startsWith("mkdir -p '/home/user/workspace/app'")) return fake.run(id, command);
+      try {
+        const script = command.replaceAll("/home/user/workspace/app", checkout);
+        const stdout = execFileSync("bash", ["-c", script], {
+          env,
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+        return { exitCode: 0, stdout, stderr: "" };
+      } catch (error) {
+        const { status, stdout, stderr } = error as Record<"stdout" | "stderr", string> & {
+          status: number;
+        };
+        return { exitCode: status, stdout, stderr };
+      }
+    },
+  } as never);
+  try {
+    await mkdir(origin);
+    gitIn(origin, "init", "-q", "-b", "main");
+    await writeFile(join(origin, "app.txt"), "one\n");
+    gitIn(origin, "add", ".");
+    gitIn(origin, "commit", "-qm", "one");
+    gitIn(origin, "branch", "release");
+    await check({
+      git: (...args) => gitIn(checkout, ...args),
+      checkout,
+      origin,
+      create: ({ snapshot, branch = "main" }) => {
+        const input = config();
+        Object.assign(input.provisioningSpec!.repo!, {
+          url: origin,
+          branch,
+          authToken: undefined,
+        });
+        return gittermProvider.createWorkspace({ ...input, snapshot });
+      },
+    });
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test(
+  "a snapshot whose checkout is damaged isn't blamed on the repository",
+  () =>
+    withRealGit(async ({ git, checkout, create }) => {
+      // The saved checkout, on `main`: `release` exists only as origin's.
+      await create({});
+      await create({ snapshot: "snap1", branch: "main" });
+      const damaged = { name: "WorkspaceProvisionError", code: "INTERNAL_SERVER_ERROR" };
+      const lock = join(checkout, ".git/index.lock");
+      await writeFile(lock, "");
+      for (const branch of ["main", "release"])
+        await expect(create({ snapshot: "snap1", branch })).rejects.toMatchObject({
+          ...damaged,
+          message: expect.stringContaining("Couldn't refresh the project snapshot's checkout"),
+        });
+      await rm(lock);
+
+      await writeFile(join(checkout, ".git/index"), "not an index");
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(damaged);
+      await rm(join(checkout, ".git/index"));
+
+      await writeFile(join(checkout, ".git/HEAD"), "not a ref\n");
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(damaged);
+      await writeFile(join(checkout, ".git/HEAD"), "ref: refs/heads/main\n");
+
+      // Repaired, it starts again.
+      await create({ snapshot: "snap1", branch: "release" });
+      expect(git("symbolic-ref", "--short", "HEAD").trim()).toBe("release");
+    }),
+  30_000,
+);
+
+test(
+  "a missing branch or repository is the caller's to fix, on a snapshot or a fresh machine",
+  () =>
+    withRealGit(async ({ checkout, origin, create }) => {
+      const theirs = {
+        name: "WorkspaceProvisionError",
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Check the URL and branch"),
+      };
+      await expect(create({ branch: "gone" })).rejects.toMatchObject(theirs);
+      await rm(checkout, { recursive: true, force: true });
+      await create({});
+      await expect(create({ snapshot: "snap1", branch: "gone" })).rejects.toMatchObject(theirs);
+
+      await rm(origin, { recursive: true });
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(theirs);
+      await rm(checkout, { recursive: true });
+      await expect(create({})).rejects.toMatchObject(theirs);
+    }),
+  30_000,
+);
+
+test("a snapshot's refresh tells a refused repository from a failure of its own", async () => {
+  const outcome = async (stderr: string, snapshot: string | undefined = "snap1") => {
+    mocks[0]!.mockResolvedValue({
+      ...fake,
+      run: async (id: string, command: string) =>
+        command.includes("git clone")
+          ? { exitCode: 128, stdout: "", stderr }
+          : fake.run(id, command),
+    } as never);
+    const failure = await gittermProvider
+      .createWorkspace({ ...config(), snapshot })
+      .catch((error: unknown) => error);
+    return (failure as { code?: string }).code;
+  };
+  try {
+    for (const refused of [
+      "remote: Repository not found.\nfatal: repository 'https://github.com/acme/app.git/' not found",
+      "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/acme/app.git/'",
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      "remote: Permission to acme/app.git denied to dev.\nfatal: unable to access 'https://github.com/acme/app.git/': The requested URL returned error: 403",
+      "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      "fatal: couldn't find remote ref gone",
+      // `git checkout` on a ref that isn't there, as different versions of git say it.
+      "error: pathspec 'main' did not match any file(s) known to git",
+      "fatal: invalid reference: main",
+    ])
+      expect([refused, await outcome(refused)]).toEqual([refused, "BAD_REQUEST"]);
+    for (const own of [
+      "fatal: Unable to create '/w/app/.git/index.lock': File exists.",
+      "error: unable to create file app.txt: Permission denied",
+      "error: object file .git/objects/ab/cd is empty\nfatal: loose object abcd is corrupt",
+      "fatal: could not reset index file to revision 'HEAD'.",
+      "fatal: unable to access 'https://github.com/acme/app.git/': Could not resolve host: github.com",
+    ]) {
+      expect([own, await outcome(own)]).toEqual([own, "INTERNAL_SERVER_ERROR"]);
+      expect([own, await outcome(own, "")]).toEqual([own, "BAD_REQUEST"]);
+    }
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("agent files are written during the clone only on a machine without a snapshot", async () => {
+  const provision = spyOn(sandboxWorkspace, "provisionWorkspace");
+  const duringClone = async (snapshots: { project?: string; admin?: string }) => {
+    await gittermProvider.createWorkspace({
+      ...config(),
+      snapshot: snapshots.project,
+      imageProviderMetadata: { gitterm: { image: "agent", snapshot: snapshots.admin } } as never,
+    });
+    return provision.mock.lastCall![1].checkout!.filesDuringClone;
+  };
+  try {
+    expect(await duringClone({})).toBe(true);
+    expect(await duringClone({ project: "snap1" })).toBe(false);
+    expect(await duringClone({ admin: "agent-snap" })).toBe(false);
+    expect(await duringClone({ project: "snap1", admin: "agent-snap" })).toBe(false);
+  } finally {
+    provision.mockRestore();
   }
 });
 

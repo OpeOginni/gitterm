@@ -30,6 +30,12 @@ export type WorkspacePlan = {
     auth?: string;
     /** Clones (or, from a snapshot, refreshes) the repository, run in the checkout directory. */
     command: string;
+    /**
+     * Write files in the agents' own directories during the clone. Set it only for a machine
+     * known to be new: a saved or borrowed disk may hold symlinks from those directories into
+     * the checkout, and the transport's own config can name a snapshot this plan doesn't show.
+     */
+    filesDuringClone?: boolean;
   };
   files: WorkspaceFile[];
   /** Blocking setup run in the checkout before the agent starts. */
@@ -90,7 +96,7 @@ export const AGENT_PORT_LABEL = "gitterm_agent_port";
  */
 const withLocalBin = (command: string) => `export PATH="$HOME/.local/bin:$PATH"; ${command}`;
 
-function workspaceDirectory(transport: SandboxTransport, name: string): string {
+export function workspaceDirectory(transport: SandboxTransport, name: string): string {
   return `${SANDBOX_PROVIDER_PROFILES[transport.provider].workspaceRoot}/${name}`;
 }
 
@@ -128,7 +134,7 @@ export function cloneCommand(input: {
 }
 
 /** The end of a command's output: git and friends put the reason last. */
-function lastLines(text: string): string {
+export function lastLines(text: string): string {
   return text.trim().split("\n").slice(-3).join(" ").slice(-500);
 }
 
@@ -190,23 +196,40 @@ const MAY_INSTALL_GIT =
 const mayInstallGit = (command: string) =>
   MAY_INSTALL_GIT.test(command.replaceAll(/\\\r?\n/g, " "));
 
+/** Directories only agents and Gitterm use, never Git. Any other file waits for the clone. */
+const AGENT_DIRECTORIES = [
+  "~/.agents/",
+  "~/.claude/",
+  "~/.codex/",
+  "~/.config/opencode/",
+  "~/.gitterm/",
+  "~/.pi/agent/",
+  "/run/gitterm/",
+];
+
 /**
- * Whether a file may be inside the checkout, which has to stay empty until the clone. A `~/`
- * path is compared by name, because the image's home can differ from the provider's.
+ * Whether a file is surely outside the checkout, which has to stay empty until the clone and can
+ * itself be in the home (`~/.claude`). A `~/` path is compared by name, because the image's home
+ * can differ from the provider's.
  */
-function inCheckout(file: WorkspaceFile, directory: string): boolean {
-  if (file.relativeToRepo) return true;
-  if (!file.path.startsWith("~/")) return file.path.startsWith(`${directory}/`);
-  const parts = file.path.slice(2).split("/");
-  return parts.some(
-    (_, depth) => depth > 0 && directory.endsWith(`/${parts.slice(0, depth).join("/")}`),
+function isOutsideCheckout(file: WorkspaceFile, directory: string): boolean {
+  if (file.relativeToRepo || !AGENT_DIRECTORIES.some((root) => file.path.startsWith(root)))
+    return false;
+  // macOS and Windows ignore case.
+  const checkout = directory.toLowerCase();
+  const parts = file.path.toLowerCase().split("/");
+  if (parts.some((part) => part === "." || part === "..")) return false;
+  if (parts[0] !== "~") return !parts.join("/").startsWith(`${checkout}/`);
+  return !parts.some(
+    (_, depth) => depth > 1 && checkout.endsWith(`/${parts.slice(1, depth).join("/")}`),
   );
 }
 
 /**
  * Creates the sandbox and sets up the agent: install it, check out the repository, write
  * its files, run the setup, and start it. Steps that don't depend on each other run at the
- * same time. As soon as one fails, it deletes a sandbox it created, which ends the others.
+ * same time; files do only with `filesDuringClone`. As soon as one step fails, it deletes a
+ * sandbox it created, which ends the others.
  */
 export async function provisionWorkspace(
   transport: SandboxTransport,
@@ -293,13 +316,18 @@ export async function provisionWorkspace(
     ];
     const write = (selected: WorkspaceFile[]) =>
       step("write-agent-files", () => writeFiles(transport, sandbox, selected, directory, windows));
-    const later = files.filter((file) => inCheckout(file, directory));
+    // A saved or borrowed disk can link an agent's directory into the checkout, so there every
+    // file waits: written earlier, it could be overwritten by the clone or make it fail.
+    const isNew =
+      Boolean(plan.checkout?.filesDuringClone) && !plan.create.snapshot && !plan.existingId;
+    const early = files.filter((file) => isNew && isOutsideCheckout(file, directory));
+    const later = files.filter((file) => !early.includes(file));
 
     const installed = install();
     const setup = [
       installed,
       setupCommands.some(mayInstallGit) ? installed.then(checkout) : checkout(),
-      write(files.filter((file) => !later.includes(file))),
+      ...(early.length ? [write(early)] : []),
       recorded,
     ];
     // A borrowed sandbox is not deleted, so nothing may still be running in it after a failure.

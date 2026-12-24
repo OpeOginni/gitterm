@@ -39,6 +39,8 @@ export type TransportDirectProviderOptions = {
   publicPreviews?: boolean;
   /** An existing sandbox to use instead of creating one. */
   existing?: (input: DirectProviderWorkspaceInput) => string | undefined;
+  /** The transport starts from a saved snapshot (or custom template that may be a snapshot). */
+  fromSnapshot?: boolean;
 };
 
 const STATUS: Record<SandboxProviderState, DirectWorkspaceStatus> = {
@@ -100,7 +102,12 @@ export function createTransportDirectProvider(
         setupCommands: options.setupCommands,
         name: plan.repository?.name ?? "workspace",
         ...(plan.repository
-          ? { checkout: { command: cloneRepositoryScript(plan.repository, ".") } }
+          ? {
+              checkout: {
+                command: cloneRepositoryScript(plan.repository, "."),
+                filesDuringClone: !existingId && !options.fromSnapshot,
+              },
+            }
           : {}),
         files: plan.agent.files,
         ...(plan.setup.beforeAgent.length

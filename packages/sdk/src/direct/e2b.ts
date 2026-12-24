@@ -22,6 +22,7 @@ export function createE2BDirectProvider(config: E2BDirectProviderConfig): Direct
     },
     transport: createSandboxTransport({ provider: "e2b", apiKey: config.apiKey }),
     template: async () => template,
+    fromSnapshot: Boolean(config.templateId?.trim()),
     timeoutMs: config.timeoutMs ?? 10 * 60_000,
   });
 }
