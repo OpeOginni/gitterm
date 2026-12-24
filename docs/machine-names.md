@@ -138,7 +138,7 @@ Railway is deprecated and gets no names.
 | Vercel          | Asks for the team's plan: 4 vCPU on Hobby, 8 on Pro, 32 on Enterprise                 | `resources.vcpus`, plus `architecture` for ARM                                                                                           | Delete with an own key, pause when managed         |
 | Boat            | Asks: `limits` returns each size with `available` and `reason`                        | `type`: `small`, `default`, `large`, `xlarge`                                                                                            | Stop                                               |
 | exe.dev         | Fixed: up to 32 vCPU on every plan for `--sandbox` machines                           | `new --sandbox`: its own capacity, billed by the second on top of the plan. Without a name, a VM that shares the plan's capacity, as now | Pause                                              |
-| Modal           | Fixed: up to 64 cores, and the GPU names in its docs                                  | Physical cores: 1 core is 2 vCPU. The size is set as a limit, so the user pays for actual use                                            | Delete: we don't support its pause                 |
+| Modal           | Fixed: up to 64 cores, and the GPU names in its docs                                  | Physical cores: 1 core is 2 vCPU. The size is a request, so the user pays for all of it even while idle, and for more when it uses more  | Delete: we don't support its pause                 |
 | Blaxel          | No call found. The tier's limits show only in its console, so we offer up to `medium` | `memory`; CPU follows from it. 16 GB gives 6 cores, not 8, so names stop at `medium`                                                     | Sleeps by itself after about 15 seconds            |
 | Namespace       | Asks: enabled platforms and their vCPU and memory limits                              | `virtualCpu`, `memoryMegabytes`, `machineArch`                                                                                           | Delete: it can't pause                             |
 | boxd            | Asks: the org's largest size                                                          | `vcpu`; memory follows from it                                                                                                           | Hibernate                                          |
@@ -253,7 +253,7 @@ change, so gitterm.dev's prices and billing history don't either.
 These need real provider keys and cost a little:
 
 - E2B: another team's key can start GitTerm's public templates.
-- Modal: a CPU and memory limit without a reservation behaves as described, and whether `A10G` is
+- Modal: whether a size can be a limit instead of a request, so an idle sandbox costs less, and whether `A10G` is
   still accepted.
 - Daytona: a 10 GB disk works on a new organization.
 - exe.dev: our token can run `new --sandbox`.

@@ -518,7 +518,7 @@ function describeMachine(account: SandboxAccount): string {
       if (config.windows) return "Windows Server 2025 (Bash with PowerShell available).";
       return config.cpu || config.memoryMiB || config.gpu
         ? `${[config.cpu && `${config.cpu * 2} vCPU (${config.cpu} cores)`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
-        : `Modal's default sandbox size${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        : `Grows as needed (Modal's default)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     case "blaxel":
       return `${config.memory ?? 4096} MB memory (one vCPU per 2 GB; files are kept in memory).`;
     case "namespace": {

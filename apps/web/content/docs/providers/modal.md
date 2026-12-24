@@ -103,8 +103,8 @@ For a GPU, add `"gpu": "L4"`. For Windows Server 2025, add `"windows": true`.
 | `environment` | No       | Your default       | The Modal environment sandboxes run in                                              |
 | `image`       | No       | `node:22-bookworm` | A public registry image sandboxes start from                                        |
 | `snapshot`    | No       | None               | A Modal image id every sandbox starts from                                          |
-| `cpu`         | No       | Modal's default    | Physical CPU cores; 1 core is 2 vCPU                                                |
-| `memoryMiB`   | No       | Modal's default    | Memory in MiB                                                                       |
+| `cpu`         | No       | Grows as needed    | Physical CPU cores; 1 core is 2 vCPU                                                |
+| `memoryMiB`   | No       | Grows as needed    | Memory in MiB                                                                       |
 | `gpu`         | No       | None               | A GPU type, such as `L4` or `H100:2`                                                |
 | `windows`     | No       | `false`            | `true` for Windows Server 2025. Can't be combined with `gpu`, `image` or `snapshot` |
 
@@ -160,7 +160,7 @@ const direct = createDirectGittermClient({
 | `tokenSecret`          | Yes      | None                            | Your Modal token secret, as the value                   |
 | `environment`          | No       | Your default                    | The Modal environment                                   |
 | `image`                | No       | Gitterm's OpenCode server image | The image sandboxes start from                          |
-| `cpu`, `memoryMiB`     | No       | Modal's default                 | Physical CPU cores (1 core is 2 vCPU) and memory in MiB |
+| `cpu`, `memoryMiB`     | No       | Grows as needed                 | Physical CPU cores (1 core is 2 vCPU) and memory in MiB |
 | `gpu`                  | No       | None                            | A GPU type, such as `L4` or `H100:2`                    |
 | `timeoutMs`            | No       | 1 hour                          | How long the sandbox lives, at most 24 hours            |
 | `runtimeSetupCommands` | No       | None                            | Commands run before the agent starts                    |
@@ -169,6 +169,7 @@ See [Direct provider mode](/docs/reference/sdk#direct-provider-mode).
 
 ## Things to know
 
+- **Size and cost:** Modal charges for the CPU and memory you request or the sandbox uses, whichever is higher. Without `cpu` and `memoryMiB`, a sandbox requests almost nothing (0.125 cores, 128 MiB) and grows as needed, so it costs little while idle. A size you set is charged for the sandbox's whole life, even while idle.
 - Modal deletes a sandbox at its lifetime. On a managed account, an idle sandbox is deleted instead of paused, and the agent creates a new one on its next use.
 - Previews are always private, with your own token or on a server. They need a connect-token cookie, which Gitterm's local proxy adds, and they reach any port. `publicPreviews` has no effect. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 - On Windows Server 2025, commands run in Bash through Cygwin, which Gitterm installs when the sandbox starts. `powershell.exe` works too. Windows can't use a GPU, another image or setup snapshots.
