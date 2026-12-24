@@ -4,6 +4,20 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.27.1
+
+### Patch Changes
+
+- 235aab5: Start sandboxes and workspaces significantly faster across managed Gitterm Compute and user-owned / BYOK providers:
+
+  - Parallelize workspace provisioning (agent install, git clone, batched file writes, preview registration, and DB recording) with 0.1s readiness polling and fast-fail cleanup.
+  - Use partial git clones (`--filter=blob:none`) for renewable/public repos, skip redundant `git fetch` round trips, and eliminate the Node cold-start during GitHub auth setup.
+  - Cache sandbox handles and provider transports (E2B, Daytona, Boat, Vercel, boxd, Blaxel, and direct SDK accounts), add native batch `writeFiles`, and pre-expose Vercel agent ports at creation.
+  - Reduce API pre-flight latency with short-TTL provider config & commit-identity caching, single-token GitHub validation, default-on project snapshots (including T3Code and Pi), and parallel cold installs.
+  - Parallelize sandbox source capture and chunked uploads, collapse source upload from 5 provider calls to 2, and reuse `ensureRunning()` runtime details during cloud moves.
+
+- 510a4a8: Ask OpenCode to continue on your phone. After the agent finishes its reply, approve the move and scan the QR code in the OpenCode app. The cloud session waits for your next message. Type `/cloud-return` in the original session to bring it back.
+
 ## 0.27.0
 
 ### Minor Changes
