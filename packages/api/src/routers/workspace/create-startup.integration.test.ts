@@ -492,6 +492,22 @@ integration("deleting the workspace while its snapshot fails starts no fresh mac
 });
 
 integration(
+  "deleting the workspace while cleaning up its failed snapshot starts no fresh machine",
+  async () => {
+    await withProjectSnapshot(async () => {
+      refuse = brokenCheckout;
+      terminating = async () => {
+        await caller().deleteWorkspace({ workspaceId: provisioned[0]!.workspaceId });
+      };
+      await expect(create()).rejects.toThrow();
+      expect(provisioned).toHaveLength(1);
+      expect(terminated.filter((handle) => handle === broken)).toHaveLength(1);
+      expect((await workspaceRow(provisioned[0]!.workspaceId)).status).toBe("terminated");
+    });
+  },
+);
+
+integration(
   "a named branch resolves to its own head, and a missing one stops the create",
   async () => {
     await create({ branch: "feature" });

@@ -362,6 +362,21 @@ function isolated() {
       expect(live.state).toBe("paused");
     });
 
+  for (const error of [new NotFoundError("404"), new SandboxNotFoundError("gone")])
+    test(`a sandbox paused during a first command is reported as paused (${error.name})`, async () => {
+      calls.length = 0;
+      probe = async () => {
+        live.state = "paused";
+        throw error;
+      };
+      await expect(transport.run("sbx1", "a")).rejects.toMatchObject({
+        code: "not_found",
+        message: "The E2B sandbox is paused.",
+      });
+      expect(calls).toEqual([...LOOKUP, "run a", ...CHECK]);
+      expect(live.state).toBe("paused");
+    });
+
   test("a file request on a sandbox paused elsewhere is not repeated", async () => {
     for (const attempt of [
       () => transport.writeFile("sbx1", "/f", new Uint8Array()),

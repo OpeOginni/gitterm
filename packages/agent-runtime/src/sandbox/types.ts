@@ -579,7 +579,23 @@ export function sandboxHandles<T>(
       neverStarted: (error: unknown) => boolean = () => false,
     ): Promise<R> {
       const entry = known(id);
-      if (!entry || !usable(await entry.handle)) return attempt(id, look(id), action);
+      if (!entry || !usable(await entry.handle)) {
+        const current = look(id);
+        const handle = await current.handle;
+        try {
+          return await action(handle);
+        } catch (error) {
+          forget(id, current);
+          if (check !== lookup) {
+            const gone = await check(id).then(
+              () => undefined,
+              (reason: unknown) => reason,
+            );
+            if (gone instanceof SandboxProviderError && gone.code === "not_found") throw gone;
+          }
+          throw error;
+        }
+      }
       try {
         return await attempt(id, entry, action);
       } catch (error) {

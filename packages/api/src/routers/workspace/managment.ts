@@ -3741,7 +3741,7 @@ export const workspaceRouter = router({
               )
               .returning({ id: workspace.id });
             if (!released) throw error;
-            if (failedMachine)
+            if (failedMachine) {
               await computeProvider.terminateWorkspace(failedMachine).catch(async () => {
                 // Not confirmed gone: stop, with its handle back for the cleanup queue.
                 await db
@@ -3750,6 +3750,13 @@ export const workspaceRouter = router({
                   .where(eq(workspace.id, workspaceId));
                 throw error;
               });
+              // Deleted while the old machine was being removed: don't provision a replacement.
+              const [afterTerminate] = await db
+                .select({ status: workspace.status })
+                .from(workspace)
+                .where(eq(workspace.id, workspaceId));
+              if (afterTerminate?.status !== "pending") throw error;
+            }
             workspaceCreateLogger.log(
               `project-snapshot-failed snapshotId=${startSnapshot.id}; starting fresh`,
             );
