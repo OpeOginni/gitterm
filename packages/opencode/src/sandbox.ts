@@ -104,7 +104,7 @@ function ageText(from: string | null): string {
 function describeRecord(record: SandboxRecord, sessionID?: string): string {
   const running = Object.values(record.jobs).filter((job) => job.status === "running").length;
   return [
-    `- ${record.id} "${record.name}" [${record.state}] ${record.account} (${record.provider})${record.machine ? ` on ${record.machine}` : ""}${record.sessionId === sessionID ? " (this session)" : ""}`,
+    `- ${record.id} "${record.name}" [${record.state}] ${record.account} (${record.provider})${record.machine && record.machine !== "default" ? ` on ${record.machine}` : ""}${record.sessionId === sessionID ? " (this session)" : ""}`,
     `  wall-clock age ${ageText(record.createdAt)}; expires ${record.expiresAt ?? "unknown"}`,
     `  ${record.mode === "direct" ? `Billed by ${record.provider} to your own ${record.provider} account while it exists.` : "Billed by Gitterm for active (unpaused) time; pauses when idle."}`,
     `  snapshot ${record.snapshot ? `${record.snapshot.id} synced ${record.snapshot.syncedAt}` : "none"}; ${running} running job(s); previews ${Object.keys(record.previews).join(", ") || "none"}`,
@@ -478,18 +478,21 @@ export async function registerSandboxTools(
             : (wanted ??
               snapshots.find((item) => item.record.project === directory)?.record.snapshotId ??
               null);
-        // A snapshot starts on the machine it was saved on, so that is the one to approve.
+        // A snapshot starts on the machine it was saved on, so that is the one to approve. When
+        // nobody knows which, the approval is for that one snapshot.
         const startsOn =
           machine ||
-          snapshots.find((item) => item.record.snapshotId === fromSnapshot)?.record.machine;
-        const offer = startsOn ? (await machines()).find((m) => m.key === startsOn) : undefined;
+          (fromSnapshot
+            ? ((await current.snapshotMachine(fromSnapshot)) ?? fromSnapshot)
+            : "default");
+        const offer =
+          startsOn === "default" ? undefined : (await machines()).find((m) => m.key === startsOn);
         if (machine && !offer)
           throw new Error(
             `Machine "${machine}" is unavailable for this account. Check sandbox_list for eligible machines.`,
           );
-        const permission = startsOn
-          ? `${account}:${provider}:${startsOn}`
-          : `${account}:${provider}`;
+        const permission =
+          startsOn === "default" ? `${account}:${provider}` : `${account}:${provider}:${startsOn}`;
         const lifetimeMinutes =
           optionalNumber(args.lifetimeMinutes) ?? current.limits.defaultLifetimeMinutes;
         const { chargedTo } = await summary();

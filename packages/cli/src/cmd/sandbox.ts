@@ -244,16 +244,21 @@ export async function runSandboxCreate(
         : (args.snapshot ??
           snapshots.find((item) => item.record.project === project)?.record.snapshotId ??
           null);
-    // A snapshot starts on the machine it was saved on.
+    // A snapshot starts on the machine it was saved on. When nobody knows which, the user approves
+    // that one snapshot, never a machine.
     const machine =
-      args.machine ||
-      snapshots.find((item) => item.record.snapshotId === startFrom)?.record.machine;
+      args.machine || (startFrom ? await client.snapshotMachine(startFrom) : "default");
+    const what = !machine
+      ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
+      : machine === "default"
+        ? ""
+        : ` on ${machine}`;
     // Public previews ask every time, so that question replaces the routine one.
     const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
     await approve(
       args,
-      `Create a billable sandbox${machine ? ` on ${machine}` : ""} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
-      askPublic ? undefined : `${account.name}/${machine || "default"}`,
+      `Create a billable sandbox${what} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
+      askPublic ? undefined : `${account.name}/${machine ?? startFrom}`,
     );
     await guarded(
       args,
@@ -306,7 +311,7 @@ export async function runSandboxList(args: Common) {
         const label = record.repo ?? (record.project && path.basename(record.project));
         const repo = label ? `  ${chalk.dim(label)}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine && record.machine !== "default" ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },

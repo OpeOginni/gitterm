@@ -1134,6 +1134,34 @@ describe("sandbox names", () => {
     return { client, ref, sandbox, renames, creates, store, locked };
   }
 
+  test("a snapshot's machine comes from the server, not from this computer's records", async () => {
+    const offers = [
+      { id: "p-medium", key: "medium", isDefault: true },
+      { id: "p-gpu", key: "gpu-t4", isDefault: false },
+    ];
+    const backend = backendModule.createManagedSandboxBackend({
+      account: "hosted",
+      provider: "e2b",
+      client: {
+        sandboxes: {
+          machines: async () => offers,
+          listSnapshots: async () => [
+            { id: "gpu", machineProfileId: "p-gpu" },
+            { id: "deps", machineProfileId: "p-medium" },
+            { id: "retired", machineProfileId: "p-gone" },
+            { id: "old", machineProfileId: null },
+          ],
+        },
+      } as never,
+    });
+    const store = createFileSandboxStore(await mkdtemp(path.join(tmpdir(), "gitterm-store-")));
+    const client = createSandboxClient({ backend, store });
+    expect(await client.snapshotMachine("gpu")).toBe("gpu-t4");
+    expect(await client.snapshotMachine("deps")).toBe("default");
+    for (const id of ["retired", "old", "missing"])
+      expect(await client.snapshotMachine(id)).toBeUndefined();
+  });
+
   test("create keeps the name the server stored", async () => {
     const { client, ref, store } = await managedClient();
     const created = await client.create({ name: "  run\ttests\n" });

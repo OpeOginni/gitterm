@@ -104,6 +104,10 @@ mock.module("@gitterm/sdk/sandbox", () => ({
       return { id: ref.id, state: "paused", jobs: { job1: { id: "job1", status: "running" } } };
     },
     setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      (setupSnapshots as { record: { snapshotId: string; machine?: string } }[]).find(
+        ({ record }) => record.snapshotId === id,
+      )?.record.machine,
     store: { list: async () => saved },
     get onJobFinished() {
       return pushes
@@ -533,6 +537,11 @@ test("a sandbox from a snapshot is approved for the machine the snapshot starts 
     expect((await createSandbox({ snapshots: true }, { snapshot: "none" })).resources).toEqual([
       "e2b:e2b",
     ]);
+    // Without a record of its machine, the default's approval doesn't cover it.
+    setupSnapshots = [{ record, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:cuda"]);
+    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b"]);
   } finally {
     setupSnapshots = [];
   }

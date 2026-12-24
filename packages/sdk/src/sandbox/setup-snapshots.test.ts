@@ -159,7 +159,19 @@ test("a sandbox started from a snapshot is on the machine the snapshot was saved
     expect(again.machine).toBe("gpu-t4");
     // It survives a refresh from the provider, which doesn't name machines.
     expect((await client.get(again)).machine).toBe("gpu-t4");
-    expect((await client.create({})).machine).toBeUndefined();
+    expect(await client.snapshotMachine(record.snapshotId)).toBe("gpu-t4");
+    const plain = await client.create({});
+    expect(plain.machine).toBe("default");
+    const deps = await client.saveSetupSnapshot(plain, { label: "deps" });
+    expect(await client.snapshotMachine(deps.record.snapshotId)).toBe("default");
+
+    // A sandbox made elsewhere could be on any machine, and so could its snapshots.
+    const found = await client.get({ ...identity, id: "made-elsewhere" });
+    expect(found.machine).toBeUndefined();
+    const unknown = await client.saveSetupSnapshot(found, { label: "elsewhere" });
+    expect(await client.snapshotMachine(unknown.record.snapshotId)).toBeUndefined();
+    const from = await client.create({ snapshot: unknown.record.snapshotId });
+    expect(from.machine).toBeUndefined();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

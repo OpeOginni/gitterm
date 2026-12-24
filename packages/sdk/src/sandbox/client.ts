@@ -332,6 +332,10 @@ export function createSandboxClient(options: {
     return api.wait(ref, id, input.waitMs ?? 0);
   }
 
+  const recordedMachine = async (snapshotId: string) =>
+    (await setupSnapshots.list(identity)).find((record) => record.snapshotId === snapshotId)
+      ?.machine;
+
   const api = {
     identity,
     /** Home directory of the command user; the synced project is `projectDir(home)`. */
@@ -370,13 +374,8 @@ export function createSandboxClient(options: {
           ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
-      // A snapshot starts on the machine it was saved on.
       const machine =
-        input.machine ??
-        (input.snapshot
-          ? (await setupSnapshots.list(identity)).find((item) => item.snapshotId === input.snapshot)
-              ?.machine
-          : undefined);
+        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : "default");
       const record: SandboxRecord = {
         ...recordFrom(info, null),
         ...(machine ? { machine } : {}),
@@ -751,6 +750,17 @@ export function createSandboxClient(options: {
             : [],
         })),
       );
+    },
+
+    /**
+     * The machine a sandbox started from this snapshot runs on: a key, `default`, or undefined
+     * when nobody knows. A Gitterm account asks the server; other accounts have the local record.
+     */
+    async snapshotMachine(snapshotId: string): Promise<string | undefined> {
+      const { snapshots } = backend;
+      return snapshots?.machine
+        ? snapshots.machine(snapshotId).catch(() => undefined)
+        : recordedMachine(snapshotId);
     },
 
     /**

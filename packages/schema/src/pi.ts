@@ -170,7 +170,7 @@ function describeJob(view, sandboxId) {
 }
 
 const describeRecord = (record, sessionId) =>
-  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" + (record.machine ? " on " + record.machine : "") +
+  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" + (record.machine && record.machine !== "default" ? " on " + record.machine : "") +
   (record.sessionId === sessionId ? " (this session)" : "") +
   "; expires " + (record.expiresAt || "unknown") +
   "; previews " + (Object.keys(record.previews || {}).join(", ") || "none");

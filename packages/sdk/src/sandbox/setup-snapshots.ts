@@ -22,7 +22,7 @@ export type SetupSnapshotRecord = SandboxIdentity & {
   /** Hashes of the checkout's dependency files when saved; a change means it is out of date. */
   fingerprint: Record<string, string>;
   sandboxId: string;
-  /** The machine new sandboxes start on; absent when it was the account's default. */
+  /** The machine new sandboxes start on, or `default`. Absent when this computer doesn't know. */
   machine?: string;
   createdAt: string;
 };

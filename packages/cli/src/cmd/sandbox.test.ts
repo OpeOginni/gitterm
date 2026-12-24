@@ -13,7 +13,10 @@ let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
 const woke: string[] = [];
 const renames: unknown[] = [];
 let listed: unknown[] = [];
-let setupSnapshots: unknown[] = [];
+let setupSnapshots: {
+  record: { snapshotId: string; project: string; machine?: string };
+  changed: string[];
+}[] = [];
 const view = () => ({
   job: { id: "job_1", snapshotId: null },
   state: {
@@ -60,6 +63,8 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     list: async () => listed,
     snapshotEffect: "pauses",
     setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      setupSnapshots.find(({ record }) => record.snapshotId === id)?.record.machine,
     rename: async (ref: { id: string }, input: unknown) => (
       renames.push(input),
       { id: ref.id, name: typeof input === "string" ? input : "renamed" }
@@ -408,6 +413,18 @@ test("a sandbox from a snapshot asks for the machine the snapshot starts on", as
         // The project's newest snapshot is used without being named, so it must be asked about.
         for (const args of [{ dir }, { dir, snapshot: "cuda" }, { dir, machine: "" }])
           expect((await questionOf(args, errors))?.question).toContain("on gpu-t4 charged to");
+
+        // Without a record of its machine, the default's approval doesn't cover it.
+        const old = (snapshotId: string) => ({ record: { snapshotId, project }, changed: [] });
+        setupSnapshots = [old("old"), old("older")];
+        const asked = await questionOf({ dir }, errors);
+        expect(asked?.question).toContain(
+          "from setup snapshot old, on the machine it was saved on",
+        );
+        expect(asked?.always).toBe("Always on e2b/old in this project");
+        expect(await questionOf({ dir, always: true }, errors)).toBeNull();
+        expect(await questionOf({ dir }, errors)).toBeNull();
+        expect(await questionOf({ dir, snapshot: "older" }, errors)).not.toBeNull();
       } finally {
         setupSnapshots = [];
       }

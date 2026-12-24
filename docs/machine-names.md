@@ -94,7 +94,8 @@ your names: ci = gitterm/medium · train = modal H100 x2
 (`projectApproves` in `packages/sdk/src/project.ts`). `gitterm/gpu-t4` creates that machine,
 `gitterm/default` the account's default one, and `gitterm` alone only uploads to that account and
 applies files from it. An approval from before this counts for default machines only. A sandbox
-started from a setup snapshot is approved as the machine the snapshot was saved on.
+started from a setup snapshot is approved as the machine the snapshot was saved on. A Gitterm
+account asks the server which that is; when nobody knows, the approval is for that one snapshot.
 
 ## What each provider offers
 

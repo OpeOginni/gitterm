@@ -260,7 +260,7 @@ The `gitterm` CLI decides when to ask. Creating, syncing and applying need your 
 
 In Pi and the `gitterm` CLI:
 
-- **Creating a sandbox:** that machine on that account, or the account's default machine. Another machine, such as a GPU, asks again. A sandbox started from a setup snapshot counts as the machine the snapshot was saved on.
+- **Creating a sandbox:** that machine on that account, or the account's default machine. Another machine, such as a GPU, asks again. A sandbox started from a setup snapshot counts as the machine the snapshot was saved on. If that isn't known, as with a snapshot from an older version, you approve that one snapshot.
 - **Syncing and applying:** every sandbox on that account. Approving one of its machines covers this too.
 
 It is saved on your computer only, for the whole checkout. `gitterm project` shows what you approved, and `gitterm project reset` makes the project ask again. An "Always" from before version 0.15 of the CLI now covers default machines only.
