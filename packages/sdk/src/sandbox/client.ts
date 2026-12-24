@@ -350,13 +350,16 @@ export function createSandboxClient(options: {
         throw new Error(
           `Lifetime ${lifetimeMinutes} min exceeds the approved limit of ${limits.maxLifetimeMinutes} min`,
         );
-      const live = (await backend.list()).filter((item) => item.state !== "terminated");
+      const [existing, repo] = await Promise.all([
+        backend.list(),
+        input.project ? checkoutName(input.project) : null,
+      ]);
+      const live = existing.filter((item) => item.state !== "terminated");
       if (live.length >= limits.maxSandboxes)
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
       const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
-      const repo = input.project ? await checkoutName(input.project) : null;
       const info = await backend.create({
         machine: input.machine,
         name: input.name,

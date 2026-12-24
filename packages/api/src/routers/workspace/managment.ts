@@ -45,7 +45,6 @@ import {
   isGitHubAppConfigured,
   parseGitHubRepoUrl,
   checkGitHubRepositoryWithToken,
-  resolveGitHubBranchHeadWithToken,
 } from "../../service/github";
 import { workspaceJWT } from "../../service/auth/workspace-jwt";
 import {
@@ -126,7 +125,7 @@ import type {
   ImageProviderMetadata,
   MachineProfileType,
 } from "@gitterm/db/schema/cloud";
-import { normalizeBaseCommit } from "../../utils/workspace-base-commit";
+import { normalizeBaseCommit, tryNormalizeBaseCommit } from "../../utils/workspace-base-commit";
 import {
   buildWorkspaceRuntimeAccess,
   isResumableWorkspaceStatus,
@@ -355,6 +354,17 @@ const RESERVED_SUBDOMAINS = [
   "status",
   "support",
 ];
+
+/** A token for the workspace's repository only; without one it still starts, minus git access. */
+async function issueRepositoryToken(installationId: string, repository: string) {
+  try {
+    const github = await getGitHubAppService();
+    return await github.getUserToServerToken(installationId, [repository]);
+  } catch (error) {
+    console.error("Failed to generate GitHub App token:", error);
+    return null;
+  }
+}
 
 function isSubdomainReserved(subdomain: string): boolean {
   return RESERVED_SUBDOMAINS.includes(subdomain.toLowerCase());
@@ -2871,9 +2881,6 @@ export const workspaceRouter = router({
           });
         }
 
-        const [userRecord] = await db.select().from(user).where(eq(user.id, userId));
-        if (!userRecord) throw new TRPCError({ code: "UNAUTHORIZED", message: "User not found" });
-
         // Policy, ownership and PAT availability were validated by resolveWorkspaceConnections.
         if (attached.github && (input.repositoryCredentials || !input.repo)) {
           throw new TRPCError({
@@ -2926,6 +2933,25 @@ export const workspaceRouter = router({
           selectedGitIntegration = gitIntegrationRecord;
         }
 
+        // Asks GitHub, as the repository check does, so it runs alongside. Awaited below: a create
+        // that stops before then must not leave a rejection unhandled.
+        const commitIdentityLookup = getWorkspaceCommitIdentity(fetchedUser);
+        commitIdentityLookup.catch(() => {});
+
+        // Verified once with GitHub here, then used for the repository check and the token.
+        const installation = selectedGitIntegration
+          ? await (
+              await getGitHubAppService()
+            ).getUserInstallation(userId, selectedGitIntegration.providerInstallationId)
+          : undefined;
+        const repoInfo = input.repo ? parseGitHubRepoUrl(input.repo) : null;
+        // The workspace's own token covers only its repository, so a URL that names none gets no
+        // token. It never leaves this request unless the repository check below passes.
+        const repositoryTokenRequest =
+          installation && !installation.suspended && repoInfo
+            ? issueRepositoryToken(installation.installationId, repoInfo.repo)
+            : undefined;
+
         if (input.repo) {
           if (!input.repositoryCredentials && !selectedPat && !(await isGitHubAppConfigured())) {
             const parsed = parseGitHubRepoUrl(input.repo);
@@ -2936,21 +2962,6 @@ export const workspaceRouter = router({
               });
             }
           } else {
-            const userExistingGithubAppInstallation =
-              !selectedPat && !input.repositoryCredentials
-                ? (
-                    await db
-                      .select()
-                      .from(githubAppInstallation)
-                      .where(eq(githubAppInstallation.userId, userId))
-                      .limit(1)
-                  )[0]
-                : null;
-
-            const options = selectedGitIntegration
-              ? { userId: userId, gitIntegrationId: selectedGitIntegration.id }
-              : undefined;
-
             const repoValidation =
               input.repositoryCredentials || selectedPat
                 ? await checkGitHubRepositoryWithToken(
@@ -2963,7 +2974,7 @@ export const workspaceRouter = router({
                     await getGitHubAppService()
                   ).checkIfValidRepository(
                     input.repo,
-                    options,
+                    installation,
                     input.branch,
                     resolvedBaseCommit ?? undefined,
                   );
@@ -3003,7 +3014,14 @@ export const workspaceRouter = router({
               const integrations = env.CORS_ORIGIN
                 ? `${env.CORS_ORIGIN.replace(/\/+$/, "")}/dashboard/integrations`
                 : "Integrations";
-              if (!selectedGitIntegration && userExistingGithubAppInstallation) {
+              const [unattachedInstallation] = selectedGitIntegration
+                ? []
+                : await db
+                    .select({ id: githubAppInstallation.id })
+                    .from(githubAppInstallation)
+                    .where(eq(githubAppInstallation.userId, userId))
+                    .limit(1);
+              if (unattachedInstallation) {
                 throw new TRPCError({
                   code: "BAD_REQUEST",
                   message: `Can't access repository. Attach your GitHub connection to the workspace (connections: ["github"]), and check its repository access at ${integrations}.`,
@@ -3036,75 +3054,24 @@ export const workspaceRouter = router({
                 code: "BAD_REQUEST",
                 message: `Commit "${resolvedBaseCommit}" not found in this repository`,
               });
+
+            // Pin the exact commit when the caller named none.
+            resolvedBaseCommit ??= tryNormalizeBaseCommit(repoValidation.headSha);
           }
         }
 
-        if (selectedGitIntegration) {
-          const installation = await (
-            await getGitHubAppService()
-          ).getUserInstallation(userId, selectedGitIntegration.providerInstallationId);
-
-          if (installation && !installation.suspended) {
-            const repoName = parseGitHubRepoUrl(input.repo || "")?.repo;
-
-            githubInstallationId = installation.installationId;
-            try {
-              const tokenData = await (
-                await getGitHubAppService()
-              ).getUserToServerToken(
-                installation.installationId,
-                repoName ? [repoName] : undefined,
-              );
-              githubAppToken = tokenData.token;
-              githubAppTokenExpiry = tokenData.expiresAt;
-              workspaceCreateLogger.addSecrets([githubAppToken]);
-            } catch (error) {
-              console.error("Failed to generate GitHub App token:", error);
-              // Continue without token - user can still use workspace without git operations
-            }
+        if (installation && !installation.suspended) {
+          githubInstallationId = installation.installationId;
+          const tokenData = await repositoryTokenRequest;
+          if (tokenData) {
+            githubAppToken = tokenData.token;
+            githubAppTokenExpiry = tokenData.expiresAt;
+            workspaceCreateLogger.addSecrets([githubAppToken]);
           }
         }
         if (selectedPat) {
           githubAppToken = selectedPat;
           githubAppTokenExpiry = new Date(Date.now() + 15 * 60_000).toISOString();
-        }
-
-        // Parse repo URL to get owner/name (only for cloud workspaces)
-        const repoInfo = input.repo ? parseGitHubRepoUrl(input.repo) : null;
-
-        // Resolve exact base commit when not provided by the caller.
-        if (
-          input.repo &&
-          !resolvedBaseCommit &&
-          (input.repositoryCredentials || selectedPat || (await isGitHubAppConfigured()))
-        ) {
-          try {
-            const headSha =
-              input.repositoryCredentials || selectedPat
-                ? await resolveGitHubBranchHeadWithToken(
-                    input.repo,
-                    input.repositoryCredentials?.token ?? selectedPat!,
-                    input.branch,
-                  )
-                : await (
-                    await getGitHubAppService()
-                  ).resolveBranchHeadSha(
-                    input.repo,
-                    input.branch,
-                    selectedGitIntegration
-                      ? {
-                          userId,
-                          gitIntegrationId: selectedGitIntegration.id,
-                          installationId: githubInstallationId,
-                        }
-                      : undefined,
-                  );
-            if (headSha) {
-              resolvedBaseCommit = normalizeBaseCommit(headSha);
-            }
-          } catch (error) {
-            console.warn("Failed to resolve baseCommit from branch head:", error);
-          }
         }
 
         // Generate or validate subdomain
@@ -3208,16 +3175,6 @@ export const workspaceRouter = router({
         // In subdomain mode: returns subdomain.baseDomain
         const domain = getWorkspaceDomain(subdomain);
 
-        const WORKSPACE_TOOLING_MANIFEST_BASE64 = await workspaceCreateLogger.step(
-          "build-tooling-manifest",
-          () =>
-            buildWorkspaceToolingManifestBase64({
-              owner: repoInfo?.owner,
-              repo: repoInfo?.repo,
-              installationId: githubInstallationId,
-            }),
-        );
-
         const agent = getAgentProvisioner(agentTypeRecord.provisionerKey);
         if (agent.key === "t3code" && !isSubdomainRouting()) {
           throw new TRPCError({
@@ -3240,12 +3197,23 @@ export const workspaceRouter = router({
           workspaceCreateLogger.addSecrets([serverPassword]);
         }
 
-        const credentials = await workspaceCreateLogger.step("fetch-model-credentials", () =>
-          resolveWorkspaceProviderCredentials({
-            userId,
-            models: input.models,
-          }),
-        );
+        const [credentials, commitIdentity, toolingManifestBase64] = await Promise.all([
+          workspaceCreateLogger.step("fetch-model-credentials", () =>
+            resolveWorkspaceProviderCredentials({
+              userId,
+              models: input.models,
+            }),
+          ),
+          commitIdentityLookup,
+          workspaceCreateLogger.step("build-tooling-manifest", () =>
+            buildWorkspaceToolingManifestBase64({
+              owner: repoInfo?.owner,
+              repo: repoInfo?.repo,
+              // Only container entrypoints read the manifest, so only they need the repo's files.
+              installationId: providerKey === "aws" ? githubInstallationId : undefined,
+            }),
+          ),
+        ]);
         const daytonaWorkspaceApiAccess =
           providerKey !== "daytona" ||
           (
@@ -3406,7 +3374,6 @@ export const workspaceRouter = router({
           encryptedServerPassword = undefined;
         }
 
-        const commitIdentity = await getWorkspaceCommitIdentity(userRecord);
         const provisioningSpec = buildWorkspaceProvisioningSpec({
           gitCommitIdentity: commitIdentity.identity,
           agent: agentProvisioning,
@@ -3453,7 +3420,7 @@ export const workspaceRouter = router({
             ? GOOGLE_ADC_PATH
             : undefined,
           googleProjectId: selectedGoogleCloudIntegration?.projectId,
-          toolingManifestBase64: WORKSPACE_TOOLING_MANIFEST_BASE64,
+          toolingManifestBase64,
           repoOwner: repoInfo?.owner,
           workspaceId,
           workspaceAuthToken,

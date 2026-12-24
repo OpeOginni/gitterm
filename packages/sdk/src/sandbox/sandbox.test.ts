@@ -560,6 +560,55 @@ describe("paused managed sandboxes", () => {
   });
 });
 
+test("create checks the sandbox limit before creating anything", async () => {
+  const identity = { mode: "managed" as const, provider: "gitterm" as const, account: "a" };
+  const calls: string[] = [];
+  const info = (id: string) => ({
+    ...identity,
+    id,
+    state: "running",
+    name: "s",
+    createdAt: null,
+    expiresAt: null,
+    labels: {},
+  });
+  let live = 1;
+  let repo: string | undefined;
+  const backend = {
+    identity,
+    home: "/home/user",
+    capabilities: { expiry: "hard", previews: "either", pause: "stateful" },
+    list: async () => {
+      calls.push("list");
+      return Array.from({ length: live }, (_, index) => info(`old${index}`));
+    },
+    create: async (input: { labels: Record<string, string> }) => {
+      calls.push("create");
+      repo = input.labels.gitterm_repo;
+      return info("sbx1");
+    },
+    run: async (_id: string, command: string) => {
+      calls.push(command);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  } as unknown as Parameters<typeof createSandboxClient>[0]["backend"];
+  const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-create-")), "my-app");
+  await mkdir(project);
+  try {
+    const store = createFileSandboxStore(path.join(path.dirname(project), "store"));
+    const client = createSandboxClient({ backend, store, limits: { maxSandboxes: 2 } });
+    await client.create({ project });
+    expect(calls).toEqual(["list", "create", "mkdir -p '/home/user/project'"]);
+    expect(repo).toBe("my-app");
+    calls.length = 0;
+    live = 2;
+    await expect(client.create({ project })).rejects.toThrow(/approved limit is 2/);
+    expect(calls).toEqual(["list"]);
+  } finally {
+    await rm(path.dirname(project), { recursive: true, force: true });
+  }
+});
+
 test("a preview server is stopped with its sandbox, not at the job limit", async () => {
   const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
   const identity = { mode: "direct" as const, provider: "e2b" as const, account: "a" };

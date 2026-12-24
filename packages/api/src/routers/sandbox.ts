@@ -31,7 +31,6 @@ import {
   getSelectableMachineProfiles,
 } from "../providers/machine-profile";
 import {
-  assertUnderRunningLimit,
   reserveWorkspace,
   runningLimit,
   SANDBOX_AGENT_KEY,
@@ -40,7 +39,7 @@ import {
 import { userAccountMetadata } from "../providers/transport-workspace";
 import { createUsageSession } from "../utils/metering";
 import { recordWorkspaceActivity } from "../service/workspace-activity";
-import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
+import { getIdleTimeoutMinutes } from "../service/config/system-config";
 import { processWorkspaceTermination } from "../service/workspace-termination";
 import {
   invalidateWorkspaceCacheAfterMutation,
@@ -295,22 +294,49 @@ function loadSandboxImage() {
 }
 
 /**
+ * An enabled sandbox provider with its enabled machine sizes, smallest first. With several entries
+ * for one provider (e.g. two Google Cloud projects), the oldest.
+ */
+function loadSandboxProvider(providerKey: SandboxProviderKey) {
+  return db.query.cloudProvider.findFirst({
+    where: and(
+      eq(cloudProvider.providerKey, providerKey),
+      eq(cloudProvider.isEnabled, true),
+      eq(cloudProvider.isSandbox, true),
+    ),
+    orderBy: asc(cloudProvider.createdAt),
+    with: {
+      machineProfiles: {
+        where: eq(machineProfile.isEnabled, true),
+        orderBy: [
+          asc(machineProfile.vcpus),
+          asc(machineProfile.memoryGb),
+          asc(machineProfile.name),
+        ],
+      },
+    },
+  });
+}
+
+/**
  * The sandbox providers this deployment offers the user's plan. The default is Gitterm's own
  * sandboxes where the deployment runs them, else the deployment's preferred provider, else the
  * only one. With several and no preferred one there is no default.
  */
 async function sandboxProviders(userId: string, entitlements: Entitlements) {
-  const rows = (await loadSandboxImage())
-    ? await db.query.cloudProvider.findMany({
-        where: and(
-          eq(cloudProvider.isEnabled, true),
-          eq(cloudProvider.isSandbox, true),
-          inArray(cloudProvider.providerKey, [...SANDBOX_PROVIDERS]),
-        ),
-        columns: { providerKey: true, preferredDefault: true },
-        orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
-      })
-    : [];
+  const [sandboxImage, enabled] = await Promise.all([
+    loadSandboxImage(),
+    db.query.cloudProvider.findMany({
+      where: and(
+        eq(cloudProvider.isEnabled, true),
+        eq(cloudProvider.isSandbox, true),
+        inArray(cloudProvider.providerKey, [...SANDBOX_PROVIDERS]),
+      ),
+      columns: { providerKey: true, preferredDefault: true },
+      orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
+    }),
+  ]);
+  const rows = sandboxImage ? enabled : [];
   const accounts = await userComputeAccounts(userId, rows);
   const usable = rows.filter((row) => {
     const own = accounts.get(row.providerKey);
@@ -375,24 +401,7 @@ export const sandboxRouter = router({
           code: "FORBIDDEN",
           message: "This sandbox provider is unavailable on your account.",
         });
-      const provider = await db.query.cloudProvider.findFirst({
-        where: and(
-          eq(cloudProvider.providerKey, input.provider),
-          eq(cloudProvider.isEnabled, true),
-          eq(cloudProvider.isSandbox, true),
-        ),
-        orderBy: asc(cloudProvider.createdAt),
-        with: {
-          machineProfiles: {
-            where: eq(machineProfile.isEnabled, true),
-            orderBy: [
-              asc(machineProfile.vcpus),
-              asc(machineProfile.memoryGb),
-              asc(machineProfile.name),
-            ],
-          },
-        },
-      });
+      const provider = await loadSandboxProvider(input.provider);
       if (!provider) return [];
       // On the user's own account they pay the provider: any size, no GitTerm price, and
       // choosing a Mac accepts its lease.
@@ -446,6 +455,7 @@ export const sandboxRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const userId = ctx.session.user.id;
+      // First and alone, so a retry gets its sandbox back whatever billing or the provider say now.
       if (input.idempotencyKey) {
         const existing = await db.query.workspace.findFirst({
           where: and(
@@ -456,13 +466,32 @@ export const sandboxRouter = router({
         if (existing) return present(await loadSandbox(userId, existing.id));
       }
       const billing = await getBilling();
-      const entitlements = await billing.getEntitlements(userId);
-      const providerKey = input.provider ?? (await sandboxProviders(userId, entitlements)).default;
-      if (!providerKey)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This deployment has no default sandbox provider; choose a provider.",
-        });
+      // Independent reads, so they share one round trip. Gitterm's own sandboxes are the default
+      // wherever they are offered, so a create that names no provider reads those.
+      const [entitlements, sandboxImage, loaded] = await Promise.all([
+        billing.getEntitlements(userId),
+        loadSandboxImage(),
+        loadSandboxProvider(input.provider ?? COMPUTE_PROVIDER_KEY),
+      ]);
+      let provider = loaded;
+      let providerKey = input.provider;
+      if (
+        !providerKey &&
+        sandboxImage &&
+        loaded &&
+        canUseProvider(entitlements, COMPUTE_PROVIDER_KEY)
+      )
+        providerKey = COMPUTE_PROVIDER_KEY;
+      if (!providerKey) {
+        const fallback = (await sandboxProviders(userId, entitlements)).default;
+        if (!fallback)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This deployment has no default sandbox provider; choose a provider.",
+          });
+        providerKey = fallback;
+        provider = await loadSandboxProvider(fallback);
+      }
       const maxMinutes = SANDBOX_PROVIDER_PROFILES[providerKey].capabilities.maxLifetimeMs / 60_000;
       if (input.lifetimeMinutes > maxMinutes) {
         throw new TRPCError({
@@ -471,16 +500,6 @@ export const sandboxRouter = router({
         });
       }
 
-      const sandboxImage = await loadSandboxImage();
-      // With several entries for one provider (e.g. two Google Cloud projects), the oldest.
-      const provider = await db.query.cloudProvider.findFirst({
-        where: and(
-          eq(cloudProvider.providerKey, providerKey),
-          eq(cloudProvider.isEnabled, true),
-          eq(cloudProvider.isSandbox, true),
-        ),
-        orderBy: asc(cloudProvider.createdAt),
-      });
       if (!sandboxImage || !provider)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
@@ -488,17 +507,7 @@ export const sandboxRouter = router({
         });
 
       // The sandbox is provisioned at the machine profile it is billed at.
-      const allProfiles = await db.query.machineProfile.findMany({
-        orderBy: [
-          asc(machineProfile.vcpus),
-          asc(machineProfile.memoryGb),
-          asc(machineProfile.name),
-        ],
-        where: and(
-          eq(machineProfile.cloudProviderId, provider.id),
-          eq(machineProfile.isEnabled, true),
-        ),
-      });
+      const allProfiles = provider.machineProfiles;
       // Whether a create the user's own account refused could run on GitTerm credits instead.
       let canUseGittermCredits = noGittermCredits;
       // The user's own Boat or InstaBox account the sandbox runs on; null for GitTerm's.
@@ -615,6 +624,16 @@ export const sandboxRouter = router({
           message: `Machine "${input.machine}" isn't available for ${provider.name} sandboxes on your plan. Choose one of: ${selectable.map((candidate) => candidate.key).join(", ")}.`,
         });
 
+      // Only reads settings (or the user's token), so it runs alongside the allowance check. A
+      // denied allowance is still reported first.
+      const transportLookup = managedSandboxTransport(
+        providerKey,
+        provider.id,
+        providerConnectionId,
+      ).then(
+        (transport) => ({ transport }),
+        (error: unknown) => ({ error }),
+      );
       let limit: ReturnType<typeof runningLimit> | undefined;
       if (!userAccount) {
         const allowance = await billing.checkRunAllowance(userId, {
@@ -624,15 +643,11 @@ export const sandboxRouter = router({
         if (!allowance.allowed)
           throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
         limit = runningLimit(entitlements, "sandbox");
-        await assertUnderRunningLimit(userId, limit);
       }
 
-      let transport;
-      try {
-        transport = await managedSandboxTransport(providerKey, provider.id, providerConnectionId);
-      } catch (error) {
-        throw await toTRPCError(error, createAccount);
-      }
+      const lookup = await transportLookup;
+      if ("error" in lookup) throw await toTRPCError(lookup.error, createAccount);
+      const { transport } = lookup;
       const id = randomUUID();
       const now = new Date();
       const lifetimeMs = input.lifetimeMinutes * 60_000;
@@ -658,7 +673,7 @@ export const sandboxRouter = router({
           updatedAt: now,
         },
         null,
-        // Authoritative: checked under a per-user lock with the insert.
+        // Checked under a per-user lock with the insert, before any provider work.
         limit,
       );
 
@@ -674,7 +689,10 @@ export const sandboxRouter = router({
             : {
                 timeoutMs: Math.max(
                   60_000,
-                  Math.min(lifetimeMs, await getWorkspaceIdleTimeoutMs(userId)),
+                  Math.min(
+                    lifetimeMs,
+                    (entitlements.idleTimeoutMinutes ?? (await getIdleTimeoutMinutes())) * 60_000,
+                  ),
                 ),
                 onTimeout: "pause" as const,
               }),

@@ -119,9 +119,14 @@ async function connectedAccountTransport(
   provider: OAuthSandboxProviderKey,
   providerConnectionId: string,
 ): Promise<SandboxTransport> {
-  const { baseURL } = await getComputeAccountOAuthClient(provider);
-  // Fails fast with a reconnect error when the grant is gone.
-  const initial = await getComputeAccountAccessToken(providerConnectionId);
+  const [initial, baseURL] = await Promise.all([
+    // Fails fast with a reconnect error when the grant is gone.
+    getComputeAccountAccessToken(providerConnectionId),
+    // Only InstaBox has a configurable address.
+    provider === "instabox"
+      ? getComputeAccountOAuthClient(provider).then((client) => client.baseURL)
+      : null,
+  ]);
   const accessToken = () =>
     getComputeAccountAccessToken(providerConnectionId).then((access) => access.accessToken);
   const onAuthExpired = async (failedToken: string) => {

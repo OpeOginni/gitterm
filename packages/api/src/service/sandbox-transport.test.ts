@@ -113,6 +113,8 @@ test("a connected Boat account runs on the user's token and organization", async
   expect(config.apiKey).toBeUndefined();
   // Checked when the transport is made, then read again before each request.
   expect(calls).toEqual([{ id: "conn-1" }]);
+  // Boat has one address, so its settings aren't read on every call.
+  expect(computeAccounts.getComputeAccountOAuthClient).not.toHaveBeenCalled();
   expect(await config.accessToken()).toBe("boat-2");
   expect(await config.onAuthExpired("boat-2")).toBe("boat-3");
   expect(calls.at(-1)).toEqual({ id: "conn-1", failedToken: "boat-2" });
@@ -141,6 +143,7 @@ test("a connected InstaBox account never sends the admin's organization", async 
     // Choosing a Mac on their own account is the user's acceptance of the lease.
     acceptMinimumLease: true,
   });
+  expect(computeAccounts.getComputeAccountOAuthClient).toHaveBeenCalledTimes(1);
   expect(created[0]).not.toHaveProperty("orgId");
   expect(created[0]).not.toHaveProperty("apiKey");
 });
