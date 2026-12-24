@@ -238,6 +238,11 @@ describe("sandbox account isolation", () => {
       expect(await machine(config)).toStartWith("4 vCPU, 8 GB memory (medium, the default).");
     expect(await machine({ provider: "boxd" })).toStartWith("4 vCPU, 16 GB memory (medium");
 
+    // A Vercel snapshot has no size of its own, so it starts on the default too.
+    expect(await machine({ ...vercel, snapshot: "s" })).toStartWith(
+      '4 vCPU, 8 GB memory (medium, the default), from snapshot "s".',
+    );
+
     // Settings that choose a machine are kept.
     expect(await machine({ ...vercel, vcpus: 2 })).toStartWith("2 vCPU, 4 GB memory.");
     expect(await machine({ provider: "daytona", resources: { cpu: 1 } })).toContain("1 vCPU");

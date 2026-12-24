@@ -5,6 +5,7 @@ import { createSandboxTransport } from "@gitterm/agent-runtime/sandbox/index";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
 import {
   DEFAULT_MACHINE,
+  E2B_SANDBOX_TEMPLATE,
   findMachine,
   PROVIDER_MACHINES,
   type CatalogMachine,
@@ -491,45 +492,32 @@ export function describeLimitations(provider: SandboxProviderKey, mode: SandboxM
   ];
 }
 
-/** Account fields that choose a machine. An account that sets none gets `medium`. */
-const MACHINE_FIELDS = [
-  "template",
-  "snapshot",
-  "size",
-  "vcpus",
-  "vcpu",
-  "cpu",
-  "memory",
-  "memoryMb",
-  "memoryMiB",
-  "memMiB",
-  "disk",
-  "resources",
-  "gpu",
-  "windows",
-  "macOS",
-  "macModel",
-];
+type ConfigOf<P> = Extract<OwnKeyAccountConfig, { provider: P }>;
 
 /**
- * Providers whose own default stays. `medium` can be more than an exe.dev plan's capacity or a
- * free Blaxel account's memory limit, and Modal bills a requested size while it is idle but lets
- * one without a size grow past `medium`.
+ * The settings that choose a machine, per provider. An account with none of them gets `medium`.
+ * Providers left out keep their own default: `medium` can be more than an exe.dev plan or a free
+ * Blaxel account allows, and Modal bills a requested size while it is idle but lets a sandbox
+ * without one grow past `medium`.
  */
-const KEEPS_ITS_DEFAULT = ["exedev", "blaxel", "modal"];
-
-/**
- * E2B sets a machine's size in its template. This public one is E2B's `base` at `medium`'s size.
- * The `:1` is RUNTIME_IMAGE_MAJOR in packages/db/src/runtime-image.ts.
- */
-const E2B_MEDIUM_TEMPLATE = "brightoginni123/gitterm-sandbox:1";
+const CHOOSES_MACHINE: {
+  [P in OwnKeyAccountConfig["provider"]]?: (keyof ConfigOf<P>)[];
+} = {
+  e2b: ["template", "snapshot"],
+  daytona: ["resources", "snapshot", "macModel", "windows", "gpu"],
+  vercel: ["vcpus"],
+  boat: ["size"],
+  namespace: ["vcpus", "memoryMb"],
+  boxd: ["vcpu", "memory", "snapshot"],
+  instabox: ["vcpus", "memMiB", "gpu", "template", "snapshot", "windows", "macOS"],
+  computesdk: ["size", "image"],
+};
 
 /** The machine of an own-key account that doesn't choose one, or undefined when it does. */
 function defaultMachine(config: OwnKeyAccountConfig): CatalogMachine | undefined {
-  if (KEEPS_ITS_DEFAULT.includes(config.provider)) return undefined;
-  if (MACHINE_FIELDS.some((field) => (config as Record<string, unknown>)[field])) return undefined;
-  // ComputeSDK's image can be a template that already has a size.
-  if (config.provider === "computesdk" && config.image) return undefined;
+  const chooses: readonly string[] | undefined = CHOOSES_MACHINE[config.provider];
+  if (!chooses || Object.entries(config).some(([key, value]) => value && chooses.includes(key)))
+    return undefined;
   return PROVIDER_MACHINES[config.provider]?.find((machine) => machine.key === DEFAULT_MACHINE);
 }
 
@@ -541,7 +529,7 @@ function describeMachine(account: SandboxAccount): string {
   const { config } = account;
   const machine = defaultMachine(config);
   if (machine)
-    return `${machine.vcpus} vCPU, ${machine.memoryGb} GB memory (${machine.key}, the default).`;
+    return `${machine.vcpus} vCPU, ${machine.memoryGb} GB memory (${machine.key}, the default)${"snapshot" in config && config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
   switch (config.provider) {
     case "e2b":
       if (config.snapshot) return `E2B snapshot "${config.snapshot}" (sized as when it was saved).`;
@@ -555,12 +543,10 @@ function describeMachine(account: SandboxAccount): string {
       const { cpu = 1, memory = 1, disk = 10 } = config.resources ?? {};
       return `${cpu} vCPU, ${memory} GiB memory, ${disk} GiB disk.`;
     }
-    case "vercel": {
-      const vcpus = config.vcpus ?? 2;
-      return `${vcpus} vCPU, ${vcpus * 2} GB memory${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
-    }
+    case "vercel":
+      return `${config.vcpus} vCPU, ${config.vcpus! * 2} GB memory${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     case "boat":
-      return `Boat size "${config.size ?? "default"}"${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+      return `Boat size "${config.size}"${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     case "exedev":
       return config.cpu || config.memory || config.disk
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memory && `${config.memory} memory`, config.disk && `${config.disk} disk`].filter(Boolean).join(", ")}.`
@@ -710,7 +696,7 @@ export function createSandboxBackend(account: SandboxAccount): SandboxBackend {
       allowUnboundedLifetime,
       transport: createSandboxTransport({
         ...options,
-        ...(machine && config.provider === "e2b" ? { template: E2B_MEDIUM_TEMPLATE } : {}),
+        ...(machine && config.provider === "e2b" ? { template: E2B_SANDBOX_TEMPLATE } : {}),
         apiKey: credential.value,
       }),
       machine: machine?.providerOptions,

@@ -18,6 +18,12 @@ export type MachineSize = keyof typeof MACHINE_SIZES;
 /** The machine an account uses when none is named. Every provider with sandboxes has it. */
 export const DEFAULT_MACHINE = "medium" satisfies MachineSize;
 
+/**
+ * GitTerm's public E2B template for plain sandboxes: E2B's `base` at `medium`'s size, with other
+ * sizes under a suffix. The tag is RUNTIME_IMAGE_MAJOR (packages/db/src/runtime-image.ts).
+ */
+export const E2B_SANDBOX_TEMPLATE = "brightoginni123/gitterm-sandbox:1";
+
 export type CatalogMachine = {
   key: string;
   name: string;
