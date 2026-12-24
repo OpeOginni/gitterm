@@ -939,7 +939,7 @@ integration(
   async () => {
     await terminateAll(userId);
     // The seeded InstaBox Mac.
-    const macKey = "macos";
+    const macKey = "mac";
     priceAll = true;
     const workspaceCaller = workspaceRouter.createCaller({
       session: { user: { id: userId } },
@@ -954,21 +954,23 @@ integration(
       for (const acceptMinimumLease of [undefined, false, "false"]) {
         instaboxConfig = { acceptMinimumLease };
         const keys = await offered();
-        expect(keys.sandbox).toContain("standard");
-        expect(keys.workspace).toContain("standard");
+        expect(keys.sandbox).toContain("medium");
+        expect(keys.workspace).toContain("medium");
         expect(keys.sandbox).not.toContain(macKey);
         expect(keys.workspace).not.toContain(macKey);
-        await expect(
-          caller(userId).create({ provider: "instabox", machine: macKey, lifetimeMinutes: 5 }),
-        ).rejects.toThrow(/24-hour minimum Mac lease/);
+        // Its old name asks for the same lease.
+        for (const machine of [macKey, "macos"])
+          await expect(
+            caller(userId).create({ provider: "instabox", machine, lifetimeMinutes: 5 }),
+          ).rejects.toThrow(/24-hour minimum Mac lease/);
       }
       instaboxConfig = { acceptMinimumLease: true };
       const keys = await offered();
       expect(keys.sandbox).toContain(macKey);
       expect(keys.workspace).toContain(macKey);
       // InstaBox Windows runs sandboxes only.
-      expect(keys.sandbox).toContain("windows");
-      expect(keys.workspace).not.toContain("windows");
+      expect(keys.sandbox).toContain("windows-medium");
+      expect(keys.workspace).not.toContain("windows-medium");
       const sandbox = await caller(userId).create({
         provider: "instabox",
         machine: macKey,
@@ -1347,7 +1349,7 @@ integration("the caller chooses a machine profile within the plan", async () => 
   const sandbox = await caller(userId).create({
     name: "large",
     lifetimeMinutes: 5,
-    machine: "large",
+    machine: "cpu-large",
   });
   const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
   expect(requested.get(row!.externalInstanceId.split(":").at(-1)!)?.machine).toEqual({
@@ -1355,11 +1357,34 @@ integration("the caller chooses a machine profile within the plan", async () => 
   });
   await terminateAll(userId);
 
+  // A short or old name is billed as the machine it stands for.
+  for (const machine of ["linux", "standard"]) {
+    const { id } = await caller(userId).create({ name: machine, lifetimeMinutes: 5, machine });
+    const [named] = await db
+      .select({ key: machineProfile.key })
+      .from(workspace)
+      .innerJoin(machineProfile, eq(workspace.machineProfileId, machineProfile.id))
+      .where(eq(workspace.id, id));
+    expect(named!.key).toBe("medium");
+    await terminateAll(userId);
+  }
+
   machineAccess = "smallest";
   try {
     await expect(
-      caller(userId).create({ name: "denied", lifetimeMinutes: 5, machine: "large" }),
+      caller(userId).create({ name: "denied", lifetimeMinutes: 5, machine: "cpu-large" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("small") });
+    // `linux` is this plan's default, not the provider's larger one.
+    for (const machine of ["linux", "standard"]) {
+      const { id } = await caller(userId).create({ name: machine, lifetimeMinutes: 5, machine });
+      const [named] = await db
+        .select({ key: machineProfile.key })
+        .from(workspace)
+        .innerJoin(machineProfile, eq(workspace.machineProfileId, machineProfile.id))
+        .where(eq(workspace.id, id));
+      expect(named!.key).toBe("small");
+      await terminateAll(userId);
+    }
   } finally {
     machineAccess = "any";
   }

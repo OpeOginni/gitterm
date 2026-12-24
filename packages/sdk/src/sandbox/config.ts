@@ -3,8 +3,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createSandboxTransport } from "@gitterm/agent-runtime/sandbox/index";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
+import { findMachine } from "@gitterm/schema/machines";
 import { createGittermClient, type GittermClient } from "../client.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import { GittermError } from "../errors.js";
+import type { MachineOffer } from "../types.js";
 import {
   createDirectSandboxBackend,
   createManagedSandboxBackend,
@@ -558,10 +561,33 @@ function describeMachine(account: SandboxAccount): string {
   }
 }
 
+/**
+ * The listed machine a name stands for: its key, or a short form such as `windows`. Undefined when
+ * there is none, or when `gpu` or `mac` could mean several.
+ */
+export const findSandboxMachine = (
+  machines: MachineOffer[],
+  name: string,
+): MachineOffer | undefined => findMachine(machines, name);
+
+/**
+ * What approving a machine covers: `ACCOUNT_DEFAULT`, or the machine with its size, such as
+ * `large@8vcpu-16gb`. When a name comes to mean another size, it has to be approved again.
+ */
+export function machineApproval(machines: MachineOffer[], key: string): string {
+  const offer = machines.find((machine) => machine.key === key);
+  if (offer?.isDefault) return ACCOUNT_DEFAULT;
+  const size = [offer?.vcpus && `${offer.vcpus}vcpu`, offer?.memoryGb && `${offer.memoryGb}gb`]
+    .filter(Boolean)
+    .join("-");
+  return size ? `${key}@${size}` : key;
+}
+
 export async function listSandboxMachines(account: SandboxAccount) {
   if (account.ownKey) return [];
   const offers = await account.client.sandboxes.machines(account.provider);
-  return offers.filter((m) => !account.config.size || account.config.size === m.key);
+  const { size } = account.config;
+  return size ? offers.filter((offer) => offer === findMachine(offers, size)) : offers;
 }
 
 export function describeSandboxAccount(account: SandboxAccount): SandboxAccountSummary {

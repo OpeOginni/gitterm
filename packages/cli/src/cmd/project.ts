@@ -25,11 +25,11 @@ export const projectRoot = (dir = process.cwd()) =>
     () => dir,
   );
 
-/** What an "Always" covers, such as `gitterm/gpu-t4`, for people. */
+/** What an "Always" covers, such as `gitterm/large@8vcpu-16gb`, for people. */
 export const describeScope = (scope: string) =>
   scope === "*"
     ? "any account's default machine"
-    : scope.replace(`/${ACCOUNT_DEFAULT}`, "'s default machine");
+    : scope.replace(`/${ACCOUNT_DEFAULT}`, "'s default machine").replace(/@(.+)$/, " ($1)");
 
 /** Shows what this project allows on this machine. */
 export async function runProjectStatus(args: { json?: boolean }) {

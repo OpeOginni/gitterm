@@ -8,6 +8,7 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import type { GittermClient } from "../client.js";
 import { GittermError } from "../errors.js";
+import { findMachine } from "@gitterm/schema/machines";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
 import { ACCOUNT_DEFAULT } from "../project.js";
@@ -324,8 +325,13 @@ export function createManagedSandboxBackend(options: {
     home: SANDBOX_PROVIDER_PROFILES[provider].home,
     capabilities: managedCapabilities(provider),
     async create(input) {
-      if (options.machine && input.machine && options.machine !== input.machine)
-        throw new SandboxAccountError(`This account is pinned to ${options.machine}.`);
+      if (options.machine && input.machine && options.machine !== input.machine) {
+        // Either can be a short name, such as `windows` for `windows-medium`.
+        const offers = await client.sandboxes.machines(provider);
+        const pinned = findMachine(offers, options.machine);
+        if (!pinned || findMachine(offers, input.machine) !== pinned)
+          throw new SandboxAccountError(`This account is pinned to ${options.machine}.`);
+      }
       if (input.snapshot && input.machine)
         throw new SandboxAccountError(
           "A snapshot sets its own machine. Select a machine or a snapshot.",

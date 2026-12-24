@@ -11,14 +11,14 @@ import {
 } from "./schema/cloud";
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
-import { GCP_CLOUD_PROVIDER, GCP_MACHINE_PROFILES, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { GCP_CLOUD_PROVIDER, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { DEFAULT_MACHINE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
 import cliPackage from "../../cli/package.json" with { type: "json" };
 import { npmInstallCommand } from "@gitterm/schema/agent-install";
 import { PI_INSTALL_COMMAND } from "@gitterm/schema/pi";
-import { DAYTONA_MACS, DAYTONA_GPUS, MODAL_GPUS } from "@gitterm/schema/workspace-catalog";
 
 /**
  * Seed data definitions
@@ -520,319 +520,6 @@ export const seedImages = [
   },
 ];
 
-/**
- * Each provider's machine sizes. `vcpus`/`memoryGb` must match what the provider
- * actually provisions for `providerOptions`: users see them, and managed free
- * plans are limited to a provider's smallest enabled size.
- */
-const extraProfiles = [
-  ...[2, 4, 8].map((cpu) => ({
-    providerName: "Modal",
-    key: `windows-${cpu}`,
-    name: `Windows Server 2025 · ${cpu} vCPU`,
-    vcpus: cpu,
-    memoryGb: cpu * 2,
-    providerOptions: { windows: true, cpu, memoryMiB: cpu * 2048 },
-  })),
-  ...Object.entries(DAYTONA_MACS).map(([macModel, model]) => ({
-    providerName: "Daytona",
-    key: `mac-${macModel}`,
-    name: `macOS · ${model}`,
-    vcpus: null,
-    memoryGb: null,
-    description:
-      "Requires an active Daytona Mac reservation. Uses the model's default VM size. Xcode and iOS Simulator included.",
-    providerOptions: { macModel },
-  })),
-  ...(["small", "medium", "large"] as const).map((size, i) => ({
-    providerName: "Daytona",
-    key: `windows-${size}`,
-    name: `Windows ${size}`,
-    vcpus: 2 ** i,
-    memoryGb: 4 * 2 ** i,
-    description: "Requires Windows access on Daytona Tier 3 or higher.",
-    providerOptions: { windows: `windows-${size}` },
-  })),
-  ...DAYTONA_GPUS.map((gpu) => ({
-    providerName: "Daytona",
-    key: `gpu-${gpu.toLowerCase()}`,
-    name: `GPU · ${gpu}`,
-    vcpus: null,
-    memoryGb: null,
-    description: "Ephemeral GPU sandbox. Cannot pause or save snapshots.",
-    providerOptions: { gpu },
-  })),
-  ...MODAL_GPUS.map((gpu) => ({
-    providerName: "Modal",
-    key: `gpu-${gpu.toLowerCase()}`,
-    name: `GPU · ${gpu}`,
-    vcpus: 2,
-    memoryGb: 8,
-    providerOptions: { gpu, cpu: 2, memoryMiB: 8192 },
-  })),
-  ...[2, 4, 8].map((vcpus) => ({
-    providerName: "Namespace",
-    key: `arm64-${vcpus}`,
-    name: `Linux ARM64 · ${vcpus} vCPU`,
-    vcpus,
-    memoryGb: vcpus * 2,
-    providerOptions: { arch: "arm64", vcpus, memoryMb: vcpus * 2048 },
-  })),
-  {
-    providerName: "Boat",
-    key: "xlarge",
-    name: "Extra large",
-    vcpus: 16,
-    memoryGb: 32,
-    providerOptions: { size: "xlarge" },
-  },
-  {
-    providerName: "boxd",
-    key: "xlarge",
-    name: "Extra large",
-    vcpus: 8,
-    memoryGb: 32,
-    providerOptions: { vcpu: 8 },
-  },
-  {
-    providerName: "InstaBox",
-    key: "standard",
-    name: "Standard",
-    vcpus: 4,
-    memoryGb: 8,
-    description: "Default InstaBox Linux microVM (4 vCPU, 8 GiB RAM, 20 GiB persistent disk).",
-    providerOptions: {},
-    isDefault: true,
-  },
-  {
-    providerName: "InstaBox",
-    key: "large",
-    name: "Large",
-    vcpus: 8,
-    memoryGb: 16,
-    description: "Requires an InstaBox Pro plan or higher.",
-    providerOptions: { vcpus: 8, memMiB: 16384 },
-  },
-  {
-    providerName: "InstaBox",
-    key: "windows",
-    name: "Windows",
-    vcpus: 4,
-    memoryGb: 8,
-    description: "InstaBox Windows VM with Cygwin and Node.js. Requires an eligible InstaBox plan.",
-    providerOptions: { windows: true },
-  },
-  {
-    providerName: "InstaBox",
-    key: "gpu-t4",
-    name: "GPU · T4",
-    vcpus: 7,
-    memoryGb: 24,
-    description: "Tesla T4 (16 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
-    providerOptions: { template: "gpu", gpu: "t4" },
-  },
-  {
-    providerName: "InstaBox",
-    key: "gpu-rtx4090",
-    name: "GPU · RTX 4090",
-    vcpus: 12,
-    memoryGb: 20,
-    description:
-      "NVIDIA GeForce RTX 4090 (24 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
-    providerOptions: { template: "gpu-metal", gpu: "rtx4090" },
-  },
-  {
-    providerName: "InstaBox",
-    key: "gpu-rtx5090",
-    name: "GPU · RTX 5090",
-    vcpus: 14,
-    memoryGb: 24,
-    description:
-      "NVIDIA GeForce RTX 5090 (32 GiB VRAM), 200 GiB disk. Requires an InstaBox Pro plan or higher.",
-    providerOptions: { template: "gpu-metal", gpu: "rtx5090" },
-  },
-  {
-    providerName: "InstaBox",
-    key: "macos",
-    name: "macOS · Apple Silicon",
-    vcpus: null,
-    memoryGb: 16,
-    description:
-      "Dedicated Apple Silicon Mac (16 GiB RAM, 128 GiB disk, Xcode CLT). Requires Pro plan and 24-hour minimum lease enabled.",
-    providerOptions: { macOS: true },
-  },
-  ...[8, 16, 32].map((vcpus) => ({
-    providerName: "Vercel Sandbox",
-    key: `cpu-${vcpus}`,
-    name: `${vcpus} vCPU`,
-    vcpus,
-    memoryGb: vcpus * 2,
-    providerOptions: { vcpus },
-  })),
-  ...[8, 16].map((cpu) => ({
-    providerName: "Daytona",
-    key: `cpu-${cpu}`,
-    name: `Linux · ${cpu} vCPU`,
-    vcpus: cpu,
-    memoryGb: cpu * 2,
-    providerOptions: { resources: { cpu, memory: cpu * 2 } },
-  })),
-];
-export const seedMachineProfiles: Array<{
-  providerName: string;
-  key: string;
-  name: string;
-  vcpus: number | null;
-  memoryGb: number | null;
-  description?: string;
-  insertOnly?: boolean;
-  providerOptions: Record<string, unknown>;
-  isDefault: boolean;
-}> = [
-  ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
-  ...extraProfiles.map((profile) => ({ isDefault: false, ...profile, insertOnly: true })),
-  // E2B fixes resources per template; build.ts builds each template at every size.
-  {
-    providerName: "E2B",
-    key: "small",
-    name: "Small",
-    vcpus: 2,
-    memoryGb: 4,
-    providerOptions: { templateSuffix: "-sm" },
-    isDefault: false,
-  },
-  {
-    providerName: "E2B",
-    key: "standard",
-    name: "Standard",
-    vcpus: 4,
-    memoryGb: 8,
-    providerOptions: {},
-    isDefault: true,
-  },
-  {
-    providerName: "E2B",
-    key: "large",
-    name: "Large",
-    vcpus: 8,
-    memoryGb: 8,
-    providerOptions: { templateSuffix: "-lg" },
-    isDefault: false,
-  },
-  {
-    providerName: "Boat",
-    key: "small",
-    name: "Small",
-    vcpus: 2,
-    memoryGb: 4,
-    providerOptions: { size: "small" },
-    isDefault: false,
-  },
-  {
-    providerName: "Boat",
-    key: "standard",
-    name: "Standard",
-    vcpus: 4,
-    memoryGb: 8,
-    providerOptions: { size: "default" },
-    isDefault: true,
-  },
-  {
-    providerName: "Boat",
-    key: "large",
-    name: "Large",
-    vcpus: 8,
-    memoryGb: 16,
-    providerOptions: { size: "large" },
-    isDefault: false,
-  },
-  ...(
-    [
-      ["small", "Small", 1, 2, false],
-      ["standard", "Standard", 2, 4, true],
-      ["large", "Large", 4, 8, false],
-    ] as const
-  ).flatMap(([key, name, cpu, memory, isDefault]) => [
-    {
-      providerName: "Daytona",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      // SSH workspaces use editorResources; keep them the same size.
-      providerOptions: { resources: { cpu, memory }, editorResources: { cpu, memory } },
-      isDefault,
-    },
-    {
-      providerName: "Vercel Sandbox",
-      key,
-      name,
-      vcpus: cpu,
-      // Vercel allocates 2 GB per vCPU.
-      memoryGb: cpu * 2,
-      providerOptions: { vcpus: cpu },
-      isDefault,
-    },
-    {
-      providerName: "exe.dev",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { cpu, memory: `${memory}GB`, disk: "20GB" },
-      isDefault,
-    },
-    {
-      providerName: "Blaxel",
-      key,
-      name,
-      // Blaxel gives one vCPU per 2 GB, and keeps the filesystem in that memory.
-      vcpus: cpu,
-      memoryGb: cpu * 2,
-      providerOptions: { memory: cpu * 2048 },
-      isDefault,
-    },
-    {
-      providerName: "Modal",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { cpu, memoryMiB: memory * 1024 },
-      isDefault,
-    },
-    {
-      providerName: "Namespace",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { vcpus: cpu, memoryMb: memory * 1024 },
-      isDefault,
-    },
-    {
-      // Raw resources, not a router size: a size means something different on each provider.
-      providerName: "ComputeSDK",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { cpus: cpu, memoryMb: memory * 1024 },
-      isDefault,
-    },
-    {
-      providerName: "boxd",
-      key,
-      name,
-      // boxd pairs 4 GiB RAM per vCPU (1/4G, 2/8G, 4/16G, 8/32G).
-      vcpus: cpu,
-      memoryGb: cpu * 4,
-      providerOptions: { vcpu: cpu },
-      isDefault,
-    },
-  ]),
-];
-
 const seedProviderTypes = PROVIDER_DEFINITIONS;
 
 const seedRegions = [
@@ -1038,38 +725,31 @@ export async function seedDatabase(): Promise<void> {
   }
 
   console.log("[seed] Seeding machine profiles...");
-  for (const profile of seedMachineProfiles) {
-    const cloudProviderId = providerMap.get(profile.providerName);
-    if (!cloudProviderId) continue;
-    const profileValues = {
-      key: profile.key,
-      name: profile.name,
-      description: profile.description ?? null,
-      vcpus: profile.vcpus,
-      memoryGb: profile.memoryGb,
-      providerOptions: profile.providerOptions,
-    };
-    const existing = await db.query.machineProfile.findFirst({
-      where: and(
-        eq(machineProfile.cloudProviderId, cloudProviderId),
-        eq(machineProfile.key, profile.key),
-      ),
-    });
-    if (existing) {
-      if (profile.insertOnly) continue;
-      // Default and enablement are admin-owned; only refresh the size definition.
-      await db
-        .update(machineProfile)
-        .set({ ...profileValues, updatedAt: new Date() })
-        .where(eq(machineProfile.id, existing.id));
-    } else {
-      await db.insert(machineProfile).values({
-        ...profileValues,
-        cloudProviderId,
-        isDefault: profile.isDefault,
-        isEnabled: true,
-      });
-    }
+  for (const provider of seedCloudProviders) {
+    const cloudProviderId = providerMap.get(provider.name);
+    const machines = PROVIDER_MACHINES[provider.providerKey];
+    if (!cloudProviderId || !machines) continue;
+    const [hasDefault] = await db
+      .select({ id: machineProfile.id })
+      .from(machineProfile)
+      .where(
+        and(
+          eq(machineProfile.cloudProviderId, cloudProviderId),
+          eq(machineProfile.isDefault, true),
+        ),
+      )
+      .limit(1);
+    // Only adds what is missing: names, sizes, defaults and enablement are the admin's after that.
+    await db
+      .insert(machineProfile)
+      .values(
+        machines.map((machine) => ({
+          ...machine,
+          cloudProviderId,
+          isDefault: !hasDefault && machine.key === DEFAULT_MACHINE,
+        })),
+      )
+      .onConflictDoNothing();
   }
 
   // =========================================================================
