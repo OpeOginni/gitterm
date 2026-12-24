@@ -9,4 +9,4 @@ With your own provider key, sandboxes get 4 vCPU and 8 GB of memory when your se
 - **Cost:** sandboxes on E2B, Daytona, Vercel, Namespace, boxd and ComputeSDK get bigger, so your provider can charge more per hour. Set a size on the account to change it.
 - **Part of a size:** on Daytona, a part of `resources` you leave out now comes from this default too, so `{ "disk": 5 }` gives 4 vCPU and 8 GiB. The same goes for Namespace's `vcpus` when only `memoryMb` is set.
 - **Approvals:** an "Always" you gave for an account's default machine covers the bigger default, also in OpenCode. In the CLI, Pi and the skills, `gitterm project reset` makes a project ask again.
-- **Setup snapshots:** on E2B, Daytona, boxd and InstaBox, a snapshot keeps the size it was saved at. Save a new one to get the bigger size.
+- **Snapshots:** on E2B, Daytona, Boat, boxd and InstaBox, a snapshot keeps the size it was saved at. Save a new one to get the bigger size. On Boat, a `size` on the account still wins.

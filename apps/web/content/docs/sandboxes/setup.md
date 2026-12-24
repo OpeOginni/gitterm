@@ -207,7 +207,7 @@ For a project with a slow setup, let the agent save a sandbox once dependencies 
 - A project can have several snapshots, such as one with dependencies and one with dependencies and a database. New sandboxes start from the project's newest one unless the agent picks another.
 - When a lockfile changed since a snapshot, the agent is told. It can then save a replacement, which deletes the old one. Until it does, the old one is still used.
 - On Vercel, saving a snapshot ends the sandbox it was saved from.
-- On E2B, Daytona, boxd and InstaBox, a snapshot keeps the size of the sandbox it was saved from. After you change the account's size, save a new snapshot to get it.
+- On E2B, Daytona, Boat, boxd and InstaBox, a snapshot keeps the size of the sandbox it was saved from. After you change the account's size, save a new snapshot to get it. Boat is the exception: with your own key, a `size` on the account applies to its snapshots too.
 - Snapshots stay in the provider account until deleted. On a Gitterm account they are listed under **Snapshots** in the dashboard, where you can delete them.
 
 To start every sandbox from a snapshot you made yourself, set `snapshot` on the account instead. The agent then does not manage snapshots for that account.

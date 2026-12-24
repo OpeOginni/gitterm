@@ -263,6 +263,9 @@ describe("sandbox account isolation", () => {
     expect(await machine({ provider: "boxd", snapshot: "s" })).toStartWith(
       'The size its snapshot was saved at, from snapshot "s".',
     );
+    expect(await machine({ provider: "boat", snapshot: "s" })).toStartWith(
+      'The size its snapshot was saved at, from snapshot "s".',
+    );
     expect(await machine({ provider: "instabox", gpu: "l4" })).toContain("GPU (l4)");
     // These providers keep their own default.
     expect(await machine({ provider: "modal", tokenId: "i" })).toContain("Modal's default");
@@ -284,7 +287,7 @@ describe("sandbox account isolation", () => {
     expect(templates).toEqual(["brightoginni123/gitterm-sandbox:1", "mine"]);
 
     // The size reaches the provider's create call.
-    const sent: { shape?: unknown }[] = [];
+    const sent: { shape?: unknown; type?: string; from?: string }[] = [];
     const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
       _url: string,
       init: RequestInit,
@@ -299,13 +302,33 @@ describe("sandbox account isolation", () => {
             await resolveSandboxAccount({ provider: "namespace", apiKey: "k", ...config }),
           ).create(request),
         ).rejects.toThrow();
+      // Boat starts a snapshot at its own size when none is sent, so only a chosen size is sent.
+      for (const [config, snapshot] of [
+        [{}, undefined],
+        [{}, "setup"],
+        [{ snapshot: "pinned" }, undefined],
+        [{ size: "large" }, "setup"],
+        [{ size: "large", snapshot: "pinned" }, undefined],
+      ] as const)
+        await expect(
+          createSandboxBackend(
+            await resolveSandboxAccount({ provider: "boat", apiKey: "k", ...config }),
+          ).create({ ...request, snapshot }),
+        ).rejects.toThrow();
     } finally {
       fetchSpy.mockRestore();
     }
-    expect(sent.map((body) => body.shape)).toMatchObject([
+    expect(sent.slice(0, 3).map((body) => body.shape)).toMatchObject([
       { virtualCpu: 4, memoryMegabytes: 8192 },
       { virtualCpu: 2, memoryMegabytes: 4096 },
       { virtualCpu: 4, memoryMegabytes: 16384 },
+    ]);
+    expect(sent.slice(3).map(({ type, from }) => [type, from])).toEqual([
+      ["default", undefined],
+      [undefined, "setup"],
+      [undefined, "pinned"],
+      ["large", "setup"],
+      ["large", "pinned"],
     ]);
   });
 

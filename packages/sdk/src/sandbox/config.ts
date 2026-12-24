@@ -498,6 +498,7 @@ type ConfigOf<P> = Extract<OwnKeyAccountConfig, { provider: P }>;
 
 /**
  * The settings that choose a machine, per provider. An account with none of them gets `medium`.
+ * A snapshot chooses one where it keeps the size it was saved at, which only Vercel's don't.
  * Providers left out keep their own default: `medium` can be more than an exe.dev plan or a free
  * Blaxel account allows, and Modal bills a requested size while it is idle but lets a sandbox
  * without one grow past `medium`.
@@ -508,7 +509,7 @@ const CHOOSES_MACHINE: {
   e2b: ["template", "snapshot"],
   daytona: ["resources", "snapshot", "macModel", "windows", "gpu"],
   vercel: ["vcpus"],
-  boat: ["size"],
+  boat: ["size", "snapshot"],
   namespace: ["vcpus", "memoryMb"],
   boxd: ["vcpu", "memory", "snapshot"],
   instabox: ["vcpus", "memMiB", "gpu", "template", "snapshot", "windows", "macOS"],
@@ -579,7 +580,7 @@ function describeMachine(account: SandboxAccount): string {
     case "vercel":
       return `${config.vcpus} vCPU, ${config.vcpus! * 2} GB memory${details}`;
     case "boat":
-      return `Boat size "${config.size}"${details}`;
+      return `${config.size ? `Boat size "${config.size}"` : "The size its snapshot was saved at"}${details}`;
     case "exedev":
       return config.cpu || config.memory || config.disk
         ? `${[config.cpu && `${config.cpu} vCPU`, config.memory && `${config.memory} memory`, config.disk && `${config.disk} disk`].filter(Boolean).join(", ")}.`
