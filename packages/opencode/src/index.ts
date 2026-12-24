@@ -245,10 +245,11 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
           ),
         );
         if (moved === CANCELLED) return;
-        await refresh();
         workspaceID = moved.workspaceID;
         working = !phone;
       }
+      // Reconnecting may be the first time the plugin sees a CLI move.
+      await refresh();
       // The move is complete. A reconnect or return can dismiss the old QR immediately.
       busy.delete(sessionID);
       connections.set(sessionID, connection);
@@ -316,14 +317,17 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
             return { content: "Only the main session can request a move." };
           if (busy.has(sessionID)) return { content: "A handoff is already in progress." };
           if (await moveOf(sessionID))
-            return { content: "Already moved. Tell the user to run /cloud to reconnect." };
+            return {
+              content:
+                "Already moved. Tell the user to type /cloud here to show a fresh QR code and scan it with the OpenCode app.",
+            };
           // Waiting inside the tool would block the very reply we want to copy.
           void startPhoneMove(sessionID).catch((error) =>
             console.error("GitTerm could not show the handoff error", error),
           );
           return {
             content:
-              "End your turn now. Tell the user to approve the move after this reply, then scan the terminal QR code inside the OpenCode app or open the link in the form. The session will wait for their next message. Use /cloud-return here later.",
+              "End your turn now. Tell the user to approve the move after this reply, then scan the QR code with the OpenCode app. If the code doesn't appear or expires, tell them to type /cloud here for a fresh one. The session will wait for their next message. Use /cloud-return here later.",
           };
         },
       });

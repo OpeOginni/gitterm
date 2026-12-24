@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.16.1
+
+### Patch Changes
+
+- After moving an OpenCode session, the CLI and agent instructions explain how to show the QR code with `/cloud`.
+
 ## 0.16.0
 
 ### Minor Changes

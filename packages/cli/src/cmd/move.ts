@@ -290,6 +290,10 @@ export async function runMove(
     for (const [label, link] of Object.entries(result.links)) console.log(`${label}: ${link}`);
     console.log(`Workspace: ${result.workspaceId}`);
     for (const warning of result.warnings) console.log(chalk.yellow(`Warning: ${warning}`));
+    if (agent.key === "opencode")
+      console.log(
+        "Type /cloud in the original OpenCode session to show the QR code. Scan it with the OpenCode app.",
+      );
     console.log(
       chalk.dim(
         `Bring it back later with: ${fromSession && agent.insideReturn ? "/cloud-return" : "gitterm return"}`,
