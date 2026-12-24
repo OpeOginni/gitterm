@@ -36,6 +36,7 @@ const SCENARIOS = {
   stay: 'the user picks "Stay here"',
   interrupted: "the turn is interrupted after the tool call",
   command: "/cloud instead of the tool",
+  reconnect: "/cloud after a CLI move while the plugin was running",
 };
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -599,6 +600,38 @@ async function main() {
     client.session.command({ sessionID, name, text: "" }).catch((error: unknown) => {
       commandError = error;
     });
+  if (scenario === "reconnect") {
+    // Simulate the CLI: the workspace and move record exist, but no plugin hook ran.
+    await procedures["workspace.createWorkspace"]!();
+    const exported = await client.session.export({ sessionID });
+    await cloud!.client.session.import({ ...exported, location: { directory: cloudDirectory } });
+    const moves = path.join(here.env.HOME!, ".config", "gitterm", "moves");
+    mkdirSync(moves, { recursive: true });
+    writeFileSync(
+      path.join(moves, `${WORKSPACE}.json`),
+      JSON.stringify({
+        agent: "opencode",
+        root: repo,
+        localRef: sessionID,
+        cloudRef: sessionID,
+        workspaceId: WORKSPACE,
+        movedAt: new Date().toISOString(),
+      }),
+    );
+    void command("cloud");
+    const form = await question(sessionID, "gittermConnect");
+    await answer(sessionID, form, { gittermConnect: true, done: true });
+    await until(
+      "the cloud sidebar after reconnect",
+      async () =>
+        terminal
+          ? terminal.shows("• Idle in GitTerm")
+          : Boolean((await client.session.get({ sessionID })).metadata?.gittermCloud),
+      5000,
+    );
+    check("reconnect restores cloud status without another workspace", workspacesCreated() === 0);
+    return;
+  }
   if (byTool) await client.session.prompt({ sessionID, text: MOVE });
   else void command("cloud");
 
@@ -679,6 +712,11 @@ async function main() {
 
   // Straight after closing the QR code, before the plugin has seen it close.
   if (terminal) {
+    if (byTool)
+      await until(
+        "the cloud sidebar after the agent move",
+        () => terminal.shows("• Continues in GitTerm") || terminal.shows("• Idle in GitTerm"),
+      );
     terminal.escape();
     await until("Esc to close the QR code", async () =>
       (await client.session.form.list({ sessionID })).every((form) => form.id !== connect.id),

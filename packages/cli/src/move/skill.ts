@@ -43,11 +43,13 @@ If \`T3CODE_THREAD_ID\` is set, follow the T3 Code section instead. Never run \`
 When the user explicitly asks to continue on their phone or in the cloud, call the
 \`gitterm_cloud\` tool with no arguments. Then end your turn with a brief message: approve the
 move, wait until the cloud session is ready, then scan the QR code inside the OpenCode app or open the
-connection link in the form. \`/cloud\` shows a fresh QR code. Do no more work here: the move
+connection link in the form. Tell the user: “If you don’t see the QR code, type \`/cloud\` in
+this session to show it.” Do no more work here: the move
 starts after your turn ends, this finished turn moves too, and the cloud session waits for the
 user's next prompt.
 
-If you don't have the tool, ask the user to type \`/cloud\`. To bring the session back, ask
+If you don't have the tool or the session already moved, tell the user to type \`/cloud\` in
+the original OpenCode session and scan the QR code with the OpenCode app. To bring it back, ask
 them to type \`/cloud-return\` here on their machine; only the user can run it.
 
 ## Move this session to the cloud

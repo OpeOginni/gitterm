@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.7.1
+
+### Patch Changes
+
+- Restore cloud status in the sidebar when `/cloud` reconnects after a CLI move. The agent now explains how to get a fresh QR code.
+
 ## 0.7.0
 
 ### Minor Changes
