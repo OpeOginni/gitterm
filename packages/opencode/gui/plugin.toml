@@ -1,6 +1,6 @@
 id = "gitterm"
 name = "GitTerm"
-version = "0.5.1"
+version = "0.6.0"
 contract = "1.22"
 entry = "init.js"
 description = "Lists this checkout's live GitTerm sandboxes in a session panel"
