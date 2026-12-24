@@ -189,7 +189,7 @@ export interface WorkspaceRepoProvisioning {
 export interface AgentFile {
   path: string;
   contentBase64: string;
-  mode?: 0o400 | 0o600;
+  mode?: 0o400 | 0o600 | 0o700;
   /** Resolve this path below the cloned repository rather than from process cwd. */
   relativeToRepo?: boolean;
 }
@@ -284,8 +284,6 @@ export interface WorkspaceConfig {
   repositoryBranch?: string;
   repositoryBaseCommit?: string;
   repositoryCheckoutRef?: string;
-  /** Optional clone depth for providers that support shallow repositories. */
-  repositoryCloneDepth?: number;
   regionIdentifier?: string;
   /**
    * Runtime + container-transport env. Always present; container providers pass

@@ -44,6 +44,7 @@ export function createInstaboxDirectProvider(
       ...(acceptMinimumLease ? { acceptMinimumLease: true } : {}),
     },
     publicPreviews: true,
+    fromSnapshot: Boolean(config.snapshot),
     timeoutMs: config.timeoutMs ?? 60 * 60_000,
     setupCommands: config.runtimeSetupCommands ?? [
       "npm install -g @opencode/cli@2 --no-audit --fund=false",

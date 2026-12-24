@@ -1194,4 +1194,35 @@ describe("InstaBox credentials", () => {
     expect(error).toMatchObject({ code: "scope", providerCode: "missing_scope" });
     expect(error.message).toContain("machines:write, ports:write");
   });
+
+  test("a launch reads the machine only through its create operation", async () => {
+    const machine = { id: "m_1", state: "running", metadata: { gitterm_agent_port: "4096" } };
+    const { fetch: fetchMock, requests } = mockFetch((req) => {
+      const path = pathOf(req);
+      if (path === "/v1/machines")
+        return json({ id: "op_1", machineId: "m_1", state: "running" }, 202);
+      if (path.startsWith("/v1/operations/"))
+        return json({ id: "op_1", state: "succeeded", machine });
+      if (path.endsWith("/exec")) return json({ exitCode: 0 });
+      if (path.endsWith("/ports"))
+        return json({ port: 4096, url: "https://p.example", token: "t" });
+      return json({});
+    });
+    const transport = createInstaboxSandboxTransport({ apiKey: "ibk_test" }, fetchMock);
+    const { id } = await transport.create({
+      labels: { gitterm_agent_port: "4096" },
+      timeoutMs: 600_000,
+    });
+    await transport.run(id, "true");
+    await transport.writeFile(id, "/a", new Uint8Array());
+    await transport.preview(id, 4096);
+    await transport.preview(id, 4096);
+    expect(requests.map((req) => `${req.method} ${new URL(req.url).pathname}`)).toEqual([
+      "POST /v1/machines",
+      "GET /v1/operations/op_1",
+      "POST /v1/machines/m_1/exec",
+      "PUT /v1/machines/m_1/files",
+      "POST /v1/machines/m_1/ports",
+    ]);
+  });
 });

@@ -4,11 +4,12 @@ import { db } from "@gitterm/db";
 import { GitHubAppService } from ".";
 import * as github from ".";
 import * as config from "./config";
-import { getWorkspaceCommitIdentity } from "./commit-identity";
+import { clearCommitIdentityCache, getWorkspaceCommitIdentity } from "./commit-identity";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   mock.restore();
+  clearCommitIdentityCache();
   globalThis.fetch = originalFetch;
 });
 
@@ -50,6 +51,38 @@ describe("workspace commit identities", () => {
       email: "123+actual-login@users.noreply.github.com",
     });
     expect(result.identity.committer.name).toBe("GitTerm");
+  });
+
+  test("asks GitHub for a user once, with a token when one is being issued", async () => {
+    mockAccount({ accountId: "123", accessToken: null });
+    spyOn(config, "githubRepositoryMode").mockResolvedValue(null);
+    const authorizations: (string | null)[] = [];
+    let status = 503;
+    globalThis.fetch = (async (input, init) => {
+      authorizations.push(new Request(input, init).headers.get("authorization"));
+      return Response.json({ id: 123, login: "actual-login" }, { status });
+    }) as typeof fetch;
+
+    const token = Promise.resolve("app-token");
+    expect((await getWorkspaceCommitIdentity(currentUser, token)).githubLogin).toBeUndefined();
+    // The failure was not kept; the success is.
+    status = 200;
+    for (let run = 0; run < 2; run++)
+      expect((await getWorkspaceCommitIdentity(currentUser, token)).githubLogin).toBe(
+        "actual-login",
+      );
+    expect(authorizations).toEqual(["token app-token", "token app-token"]);
+  });
+
+  test("a token that could not be issued leaves the public lookup", async () => {
+    mockAccount({ accountId: "123", accessToken: null });
+    spyOn(config, "githubRepositoryMode").mockResolvedValue(null);
+    globalThis.fetch = (async (input, init) => {
+      expect(new Request(input, init).headers.has("authorization")).toBe(false);
+      return Response.json({ id: 123, login: "actual-login" });
+    }) as typeof fetch;
+    const result = await getWorkspaceCommitIdentity(currentUser, Promise.resolve(undefined));
+    expect(result.githubLogin).toBe("actual-login");
   });
 
   test("a failed GitHub lookup never falls back to the sign-in email", async () => {

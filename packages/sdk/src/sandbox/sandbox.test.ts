@@ -1,5 +1,6 @@
-import { spyOn, describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -593,6 +594,205 @@ describe("paused direct sandboxes", () => {
   });
 });
 
+describe("verified direct sandboxes", () => {
+  const { createDirectSandboxBackend } = backendModule;
+  type Transport = Parameters<typeof createDirectSandboxBackend>[0]["transport"];
+
+  /** One sandbox of account "personal", counting how often the provider is asked about it. */
+  function setup(lifetimeMs = 600_000) {
+    const box = {
+      state: "running" as "running" | "paused" | "terminated",
+      expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
+      infos: 0,
+      runs: 0,
+    };
+    const info = () => ({
+      id: "sbx",
+      state: box.state,
+      labels: { gitterm_account: "personal", gitterm_workload: "sandbox" },
+      startedAt: null,
+      expiresAt: box.expiresAt,
+    });
+    const operation = async () => {
+      box.runs++;
+      if (box.state === "terminated") throw new SandboxProviderError("provider", "HTTP 500");
+      if (box.state === "paused") throw new SandboxProviderError("provider", "It is paused");
+      return { exitCode: 0, stdout: "", stderr: "" };
+    };
+    const transport = {
+      provider: "e2b",
+      home: "/home/user",
+      capabilities: { expiry: "hard", previews: "private", pause: "stateful", snapshots: "none" },
+      create: async () => info(),
+      info: async () => {
+        box.infos++;
+        return info();
+      },
+      list: async () => [info()],
+      destroy: async () => {
+        box.state = "terminated";
+      },
+      pause: async () => {
+        box.state = "paused";
+      },
+      resume: async () => {
+        box.state = "running";
+      },
+      run: operation,
+      writeFile: operation,
+      readFile: operation,
+      preview: operation,
+    } as unknown as Transport;
+    return {
+      box,
+      transport,
+      backend: createDirectSandboxBackend({ account: "personal", transport }),
+    };
+  }
+  const request = { lifetimeMs: 600_000, labels: {}, publicPreviews: false };
+
+  test("a created sandbox is used without asking the provider before each call", async () => {
+    const { box, backend } = setup();
+    await backend.create(request);
+    await backend.run("sbx", "true");
+    await backend.writeFile("sbx", "/f", new Uint8Array());
+    await backend.readFile("sbx", "/f");
+    await backend.preview("sbx", 3000);
+    expect(box.infos).toBe(0);
+    // Reading the sandbox always asks.
+    await backend.get("sbx");
+    expect(box.infos).toBe(1);
+  });
+
+  test("one account's check never covers another account", async () => {
+    const { transport, backend, box } = setup();
+    await backend.create(request);
+    const other = createDirectSandboxBackend({ account: "work", transport });
+    for (const attempt of [
+      () => other.run("sbx", "true"),
+      () => other.run("sbx", "true"),
+      () => other.writeFile("sbx", "/f", new Uint8Array()),
+      () => other.readFile("sbx", "/f"),
+      () => other.preview("sbx", 3000),
+      () => other.pause!("sbx"),
+      () => other.destroy("sbx"),
+    ])
+      await expect(attempt()).rejects.toBeInstanceOf(SandboxAccountError);
+    expect(box).toMatchObject({ runs: 0, state: "running" });
+    // Listed by a provider that ignores the label filter, it is still not usable.
+    await other.list();
+    await expect(other.run("sbx", "true")).rejects.toBeInstanceOf(SandboxAccountError);
+  });
+
+  test("the check lapses after a minute and at the sandbox's expiry", async () => {
+    const { box, backend } = setup(90_000);
+    const start = Date.now();
+    const clock = spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(start);
+      await backend.create(request);
+      clock.mockReturnValue(start + 59_000);
+      await backend.run("sbx", "true");
+      expect(box.infos).toBe(0);
+      clock.mockReturnValue(start + 60_000);
+      await backend.run("sbx", "true");
+      expect(box.infos).toBe(1);
+      // Checked 30 s ago, but past its lifetime: the provider is asked, and it is gone.
+      box.state = "terminated";
+      clock.mockReturnValue(start + 90_001);
+      await expect(backend.run("sbx", "true")).rejects.toMatchObject({ code: "not_found" });
+      expect(box.runs).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("a sandbox that ended since the check fails as not_found, and other errors stand", async () => {
+    const { box, backend } = setup();
+    await backend.create(request);
+    box.state = "paused";
+    await expect(backend.run("sbx", "true")).rejects.toThrow("It is paused");
+    // The failure dropped the check, so the next call asks first.
+    const asked = box.infos;
+    box.state = "running";
+    await backend.run("sbx", "true");
+    expect(box.infos).toBe(asked + 1);
+    box.state = "terminated";
+    await expect(backend.run("sbx", "true")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  test("pausing, resuming and destroying drop the check", async () => {
+    const { box, backend } = setup();
+    await backend.create(request);
+    await backend.pause!("sbx");
+    await backend.resume!("sbx");
+    const asked = box.infos;
+    await backend.run("sbx", "true");
+    expect(box.infos).toBe(asked + 1);
+    await backend.destroy("sbx");
+    await expect(backend.run("sbx", "true")).rejects.toMatchObject({ code: "not_found" });
+    expect(box.runs).toBe(1);
+  });
+});
+
+describe("large managed uploads", () => {
+  const CHUNK = 6 * 1024 * 1024;
+  function setup(failOn?: string) {
+    const files = new Map<string, Uint8Array>();
+    const commands: string[] = [];
+    let active = 0;
+    let peak = 0;
+    const client = {
+      sandboxes: {
+        writeFile: async (_id: string, file: string, data: Uint8Array) => {
+          peak = Math.max(peak, ++active);
+          // Later parts finish first.
+          await Bun.sleep(file.endsWith("0") ? 20 : 5);
+          active--;
+          if (file === failOn) throw new Error("upload refused");
+          files.set(file, data);
+        },
+        run: async (_id: string, command: string) => {
+          commands.push(command);
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+    } as unknown as Parameters<typeof backendModule.createManagedSandboxBackend>[0]["client"];
+    const backend = backendModule.createManagedSandboxBackend({
+      account: "hosted",
+      provider: "e2b",
+      client,
+    });
+    return { backend, files, commands, peak: () => peak };
+  }
+  const data = new Uint8Array(CHUNK * 5 + 10);
+  for (let index = 0; index < 6; index++) data[index * CHUNK] = index + 1;
+  const parts = Array.from({ length: 6 }, (_, index) => `'/a.part${index}'`).join(" ");
+
+  test("go up four chunks at a time and are joined in order", async () => {
+    const { backend, files, commands, peak } = setup();
+    await backend.writeFile("sbx", "/a", data);
+    expect(peak()).toBe(4);
+    expect(
+      Array.from({ length: 6 }, (_, index) => {
+        const part = files.get(`/a.part${index}`)!;
+        return [part[0], part.byteLength];
+      }),
+    ).toEqual([1, 2, 3, 4, 5, 6].map((mark) => [mark, mark === 6 ? 10 : CHUNK]));
+    expect(commands).toEqual([`cat ${parts} > '/a' && rm -f ${parts}`]);
+  });
+
+  test("a failed chunk fails the upload and removes the others", async () => {
+    const { backend, files, commands } = setup("/a.part1");
+    await expect(backend.writeFile("sbx", "/a", data)).rejects.toThrow("upload refused");
+    expect(commands).toEqual([`rm -f ${parts}`]);
+    // Nothing is still uploading after the parts were removed.
+    const uploaded = files.size;
+    await Bun.sleep(40);
+    expect(files.size).toBe(uploaded);
+  });
+});
+
 describe("paused managed sandboxes", () => {
   async function pausedClient(pause: "stateful" | "state-losing") {
     const identity = { mode: "managed" as const, provider: "e2b" as const, account: "hosted" };
@@ -676,6 +876,55 @@ describe("paused managed sandboxes", () => {
   });
 });
 
+test("create checks the sandbox limit before creating anything", async () => {
+  const identity = { mode: "managed" as const, provider: "gitterm" as const, account: "a" };
+  const calls: string[] = [];
+  const info = (id: string) => ({
+    ...identity,
+    id,
+    state: "running",
+    name: "s",
+    createdAt: null,
+    expiresAt: null,
+    labels: {},
+  });
+  let live = 1;
+  let repo: string | undefined;
+  const backend = {
+    identity,
+    home: "/home/user",
+    capabilities: { expiry: "hard", previews: "either", pause: "stateful" },
+    list: async () => {
+      calls.push("list");
+      return Array.from({ length: live }, (_, index) => info(`old${index}`));
+    },
+    create: async (input: { labels: Record<string, string> }) => {
+      calls.push("create");
+      repo = input.labels.gitterm_repo;
+      return info("sbx1");
+    },
+    run: async (_id: string, command: string) => {
+      calls.push(command);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  } as unknown as Parameters<typeof createSandboxClient>[0]["backend"];
+  const project = path.join(await mkdtemp(path.join(tmpdir(), "gitterm-create-")), "my-app");
+  await mkdir(project);
+  try {
+    const store = createFileSandboxStore(path.join(path.dirname(project), "store"));
+    const client = createSandboxClient({ backend, store, limits: { maxSandboxes: 2 } });
+    await client.create({ project });
+    expect(calls).toEqual(["list", "create", "mkdir -p '/home/user/project'"]);
+    expect(repo).toBe("my-app");
+    calls.length = 0;
+    live = 2;
+    await expect(client.create({ project })).rejects.toThrow(/approved limit is 2/);
+    expect(calls).toEqual(["list"]);
+  } finally {
+    await rm(path.dirname(project), { recursive: true, force: true });
+  }
+});
+
 test("a preview server is stopped with its sandbox, not at the job limit", async () => {
   const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
   const identity = { mode: "direct" as const, provider: "e2b" as const, account: "a" };
@@ -735,6 +984,45 @@ test("a preview server is stopped with its sandbox, not at the job limit", async
     );
   } finally {
     server.stop(true);
+  }
+});
+
+test("a starting sandbox and a starting server are noticed within a second", async () => {
+  let requests = 0;
+  // Not listening for the first two checks, as a provider's edge reports it.
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => new Response("", { status: ++requests <= 2 ? 502 : 200 }),
+  });
+  const identity = { mode: "direct" as const, provider: "boat" as const, account: "a" };
+  let reads = 0;
+  const backend = {
+    identity,
+    home: "/home/user",
+    capabilities: { expiry: "hard", previews: "private", pause: "stateful" },
+    get: async (id: string) => ({
+      ...identity,
+      id,
+      state: ++reads <= 2 ? "pending" : "running",
+      name: "s",
+      createdAt: null,
+      expiresAt: null,
+      labels: {},
+    }),
+    preview: async () => ({ url: `http://localhost:${server.port}/`, headers: {} }),
+  } as unknown as Parameters<typeof createSandboxClient>[0]["backend"];
+  const directory = await mkdtemp(path.join(tmpdir(), "gitterm-store-"));
+  try {
+    const client = createSandboxClient({ backend, store: createFileSandboxStore(directory) });
+    const started = performance.now();
+    const preview = await client.preview({ ...identity, id: "sbx1" }, { port: 3000 });
+    // 200 + 400 ms for the sandbox and 150 + 300 ms for the server; fixed 1 s waits took 4 s.
+    expect(performance.now() - started).toBeLessThan(2_500);
+    expect(preview.ready).toBe(true);
+    expect(reads).toBe(3);
+  } finally {
+    server.stop(true);
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -898,6 +1186,59 @@ describe("source snapshots", () => {
       );
       const { snapshot } = await captureSource(repo, { maxBytes: sourceLimitBytes(512) });
       expect(snapshot.bytes).toBe(bytes);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("many files keep their byte order, and only files before the limit are read", async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), "gitterm-src-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "pipe" });
+      const names = Array.from({ length: 60 }, (_, index) => `f${index}.txt`);
+      names.push("Z.txt", "é.txt", "a b.txt");
+      for (const name of names) await writeFile(path.join(repo, name), `content of ${name}`);
+      const { snapshot, archive } = await captureSource(repo);
+      const sorted = names.toSorted((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+      expect(snapshot.files.map((file) => file.path)).toEqual(sorted);
+      for (const file of snapshot.files)
+        expect(file.sha256).toBe(sha256(`content of ${file.path}`));
+      const tar = gunzipSync(archive).toString();
+      const positions = sorted.map((name) => tar.indexOf(`content of ${name}\0`));
+      expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+      expect(positions[0]).toBeGreaterThan(0);
+
+      // A key file is left out, so its size doesn't count towards the limit.
+      const key = `${KEY_HEADER("")}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n`;
+      await writeFile(path.join(repo, "0-key.txt"), key);
+      const limited = await captureSource(repo, { maxBytes: snapshot.bytes });
+      expect(limited.snapshot.digest).toBe(snapshot.digest);
+      expect(limited.snapshot.bytes).toBe(snapshot.bytes);
+      await expect(captureSource(repo, { maxBytes: snapshot.bytes - 1 })).rejects.toThrow(
+        /sandbox sync limit/,
+      );
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("an unresolved merge conflict is refused", async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), "gitterm-src-"));
+    try {
+      const file = path.join(repo, "a.txt");
+      const commit = async (text: string) => {
+        await writeFile(file, text);
+        gitAt(repo, "add", ".");
+        gitAt(repo, "commit", "-qm", text);
+      };
+      gitAt(repo, "init", "-q", "-b", "main");
+      await commit("base");
+      gitAt(repo, "checkout", "-qb", "side");
+      await commit("side");
+      gitAt(repo, "checkout", "-q", "main");
+      await commit("main");
+      expect(() => gitAt(repo, "merge", "side")).toThrow();
+      await expect(captureSource(repo)).rejects.toThrow(/Resolve merge conflicts/);
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
@@ -1203,7 +1544,11 @@ test("readJobState flags OOM-killed jobs (exit 137 or cgroup oom marker) without
 });
 
 const gitAt = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    stdio: "pipe",
+  });
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("sandbox names", () => {
   async function managedClient() {

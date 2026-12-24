@@ -4,6 +4,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   terminated,
   validateLifetime,
@@ -11,10 +12,22 @@ import {
   type SandboxProviderInfo,
   type SandboxTransport,
 } from "./types";
+import { AGENT_PORT_LABEL } from "./workspace";
 
 const profile = SANDBOX_PROVIDER_PROFILES.vercel;
 const failure = (error: unknown, action: string) => classifyFailure("Vercel", error, action);
 type VercelSandbox = Awaited<ReturnType<typeof Sandbox.get>>;
+
+const exposed = (sandbox: VercelSandbox) => sandbox.routes.map((route) => route.port);
+
+/** The session refused the request: it has ended, or is stopping or being saved. */
+const sessionEnded = (error: unknown) =>
+  error instanceof APIError &&
+  (error.response.status === 404 ||
+    error.response.status === 410 ||
+    ["sandbox_stopping", "sandbox_snapshotting"].includes(
+      (error.json as { error?: { code?: string } } | undefined)?.error?.code ?? "",
+    ));
 
 /** Vercel accepts at most five tags; ownership tags are kept first. */
 const TAG_PRIORITY = [
@@ -105,6 +118,27 @@ export function createVercelSandboxTransport(config: {
       throw new SandboxProviderError("not_found", `The Vercel sandbox is ${sandbox.status}.`);
     return sandbox;
   };
+  // Work goes through `currentSession()`. The same methods on the sandbox itself start a stopped
+  // one again, so a remembered handle would undo a pause made elsewhere.
+  const sandboxes = sandboxHandles(running);
+
+  async function writeFiles(
+    id: string,
+    files: Array<{ path: string; data: Uint8Array }>,
+    action: string,
+  ) {
+    if (!files.length) return;
+    const contents = files.map(({ path, data }) => ({ path, content: Buffer.from(data) }));
+    try {
+      await sandboxes.use(
+        id,
+        (sandbox) => sandbox.currentSession().writeFiles(contents),
+        sessionEnded,
+      );
+    } catch (error) {
+      throw failure(error, action);
+    }
+  }
 
   return {
     provider: "vercel",
@@ -118,11 +152,14 @@ export function createVercelSandboxTransport(config: {
       const vcpus = input.machine?.vcpus ? Number(input.machine.vcpus) : config.vcpus;
       const runtime =
         (input.machine?.runtime as typeof config.runtime) ?? config.runtime ?? "node24";
+      const agentPort = Number(input.labels[AGENT_PORT_LABEL]);
       let sandbox: VercelSandbox;
       try {
         sandbox = await Sandbox.create({
           ...credentials,
           name,
+          // Exposed from the start, so opening the agent's preview needs no request.
+          ...(agentPort > 0 && agentPort < 65_536 ? { ports: [agentPort] } : {}),
           ...(snapshot
             ? { source: { type: "snapshot" as const, snapshotId: snapshot } }
             : input.template
@@ -143,6 +180,7 @@ export function createVercelSandboxTransport(config: {
       try {
         const check = await sandbox.runCommand("true");
         if (check.exitCode !== 0) throw new Error("sandbox did not run a command");
+        if (sandbox.status === "running") sandboxes.hold(sandbox.name, sandbox);
         return infoFrom(sandbox);
       } catch (error) {
         return discardFailedCreate(
@@ -155,10 +193,15 @@ export function createVercelSandboxTransport(config: {
 
     async info(id) {
       try {
-        return infoFrom(await Sandbox.get({ ...credentials, name: id }));
+        const current = infoFrom(await Sandbox.get({ ...credentials, name: id }));
+        if (current.state !== "running") sandboxes.drop(id);
+        return current;
       } catch (error) {
         const classified = failure(error, "read the sandbox");
-        if (classified.code === "not_found") return terminated(id);
+        if (classified.code === "not_found") {
+          sandboxes.drop(id);
+          return terminated(id);
+        }
         throw classified;
       }
     },
@@ -189,7 +232,9 @@ export function createVercelSandboxTransport(config: {
 
     async destroy(id) {
       try {
-        await (await Sandbox.get({ ...credentials, name: id })).delete();
+        await sandboxes.changing(id, async () =>
+          (await Sandbox.get({ ...credentials, name: id })).delete(),
+        );
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -198,7 +243,7 @@ export function createVercelSandboxTransport(config: {
 
     async pause(id) {
       try {
-        await (await get(id)).stop();
+        await sandboxes.changing(id, async () => (await get(id)).stop());
       } catch (error) {
         throw failure(error, "stop the sandbox");
       }
@@ -207,14 +252,16 @@ export function createVercelSandboxTransport(config: {
     async resume(id) {
       try {
         let fromDisk = false;
-        await Sandbox.get({
-          ...credentials,
-          name: id,
-          resume: true,
-          onResume: async (sandbox) => {
-            fromDisk = Boolean(sandbox.sourceSnapshotId);
-          },
-        });
+        await sandboxes.changing(id, () =>
+          Sandbox.get({
+            ...credentials,
+            name: id,
+            resume: true,
+            onResume: async (sandbox) => {
+              fromDisk = Boolean(sandbox.sourceSnapshotId);
+            },
+          }),
+        );
         if (fromDisk) return { fromDisk };
       } catch (error) {
         if (
@@ -240,39 +287,45 @@ export function createVercelSandboxTransport(config: {
     },
 
     async run(id, command, options = {}) {
-      const sandbox = await running(id);
       try {
-        const result = await sandbox.runCommand({
-          cmd: "bash",
-          args: ["-c", command],
-          cwd: options.cwd,
-          env: options.env,
-          signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
-        });
+        // Never repeated in a new session: the SDK resends a request whose connection broke, so
+        // even a "session ended" answer doesn't prove the command didn't start.
+        const result = await sandboxes.use(id, (sandbox) =>
+          sandbox.currentSession().runCommand({
+            cmd: "bash",
+            args: ["-c", command],
+            cwd: options.cwd,
+            env: options.env,
+            signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+          }),
+        );
         return {
           exitCode: result.exitCode,
           stdout: await result.stdout(),
           stderr: await result.stderr(),
         };
       } catch (error) {
+        // `use` already reported a sandbox that is gone or paused: this one runs in a new session.
+        if (sessionEnded(error))
+          throw new SandboxProviderError(
+            "provider",
+            "The Vercel sandbox's session ended before the command finished. Run it again.",
+          );
         throw failure(error, "run a command");
       }
     },
 
-    async writeFile(id, path, data) {
-      const sandbox = await running(id);
-      try {
-        await sandbox.writeFiles([{ path, content: Buffer.from(data) }]);
-      } catch (error) {
-        throw failure(error, "upload a file");
-      }
-    },
+    writeFile: (id, path, data) => writeFiles(id, [{ path, data }], "upload a file"),
+    writeFiles: (id, files) => writeFiles(id, files, "upload files"),
 
     async readFile(id, path) {
-      const sandbox = await running(id);
       let data: Buffer | null;
       try {
-        data = await sandbox.readFileToBuffer({ path });
+        data = await sandboxes.use(
+          id,
+          (sandbox) => sandbox.currentSession().readFileToBuffer({ path }),
+          sessionEnded,
+        );
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -282,13 +335,18 @@ export function createVercelSandboxTransport(config: {
 
     async preview(id, port) {
       validatePort(port);
-      const sandbox = await running(id);
       try {
-        // Ports are exposed on demand (up to 15 per sandbox).
-        const exposed = sandbox.routes.map((route) => route.port);
-        if (!exposed.includes(port)) await sandbox.update({ ports: [...exposed, port] });
+        let sandbox = await sandboxes.remembered(id);
+        if (!sandbox || !exposed(sandbox).includes(port)) {
+          // Ports are exposed on demand (up to 15 per sandbox). The update replaces the whole
+          // list, so start from the current one: another process may have exposed a port.
+          sandbox = await sandboxes.fresh(id);
+          const ports = exposed(sandbox);
+          if (!ports.includes(port)) await sandbox.update({ ports: [...ports, port] });
+        }
         return { url: sandbox.domain(port), headers: {} };
       } catch (error) {
+        sandboxes.drop(id);
         throw failure(error, "expose the port");
       }
     },
@@ -298,7 +356,11 @@ export function createVercelSandboxTransport(config: {
       async create(id) {
         try {
           // Kept until deleted, like the other providers' snapshots.
-          return (await (await running(id)).snapshot({ expiration: 0 })).snapshotId;
+          return (
+            await sandboxes.changing(id, async () =>
+              (await running(id)).snapshot({ expiration: 0 }),
+            )
+          ).snapshotId;
         } catch (error) {
           throw failure(error, "snapshot the sandbox");
         }

@@ -32,8 +32,39 @@ export interface DecryptedProviderConfig {
   updatedAt: Date;
 }
 
+/** A change made by another server process shows up here at most this much later. */
+const CACHE_TTL_MS = 30_000;
+
 class ProviderConfigService {
   private encryption = getEncryptionService();
+  /** Decrypted configs by `id:<id>` and `name:<provider type>`. Misses are never kept. */
+  private cache = new Map<string, { config: DecryptedProviderConfig; expiresAt: number }>();
+  /** Counts invalidations, so a read that began before one cannot store what it replaced. */
+  private cacheVersion = 0;
+
+  /** Drops every cached config; each write below calls it. */
+  clearCache(): void {
+    this.cache.clear();
+    this.cacheVersion++;
+  }
+
+  private async cached(
+    key: string,
+    load: () => Promise<DecryptedProviderConfig | null>,
+  ): Promise<DecryptedProviderConfig | null> {
+    const hit = this.cache.get(key);
+    // Copied on the way out: a caller changing its config must not change the next one's.
+    if (hit && hit.expiresAt > Date.now()) return structuredClone(hit.config);
+    this.cache.delete(key);
+    const version = this.cacheVersion;
+    const config = await load();
+    if (config && version === this.cacheVersion)
+      this.cache.set(key, {
+        config: structuredClone(config),
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
+    return config;
+  }
 
   async getAllProviderConfigs(): Promise<DecryptedProviderConfig[]> {
     const configs = await db.query.providerConfig.findMany({
@@ -52,6 +83,10 @@ class ProviderConfigService {
   }
 
   async getProviderConfigById(id: string): Promise<DecryptedProviderConfig | null> {
+    return this.cached(`id:${id}`, () => this.loadProviderConfigById(id));
+  }
+
+  private async loadProviderConfigById(id: string): Promise<DecryptedProviderConfig | null> {
     const config = await db.query.providerConfig.findFirst({
       where: eq(providerConfig.id, id),
       with: {
@@ -64,12 +99,19 @@ class ProviderConfigService {
   }
 
   async getProviderConfigByIdForDisplay(id: string): Promise<DecryptedProviderConfig | null> {
-    const config = await this.getProviderConfigById(id);
+    // Read fresh: an admin's edit is checked against the `updatedAt` shown here.
+    const config = await this.loadProviderConfigById(id);
     if (!config) return null;
     return this.redactConfigForDisplay(config);
   }
 
   async getProviderConfigByName(providerName: string): Promise<DecryptedProviderConfig | null> {
+    return this.cached(`name:${providerName}`, () => this.loadProviderConfigByName(providerName));
+  }
+
+  private async loadProviderConfigByName(
+    providerName: string,
+  ): Promise<DecryptedProviderConfig | null> {
     const fetchedProviderType = await db.query.providerType.findFirst({
       where: eq(providerType.name, providerName),
     });
@@ -131,6 +173,7 @@ class ProviderConfigService {
       })
       .returning();
 
+    this.clearCache();
     if (!newConfig) {
       throw new Error("Issue with creating new config");
     }
@@ -207,6 +250,7 @@ class ProviderConfigService {
       )
       .returning();
 
+    this.clearCache();
     if (!updated) {
       if (expectedUpdatedAt)
         throw new Error("Provider configuration changed. Reload and retry your change.");
@@ -227,6 +271,7 @@ class ProviderConfigService {
 
   async deleteProviderConfig(id: string): Promise<void> {
     await db.delete(providerConfig).where(eq(providerConfig.id, id));
+    this.clearCache();
   }
 
   private separateConfigFields(
@@ -402,6 +447,7 @@ class ProviderConfigService {
       .update(cloudProvider)
       .set({ providerConfigId })
       .where(eq(cloudProvider.id, cloudProviderId));
+    this.clearCache();
   }
 
   async getProviderConfigForUse(providerName: string): Promise<Record<string, any> | null> {

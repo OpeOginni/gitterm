@@ -1,5 +1,5 @@
 import type { SQL } from "drizzle-orm";
-import { and, eq, inArray, isNull, lt, lte, or, sql } from "@gitterm/db";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
@@ -8,9 +8,26 @@ import { updateWorkspaceStatusAndInvalidate } from "./workspace-mutations";
 import { ensureOpenUsageSession } from "../utils/metering";
 
 /**
+ * Matches every workspace except one whose create is still at work: `pending`, never started,
+ * and its operation lease current. That create may delete a machine and continue on another
+ * (a project snapshot that doesn't start), so losing a machine doesn't end the workspace; the
+ * create settles the row itself. A restart has only its one machine, so its loss does count.
+ */
+export function notBeingCreated(now = new Date()): SQL {
+  return or(
+    ne(workspace.status, "pending"),
+    isNotNull(workspace.upstreamUrl),
+    isNotNull(workspace.pausedAt),
+    isNull(workspace.operationLeaseUntil),
+    lt(workspace.operationLeaseUntil, now),
+  )!;
+}
+
+/**
  * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
  * retry deliveries, so a pause that predates newer activity is ignored, and a pause only
- * applies to running workspaces. A termination can't be undone, so it always applies.
+ * applies to running workspaces. A termination can't be undone, so it always applies, except
+ * to a workspace still being created.
  */
 export async function settleProviderLifecycleEvent({
   where,
@@ -84,7 +101,11 @@ export async function settleProviderLifecycleEvent({
   const terminate = kind === "terminated";
   const updated = await updateWorkspaceStatusAndInvalidate(
     terminate
-      ? and(where, inArray(workspace.status, ["pending", "running", "paused"]))
+      ? and(
+          where,
+          inArray(workspace.status, ["pending", "running", "paused"]),
+          notBeingCreated(now),
+        )
       : and(where, eq(workspace.status, "running"), eventIsCurrent),
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }

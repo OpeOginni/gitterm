@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { repositoryName } from "@gitterm/schema/sandbox-name";
 import type { SandboxBackend } from "./backend.js";
 import { createTarGz, type TarEntry } from "./tar.js";
@@ -90,6 +91,33 @@ export async function checkoutName(dir: string): Promise<string | null> {
   return path.basename(path.resolve(dir)) || null;
 }
 
+/**
+ * Runs `task` over `items`, at most `limit` at a time, and returns the results in item order.
+ * After a failure nothing new starts, and it rejects once the tasks in flight have settled.
+ */
+export async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  const errors: unknown[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (!errors.length && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await task(items[index]!);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (errors.length) throw errors[0];
+  return results;
+}
+
 const nulList = (buffer: Buffer) => buffer.toString("utf8").split("\0").filter(Boolean);
 
 export function safeRelativePath(file: string): boolean {
@@ -129,6 +157,9 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(glob.includes("/") ? `^${escaped}$` : `(^|/)${escaped}$`);
 }
 
+/** Files read and hashed at once. */
+const READ_CONCURRENCY = 16;
+
 export async function captureSource(
   directory: string,
   options: { exclude?: string[]; maxBytes?: number } = {},
@@ -141,91 +172,111 @@ export async function captureSource(
   } catch {
     throw new Error("Sandbox sync needs a Git checkout so ignored files can be excluded.");
   }
-  if ((await git(root, ["ls-files", "--unmerged", "-z"])).length)
+  // Independent reads of one index. `--stage` lists every tracked path with its mode and stage.
+  const [staged, head, deletedPaths, modifiedPaths, untracked] = await Promise.all([
+    git(root, ["ls-files", "--stage", "-z"]).then((output) =>
+      nulList(output).map((entry) => {
+        const tab = entry.indexOf("\t");
+        const [mode, , stage] = entry.slice(0, tab).split(" ");
+        return { mode, stage, path: entry.slice(tab + 1) };
+      }),
+    ),
+    git(root, ["rev-parse", "--verify", "-q", "HEAD"])
+      .then((value) => value.toString().trim())
+      .catch(() => null),
+    git(root, ["ls-files", "-z", "--deleted"]).then(nulList),
+    git(root, ["ls-files", "-z", "--modified"]).then(nulList),
+    git(root, ["ls-files", "-z", "--others", "--exclude-standard"]).then(nulList),
+  ]);
+  // Only an unresolved conflict has entries above stage 0.
+  if (staged.some((entry) => entry.stage !== "0"))
     throw new Error("Resolve merge conflicts before syncing to a sandbox.");
   // Gitlinks are skipped without reading whatever is at their paths.
   const gitlinks = new Set(
-    nulList(await git(root, ["ls-files", "--stage", "-z"]))
-      .filter((entry) => entry.startsWith("160000 "))
-      .map((entry) => entry.slice(entry.indexOf("\t") + 1)),
+    staged.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
   );
-  const head = await git(root, ["rev-parse", "--verify", "-q", "HEAD"])
-    .then((value) => value.toString().trim())
-    .catch(() => null);
-
-  const tracked = nulList(await git(root, ["ls-files", "-z", "--cached"]));
-  const deleted = new Set(
-    nulList(await git(root, ["ls-files", "-z", "--deleted"])).filter((file) => !gitlinks.has(file)),
-  );
-  const modified = nulList(await git(root, ["ls-files", "-z", "--modified"])).filter(
-    (file) => !deleted.has(file),
-  );
-  const untracked = nulList(await git(root, ["ls-files", "-z", "--others", "--exclude-standard"]));
+  const tracked = staged.map((entry) => entry.path);
+  const deleted = new Set(deletedPaths.filter((file) => !gitlinks.has(file)));
+  const modified = modifiedPaths.filter((file) => !deleted.has(file));
   const exclude = (options.exclude ?? []).map(globToRegExp);
   const maxBytes = options.maxBytes ?? MAX_SOURCE_BYTES;
 
+  /** Why a path is left out without looking at the file, if it is. */
+  const pathExclusion = (file: string) => {
+    if (gitlinks.has(file)) return "submodule (not synced)";
+    if (!safeRelativePath(file)) return "unsupported path";
+    if (sensitivePath(file)) return "secret-like file name";
+    if (exclude.some((pattern) => pattern.test(file))) return "excluded by configuration";
+    return null;
+  };
   const candidates = [...new Set([...tracked.filter((file) => !deleted.has(file)), ...untracked])]
     // Byte order matches `LC_ALL=C sort` in the sandbox.
-    .toSorted((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+    .toSorted((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+    .map((file) => ({ file, reason: pathExclusion(file) }));
+
+  // A checkout within the limit is read in parallel. One over it is read in order, so it stops
+  // at the first file past the limit, and files with key material before that don't count.
+  const sizes = await mapLimit(candidates, READ_CONCURRENCY, async ({ file, reason }) => {
+    const info = reason ? null : await lstat(path.join(root, file)).catch(() => null);
+    return info?.isFile() ? info.size : 0;
+  });
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  let bytes = 0;
+  type Captured = { file: SnapshotFile; entry: TarEntry } | { path: string; reason: string } | null;
+  const captured = await mapLimit(
+    candidates,
+    total > maxBytes ? 1 : READ_CONCURRENCY,
+    async ({ file, reason }): Promise<Captured> => {
+      if (reason) return { path: file, reason };
+      const full = path.join(root, file);
+      const info = await lstat(full).catch(() => null);
+      if (!info) return null;
+      if (info.isSymbolicLink()) {
+        const target = await readlink(full);
+        return {
+          file: {
+            path: file,
+            kind: "symlink",
+            size: 0,
+            sha256: createHash("sha256").update(target).digest("hex"),
+          },
+          entry: { path: file, type: "symlink", target },
+        };
+      }
+      if (!info.isFile()) return { path: file, reason: "not a regular file" };
+      bytes += info.size;
+      if (bytes > maxBytes)
+        throw new Error(
+          `Source exceeds the ${Math.round(maxBytes / 1024 / 1024)} MiB sandbox sync limit. Exclude build output or large files, or raise "maxSourceMiB" in the sandbox settings (up to ${MAX_SOURCE_LIMIT_MIB} MiB); the agent cannot change it.`,
+        );
+      // Hash and archive the same bytes so the manifest describes exactly what is uploaded.
+      const data = await readFile(full);
+      if (PRIVATE_KEY.test(data.subarray(0, 4 * 1024 * 1024).toString("latin1"))) {
+        bytes -= info.size;
+        return { path: file, reason: "contains private key material" };
+      }
+      const executable = Boolean(info.mode & 0o111);
+      return {
+        file: {
+          path: file,
+          kind: executable ? "executable" : "file",
+          size: data.byteLength,
+          sha256: createHash("sha256").update(data).digest("hex"),
+        },
+        entry: { path: file, type: "file", data, executable },
+      };
+    },
+  );
   const files: SnapshotFile[] = [];
   const entries: TarEntry[] = [];
   const excluded: SourceSnapshot["excluded"] = [];
-  let bytes = 0;
-  for (const file of candidates) {
-    if (gitlinks.has(file)) {
-      excluded.push({ path: file, reason: "submodule (not synced)" });
-      continue;
+  for (const item of captured) {
+    if (!item) continue;
+    if ("reason" in item) excluded.push(item);
+    else {
+      files.push(item.file);
+      entries.push(item.entry);
     }
-    if (!safeRelativePath(file)) {
-      excluded.push({ path: file, reason: "unsupported path" });
-      continue;
-    }
-    if (sensitivePath(file)) {
-      excluded.push({ path: file, reason: "secret-like file name" });
-      continue;
-    }
-    if (exclude.some((pattern) => pattern.test(file))) {
-      excluded.push({ path: file, reason: "excluded by configuration" });
-      continue;
-    }
-    const full = path.join(root, file);
-    const info = await lstat(full).catch(() => null);
-    if (!info) continue;
-    if (info.isSymbolicLink()) {
-      const target = await readlink(full);
-      files.push({
-        path: file,
-        kind: "symlink",
-        size: 0,
-        sha256: createHash("sha256").update(target).digest("hex"),
-      });
-      entries.push({ path: file, type: "symlink", target });
-      continue;
-    }
-    if (!info.isFile()) {
-      excluded.push({ path: file, reason: "not a regular file" });
-      continue;
-    }
-    bytes += info.size;
-    if (bytes > maxBytes)
-      throw new Error(
-        `Source exceeds the ${Math.round(maxBytes / 1024 / 1024)} MiB sandbox sync limit. Exclude build output or large files, or raise "maxSourceMiB" in the sandbox settings (up to ${MAX_SOURCE_LIMIT_MIB} MiB); the agent cannot change it.`,
-      );
-    // Hash and archive the same bytes so the manifest describes exactly what is uploaded.
-    const data = await readFile(full);
-    if (PRIVATE_KEY.test(data.subarray(0, 4 * 1024 * 1024).toString("latin1"))) {
-      excluded.push({ path: file, reason: "contains private key material" });
-      bytes -= info.size;
-      continue;
-    }
-    const executable = Boolean(info.mode & 0o111);
-    files.push({
-      path: file,
-      kind: executable ? "executable" : "file",
-      size: data.byteLength,
-      sha256: createHash("sha256").update(data).digest("hex"),
-    });
-    entries.push({ path: file, type: "file", data, executable });
   }
 
   const digest = createHash("sha256").update(manifestText(files)).digest("hex");
@@ -258,6 +309,9 @@ const q = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * snapshot that are absent now are deleted, every snapshot file is written, and each
  * regular file is checked against its sha256 before success is reported. Ignored build
  * output (e.g. node_modules) that was never part of a snapshot is left in place.
+ *
+ * One write and one command, since each is a provider round trip. Both checks stay: the first
+ * keeps a damaged upload out of the project, the second covers the copy into it.
  */
 export async function uploadSource(
   backend: SandboxBackend,
@@ -268,29 +322,32 @@ export async function uploadSource(
   const STATE_DIR = stateDir(backend.home);
   const PROJECT_DIR = projectDir(backend.home);
   // Per upload, so two clients syncing the same snapshot never share staging files.
-  const base = `${STATE_DIR}/${snapshot.id}-${randomBytes(4).toString("hex")}`;
+  const name = `${snapshot.id}-${randomBytes(4).toString("hex")}`;
+  const base = `${STATE_DIR}/${name}`;
+  // In the home directory, which exists before any command ran: not every provider creates a
+  // written file's missing parents.
+  const upload = `${backend.home}/.gitterm-${name}.tgz`;
   const list = snapshot.files.map((file) => `${file.path}\n`).join("");
   const sums = snapshot.files
     .filter((file) => file.kind !== "symlink")
     .map((file) => `${file.sha256}  ${file.path}\n`)
     .join("");
-  const prepared = await backend.run(sandboxId, `mkdir -p ${q(STATE_DIR)} ${q(PROJECT_DIR)}`);
-  if (prepared.exitCode !== 0) throw new Error("Could not prepare the sandbox for upload");
-  await Promise.all([
-    backend.writeFile(sandboxId, `${base}.tgz`, archive),
-    backend.writeFile(sandboxId, `${base}.files`, Buffer.from(list)),
-    backend.writeFile(sandboxId, `${base}.sha256`, Buffer.from(sums)),
-  ]);
+  // The lists follow the archive and are cut off by length, so they are never extracted.
+  const listGz = gzipSync(list);
+  const sumsGz = gzipSync(sums);
+  await backend.writeFile(sandboxId, upload, Buffer.concat([archive, listGz, sumsGz]));
   const result = await backend.run(
     sandboxId,
     [
       "set -eu",
       "export LC_ALL=C",
-      `B=${q(base)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
+      `U=${q(upload)}; B=${q(base)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
       // Staging files are removed whether the upload succeeds or fails.
-      'trap \'rm -rf "$B.stage" "$B.tgz" "$B.sha256" "$B.files"\' EXIT',
-      'mkdir "$B.stage"',
-      'tar --no-same-owner -xzf "$B.tgz" -C "$B.stage"',
+      'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.files"\' EXIT',
+      'mkdir -p "$S" "$P"; mkdir "$B.stage"',
+      `head -c ${archive.byteLength} "$U" | tar --no-same-owner -xzf - -C "$B.stage"`,
+      `tail -c ${listGz.byteLength + sumsGz.byteLength} "$U" | head -c ${listGz.byteLength} | gzip -dc > "$B.files"`,
+      `tail -c ${sumsGz.byteLength} "$U" | gzip -dc > "$B.sha256"`,
       'for f in "$B.stage"/gitterm-pax/*; do [ -e "$f" ] || break; echo "unexpected pax placeholder" >&2; exit 4; done',
       // sha256sum rejects an empty list, which an empty checkout produces.
       'verify() { [ ! -s "$B.sha256" ] || (cd "$1" && sha256sum -c --quiet --strict "$B.sha256"); }',
@@ -303,7 +360,7 @@ export async function uploadSource(
       '  n=$((n + 1)); [ "$n" -lt 450 ] || { echo "another sync is still publishing" >&2; exit 7; }',
       "  sleep 0.2",
       "done",
-      'trap \'rm -rf "$B.stage" "$B.tgz" "$B.sha256" "$B.files" "$L"\' EXIT',
+      'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.files" "$L"\' EXIT',
       'sort -o "$B.files" "$B.files"',
       'if [ -f "$S/current.files" ]; then comm -23 "$S/current.files" "$B.files" | while IFS= read -r f; do rm -f -- "$P/$f"; done; fi',
       // A directory that is now a file (or symlink) cannot be copied over.

@@ -135,7 +135,22 @@ async function restore(
   encoded: Buffer,
   args: string[],
 ) {
-  await machine.script(directory, PREPARE_STAGE_SCRIPT, [stage]);
+  // Leave room for the restore script and shell quoting under the 60 KB command budget.
+  if (encoded.length <= 32 * 1024) {
+    const script = `{
+      ${PREPARE_STAGE_SCRIPT}
+      fs.writeFileSync(stage + "/snapshot.bin", process.argv.pop(), { encoding: "base64", mode: 0o600 });
+    }\n${RESTORE_SCRIPT}`;
+    return machine.script(directory, script, [stage, ...args, encoded.toString("base64")]);
+  }
+  // OpenCode's binary file API preserves permissions on an existing file.
+  const prepared = await machine.script(
+    directory,
+    `${PREPARE_STAGE_SCRIPT}
+    fs.writeFileSync(stage + "/snapshot.bin", "", { flag: "wx", mode: 0o600 });`,
+    [stage],
+  );
+  if (prepared.exit !== 0) throw new Error("Could not prepare the workspace for upload.");
   await machine.writeFile(path.posix.join(directory, stage, "snapshot.bin"), encoded);
   return machine.script(directory, RESTORE_SCRIPT, [stage, ...args]);
 }

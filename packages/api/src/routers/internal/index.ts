@@ -181,7 +181,10 @@ async function settleSandboxWebhook(
         const live = await compute.getStatus(ws.externalInstanceId).catch(() => null);
         if (live?.status === "running") return [];
         return settleProviderLifecycleEvent({
-          where: eq(workspace.id, ws.id),
+          where: and(
+            eq(workspace.id, ws.id),
+            eq(workspace.externalInstanceId, ws.externalInstanceId),
+          )!,
           kind: live?.status === "terminated" ? "terminated" : "paused",
           eventDate: event.at,
           stopped: live?.stopped ?? event.stopped,

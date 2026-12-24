@@ -73,12 +73,15 @@ export function withSandboxHandles(
                 }
                 const healthRoute = route ?? recovery.route;
                 const url = healthRoute && new URL(recovery.health.path, healthRoute.url).href;
+                // Resumed with its memory, the agent is already running and answers within moments.
+                const warm = recovery.mode !== "disk" && !fromDisk;
                 const ready =
                   url &&
                   (await pollHttpRuntimeHealth({
                     url,
                     headers: { ...healthRoute.headers, ...recovery.health.headers },
                     timeoutMs: 10_000,
+                    ...(warm ? { intervalMs: 100 } : {}),
                     fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
                     isHealthy: (response) =>
                       response.ok &&
@@ -86,14 +89,7 @@ export function withSandboxHandles(
                   })) &&
                   // An agent that came back without its password would also answer the check
                   // above, so it must still challenge a request that has none.
-                  (await fetch(url, {
-                    headers: healthRoute.headers,
-                    redirect: "error",
-                    signal: AbortSignal.timeout(5_000),
-                  }).then(
-                    (response) => response.status,
-                    () => 0,
-                  )) === 401;
+                  (await challengesAnonymous(url, healthRoute.headers));
                 if (!ready) {
                   throw new SandboxProviderError(
                     "provider",
@@ -150,6 +146,25 @@ export function withSandboxHandles(
       }
     },
   });
+}
+
+/**
+ * Whether the agent refuses a request without its password. Asked again once when no answer
+ * came: a slow one is not proof either way.
+ */
+async function challengesAnonymous(url: string, headers?: Record<string, string>) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const status = await fetch(url, {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(2_000),
+    }).then(
+      (response) => response.status,
+      () => 0,
+    );
+    if (status) return status === 401;
+  }
+  return false;
 }
 
 /**

@@ -69,3 +69,36 @@ test("a move passes the connections you named and whether to add your defaults",
     { connections: ["executor"], defaultConnections: false },
   ]);
 });
+
+test("a workspace is reached with what waiting for it returned, in one request", async () => {
+  const asked: unknown[] = [];
+  let url: string | null = "https://ws1.example.test";
+  const fake = {
+    workspaces: {
+      ensureRunning: async (id: string, options?: { signal?: AbortSignal }) => {
+        asked.push([id, options?.signal]);
+        return {
+          workspace: { id, status: "running" },
+          runtime: {
+            url,
+            directory: "/workspace/r",
+            headers: { "x-access": "h" },
+            password: "p",
+            providerKey: "e2b",
+          },
+        };
+      },
+    },
+  } as unknown as GittermClient;
+  const { signal } = new AbortController();
+  expect(await gittermCloud(fake).ready("ws1", signal)).toEqual({
+    url: "https://ws1.example.test",
+    directory: "/workspace/r",
+    headers: { "x-access": "h" },
+    password: "p",
+    canExec: true,
+  });
+  expect(asked).toEqual([["ws1", signal]]);
+  url = null;
+  await expect(gittermCloud(fake).ready("ws1")).rejects.toThrow("no public URL");
+});

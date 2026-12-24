@@ -143,8 +143,9 @@ function fixture(answers: Array<Record<string, boolean | string> | "cancelled">)
  * A cloud OpenCode whose workspace is `cloudRoot` on this machine: it runs the commands it is
  * sent there, and records what else it is sent.
  */
-function cloudServer() {
+function cloudServer(rejectUpload = false) {
   const cloud = {
+    uploads: 0,
     commands: [] as string[],
     prompts: [] as Array<{ text: string }>,
     notes: [] as Array<{ text: string; resume?: boolean; metadata?: unknown }>,
@@ -160,6 +161,14 @@ function cloudServer() {
         `Basic ${Buffer.from("opencode:password").toString("base64")}`,
       );
       if (route === "/api/info") return Response.json({ version: "2.3.0" });
+      if (route === "/api/experimental/fs/write") {
+        cloud.uploads++;
+        if (rejectUpload) return new Response("Too large", { status: 413 });
+        const file = new URL(request.url).searchParams.get("path")!;
+        expect(path.dirname(path.dirname(file))).toBe(cloudRoot);
+        await writeFile(file, new Uint8Array(await request.arrayBuffer()));
+        return Response.json({ location: { directory: cloudRoot }, data: { path: file } });
+      }
       if (route === "/api/shell" && request.method === "POST") {
         const { command, cwd } = (await request.json()) as { command: string; cwd: string };
         cloud.commands.push(command);
@@ -202,10 +211,6 @@ function cloudServer() {
   });
   return cloud;
 }
-
-/** How many times the checkout snapshot was sent to the workspace. */
-const uploads = (cloud: ReturnType<typeof cloudServer>) =>
-  cloud.commands.filter((command) => /snapshot\.bin'? && chmod/.test(command)).length;
 
 const head = (directory: string) => git(directory, ["rev-parse", "HEAD"]);
 
@@ -404,6 +409,23 @@ test("a !shell result waiting for the next prompt does not make a session busy",
   expect(await busy({ type: "user", payload: { text: "next" } })).toBe(true);
 });
 
+test.each([30, 96, 128])(
+  "restores a %i KiB binary edit within the remote command budget",
+  async (kib) => {
+    const data = randomBytes(kib * 1024);
+    await writeFile(path.join(root, "image.bin"), data);
+    const cloud = cloudServer(kib === 128);
+    await handoffSession("ses_test", fixture([{ changes: "yes" }]).deps);
+    expect((await readFile(path.join(cloudRoot, "image.bin"))).equals(data)).toBe(true);
+    expect(Math.max(...cloud.commands.map((command) => Buffer.byteLength(command)))).toBeLessThan(
+      63_000,
+    );
+    expect(cloud.uploads).toBe(kib === 30 ? 0 : 1);
+    if (kib === 128) expect(cloud.commands.length).toBeGreaterThan(2);
+    else expect(cloud.commands).toHaveLength(kib === 30 ? 1 : 2);
+  },
+);
+
 test("sends the whole history when the cloud clone lacks the commits a smaller upload builds on", async () => {
   // HEAD is on origin's default branch, so the first upload carries no commits.
   await git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -416,7 +438,7 @@ test("sends the whole history when the cloud clone lacks the commits a smaller u
     return { workspace: { id: "workspace-test", status: "running" } };
   }) as unknown as typeof f.gitterm.workspaces.create;
   expect((await handoffSession("ses_test", f.deps)).workspaceID).toBe("workspace-test");
-  expect(uploads(cloud)).toBe(2);
+  expect(cloud.commands).toHaveLength(2);
   expect((await head(cloudRoot)).toString()).toBe((await head(root)).toString());
 });
 
@@ -444,7 +466,7 @@ test("a repository GitTerm can't reach goes with its whole history instead", asy
   ]);
   expect(new Set(attempts.map((attempt) => attempt.idempotencyKey)).size).toBe(2);
   // One upload, and it carries the commits.
-  expect(uploads(cloud)).toBe(1);
+  expect(cloud.commands).toHaveLength(1);
   expect((await head(cloudRoot)).toString()).toBe((await head(root)).toString());
   expect(cloud.entry).toContain("could not reach the repository's remote");
 });

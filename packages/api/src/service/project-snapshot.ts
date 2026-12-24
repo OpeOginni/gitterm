@@ -6,7 +6,7 @@ import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace } from "@gitterm/db/schema/workspace";
 import { PROJECT_SNAPSHOT_PROVIDERS, type ProjectSnapshotProvider } from "../providers/compute";
 import { getProviderByCloudProviderId } from "../providers";
-import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot";
+import { PREPARE_PROJECT_SNAPSHOT_COMMAND, SCRUBBED_AGENTS } from "../providers/project-snapshot";
 import { managedSandboxTransport, parseSandboxHandle } from "./sandbox-transport";
 
 /** A save that never finished stops counting against the plan limit after this long. */
@@ -43,7 +43,7 @@ export function workspaceMachineId(externalInstanceId: string): string {
 
 /**
  * Whether a workspace's agent is one whose credentials and conversations the snapshot's scrub
- * removes. Only OpenCode's are; other agents' workspaces are not saved.
+ * removes. Other agents' workspaces are not saved.
  */
 async function agentIsScrubbed(row: WorkspaceRow): Promise<boolean> {
   if (!row.imageId) return false;
@@ -52,7 +52,7 @@ async function agentIsScrubbed(row: WorkspaceRow): Promise<boolean> {
     .from(image)
     .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
     .where(eq(image.id, row.imageId));
-  return agent?.provisionerKey === "opencode";
+  return Boolean(agent && SCRUBBED_AGENTS.has(agent.provisionerKey));
 }
 
 /** Snapshots in the user's own compute account and in the deployment's never mix. */
@@ -163,7 +163,7 @@ export async function saveProjectSnapshot(
   const refuse = (message: string) => new TRPCError({ code: "PRECONDITION_FAILED", message });
   if (!provider) throw refuse(`${providerKey} workspaces can't be saved as a snapshot.`);
   if (!(await agentIsScrubbed(row)))
-    throw refuse("Only OpenCode workspaces can be saved as a project snapshot.");
+    throw refuse("Only OpenCode, T3 Code and Pi workspaces can be saved as a project snapshot.");
   if (!row.userId || !row.repositoryUrl || !row.cloudProviderId)
     throw refuse("Only a workspace with a repository can be saved as a project snapshot.");
   if (row.status !== "running" || !row.externalInstanceId)

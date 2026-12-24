@@ -111,6 +111,14 @@ const PREVIEW_NAME_MAX = 40;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Waits between readiness checks: `ms` at first, doubling up to a second. */
+function backoff(ms: number) {
+  return async () => {
+    await sleep(ms);
+    ms = Math.min(ms * 2, 1_000);
+  };
+}
+
 /** Strips terminal escapes and control characters so output cannot spoof the UI. */
 export function sanitizeOutput(text: string, secrets: string[] = []): string {
   // Control characters are exactly what this removes.
@@ -226,9 +234,10 @@ export function createSandboxClient(options: {
   /** Loads the sandbox, waiting while it starts: e.g. a parallel call is resuming it. */
   async function settled(ref: SandboxRef): Promise<SandboxRecord> {
     const deadline = Date.now() + 120_000;
+    const pause = backoff(200);
     let record = await load(ref);
     while (record.state === "pending" && Date.now() < deadline) {
-      await sleep(1_000);
+      await pause();
       record = await load(ref);
     }
     return record;
@@ -355,16 +364,18 @@ export function createSandboxClient(options: {
         throw new Error(
           `Lifetime ${lifetimeMinutes} min exceeds the approved limit of ${limits.maxLifetimeMinutes} min`,
         );
-      const live = (await backend.list()).filter((item) => item.state !== "terminated");
+      const [existing, repo, machine] = await Promise.all([
+        backend.list(),
+        input.project ? checkoutName(input.project) : null,
+        // Before creating: a failure after it would leave the sandbox billing and untracked.
+        input.machine ?? (input.snapshot ? recordedMachine(input.snapshot) : ACCOUNT_DEFAULT),
+      ]);
+      const live = existing.filter((item) => item.state !== "terminated");
       if (live.length >= limits.maxSandboxes)
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
       const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
-      const repo = input.project ? await checkoutName(input.project) : null;
-      // Before creating: a failure after it would leave the sandbox billing and untracked.
-      const machine =
-        input.machine ?? (input.snapshot ? await recordedMachine(input.snapshot) : ACCOUNT_DEFAULT);
       const info = await backend.create({
         machine: input.machine,
         name: input.name,
@@ -541,6 +552,7 @@ export function createSandboxClient(options: {
       });
       const url = gittermUrl ?? access.url;
       const deadline = Date.now() + (input.readyTimeoutMs ?? 60_000);
+      const pause = backoff(150);
       let ready = false;
       while (!ready && Date.now() < deadline) {
         const status =
@@ -575,7 +587,7 @@ export function createSandboxClient(options: {
                 `Preview command exited (${state.status}, exit ${state.exitCode}) before port ${input.port} answered. Read job ${jobId} logs.`,
               );
           }
-          await sleep(1_000);
+          await pause();
         }
       }
       const unauthenticatedStatus = await fetch(url, {

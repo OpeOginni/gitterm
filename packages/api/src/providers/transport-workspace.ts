@@ -7,6 +7,7 @@ import {
   type SandboxTransport,
 } from "@gitterm/agent-runtime/sandbox/types";
 import {
+  cloneCommand,
   provisionWorkspace,
   WorkspaceSetupError,
   type WorkspacePlan,
@@ -74,8 +75,6 @@ const ENTRYPOINT_ONLY_ENV = new Set([
   "WORKSPACE_SETUP_COMMAND_BASE64",
   "WORKSPACE_TOOLING_MANIFEST_BASE64",
 ]);
-
-const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 /** Uses `$GITHUB_APP_TOKEN` from the workspace's env, which GitTerm renews. */
 const GITHUB_APP_CREDENTIAL_HELPER = `git config --global credential.helper '!f() { [ "$1" = get ] || exit 0; printf "%s\\n" "protocol=https" "host=github.com" "username=x-access-token" "password=$GITHUB_APP_TOKEN"; }; f'`;
@@ -204,6 +203,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         ? {
             checkout: {
               ...checkout(repo, ref, config.snapshot),
+              // A snapshot's disk may hold symlinks from the agent's folders into the checkout.
               filesDuringClone: !(config.snapshot ?? snapshot),
             },
           }
@@ -231,6 +231,7 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         ref,
         port: plan.serve.port,
         userAccount: Boolean(config.providerConnectionId),
+        fromSnapshot: Boolean(config.snapshot),
       });
     });
     return {
@@ -338,20 +339,38 @@ function checkout(
 ): NonNullable<WorkspacePlan["checkout"]> {
   const url = repo.url.endsWith(".git") ? repo.url : `${repo.url}.git`;
   const inlineAuth = inlineGitAuthCommands(repo);
-  const base = repo.baseCommit
-    ? // The clone nearly always has it, so the fetch, another round trip, is only a fallback.
-      ` && { git cat-file -e ${repo.baseCommit}^{commit} 2>/dev/null || GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin ${repo.baseCommit}; } && git checkout --detach ${repo.baseCommit}`
-    : "";
   return {
     auth: inlineAuth?.configure ?? (repo.authToken ? GITHUB_APP_CREDENTIAL_HELPER : undefined),
     command: snapshot
       ? repositoryCheckoutCommand(repo, url)
-      : `GIT_TERMINAL_PROMPT=0 git clone ${ref ? `--branch ${quote(ref)}` : ""} ${quote(url)} .${base}`,
+      : cloneCommand({
+          url,
+          ref,
+          baseCommit: repo.baseCommit,
+          // An inline token isn't renewed and is lost when the sandbox resumes from disk, after
+          // which git couldn't fetch older contents.
+          partial: !repo.inlineAuth,
+        }),
   };
 }
 
 /** Failures the user fixes on their own compute account; the router explains them. */
 const ACCOUNT_FAILURES = new Set(["billing", "scope", "auth"]);
+
+/** Git saying the repository is missing or refuses the credentials, over HTTPS or SSH. */
+const REPOSITORY_REFUSED =
+  /authentication failed|could not read (username|password)|invalid username or (password|token)|permission denied \(publickey|permission to \S+ denied|returned error: 40[13]\b|access to repository not granted|correct access rights|repository not found|repository '[^']*' not found|project you were looking for could not be found/i;
+/** Git saying the requested branch, tag or commit does not exist; its wording varies by version. */
+const REF_MISSING =
+  /couldn't find remote ref|remote branch .* not found|pathspec '[^']*' did not match|invalid reference:|does not take a path argument/i;
+
+/**
+ * Whether refreshing a project snapshot's clone failed for a reason a fresh clone shares. Any
+ * other failure (a stale lock, a damaged index) may be the snapshot's own, so it isn't blamed
+ * on the repository: a fresh machine is tried, and that one's clone reports what is left.
+ */
+const repositoryAtFault = (output: string, ref: string | undefined) =>
+  REPOSITORY_REFUSED.test(output) || (Boolean(ref) && REF_MISSING.test(output));
 
 /** A failed step as a message the user can act on. */
 function userFacing(
@@ -364,6 +383,8 @@ function userFacing(
     port: number;
     /** On the user's own account, billing and sign-in failures go up as they are. */
     userAccount?: boolean;
+    /** Started from a project snapshot, whose clone is refreshed instead of made. */
+    fromSnapshot?: boolean;
   },
 ): unknown {
   if (!(error instanceof WorkspaceSetupError)) return error;
@@ -389,6 +410,11 @@ function userFacing(
         `Installing the agent on ${label} failed: ${error.output}`,
       );
     case "clone":
+      if (context.fromSnapshot && !repositoryAtFault(error.output, ref))
+        return new WorkspaceProvisionError(
+          "INTERNAL_SERVER_ERROR",
+          `Couldn't refresh the project snapshot's checkout of ${repoUrl}: ${error.output} Save the project snapshot again, or create the workspace without it.`,
+        );
       return new WorkspaceProvisionError(
         "BAD_REQUEST",
         `Couldn't clone ${repoUrl}${ref ? ` (branch ${ref})` : ""}: ${error.output} Check the URL and branch, and that Gitterm can access the repository.`,

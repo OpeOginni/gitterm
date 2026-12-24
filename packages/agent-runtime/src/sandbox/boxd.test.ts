@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   AuthenticationError,
   type Boxd,
   BoxdError,
+  ConflictError,
   type Machine as BoxdMachine,
   MachineFileNotFoundError,
   NotFoundError,
@@ -146,6 +147,8 @@ function fakeBoxd(overrides: Record<string, any> = {}) {
 
   return { client, calls };
 }
+
+afterEach(() => void setSystemTime());
 
 describe("boxd sandbox transport", () => {
   test("create provisions an isolated machine with deleteAfter and waits until ready", async () => {
@@ -411,5 +414,121 @@ describe("boxd sandbox transport", () => {
     await transport.snapshots!.delete("setup-v1");
     expect(calls.some((c) => c.method === "snapshots.create")).toBe(true);
     expect(calls.some((c) => c.method === "snapshots.delete")).toBe(true);
+  });
+
+  const methods = (calls: { method: string }[]) => calls.splice(0).map((call) => call.method);
+  const input = { labels: {}, timeoutMs: 60_000 };
+
+  test("work after create reads no machine, and concurrent work shares one read", async () => {
+    const { client, calls } = fakeBoxd();
+    const created = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    await created.create(input);
+    methods(calls);
+    await created.run("vm_123", "true");
+    await created.writeFile("vm_123", "/a", new Uint8Array());
+    expect(methods(calls)).toEqual(["machines.exec", "machines.fs.write"]);
+
+    const other = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    await Promise.all([other.run("vm_123", "a"), other.run("vm_123", "b")]);
+    expect(methods(calls)).toEqual(["machines.get", "machines.exec", "machines.exec"]);
+    setSystemTime(new Date(Date.now() + 61_000));
+    await other.run("vm_123", "true");
+    expect(methods(calls)).toEqual(["machines.get", "machines.exec"]);
+  });
+
+  test("a lifecycle change forgets the machine, even one read while it was under way", async () => {
+    let status: BoxdMachine["status"] = "running";
+    let during: Promise<unknown> | undefined;
+    const { client, calls } = fakeBoxd({
+      get: async () => makeMachine({ status }),
+      hibernate: async () => {
+        // This read still sees a running machine.
+        during = transport.run("vm_123", "during");
+        await during;
+        status = "hibernated";
+      },
+      wake: async () => void (status = "running"),
+    });
+    const transport = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    await transport.run("vm_123", "true");
+    await transport.pause("vm_123");
+    expect(during).toBeDefined();
+    methods(calls);
+    // boxd wakes a hibernated machine for any command, so none may be sent.
+    await expect(transport.run("vm_123", "true")).rejects.toMatchObject({ code: "not_found" });
+    expect(methods(calls)).toEqual(["machines.get"]);
+
+    await transport.resume("vm_123");
+    methods(calls);
+    await transport.run("vm_123", "true");
+    await transport.destroy("vm_123");
+    await transport.run("vm_123", "true");
+    expect(methods(calls)).toEqual([
+      "machines.get",
+      "machines.exec",
+      "machines.delete",
+      "machines.get",
+      "machines.exec",
+    ]);
+  });
+
+  test("a failure on a remembered machine is checked against a new read, never repeated", async () => {
+    let gone = false;
+    const { client, calls } = fakeBoxd({
+      get: async () => {
+        if (gone) throw new NotFoundError("gone", 5);
+        return makeMachine();
+      },
+      exec: async () => {
+        throw new BoxdError("connection reset", 14);
+      },
+    });
+    const transport = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    await transport.writeFile("vm_123", "/a", new Uint8Array());
+    methods(calls);
+    await expect(transport.run("vm_123", "x")).rejects.toMatchObject({ code: "provider" });
+    expect(methods(calls)).toEqual(["machines.exec", "machines.get"]);
+    gone = true;
+    await expect(transport.run("vm_123", "x")).rejects.toMatchObject({ code: "not_found" });
+    expect(methods(calls)).toEqual(["machines.exec", "machines.get"]);
+  });
+
+  test("a new preview route needs no second list unless the zone is unknown", async () => {
+    const { client, calls } = fakeBoxd();
+    const transport = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    expect((await transport.preview("vm_123", 3000)).url).toBe(
+      "https://p3000.gitterm-sbx-abcdef123456.boxd.sh",
+    );
+    expect(methods(calls).filter((method) => method === "machines.proxies.list")).toHaveLength(1);
+
+    const access = { ...makeMachine().access, domain: "" };
+    let made = false;
+    const unknown = fakeBoxd({
+      machine: { access },
+      proxiesCreate: async () => void (made = true),
+      proxiesList: async () =>
+        made ? [{ name: "p3000", domain: "p3000.vm.zone", port: 3000, auth: true }] : [],
+    });
+    expect(
+      (await createBoxdSandboxTransport({ apiKey: "k" }, unknown.client).preview("vm_123", 3000))
+        .url,
+    ).toBe("https://p3000.vm.zone");
+  });
+
+  test("a route another caller made first is still turned private", async () => {
+    let lists = 0;
+    const { client, calls } = fakeBoxd({
+      proxiesList: async () =>
+        lists++ ? [{ name: "p3000", domain: "p3000.vm.zone", port: 3000, auth: false }] : [],
+      proxiesCreate: async () => {
+        throw new ConflictError("exists", 6);
+      },
+    });
+    const transport = createBoxdSandboxTransport({ apiKey: "k" }, client);
+    expect(await transport.preview("vm_123", 3000)).toEqual({
+      url: "https://p3000.vm.zone",
+      headers: { Authorization: "Bearer bxdm_secret_token" },
+    });
+    expect(calls.find((call) => call.method === "machines.proxies.setAuth")!.args[1]).toBe("on");
   });
 });

@@ -61,7 +61,42 @@ export type GitHubRepositoryValidation = {
   canClone: boolean;
   branchExists: boolean;
   commitExists: boolean;
+  /** Head of the requested branch, else of the default branch when no commit was requested. */
+  headSha: string | null;
 };
+
+/** Throws when the repository itself can't be read; a missing branch or commit is reported. */
+async function inspectRepository(
+  octokit: Octokit,
+  repository: { owner: string; repo: string },
+  branch?: string,
+  commit?: string,
+): Promise<GitHubRepositoryValidation> {
+  const readBranch = (name: string) =>
+    octokit.repos.getBranch({ ...repository, branch: name }).then(
+      ({ data }) => data.commit.sha,
+      () => null,
+    );
+  const [{ data }, branchSha, commitExists] = await Promise.all([
+    octokit.repos.get(repository),
+    branch ? readBranch(branch) : null,
+    commit
+      ? octokit.repos.getCommit({ ...repository, ref: commit }).then(
+          () => true,
+          () => false,
+        )
+      : true,
+  ]);
+  return {
+    valid: true,
+    exists: true,
+    canClone: true,
+    branchExists: !branch || branchSha !== null,
+    commitExists,
+    headSha:
+      branch || commit || !data.default_branch ? branchSha : await readBranch(data.default_branch),
+  };
+}
 
 export async function checkGitHubRepositoryWithToken(
   repositoryUrl: string,
@@ -75,52 +110,16 @@ export async function checkGitHubRepositoryWithToken(
     canClone: false,
     branchExists: false,
     commitExists: false,
+    headSha: null,
   };
   const parsed = parseGitHubRepoUrl(repositoryUrl);
   if (!parsed) return invalid;
   const octokit = new Octokit({ auth: token });
   try {
-    await octokit.repos.get(parsed);
-    let branchExists = true;
-    let commitExists = true;
-    if (branch) {
-      branchExists = await octokit.repos
-        .getBranch({ ...parsed, branch })
-        .then(() => true)
-        .catch(() => false);
-    }
-    if (commit) {
-      commitExists = await octokit.repos
-        .getCommit({ ...parsed, ref: commit })
-        .then(() => true)
-        .catch(() => false);
-    }
-    return { valid: true, exists: true, canClone: true, branchExists, commitExists };
+    return await inspectRepository(octokit, parsed, branch, commit);
   } catch (error) {
     const forbidden = getGitHubErrorStatus(error) === 403;
     return { ...invalid, valid: true, exists: forbidden };
-  }
-}
-
-export async function resolveGitHubBranchHeadWithToken(
-  repositoryUrl: string,
-  token: string,
-  branch?: string,
-): Promise<string | null> {
-  const parsed = parseGitHubRepoUrl(repositoryUrl);
-  if (!parsed) return null;
-  const octokit = new Octokit({ auth: token });
-  try {
-    if (branch) {
-      const { data } = await octokit.repos.getBranch({ ...parsed, branch });
-      return data.commit.sha ?? null;
-    }
-    const { data } = await octokit.repos.get(parsed);
-    if (!data.default_branch) return null;
-    const result = await octokit.repos.getBranch({ ...parsed, branch: data.default_branch });
-    return result.data.commit.sha ?? null;
-  } catch {
-    return null;
   }
 }
 
@@ -192,11 +191,12 @@ export class GitHubAppService {
    * - canClone: we can reach it (public, or with the user's integration we have access)
    *
    * @param repositoryUrl - HTTPS or SSH GitHub URL
-   * @param options - If provided, use the user's GitHub App integration to check access (for private repos)
+   * @param installation - The user's installation from `getUserInstallation`, to check access
+   *   with (for private repos); null when it is gone, undefined to check as a public repo
    */
   async checkIfValidRepository(
     repositoryUrl: string,
-    options?: { userId: string; gitIntegrationId: string },
+    installation?: { installationId: string } | null,
     branch?: string,
     commit?: string,
   ): Promise<GitHubRepositoryValidation> {
@@ -206,6 +206,7 @@ export class GitHubAppService {
       canClone: false,
       branchExists: false,
       commitExists: false,
+      headSha: null,
     };
     const parsed = this.parseRepoUrl(repositoryUrl);
     if (!parsed) {
@@ -213,32 +214,11 @@ export class GitHubAppService {
     }
     const { owner, repo } = parsed;
 
-    const validateWithOctokit = async (octokit: Octokit) => {
-      await octokit.repos.get({ owner, repo });
-      let branchExists = true;
-      let commitExists = true;
-      if (branch) {
-        try {
-          await octokit.repos.getBranch({ owner, repo, branch });
-        } catch {
-          branchExists = false;
-        }
-      }
-      if (commit) {
-        try {
-          await octokit.repos.getCommit({ owner, repo, ref: commit });
-        } catch {
-          commitExists = false;
-        }
-      }
-      return { valid: true, exists: true, canClone: true, branchExists, commitExists };
-    };
-
-    if (!options?.userId || !options.gitIntegrationId) {
+    if (installation === undefined) {
       // Try unauthenticated (public repos)
       const anonOctokit = new Octokit();
       try {
-        return await validateWithOctokit(anonOctokit);
+        return await inspectRepository(anonOctokit, parsed, branch, commit);
       } catch {
         logger.warn(`checkIfValidRepository: unauthenticated request failed for ${owner}/${repo}`, {
           action: "check_if_valid_repo",
@@ -248,27 +228,6 @@ export class GitHubAppService {
       }
     }
 
-    const [integration] = await db
-      .select()
-      .from(gitIntegration)
-      .where(
-        and(
-          eq(gitIntegration.id, options.gitIntegrationId),
-          eq(gitIntegration.userId, options.userId),
-          eq(gitIntegration.provider, "github"),
-        ),
-      )
-      .limit(1);
-
-    if (!integration) {
-      return { ...invalid, valid: true };
-    }
-
-    const installation = await this.getUserInstallation(
-      options.userId,
-      integration.providerInstallationId,
-    );
-
     if (!installation) {
       return { ...invalid, valid: true };
     }
@@ -276,7 +235,7 @@ export class GitHubAppService {
     try {
       const { token } = await this.getUserToServerToken(installation.installationId);
       const userOctokit = new Octokit({ auth: token });
-      return await validateWithOctokit(userOctokit);
+      return await inspectRepository(userOctokit, parsed, branch, commit);
     } catch (e: unknown) {
       if (isNotFoundError(e)) {
         return { ...invalid, valid: true };
@@ -293,81 +252,6 @@ export class GitHubAppService {
       );
       return { ...invalid, valid: true };
     }
-  }
-
-  /**
-   * Resolve the full commit SHA for a branch (or HEAD) on a repository.
-   * Uses authenticated access when options are provided; falls back to public API.
-   */
-  async resolveBranchHeadSha(
-    repositoryUrl: string,
-    branch?: string,
-    options?: { userId: string; gitIntegrationId: string; installationId?: string },
-  ): Promise<string | null> {
-    const parsed = this.parseRepoUrl(repositoryUrl);
-    if (!parsed) return null;
-    const { owner, repo } = parsed;
-
-    const resolveWithOctokit = async (octokit: Octokit): Promise<string | null> => {
-      try {
-        if (branch) {
-          const { data } = await octokit.repos.getBranch({ owner, repo, branch });
-          return data.commit.sha ?? null;
-        }
-        const { data } = await octokit.repos.get({ owner, repo });
-        const defaultBranch = data.default_branch;
-        if (!defaultBranch) return null;
-        const branchData = await octokit.repos.getBranch({
-          owner,
-          repo,
-          branch: defaultBranch,
-        });
-        return branchData.data.commit.sha ?? null;
-      } catch {
-        return null;
-      }
-    };
-
-    if (options?.installationId) {
-      try {
-        const { token } = await this.getUserToServerToken(options.installationId);
-        return resolveWithOctokit(new Octokit({ auth: token }));
-      } catch {
-        // fall through
-      }
-    }
-
-    if (options?.userId && options.gitIntegrationId) {
-      const [integration] = await db
-        .select()
-        .from(gitIntegration)
-        .where(
-          and(
-            eq(gitIntegration.id, options.gitIntegrationId),
-            eq(gitIntegration.userId, options.userId),
-            eq(gitIntegration.provider, "github"),
-          ),
-        )
-        .limit(1);
-
-      if (integration) {
-        const installation = await this.getUserInstallation(
-          options.userId,
-          integration.providerInstallationId,
-        );
-        if (installation) {
-          try {
-            const { token } = await this.getUserToServerToken(installation.installationId);
-            const sha = await resolveWithOctokit(new Octokit({ auth: token }));
-            if (sha) return sha;
-          } catch {
-            // fall through to public
-          }
-        }
-      }
-    }
-
-    return resolveWithOctokit(new Octokit());
   }
 
   /**
@@ -558,54 +442,6 @@ export class GitHubAppService {
       }
 
       logger.error("Failed to get repository", { action: "get_repository" }, error as Error);
-      throw new GitHubAPIError("Failed to get repository information");
-    }
-  }
-
-  /**
-   * Get public repository information without an integration token.
-   */
-  async getPublicRepository(
-    owner: string,
-    repo: string,
-  ): Promise<{
-    owner: string;
-    repo: string;
-    cloneUrl: string;
-    htmlUrl: string;
-    defaultBranch: string;
-    isFork: boolean;
-    private: boolean;
-  }> {
-    try {
-      const anonOctokit = new Octokit();
-      const { data } = await anonOctokit.repos.get({ owner, repo });
-
-      return {
-        owner: data.owner.login,
-        repo: data.name,
-        cloneUrl: data.clone_url,
-        htmlUrl: data.html_url,
-        defaultBranch: data.default_branch,
-        isFork: data.fork,
-        private: data.private,
-      };
-    } catch (error) {
-      const status = getGitHubErrorStatus(error);
-
-      if (status === 404) {
-        throw new GitHubAPIError("Repository not found", 404);
-      }
-
-      if (status === 403) {
-        throw new GitHubAPIError("Repository access denied", 403);
-      }
-
-      logger.error(
-        "Failed to get public repository",
-        { action: "get_public_repository" },
-        error as Error,
-      );
       throw new GitHubAPIError("Failed to get repository information");
     }
   }

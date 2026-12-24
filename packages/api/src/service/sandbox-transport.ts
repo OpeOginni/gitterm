@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { db, eq, inArray } from "@gitterm/db";
 import { cloudProvider } from "@gitterm/db/schema/cloud";
@@ -30,6 +31,33 @@ import {
 } from "../utils/compute-account-error";
 
 const googleAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/compute"] });
+
+/**
+ * Transports remember the sandboxes they last looked up, so API calls share them. A transport's
+ * credentials never change: its key holds everything it was made from, and only as a hash. The
+ * time limit is absolute, which also bounds what a transport remembers.
+ */
+const TRANSPORT_TTL_MS = 5 * 60_000;
+const MAX_TRANSPORTS = 1_000;
+const transports = new Map<string, { transport: SandboxTransport; until: number }>();
+
+function cachedTransport(madeFrom: unknown[], create: () => SandboxTransport): SandboxTransport {
+  const key = createHash("sha256").update(JSON.stringify(madeFrom)).digest("hex");
+  const now = Date.now();
+  const known = transports.get(key);
+  // Set again below, so the map stays ordered by last use.
+  transports.delete(key);
+  const entry =
+    known && known.until > now ? known : { transport: create(), until: now + TRANSPORT_TTL_MS };
+  transports.set(key, entry);
+  if (transports.size > MAX_TRANSPORTS) transports.delete(transports.keys().next().value!);
+  return entry.transport;
+}
+
+/** For tests. */
+export function clearSandboxTransportCache(): void {
+  transports.clear();
+}
 
 /**
  * Managed sandboxes keep their provider handle as `sandbox:<provider>:<id>` in
@@ -119,9 +147,15 @@ async function connectedAccountTransport(
   provider: OAuthSandboxProviderKey,
   providerConnectionId: string,
 ): Promise<SandboxTransport> {
-  const { baseURL } = await getComputeAccountOAuthClient(provider);
-  // Fails fast with a reconnect error when the grant is gone.
-  const initial = await getComputeAccountAccessToken(providerConnectionId);
+  const [initial, baseURL] = await Promise.all([
+    // Checked on every call, also for a cached transport: it fails fast with a reconnect error
+    // when the grant is gone, and a reconnect can change the organization to bill.
+    getComputeAccountAccessToken(providerConnectionId),
+    // Only InstaBox has a configurable address.
+    provider === "instabox"
+      ? getComputeAccountOAuthClient(provider).then((client) => client.baseURL)
+      : null,
+  ]);
   const accessToken = () =>
     getComputeAccountAccessToken(providerConnectionId).then((access) => access.accessToken);
   const onAuthExpired = async (failedToken: string) => {
@@ -148,24 +182,26 @@ async function connectedAccountTransport(
         ),
     );
   };
-  if (provider === "boat")
-    return createSandboxTransport({
-      provider,
-      accessToken,
-      ...(initial.orgId ? { org: initial.orgId } : {}),
-      onAuthExpired,
-      onAuthRevoked,
-    });
-  // The token is scoped to one InstaBox workspace, so the admin's orgId never applies. Picking a
-  // Mac profile on their own account is the user's acceptance of the 24-hour lease.
-  return createSandboxTransport({
-    provider,
-    accessToken,
-    ...(baseURL ? { baseURL } : {}),
-    acceptMinimumLease: true,
-    onAuthExpired,
-    onAuthRevoked,
-  });
+  return cachedTransport(["account", provider, providerConnectionId, initial.orgId, baseURL], () =>
+    provider === "boat"
+      ? createSandboxTransport({
+          provider,
+          accessToken,
+          ...(initial.orgId ? { org: initial.orgId } : {}),
+          onAuthExpired,
+          onAuthRevoked,
+        })
+      : // The token is scoped to one InstaBox workspace, so the admin's orgId never applies.
+        // Picking a Mac profile on their own account is the user's acceptance of the 24-hour lease.
+        createSandboxTransport({
+          provider,
+          accessToken,
+          ...(baseURL ? { baseURL } : {}),
+          acceptMinimumLease: true,
+          onAuthExpired,
+          onAuthRevoked,
+        }),
+  );
 }
 
 /**
@@ -185,10 +221,8 @@ export async function managedSandboxTransport(
         code: "PRECONDITION_FAILED",
         message: "Gitterm sandboxes are only available on gitterm.dev.",
       });
-    return createGittermComputeTransport({
-      url: env.COMPUTE_URL!,
-      serviceToken: env.COMPUTE_SERVICE_TOKEN!,
-    });
+    const account = { url: env.COMPUTE_URL!, serviceToken: env.COMPUTE_SERVICE_TOKEN! };
+    return cachedTransport([provider, account], () => createGittermComputeTransport(account));
   }
   if (provider === "aws") {
     if (!cloudProviderId)
@@ -217,16 +251,21 @@ export async function managedSandboxTransport(
         code: "PRECONDITION_FAILED",
         message: "Configure a Google Cloud project, zone and subnet in the provider settings.",
       });
-    return createGcpSandboxTransport({
+    const account = {
       ...parsed.data,
       deploymentId: config.id,
       secret: env.INTERNAL_API_KEY,
-      accessToken: async () => {
-        const token = await googleAuth.getAccessToken();
-        if (!token) throw new Error("No Google Cloud access token.");
-        return token;
-      },
-    });
+    };
+    return cachedTransport([provider, account], () =>
+      createGcpSandboxTransport({
+        ...account,
+        accessToken: async () => {
+          const token = await googleAuth.getAccessToken();
+          if (!token) throw new Error("No Google Cloud access token.");
+          return token;
+        },
+      }),
+    );
   }
   const config = (await getProviderConfigService().getProviderConfigForUse(provider)) as Record<
     string,
@@ -246,13 +285,16 @@ export async function managedSandboxTransport(
       message: `Connect your ${name} account in Compute settings to use ${name}.`,
     });
   }
+  // A changed setting or rotated key means different options, so a new transport at once.
+  const create = (options: Parameters<typeof createSandboxTransport>[0]) =>
+    cachedTransport([options], () => createSandboxTransport(options));
   switch (provider) {
     case "e2b":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({ provider, apiKey: config.apiKey });
+      return create({ provider, apiKey: config.apiKey });
     case "daytona":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiKey,
         target: config.defaultTargetRegion === "eu" ? "eu" : "us",
@@ -260,7 +302,7 @@ export async function managedSandboxTransport(
       });
     case "vercel":
       if (!config.apiToken || !config.teamId || !config.projectId) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiToken,
         teamId: config.teamId,
@@ -268,13 +310,13 @@ export async function managedSandboxTransport(
       });
     case "boat":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({ provider, apiKey: config.apiKey });
+      return create({ provider, apiKey: config.apiKey });
     case "exedev":
       if (!config.apiToken) throw missing();
-      return createSandboxTransport({ provider, apiKey: config.apiToken });
+      return create({ provider, apiKey: config.apiToken });
     case "blaxel":
       if (!config.apiKey || !config.workspace) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiKey,
         workspace: config.workspace,
@@ -283,7 +325,7 @@ export async function managedSandboxTransport(
     // No pause: the idle reaper terminates these instead (see pauseWorkspaceInternal).
     case "modal":
       if (!config.tokenId || !config.tokenSecret) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         tokenId: config.tokenId,
         apiKey: config.tokenSecret,
@@ -291,14 +333,14 @@ export async function managedSandboxTransport(
       });
     case "namespace":
       if (!config.apiToken) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiToken,
         ...(config.region === "eu" ? { region: "eu" as const } : {}),
       });
     case "boxd":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiKey,
         ...(config.region ? { region: config.region } : {}),
@@ -307,7 +349,7 @@ export async function managedSandboxTransport(
       });
     case "instabox":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiKey,
         ...(config.orgId ? { orgId: config.orgId } : {}),
@@ -317,7 +359,7 @@ export async function managedSandboxTransport(
     // Sandboxes only: the router has no pause, so the idle reaper terminates these.
     case "computesdk":
       if (!config.apiKey) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiKey,
         ...(config.providerOrder
@@ -332,7 +374,7 @@ export async function managedSandboxTransport(
       });
     case "railway":
       if (!config.apiToken || !config.projectId || !config.environmentId) throw missing();
-      return createSandboxTransport({
+      return create({
         provider,
         apiKey: config.apiToken,
         projectId: config.projectId,

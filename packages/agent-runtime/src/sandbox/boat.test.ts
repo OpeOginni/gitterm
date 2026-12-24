@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { createBoatSandboxTransport } from "./boat";
-import { classifyFailure, SandboxProviderError } from "./types";
+import { accountHash, classifyFailure, SandboxProviderError } from "./types";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
 let restore: (() => void) | undefined;
-afterEach(() => restore?.());
+afterEach(() => {
+  setSystemTime();
+  restore?.();
+});
 
 /** Routes every Boat request through `handler` and records it. */
 function mockBoat(handler: Handler) {
@@ -173,6 +176,133 @@ describe("Boat lifecycle calls", () => {
     );
     const error = await failureOf(createBoatSandboxTransport({ apiKey: "k" }).pause("trial"));
     expect(error.code).toBe("provider");
+  });
+});
+
+describe("Boat round trips", () => {
+  const input = { labels: { gitterm_account: "acct" }, timeoutMs: 600_000 };
+  const GET = "GET /sandboxes/trial";
+  const RUN = "POST /sandboxes/trial/commands";
+  const ran = () =>
+    Response.json({
+      ok: true,
+      type: "command.finished",
+      success: true,
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+    });
+
+  /** A Boat that answers create with `created`, then reports the box as `box()`. */
+  function boat(options: { created?: object; named?: boolean; command?: Handler } = {}) {
+    const state = { box: "ready", name: "" };
+    const requests = mockBoat(async (request) => {
+      const path = pathOf(request);
+      if (path === "POST /sandboxes") {
+        if (options.named !== false) state.name = (await request.json()).name;
+        return Response.json({
+          sandbox: { id: "trial", name: state.name, state: "provisioning", ...options.created },
+        });
+      }
+      if (path === "PATCH /sandboxes/trial") state.name = (await request.json()).name;
+      if (path === RUN && options.command) return options.command(request);
+      if (path === RUN) return ran();
+      if (path === "POST /sandboxes/trial/stop") state.box = "archived";
+      if (path === "POST /sandboxes/trial/resume") state.box = "ready";
+      if (path.endsWith("/host")) return Response.json({ url: "https://p.example/?_token=t" });
+      return Response.json({ sandbox: { id: "trial", name: state.name, state: state.box } });
+    });
+    return { state, calls: () => requests.splice(0).map(pathOf) };
+  }
+
+  test("create names the box itself, then runs commands without reading it again", async () => {
+    const { calls } = boat();
+    const transport = createBoatSandboxTransport({ apiKey: "k" });
+    expect(await transport.create(input)).toMatchObject({
+      id: "trial",
+      state: "running",
+      labels: { gitterm_account_hash: accountHash("acct"), gitterm_workload: "sandbox" },
+    });
+    expect(calls()).toEqual(["POST /sandboxes", GET]);
+    await transport.run("trial", "true");
+    await transport.preview("trial", 3000);
+    expect(calls()).toEqual([RUN, "POST /sandboxes/trial/host"]);
+  });
+
+  test("a box that is ready in the create answer is not read at all", async () => {
+    const { calls } = boat({ created: { state: "ready" } });
+    await createBoatSandboxTransport({ apiKey: "k" }).create(input);
+    expect(calls()).toEqual(["POST /sandboxes"]);
+  });
+
+  test("a box created without its name is renamed: the name holds the owning account", async () => {
+    const { calls } = boat({ named: false });
+    const created = await createBoatSandboxTransport({ apiKey: "k" }).create(input);
+    expect(created.labels.gitterm_account_hash).toBe(accountHash("acct"));
+    expect(calls()).toEqual(["POST /sandboxes", GET, "PATCH /sandboxes/trial", GET]);
+  });
+
+  test("a box is read again after a minute, a pause and a resume", async () => {
+    const { calls } = boat();
+    const transport = createBoatSandboxTransport({ apiKey: "k" });
+    await transport.run("trial", "true");
+    await transport.run("trial", "true");
+    expect(calls()).toEqual([GET, RUN, RUN]);
+
+    setSystemTime(new Date(Date.now() + 61_000));
+    await transport.run("trial", "true");
+    expect(calls()).toEqual([GET, RUN]);
+
+    await transport.pause("trial");
+    calls();
+    expect((await failureOf(transport.run("trial", "true"))).code).toBe("not_found");
+    expect(calls()).toEqual([GET]);
+
+    await transport.resume("trial");
+    calls();
+    await transport.run("trial", "true");
+    expect(calls()).toEqual([GET, RUN]);
+  });
+
+  test("a box archived elsewhere is reported as before, and the command is not repeated", async () => {
+    const { state, calls } = boat({
+      command: () =>
+        state.box === "ready" ? ran() : Response.json({ code: "not_running" }, { status: 409 }),
+    });
+    const transport = createBoatSandboxTransport({ apiKey: "k" });
+    await transport.run("trial", "true");
+    calls();
+    state.box = "archived";
+    expect(await failureOf(transport.run("trial", "true"))).toMatchObject({
+      code: "not_found",
+      message: "The Boat box is archived.",
+    });
+    expect(calls()).toEqual([RUN, GET]);
+  });
+
+  test("a failed command on a running box keeps its own error", async () => {
+    const { calls } = boat({
+      command: () => Response.json({ code: "limit_reached" }, { status: 429 }),
+    });
+    const transport = createBoatSandboxTransport({ apiKey: "k" });
+    await transport.preview("trial", 3000);
+    calls();
+    expect((await failureOf(transport.run("trial", "true"))).code).toBe("rate_limited");
+    expect(calls()).toEqual([RUN, GET]);
+  });
+
+  test("a remembered box still reads the current token for every request", async () => {
+    let token = 0;
+    const requests = mockBoat((request) => (pathOf(request) === RUN ? ran() : box()));
+    const transport = createBoatSandboxTransport({ accessToken: async () => `t${++token}` });
+    await transport.run("trial", "true");
+    await transport.run("trial", "true");
+    expect(requests.map((request) => request.headers.get("authorization"))).toEqual([
+      "Bearer t1",
+      "Bearer t2",
+      "Bearer t3",
+    ]);
   });
 });
 

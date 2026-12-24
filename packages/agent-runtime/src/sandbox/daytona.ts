@@ -8,6 +8,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   terminated,
   validateLifetime,
@@ -92,6 +93,43 @@ export function createDaytonaSandboxTransport(config: {
       throw new SandboxProviderError("not_found", `The Daytona sandbox is ${sandbox.state}.`);
     return sandbox;
   };
+  // Files and previews use the native SDK, commands the direct adapter where there is one.
+  const boxes = sandboxHandles(running);
+  const instances =
+    direct &&
+    sandboxHandles(async (id) => {
+      const instance = await direct.get(id);
+      const { state } = instance.getInstance();
+      if (state !== "started")
+        throw new SandboxProviderError("not_found", `The Daytona sandbox is ${state}.`);
+      return instance;
+    });
+  const drop = (id: string) => {
+    boxes.drop(id);
+    instances?.drop(id);
+  };
+  const changing = <R>(id: string, change: () => Promise<R>) =>
+    boxes.changing(id, () => (instances ? instances.changing(id, change) : change()));
+
+  async function writeFiles(
+    id: string,
+    files: Array<{ path: string; data: Uint8Array }>,
+    action: string,
+  ) {
+    if (!files.length) return;
+    try {
+      await boxes.use(id, (sandbox) =>
+        sandbox.fs.uploadFiles(
+          files.map(({ path, data }) => ({
+            source: Buffer.from(data),
+            destination: sandbox.labels?.gitterm_windows ? windowsPath(path) : path,
+          })),
+        ),
+      );
+    } catch (error) {
+      throw failure(error, action);
+    }
+  }
 
   return {
     provider: "daytona",
@@ -177,6 +215,8 @@ export function createDaytonaSandboxTransport(config: {
         }
         throw failure(error, "create a sandbox");
       }
+      // The first command needs this lookup; make it while the sandbox is being checked.
+      instances?.fresh(sandbox.id).catch(() => undefined);
       try {
         const check = await sandbox.process.executeCommand(
           windows
@@ -194,6 +234,7 @@ export function createDaytonaSandboxTransport(config: {
             "Daytona Windows could not install the job tools. Check access to cygwin.com and mirrors.kernel.org and the installer checksum.",
           );
         if (check.exitCode !== 0) throw new Error("sandbox did not run a command");
+        boxes.hold(sandbox.id, sandbox);
         return infoFrom(sandbox);
       } catch (error) {
         return discardFailedCreate(
@@ -207,11 +248,15 @@ export function createDaytonaSandboxTransport(config: {
     async info(id) {
       if (isMac(id)) return mac().info(id);
       try {
-        const sandbox = await client.get(id);
-        return infoFrom(sandbox);
+        const current = infoFrom(await client.get(id));
+        if (current.state !== "running") drop(id);
+        return current;
       } catch (error) {
         const classified = failure(error, "read the sandbox");
-        if (classified.code === "not_found") return terminated(id);
+        if (classified.code === "not_found") {
+          drop(id);
+          return terminated(id);
+        }
         throw classified;
       }
     },
@@ -234,7 +279,7 @@ export function createDaytonaSandboxTransport(config: {
       if (isMac(id)) return mac().destroy(id);
       try {
         // Wait for Daytona to finish; by default delete() returns once it is accepted.
-        await (await client.get(id)).delete(180, true);
+        await changing(id, async () => (await client.get(id)).delete(180, true));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -246,17 +291,21 @@ export function createDaytonaSandboxTransport(config: {
       const labels = (await get(id)).labels;
       if (labels?.gitterm_gpu)
         throw new SandboxProviderError("provider", "Daytona GPUs are ephemeral and cannot pause.");
-      if (labels?.gitterm_windows) return (await get(id)).pause();
+      if (labels?.gitterm_windows) return changing(id, async () => (await get(id)).pause());
       if (direct)
-        return direct.pause(id, async (instance) => {
-          const sandbox = instance.getInstance();
-          if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
-        });
+        return changing(id, () =>
+          direct.pause(id, async (instance) => {
+            const sandbox = instance.getInstance();
+            if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
+          }),
+        );
       try {
-        const sandbox = await get(id);
-        // Prevent stop() from auto-deleting direct sandboxes; TTL still applies.
-        if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
-        await sandbox.stop();
+        await changing(id, async () => {
+          const sandbox = await get(id);
+          // Prevent stop() from auto-deleting direct sandboxes; TTL still applies.
+          if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
+          await sandbox.stop();
+        });
       } catch (error) {
         throw failure(error, "stop the sandbox");
       }
@@ -265,18 +314,20 @@ export function createDaytonaSandboxTransport(config: {
     async resume(id) {
       if (isMac(id)) return mac().resume(id);
       try {
-        const instance = await direct?.get(id);
-        const sandbox = instance?.getInstance() ?? (await get(id));
-        const state = String(sandbox.state);
-        if (state === "error" && sandbox.recoverable) {
-          await sandbox.recover();
-        } else if (instance?.resume) {
-          await instance.resume();
-        } else {
-          await sandbox.start();
-        }
-        if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(0);
-        if (state === "stopped" || state === "archived") return { fromDisk: true };
+        return await changing(id, async () => {
+          const instance = await direct?.get(id);
+          const sandbox = instance?.getInstance() ?? (await get(id));
+          const state = String(sandbox.state);
+          if (state === "error" && sandbox.recoverable) {
+            await sandbox.recover();
+          } else if (instance?.resume) {
+            await instance.resume();
+          } else {
+            await sandbox.start();
+          }
+          if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(0);
+          if (state === "stopped" || state === "archived") return { fromDisk: true };
+        });
       } catch (error) {
         throw failure(error, "start the sandbox");
       }
@@ -293,42 +344,50 @@ export function createDaytonaSandboxTransport(config: {
 
     async run(id, command, options = {}) {
       if (isMac(id)) return mac().run(id, command, options);
-      try {
-        const instance = await direct?.get(id);
-        const box = instance?.getInstance() ?? (await get(id));
-        if (box.state !== "started")
-          throw new SandboxProviderError("not_found", `The Daytona sandbox is ${box.state}.`);
-        if (box.labels?.gitterm_windows) {
-          // A file, not an argument: Windows caps a command line at 32K characters.
-          const script = `/tmp/gitterm-${randomBytes(6).toString("hex")}.sh`;
-          await box.fs.uploadFile(
-            Buffer.from(`trap 'rm -f -- "$0"' EXIT\n${windowsScript(command, options.cwd)}`),
-            windowsPath(script),
-          );
-          const result = await box.process.executeCommand(
-            `${WINDOWS_BASH} ${script}`,
-            undefined,
-            options.env,
-            Math.ceil((options.timeoutMs ?? 60_000) / 1000),
-          );
-          return { exitCode: result.exitCode, stdout: result.result, stderr: "" };
-        }
-        if (instance) {
-          const { exitCode, stdout, stderr } = await instance.runCommand(command, {
-            cwd: options.cwd,
-            env: options.env,
-            timeout: options.timeoutMs ?? 60_000,
-          });
-          return { exitCode, stdout, stderr };
-        }
+      const timeoutMs = options.timeoutMs ?? 60_000;
+      const native = async (box: Sandbox) => {
+        // Daytona returns stdout and stderr combined.
         const result = await box.process.executeCommand(
           command,
           options.cwd,
           options.env,
-          Math.ceil((options.timeoutMs ?? 60_000) / 1000),
+          Math.ceil(timeoutMs / 1000),
         );
-        // Daytona returns stdout and stderr combined.
         return { exitCode: result.exitCode, stdout: result.result, stderr: "" };
+      };
+      const onWindows = async (box: {
+        fs: Pick<Sandbox["fs"], "uploadFile">;
+        process: Pick<Sandbox["process"], "executeCommand">;
+      }) => {
+        // A file, not an argument: Windows caps a command line at 32K characters.
+        const script = `/tmp/gitterm-${randomBytes(6).toString("hex")}.sh`;
+        await box.fs.uploadFile(
+          Buffer.from(`trap 'rm -f -- "$0"' EXIT\n${windowsScript(command, options.cwd)}`),
+          windowsPath(script),
+        );
+        const result = await box.process.executeCommand(
+          `${WINDOWS_BASH} ${script}`,
+          undefined,
+          options.env,
+          Math.ceil(timeoutMs / 1000),
+        );
+        return { exitCode: result.exitCode, stdout: result.result, stderr: "" };
+      };
+      try {
+        if (!instances)
+          return await boxes.use(id, (box) =>
+            box.labels?.gitterm_windows ? onWindows(box) : native(box),
+          );
+        return await instances.use(id, async (instance) => {
+          const box = instance.getInstance();
+          if (box.labels?.gitterm_windows) return onWindows(box);
+          const { exitCode, stdout, stderr } = await instance.runCommand(command, {
+            cwd: options.cwd,
+            env: options.env,
+            timeout: timeoutMs,
+          });
+          return { exitCode, stdout, stderr };
+        });
       } catch (error) {
         throw failure(error, "run a command");
       }
@@ -336,23 +395,25 @@ export function createDaytonaSandboxTransport(config: {
 
     async writeFile(id, path, data) {
       if (isMac(id)) return mac().writeFile(id, path, data);
-      const sandbox = await running(id);
-      try {
-        await sandbox.fs.uploadFile(
-          Buffer.from(data),
-          sandbox.labels?.gitterm_windows ? windowsPath(path) : path,
-        );
-      } catch (error) {
-        throw failure(error, "upload a file");
-      }
+      await writeFiles(id, [{ path, data }], "upload a file");
+    },
+
+    async writeFiles(id, files) {
+      if (!isMac(id)) return writeFiles(id, files, "upload files");
+      for (const { path, data } of files) await mac().writeFile(id, path, data);
     },
 
     async readFile(id, path) {
       if (isMac(id)) return mac().readFile(id, path);
-      const sandbox = await running(id);
       try {
-        return new Uint8Array(
-          await sandbox.fs.downloadFile(sandbox.labels?.gitterm_windows ? windowsPath(path) : path),
+        return await boxes.use(
+          id,
+          async (sandbox) =>
+            new Uint8Array(
+              await sandbox.fs.downloadFile(
+                sandbox.labels?.gitterm_windows ? windowsPath(path) : path,
+              ),
+            ),
         );
       } catch (error) {
         throw failure(error, "download a file");
@@ -362,9 +423,8 @@ export function createDaytonaSandboxTransport(config: {
     async preview(id, port) {
       if (isMac(id)) return mac().preview(id, port);
       validatePort(port);
-      const sandbox = await running(id);
       try {
-        const link = await sandbox.getPreviewLink(port);
+        const link = await boxes.use(id, (sandbox) => sandbox.getPreviewLink(port));
         const headers: Record<string, string> = link.token
           ? { "x-daytona-preview-token": link.token, "X-Daytona-Skip-Preview-Warning": "true" }
           : {};
@@ -389,7 +449,7 @@ export function createDaytonaSandboxTransport(config: {
               "provider",
               "This Daytona machine does not support setup snapshots.",
             );
-          await box.createSnapshot(name, 1800);
+          await changing(id, () => box.createSnapshot(name, 1800));
           return name;
         } catch (error) {
           throw failure(error, "snapshot the sandbox");

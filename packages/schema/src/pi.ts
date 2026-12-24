@@ -8,7 +8,7 @@
  * sessions and installs the extension below on the user's machine.
  */
 
-import { ENSURE_NODE_COMMAND } from "./agent-install.js";
+import { ENSURE_NODE_COMMAND, NPM_INSTALL_GLOBAL, runTogether } from "./agent-install.js";
 import { TERMINAL_INSTALL_COMMAND, type TerminalAgent } from "./terminal.js";
 
 export const PI_PACKAGE = "@earendil-works/pi-coding-agent@1.10.0";
@@ -29,15 +29,23 @@ export const PI_TERMINAL: TerminalAgent = {
 };
 
 /**
- * Installs Pi (with Node 22.19 or newer, when the image lacks it) and the browser terminal.
- * Pi goes to `~/.local`, so it works without root.
+ * Installs Pi (with Node 22.19 or newer, when the image lacks it), any other npm packages that
+ * need no install scripts, and the browser terminal, at the same time. All of it goes to
+ * `~/.local`, so it works without root.
  */
-export const PI_INSTALL_COMMAND = [
-  "set -e",
-  ENSURE_NODE_COMMAND,
-  `npm install -g --prefix "$HOME/.local" --ignore-scripts --no-audit --fund=false ${PI_PACKAGE}`,
-  TERMINAL_INSTALL_COMMAND,
-].join("\n");
+export function piInstallCommand(packages: string[] = []): string {
+  return [
+    "set -e",
+    'export PATH="$HOME/.local/bin:$PATH"',
+    runTogether(
+      TERMINAL_INSTALL_COMMAND,
+      [
+        ENSURE_NODE_COMMAND,
+        `${NPM_INSTALL_GLOBAL} --ignore-scripts ${[PI_PACKAGE, ...packages].join(" ")}`,
+      ].join("\n"),
+    ),
+  ].join("\n");
+}
 
 /**
  * Pi's GitTerm extension. Each part turns on by itself when it can work:

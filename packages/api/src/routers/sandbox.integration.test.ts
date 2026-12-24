@@ -104,6 +104,8 @@ let transportOverride: (() => unknown) | undefined;
 let instaboxConfig: Record<string, unknown> = {};
 /** Billing prices every machine, so machine lists show them. */
 let priceAll = false;
+/** Why billing refuses a run; undefined allows it. */
+let denyRun: string | undefined;
 
 beforeAll(async () => {
   if (!testUrl) return;
@@ -218,7 +220,9 @@ beforeAll(async () => {
       getMachinePrices: async (ids: string[]) => new Map(priceAll ? ids.map((id) => [id, 1]) : []),
       checkRunAllowance: async (id: string, input: unknown) => {
         allowanceChecks.push({ id, input });
-        return { allowed: true };
+        return denyRun
+          ? { allowed: false, code: "credits_exhausted", reason: denyRun }
+          : { allowed: true };
       },
     }),
     spyOn(activity, "recordWorkspaceActivity").mockResolvedValue(),
@@ -2059,6 +2063,15 @@ integration(
       await expect(
         caller(otherId).create({ lifetimeMinutes: 5, snapshotId: listed[0]!.id }),
       ).rejects.toThrow("Snapshot not found");
+      // The snapshot is read early, but a provider the plan can't use is still reported first.
+      providerKeys = [];
+      try {
+        await expect(
+          caller(userId).create({ provider: "e2b", lifetimeMinutes: 5, snapshotId: randomUUID() }),
+        ).rejects.toThrow("Your plan cannot use e2b compute");
+      } finally {
+        providerKeys = null;
+      }
 
       // A new sandbox starts from it, at the size it was saved at.
       const [source] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
@@ -2296,6 +2309,85 @@ integration(
       await db
         .delete(sandboxProviderConnection)
         .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration("Gitterm's own sandboxes are the default where the plan may use them", async () => {
+  await terminateAll(userId);
+  const [gitterm] = await db
+    .insert(cloudProvider)
+    .values({ name: "Gitterm (test)", providerKey: "gitterm", isEnabled: true, isSandbox: true })
+    .returning();
+  try {
+    // E2B is the preferred provider, and still comes second.
+    expect((await caller(userId).providers()).default).toBe("gitterm");
+    const own = await caller(userId).create({ lifetimeMinutes: 5 });
+    expect(own.provider).toBe("gitterm");
+    await caller(userId).terminate({ sandboxId: own.id });
+    providerKeys = ["e2b"];
+    const other = await caller(userId).create({ lifetimeMinutes: 5 });
+    expect(other.provider).toBe("e2b");
+  } finally {
+    providerKeys = null;
+    await terminateAll(userId);
+    await db.delete(workspace).where(eq(workspace.cloudProviderId, gitterm!.id));
+    await db.delete(cloudProvider).where(eq(cloudProvider.id, gitterm!.id));
+  }
+});
+
+integration("a refused create reaches no provider and leaves no sandbox", async () => {
+  await terminateAll(userId);
+  const rows = () => db.$count(workspace, eq(workspace.userId, userId));
+  const before = { rows: await rows(), created: created.size };
+  const create = () => caller(userId).create({ provider: "e2b", lifetimeMinutes: 5 });
+  try {
+    // Billing's answer wins over a provider that isn't configured either.
+    denyRun = "Your GitTerm credits have run out.";
+    transportOverride = () => {
+      throw new Error("not configured");
+    };
+    await expect(create()).rejects.toMatchObject({ code: "FORBIDDEN", message: denyRun });
+    denyRun = undefined;
+    await expect(create()).rejects.toThrow("not configured");
+    transportOverride = undefined;
+    workspaceLimit = 0;
+    await expect(create()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("You have 0 sandboxes running"),
+    });
+    expect({ rows: await rows(), created: created.size }).toEqual(before);
+  } finally {
+    denyRun = undefined;
+    transportOverride = undefined;
+    workspaceLimit = 2;
+  }
+});
+
+integration(
+  "a retried create returns the same sandbox, even with billing and the provider down",
+  async () => {
+    await terminateAll(userId);
+    workspaceLimit = 1;
+    try {
+      const input = { lifetimeMinutes: 5, idempotencyKey: randomUUID() };
+      const first = await caller(userId).create(input);
+      const made = created.size;
+      transportOverride = () => {
+        throw new Error("provider down");
+      };
+      const down = spyOn(billing, "getBilling").mockRejectedValueOnce(new Error("billing down"));
+      // The queued failure is left for the next create, which has a new key.
+      expect((await caller(userId).create(input)).id).toBe(first.id);
+      await expect(
+        caller(userId).create({ ...input, idempotencyKey: randomUUID() }),
+      ).rejects.toThrow("billing down");
+      expect(down).toHaveBeenCalled();
+      expect(created.size).toBe(made);
+    } finally {
+      transportOverride = undefined;
+      workspaceLimit = 2;
+      await terminateAll(userId);
     }
   },
 );

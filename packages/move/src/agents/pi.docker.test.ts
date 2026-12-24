@@ -12,9 +12,9 @@ import { provisionWorkspace } from "@gitterm/agent-runtime/sandbox/workspace";
 import {
   PI_EXTENSION,
   PI_EXTENSION_PATH,
-  PI_INSTALL_COMMAND,
   PI_PACKAGE,
   PI_TERMINAL,
+  piInstallCommand,
 } from "@gitterm/schema/pi";
 import {
   TERMINAL_DIR,
@@ -60,7 +60,7 @@ test.skipIf(!enabled)(
         env: { [TERMINAL_PASSWORD_ENV]: password, PI_TELEMETRY: "0", PI_SKIP_VERSION_CHECK: "1" },
       },
       setupCommands: [
-        PI_INSTALL_COMMAND.replace(PI_PACKAGE, process.env.PI_SMOKE_PACKAGE || PI_PACKAGE),
+        piInstallCommand().replace(PI_PACKAGE, process.env.PI_SMOKE_PACKAGE || PI_PACKAGE),
       ],
       name: "repo",
       files: [

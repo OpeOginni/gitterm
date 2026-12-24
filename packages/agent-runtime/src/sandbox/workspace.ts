@@ -100,10 +100,49 @@ export function workspaceDirectory(transport: SandboxTransport, name: string): s
   return `${SANDBOX_PROVIDER_PROFILES[transport.provider].workspaceRoot}/${name}`;
 }
 
+/**
+ * Shell that clones a repository into the current, empty directory and checks out a pinned
+ * commit. Git credentials must be set up before it runs.
+ *
+ * It fetches every branch's history but only the file contents the checkout needs, and falls
+ * back to a plain clone where git or the server can't. Git fetches older contents when a
+ * command asks for them, so pass `partial: false` when the credentials won't outlive the clone.
+ */
+export function cloneCommand(input: {
+  url: string;
+  /** A branch or tag; the default branch when omitted. */
+  ref?: string;
+  baseCommit?: string;
+  partial?: boolean;
+}): string {
+  const target = `${input.ref ? `--branch ${shellQuote(input.ref)} ` : ""}${shellQuote(input.url)} .`;
+  const sha = input.baseCommit ? shellQuote(input.baseCommit) : "";
+  return [
+    "export GIT_TERMINAL_PROMPT=0",
+    // Clears up after the first attempt only in a directory that was empty before it. In any
+    // other, git refuses to clone and says so.
+    input.partial === false
+      ? `git clone ${target}`
+      : `{ [ -z "$(ls -A)" ] && { git clone --filter=blob:none ${target} || { find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +; false; }; }; } || git clone ${target}`,
+    ...(sha
+      ? [
+          `{ GIT_NO_LAZY_FETCH=1 git cat-file -e ${sha}^{commit} 2>/dev/null || git fetch --depth 1 origin ${sha}; }`,
+          `git checkout --detach ${sha}`,
+        ]
+      : []),
+  ].join(" && ");
+}
+
 /** The end of a command's output: git and friends put the reason last. */
 export function lastLines(text: string): string {
   return text.trim().split("\n").slice(-3).join(" ").slice(-500);
 }
+
+/** Runs a command in the background, in its own process group where the image has `setsid`. */
+const detached = (command: string, log: string) => {
+  const run = `bash -lc ${shellQuote(command)} > ${log} 2>&1 </dev/null &`;
+  return `if command -v setsid >/dev/null 2>&1; then nohup setsid ${run} else nohup ${run} fi`;
+};
 
 /**
  * Starts the agent once: a resume runs this again, so it does nothing when the port answers.
@@ -122,9 +161,8 @@ export function startAgentCommand(serve: { command: string; port: number }, dire
     "_oa=$(oom_count)",
     `if ${oomDetectedShell("_ec", "_ob", "_oa", "/tmp/agent-server.log")}; then printf "1\\n" > ${AGENT_OOM}; echo "[gitterm] Agent server was killed (likely out of memory, exit $_ec). Use a larger machine size." >&2; elif [ "$_ec" -ne 0 ]; then echo "[gitterm] Agent server exited unexpectedly (exit $_ec)." >&2; fi`,
   ].join("; ");
-  const start = `rm -f ${AGENT_EXIT} ${AGENT_OOM}; if command -v setsid >/dev/null 2>&1; then nohup setsid bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & else nohup bash -lc ${shellQuote(supervised)} > /tmp/agent-server.log 2>&1 </dev/null & fi; echo $! > ${AGENT_PID}`;
-  // Polls every 0.2 s for the first 10 s, then every second, for about 50 s in all.
-  const wait = `i=0; until ${answers}; do if [ -f ${AGENT_OOM} ]; then echo "The agent ran out of memory (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 137)). Use a larger machine size." >&2; exit 1; fi; if [ -f ${AGENT_EXIT} ]; then echo "The agent exited unexpectedly (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 1)); see /tmp/agent-server.log" >&2; exit 1; fi; i=$((i+1)); [ $i -lt 90 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; if [ $i -le 50 ]; then sleep 0.2; else sleep 1; fi; done`;
+  const start = `rm -f ${AGENT_EXIT} ${AGENT_OOM}; ${detached(supervised, "/tmp/agent-server.log")}; echo $! > ${AGENT_PID}`;
+  const wait = `i=0; until ${answers}; do if [ -f ${AGENT_OOM} ]; then echo "The agent ran out of memory (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 137)). Use a larger machine size." >&2; exit 1; fi; if [ -f ${AGENT_EXIT} ]; then echo "The agent exited unexpectedly (exit $(cat ${AGENT_EXIT} 2>/dev/null || echo 1)); see /tmp/agent-server.log" >&2; exit 1; fi; i=$((i+1)); [ $i -lt 500 ] || { echo "The agent did not open port ${serve.port}; see /tmp/agent-server.log" >&2; exit 1; }; sleep 0.1; done`;
   return `cd ${shellQuote(directory)} && mkdir -p "$HOME/.gitterm" && { ${answers} || { ${start}; }; } && { ${wait}; }`;
 }
 
@@ -141,9 +179,57 @@ async function must(
   return result.stdout;
 }
 
+/** Waits for every promise, then throws the first failure in order. */
+async function settle(promises: Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(promises)).find(
+    (result) => result.status === "rejected",
+  );
+  if (failed) throw failed.reason;
+}
+
+/**
+ * Setup commands the clone can't run beside: a package manager installing git or the
+ * certificates it needs, or a downloaded script, which may do anything.
+ */
+const MAY_INSTALL_GIT =
+  /\b(apt|apt-get|apk|yum|dnf|microdnf|zypper|pacman|brew|nix|nix-env|conda)\b.*\b(git|ca-certificates)\b|\|\s*(sudo\s+)?(ba)?sh\b/;
+const mayInstallGit = (command: string) =>
+  MAY_INSTALL_GIT.test(command.replaceAll(/\\\r?\n/g, " "));
+
+/** Directories only agents and Gitterm use, never Git. Any other file waits for the clone. */
+const AGENT_DIRECTORIES = [
+  "~/.agents/",
+  "~/.claude/",
+  "~/.codex/",
+  "~/.config/opencode/",
+  "~/.gitterm/",
+  "~/.pi/agent/",
+  "/run/gitterm/",
+];
+
+/**
+ * Whether a file is surely outside the checkout, which has to stay empty until the clone and can
+ * itself be in the home (`~/.claude`). A `~/` path is compared by name, because the image's home
+ * can differ from the provider's.
+ */
+function isOutsideCheckout(file: WorkspaceFile, directory: string): boolean {
+  if (file.relativeToRepo || !AGENT_DIRECTORIES.some((root) => file.path.startsWith(root)))
+    return false;
+  // macOS and Windows ignore case.
+  const checkout = directory.toLowerCase();
+  const parts = file.path.toLowerCase().split("/");
+  if (parts.some((part) => part === "." || part === "..")) return false;
+  if (parts[0] !== "~") return !parts.join("/").startsWith(`${checkout}/`);
+  return !parts.some(
+    (_, depth) => depth > 1 && checkout.endsWith(`/${parts.slice(1, depth).join("/")}`),
+  );
+}
+
 /**
  * Creates the sandbox and sets up the agent: install it, check out the repository, write
- * its files, run the setup, and start it. Deletes a sandbox it created if a step fails.
+ * its files, run the setup, and start it. Steps that don't depend on each other run at the
+ * same time; files do only with `filesDuringClone`. As soon as one step fails, it deletes a
+ * sandbox it created, which ends the others.
  */
 export async function provisionWorkspace(
   transport: SandboxTransport,
@@ -183,71 +269,71 @@ export async function provisionWorkspace(
     startedAt = created.startedAt;
   }
   const sandbox = id;
+  const windows = plan.create.machine?.windows === true || plan.create.machine?.size === "windows";
+
+  // Recording the sandbox and opening its port are calls to other services, so the setup
+  // doesn't wait for them. The port can be opened before the agent listens on it.
+  const recorded = (async () => hooks.created?.(sandbox))();
+  const previewed = (async () =>
+    step("open-agent-port", () => transport.preview(sandbox, plan.serve.port)))();
+  recorded.catch(() => undefined);
+  previewed.catch(() => undefined);
 
   try {
-    await hooks.created?.(sandbox);
-    for (const command of plan.create.snapshot ? [] : (plan.setupCommands ?? []))
-      await step("install-agent", () =>
-        must(transport, sandbox, "install", withLocalBin(command), { timeoutMs: 600_000 }),
-      );
-    // One exec for both: each is a round trip to the provider.
-    const home =
-      (
-        await step("create-workspace-directory", () =>
-          must(
-            transport,
-            sandbox,
-            "create",
-            `mkdir -p ${shellQuote(directory)} && printf %s "$HOME"`,
-          ),
-        )
-      ).trim() || transport.home;
-
-    const checkOut = async () => {
-      if (!plan.checkout) return;
-      const { auth, command } = plan.checkout;
-      if (auth) await step("configure-git-auth", () => must(transport, sandbox, "clone", auth));
-      await step("clone-repository", () =>
-        must(transport, sandbox, "clone", command, { cwd: directory, timeoutMs: 600_000 }),
-      );
-    };
-    const write = async (files: WorkspaceFile[]) => {
-      if (files.length)
-        await step("write-agent-files", () =>
-          writeFiles(transport, sandbox, files, directory, home),
+    const setupCommands = plan.create.snapshot ? [] : (plan.setupCommands ?? []);
+    const install = async () => {
+      for (const command of setupCommands)
+        await step("install-agent", () =>
+          must(transport, sandbox, "install", withLocalBin(command), { timeoutMs: 600_000 }),
         );
     };
-    const writeResumeScript = async () => {
-      if (profile.resumeCommand) return;
-      await step("write-resume-script", () =>
-        must(
-          transport,
-          sandbox,
-          "start",
-          `mkdir -p "$HOME/.gitterm" && printf %s ${shellQuote(Buffer.from(`${resume}\n`).toString("base64"))} | base64 -d > ${RESUME_SCRIPT}`,
-        ),
+    const checkout = () => {
+      const enter = `mkdir -p ${shellQuote(directory)} || exit`;
+      if (!plan.checkout)
+        return step("create-workspace-directory", () => must(transport, sandbox, "create", enter));
+      const { auth, command } = plan.checkout;
+      const script = [
+        enter,
+        ...(auth ? [`{ ${auth}\n} || exit`] : []),
+        `cd ${shellQuote(directory)} || exit`,
+        command,
+      ].join("\n");
+      return step("clone-repository", () =>
+        must(transport, sandbox, "clone", script, { timeoutMs: 600_000 }),
       );
     };
-    // The clone mostly waits on the network, so agent files that cannot touch the checkout are
-    // written meanwhile.
-    if (
-      plan.checkout?.filesDuringClone &&
-      isOutsideCheckout("~/.gitterm/resume.sh", directory, home)
-    ) {
-      const safe = plan.files.filter(
-        (file) => !file.relativeToRepo && isOutsideCheckout(file.path, directory, home),
-      );
-      // Where files are batched into one exec, splitting them would cost another round trip.
-      const early = execBatchBytes(transport) && safe.length < plan.files.length ? [] : safe;
-      // Both settle before a failure is thrown: nothing may still run while the sandbox is deleted.
-      const results = await Promise.allSettled([checkOut(), write(early).then(writeResumeScript)]);
-      for (const result of results) if (result.status === "rejected") throw result.reason;
-      await write(plan.files.filter((file) => !early.includes(file)));
-    } else {
-      await checkOut();
-      await write(plan.files);
-      await writeResumeScript();
-    }
+    const files: WorkspaceFile[] = [
+      ...plan.files,
+      ...(profile.resumeCommand
+        ? []
+        : [
+            {
+              path: "~/.gitterm/resume.sh",
+              contentBase64: Buffer.from(`${resume}\n`).toString("base64"),
+              mode: 0o700,
+            },
+          ]),
+    ];
+    const write = (selected: WorkspaceFile[]) =>
+      step("write-agent-files", () => writeFiles(transport, sandbox, selected, directory, windows));
+    // A saved or borrowed disk can link an agent's directory into the checkout, so there every
+    // file waits: written earlier, it could be overwritten by the clone or make it fail.
+    const isNew =
+      Boolean(plan.checkout?.filesDuringClone) && !plan.create.snapshot && !plan.existingId;
+    const early = files.filter((file) => isNew && isOutsideCheckout(file, directory));
+    const later = files.filter((file) => !early.includes(file));
+
+    const installed = install();
+    const setup = [
+      installed,
+      setupCommands.some(mayInstallGit) ? installed.then(checkout) : checkout(),
+      ...(early.length ? [write(early)] : []),
+      recorded,
+    ];
+    // A borrowed sandbox is not deleted, so nothing may still be running in it after a failure.
+    await (plan.existingId ? settle(setup) : Promise.all(setup));
+    if (later.length) await write(later);
+
     if (plan.beforeAgent) {
       const command = plan.beforeAgent;
       await step("before-agent-setup", () =>
@@ -262,8 +348,12 @@ export async function provisionWorkspace(
           captureCredential(transport, sandbox, plan.accessCredentialCommand!, directory),
         )
       : undefined;
+    // The post-start command isn't part of `resume`: it runs once, not after every resume.
+    const start = plan.postStart
+      ? `${resume} && { ${detached(withLocalBin(plan.postStart), "/tmp/agent-post-start.log")}; }`
+      : resume;
     await step("start-agent-server", async () => {
-      const result = await transport.run(sandbox, resume, { timeoutMs: 120_000 });
+      const result = await transport.run(sandbox, start, { timeoutMs: 120_000 });
       if (result.exitCode === 0) return;
       const log = await transport
         .run(sandbox, "tail -c 1500 /tmp/agent-server.log", { timeoutMs: 10_000 })
@@ -271,123 +361,166 @@ export async function provisionWorkspace(
         .catch(() => "");
       throw new WorkspaceSetupError("start", log);
     });
-    if (plan.postStart) {
-      const command = plan.postStart;
-      await step("run-post-start-command", () =>
-        transport.run(
-          sandbox,
-          `nohup setsid bash -lc ${shellQuote(withLocalBin(command))} > /tmp/agent-post-start.log 2>&1 </dev/null &`,
-          { cwd: directory },
-        ),
-      );
-    }
-    const preview = await step("open-agent-port", () =>
-      transport.preview(sandbox, plan.serve.port),
-    );
-    return { id: sandbox, directory, preview, accessCredential, startedAt };
+    return { id: sandbox, directory, preview: await previewed, accessCredential, startedAt };
   } catch (error) {
-    if (!plan.existingId) await transport.destroy(sandbox).catch(() => undefined);
-    else await stopAgent(transport, sandbox).catch(() => undefined);
+    if (plan.existingId) {
+      await Promise.allSettled([recorded, previewed]);
+      await stopAgent(transport, sandbox).catch(() => undefined);
+    } else await Promise.allSettled([transport.destroy(sandbox), recorded]);
     throw error;
   }
 }
 
-function filePath(file: WorkspaceFile, directory: string, home: string): string {
-  if (file.relativeToRepo) return `${directory}/${file.path}`;
-  return file.path.startsWith("~/") ? `${home}/${file.path.slice(2)}` : file.path;
-}
+/**
+ * Bytes of commands and base64 contents in one exec. The tightest documented limits are Boat's
+ * 32 KB of env per command (Gitterm's own sandboxes can run there too) and exe.dev's 64 KB
+ * request, which carries the env inside its command.
+ */
+const BATCH_BYTES = 30 * 1024;
+/** exe.dev quotes a command twice, which turns each single quote in it into 17 characters. */
+const QUOTE_BYTES = 17;
+const WRITE_CONCURRENCY = 4;
+/** exe.dev runs a command this short in one request instead of detaching and polling it. */
+const WRITE_TIMEOUT_MS = 30_000;
 
-/** Directories only agents and Gitterm use, never Git. Any other file waits for the clone. */
-const AGENT_DIRECTORIES = [
-  "~/.agents/",
-  "~/.claude/",
-  "~/.codex/",
-  "~/.config/opencode/",
-  "~/.gitterm/",
-  "~/.pi/agent/",
-  "/run/gitterm/",
-];
-
-/** Whether `path` is surely outside the checkout, which can itself be in `home` (`~/.claude`). */
-function isOutsideCheckout(path: string, directory: string, home: string): boolean {
-  const resolved = filePath({ path, contentBase64: "" }, directory, home);
-  return (
-    AGENT_DIRECTORIES.some((root) => path.startsWith(root)) &&
-    !path.split("/").some((part) => part === "." || part === "..") &&
-    // macOS and Windows ignore case.
-    !resolved.toLowerCase().startsWith(`${directory.toLowerCase()}/`)
-  );
-}
-
-/** How much one exec can write, below the sandbox's argument limit; 0 where files aren't batched. */
-const execBatchBytes = (transport: SandboxTransport) =>
-  transport.provider === "gitterm" ? 64 * 1024 : 0;
-
+/**
+ * Writes files in batches, one exec each, with the contents in the command's env so secrets
+ * stay out of the provider's command history. A file too big for a batch goes through the file
+ * API instead, as does every file on Windows, whose env and command line are too small, and
+ * on Vercel, which caps env at 4 KiB and takes all the files in one request.
+ */
 async function writeFiles(
   transport: SandboxTransport,
   id: string,
   files: WorkspaceFile[],
   directory: string,
-  home: string,
+  windows: boolean,
 ) {
-  const prepared = new Set<string>();
   const writes = files.map((file, index) => {
-    const path = filePath(file, directory, home);
-    const dir = path.slice(0, path.lastIndexOf("/")) || "/";
-    const privileged = !path.startsWith(`${home}/`) && !path.startsWith("/tmp/");
-    let prepare = "";
-    if (!prepared.has(dir)) {
-      const target = shellQuote(dir);
-      // Sudo only where the sandbox user can't create the directory itself.
-      prepare = privileged
-        ? `{ { mkdir -p ${target} 2>/dev/null && [ -O ${target} ]; } || { sudo -n mkdir -p ${target} && sudo -n chown "$(id -u):$(id -g)" ${target}; }; } && chmod 700 ${target}`
-        : `mkdir -p ${target}`;
-      prepared.add(dir);
-    }
+    const inHome = !file.relativeToRepo && file.path.startsWith("~/");
+    const path = file.relativeToRepo
+      ? `${directory}/${file.path}`
+      : inHome
+        ? file.path.slice(1)
+        : file.path;
+    // The shell expands the home: the image's can differ from the provider's.
+    const quoted = (value: string) =>
+      inHome ? `"$HOME"${value && shellQuote(value)}` : shellQuote(value || "/");
+    const dir = quoted(path.slice(0, path.lastIndexOf("/")));
+    const target = quoted(path);
+    // Sudo only where the sandbox user can't create the directory itself.
+    const prepare =
+      inHome || file.relativeToRepo || path.startsWith("/tmp/")
+        ? `mkdir -p ${dir}`
+        : `case ${dir}/ in "$HOME"/*) mkdir -p ${dir};; *) { { mkdir -p ${dir} 2>/dev/null && [ -O ${dir} ]; } || { sudo -n mkdir -p ${dir} && sudo -n chown "$(id -u):$(id -g)" ${dir}; }; } && chmod 700 ${dir};; esac`;
     const key = `GITTERM_FILE_${index}`;
-    const decode = `printf %s "$${key}" | base64 -d > ${shellQuote(path)}`;
+    const decode = `printf %s "$${key}" | base64 -d > ${target}`;
     const write = file.mode == null ? decode : `(umask 077; ${decode})`;
-    const chmod = file.mode == null ? "" : `chmod ${file.mode.toString(8)} ${shellQuote(path)}`;
-    return { file, path, privileged, prepare, key, write, chmod };
+    const chmod = file.mode == null ? "" : `chmod ${file.mode.toString(8)} ${target}`;
+    return { file, inHome, path, target, prepare, key, write, chmod };
   });
+  type Write = (typeof writes)[number];
+  const join = (commands: string[]) => [...new Set(commands.filter(Boolean))].join(" && ");
+  const run = (command: string, env?: Record<string, string>) =>
+    must(transport, id, "create", command, { env, timeoutMs: WRITE_TIMEOUT_MS });
 
-  // A file too big for a batch, and every file on other providers, takes the file API instead.
-  const limit = execBatchBytes(transport);
-  let batch: typeof writes = [];
-  let batchBytes = 0;
-  const flush = async () => {
-    if (!batch.length) return;
-    const command = batch
-      .flatMap(({ prepare, write, chmod }) => [prepare, write, chmod])
-      .filter(Boolean)
-      .join(" && ");
-    const env = Object.fromEntries(batch.map(({ key, file }) => [key, file.contentBase64]));
-    batch = [];
-    batchBytes = 0;
-    await must(transport, id, "create", command, { env });
-  };
-
-  for (const entry of writes) {
-    const { file, path, privileged, prepare, key, write, chmod } = entry;
+  const batches: Write[][] = [];
+  const uploads: Write[] = [];
+  let room = 0;
+  // Batches run at the same time, so of two files for one path only the last is written.
+  for (const entry of new Map(writes.map((entry) => [entry.target, entry])).values()) {
+    const command = `${entry.prepare}${entry.write}${entry.chmod}`;
     const bytes =
-      Buffer.byteLength(`${prepare}${write}${chmod}`) + key.length + file.contentBase64.length + 16;
-    if (bytes <= limit) {
-      if (batchBytes + bytes > limit) await flush();
-      batch.push(entry);
-      batchBytes += bytes;
+      Buffer.byteLength(command) +
+      (command.split("'").length + 1) * (QUOTE_BYTES - 1) +
+      entry.key.length +
+      entry.file.contentBase64.length +
+      16;
+    if (windows || transport.provider === "vercel" || bytes > BATCH_BYTES) {
+      uploads.push(entry);
       continue;
     }
-    await flush();
-    if (privileged) {
-      const inline = `printf %s ${shellQuote(file.contentBase64)} | base64 -d > ${shellQuote(path)}`;
-      await must(transport, id, "create", [prepare, inline, chmod].filter(Boolean).join(" && "));
-      continue;
+    if (bytes > room) {
+      batches.push([]);
+      room = BATCH_BYTES;
     }
-    if (prepare) await must(transport, id, "create", prepare);
-    await transport.writeFile(id, path, Buffer.from(file.contentBase64, "base64"));
-    if (chmod) await must(transport, id, "create", chmod);
+    batches.at(-1)!.push(entry);
+    room -= bytes;
   }
-  await flush();
+
+  const upload = async () => {
+    if (!uploads.length) return;
+    const home =
+      (await run(`${join(uploads.map(({ prepare }) => prepare))} && printf %s "$HOME"`)).trim() ||
+      transport.home;
+    const apiUploads: Array<{ path: string; data: Uint8Array }> = [];
+    const shellUploads: Write[] = [];
+    const finish: string[] = [];
+    for (const entry of uploads) {
+      const absolute = entry.inHome ? `${home}${entry.path}` : entry.path;
+      const data = Buffer.from(entry.file.contentBase64, "base64");
+      // The file API may not reach outside the home, the checkout and /tmp.
+      if (
+        entry.file.relativeToRepo ||
+        absolute.startsWith(`${home}/`) ||
+        absolute.startsWith("/tmp/")
+      ) {
+        apiUploads.push({ path: absolute, data });
+      } else if (transport.provider === "vercel") {
+        // Through /tmp, so that a secret in /run stays out of the command history here too.
+        const staged = `/tmp/${entry.key}`;
+        apiUploads.push({ path: staged, data });
+        finish.push(`(umask 077; cat ${staged} > ${entry.target})`, `rm -f ${staged}`);
+      } else {
+        shellUploads.push(entry);
+      }
+    }
+    await settle([
+      apiUploads.length
+        ? transport.writeFiles
+          ? transport.writeFiles(id, apiUploads)
+          : limited(
+              apiUploads.map(
+                ({ path, data }) =>
+                  () =>
+                    transport.writeFile(id, path, data),
+              ),
+            )
+        : Promise.resolve(),
+      limited(
+        shellUploads.map(({ file, target }) => async () => {
+          await run(`printf %s ${shellQuote(file.contentBase64)} | base64 -d > ${target}`);
+        }),
+      ),
+    ]);
+    const last = join([...finish, ...uploads.map((entry) => entry.chmod)]);
+    if (last) await run(last);
+  };
+  await settle([
+    limited(
+      batches.map((batch) => async () => {
+        await run(
+          join(batch.flatMap(({ prepare, write, chmod }) => [prepare, write, chmod])),
+          Object.fromEntries(batch.map(({ key, file }) => [key, file.contentBase64])),
+        );
+      }),
+    ),
+    upload(),
+  ]);
+}
+
+/** Runs tasks a few at a time. After a failure no new task starts, and it throws once all stop. */
+async function limited(tasks: (() => Promise<void>)[]): Promise<void> {
+  const queue = [...tasks];
+  await settle(
+    Array.from({ length: WRITE_CONCURRENCY }, async () => {
+      for (let task = queue.shift(); task; task = queue.shift())
+        await task().catch((error: unknown) => {
+          queue.length = 0;
+          throw error;
+        });
+    }),
+  );
 }
 
 /** Never puts the command's output in an error: it may hold the credential. */
