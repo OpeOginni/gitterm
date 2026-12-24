@@ -57,7 +57,7 @@ export type OwnKeyAccountConfig =
       target?: "us" | "eu";
       /** Daytona snapshot name. A snapshot carries its own size, so it excludes `resources`. */
       snapshot?: string;
-      /** vCPUs and GiB of memory and disk. Defaults to Daytona's 1 vCPU, 1 GiB, 3 GiB. */
+      /** vCPUs and GiB of memory and disk. Defaults to 1 vCPU, 1 GiB, 10 GiB. */
       resources?: { cpu?: number; memory?: number; disk?: number };
     } & OwnKey)
   | ({
@@ -95,6 +95,7 @@ export type OwnKeyAccountConfig =
       image?: string;
       /** A snapshot (Modal image id) every sandbox starts from. */
       snapshot?: string;
+      /** Physical cores: 1 core is 2 vCPU. */
       cpu?: number;
       memoryMiB?: number;
       /** A GPU type such as `L4` or `H100:2`. */
@@ -500,7 +501,7 @@ function describeMachine(account: SandboxAccount): string {
         return `Native Windows (${config.windows}), Bash with PowerShell available.`;
       if (config.gpu) return `Linux with ${config.gpu} GPU. Ephemeral, no pause or snapshots.`;
       if (config.snapshot) return `Daytona snapshot "${config.snapshot}" (sized by the snapshot).`;
-      const { cpu = 1, memory = 1, disk = 3 } = config.resources ?? {};
+      const { cpu = 1, memory = 1, disk = 10 } = config.resources ?? {};
       return `${cpu} vCPU, ${memory} GiB memory, ${disk} GiB disk.`;
     }
     case "vercel": {
@@ -516,8 +517,8 @@ function describeMachine(account: SandboxAccount): string {
     case "modal":
       if (config.windows) return "Windows Server 2025 (Bash with PowerShell available).";
       return config.cpu || config.memoryMiB || config.gpu
-        ? `${[config.cpu && `${config.cpu} vCPU`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
-        : `Modal's default sandbox size${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        ? `${[config.cpu && `${config.cpu * 2} vCPU (${config.cpu} cores)`, config.memoryMiB && `${config.memoryMiB} MiB memory`, config.gpu && `GPU ${config.gpu}`].filter(Boolean).join(", ")}${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`
+        : `Grows as needed (Modal's default)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
     case "blaxel":
       return `${config.memory ?? 4096} MB memory (one vCPU per 2 GB; files are kept in memory).`;
     case "namespace": {
@@ -534,7 +535,7 @@ function describeMachine(account: SandboxAccount): string {
     }
     case "instabox": {
       if (config.macOS === true || config.template === "macos") {
-        return `macOS on a dedicated InstaBox Apple Silicon Mac (16 GiB RAM, 128 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
+        return `macOS on a dedicated InstaBox Apple Silicon Mac (24 GiB RAM, 256 GiB disk, 24-hour minimum lease)${config.snapshot ? `, from snapshot "${config.snapshot}"` : ""}.`;
       }
       if (config.windows === true || config.template === "windows") {
         const size =

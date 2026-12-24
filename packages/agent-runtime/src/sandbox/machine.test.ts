@@ -36,13 +36,17 @@ afterAll(() => {
 
 const { createSandboxTransport } = await import("./index");
 
-async function created(transport: ReturnType<typeof createSandboxTransport>, machine: object) {
+async function created(
+  transport: ReturnType<typeof createSandboxTransport>,
+  machine: object,
+  onTimeout: "kill" | "pause" = "pause",
+) {
   calls.length = 0;
   await expect(
     transport.create({
       labels: {},
       timeoutMs: 600_000,
-      onTimeout: "pause",
+      onTimeout,
       machine: { ...machine },
     }),
   ).rejects.toThrow();
@@ -84,7 +88,14 @@ test("Daytona requests the profile's resources", async () => {
   try {
     const transport = createSandboxTransport({ provider: "daytona", apiKey: "k" });
     expect(await created(transport, { resources: { cpu: 1, memory: 2 } })).toMatchObject({
-      resources: { cpu: 1, memory: 2 },
+      resources: { cpu: 1, memory: 2, disk: 10 },
+    });
+    expect(await created(transport, { resources: { disk: 5 } })).toMatchObject({
+      resources: { disk: 5 },
+    });
+    // A GPU machine keeps the size Daytona gives its GPU.
+    expect(await created(transport, { gpu: "H100" }, "kill")).toMatchObject({
+      resources: { gpu: 1, gpuType: "H100" },
     });
   } finally {
     if (polling === undefined) delete process.env.DAYTONA_USE_DEPRECATED_POLLING;

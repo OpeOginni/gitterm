@@ -322,7 +322,7 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
       expiry: "hard",
       previews: "public",
       pause: "stateful",
-      maxLifetimeMs: 5 * 60 * 60_000,
+      maxLifetimeMs: DAY,
       snapshots: "stops",
     },
     resumeCommand: false,

@@ -236,7 +236,7 @@ providers bill Macs by the day for that reason.
 
 | Provider        | Access                           | Minimum billing | Notes                                                                                                                                           |
 | --------------- | -------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| InstaBox        | Already integrated, native exec  | 24 hours        | Dedicated Apple Silicon Mac, 16 GiB, 128 GiB disk, Xcode CLT. Pro plan or higher; needs `acceptMinimumLease: true`. Stops instead of suspending |
+| InstaBox        | Already integrated, native exec  | 24 hours        | Dedicated Apple Silicon Mac, 24 GiB, 256 GiB disk, Xcode CLT. Pro plan or higher; needs `acceptMinimumLease: true`. Stops instead of suspending |
 | Namespace       | API, commands through `nsc ssh`  | 1 minute        | M4 Pro, macOS 14 to 27. Also arm64 Linux and Windows. Check the 24h rule with them                                                              |
 | AWS EC2 Mac     | EC2 API, commands over SSH only  | 24 hours        | Dedicated host, 6 to 20 minutes to start, slow scrub after release                                                                              |
 | Scaleway        | REST API, SSH or VNC             | 24 hours        | Paris only. Unverified (pages refused automated access)                                                                                         |

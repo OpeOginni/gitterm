@@ -102,7 +102,7 @@ For Android 14 (with `adb` and an emulator on the desktop) or Omarchy (Arch Linu
 
 ### macOS
 
-InstaBox leases a dedicated Apple Silicon Mac (16 GiB memory, 128 GiB disk, Xcode Command Line Tools) on the InstaBox **Pro plan or higher**. Apple's license requires a minimum 24-hour lease per Mac, so InstaBox bills each Mac for at least 24 hours (about $12 at InstaBox's rate), even if you stop or delete it sooner. Gitterm stops and deletes a Mac right away when you ask; that doesn't lower the 24-hour charge.
+InstaBox leases a dedicated Apple Silicon Mac (24 GiB memory, 256 GiB disk, Xcode Command Line Tools) on the InstaBox **Pro plan or higher**. Apple's license requires a minimum 24-hour lease per Mac, so InstaBox bills each Mac for at least 24 hours (about $12 at InstaBox's rate), even if you stop or delete it sooner. Gitterm stops and deletes a Mac right away when you ask; that doesn't lower the 24-hour charge.
 
 Gitterm refuses to start a Mac unless the account also sets `"acceptMinimumLease": true`, so no one leases one by accident:
 

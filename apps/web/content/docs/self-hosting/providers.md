@@ -248,7 +248,7 @@ The seed adds three machines:
 
 - **Standard** (the default): InstaBox's Linux microVM, 4 vCPU, 8 GiB memory, 20 GiB disk.
 - **Large**: 8 vCPU, 16 GiB memory. Needs an InstaBox Pro plan or higher.
-- **macOS · Apple Silicon**: a dedicated Mac with 16 GiB memory, 128 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and **Allow macOS boxes**.
+- **macOS · Apple Silicon**: a dedicated Mac with 24 GiB memory, 256 GiB disk and Xcode CLT. Needs an InstaBox Pro plan or higher and **Allow macOS boxes**.
 
 > [!WARNING]
 > InstaBox leases each Mac for at least 24 hours and bills the whole lease, even if the workspace or sandbox is stopped or deleted sooner. With **Allow macOS boxes** off, starting a Mac fails instead of leasing one. Turn it on only if users may run up that cost.
