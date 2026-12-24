@@ -106,8 +106,12 @@ export function gittermCloud(client: GittermClient, options: GittermCloudOptions
       }
     },
     async ready(workspaceId, signal) {
-      await client.workspaces.ensureRunning(workspaceId, signal ? { signal } : undefined);
-      const runtime = await client.workspaces.getRuntimeAccess(workspaceId);
+      // Also for a workspace just created as running: this is what waits for its agent to answer.
+      const ensured = await client.workspaces.ensureRunning(
+        workspaceId,
+        signal ? { signal } : undefined,
+      );
+      const runtime = ensured?.runtime ?? (await client.workspaces.getRuntimeAccess(workspaceId));
       if (!runtime.url) throw new Error("The workspace has no public URL.");
       return {
         url: runtime.url,

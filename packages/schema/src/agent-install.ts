@@ -23,11 +23,64 @@ export const ENSURE_NODE_COMMAND = [
   "fi",
 ].join("\n");
 
-/** Installs npm packages (and Node, when needed) into `~/.local`. */
+export const NPM_INSTALL_GLOBAL =
+  'npm install -g --prefix "$HOME/.local" --prefer-offline --loglevel=error --no-audit --fund=false --no-update-notifier';
+
+const OPENCODE_PACKAGE = "@opencode/cli@2";
+
+/**
+ * Whether the machine already has OpenCode 2.4.5 or a later 2.x release (some base images do), in
+ * the login shell and PATH the workspace starts its agent with. The CLI prints `opencode v2.6.7`;
+ * for an older one, a prerelease or anything else it is installed.
+ */
+const HAS_OPENCODE = `bash -lc 'export PATH="$HOME/.local/bin:$PATH"; opencode --version' 2>/dev/null </dev/null | grep -Eq '^(opencode )?v?2\\.(4\\.([5-9]|[1-9][0-9]+)|([5-9]|[1-9][0-9]+)\\.[0-9]+)$'`;
+
+/**
+ * Installs npm packages (and Node, when needed) into `~/.local`. OpenCode 2 is left out where
+ * the machine has it.
+ */
 export function npmInstallCommand(packages: string[]): string {
+  const install = `${NPM_INSTALL_GLOBAL} ${packages.join(" ")}`;
+  const others = packages.filter((name) => name !== OPENCODE_PACKAGE);
   return [
     "set -e",
     ENSURE_NODE_COMMAND,
-    `npm install -g --prefix "$HOME/.local" --no-audit --fund=false ${packages.join(" ")}`,
+    ...(others.length === packages.length
+      ? [install]
+      : [
+          `if ${HAS_OPENCODE}; then`,
+          `  ${others.length ? `${NPM_INSTALL_GLOBAL} ${others.join(" ")}` : ":"}`,
+          "else",
+          `  ${install}`,
+          "fi",
+        ]),
+  ].join("\n");
+}
+
+/**
+ * Runs commands at the same time, each in its own shell, and fails when any of them does. It
+ * waits for all of them either way, so nothing is left running. They must not share a lock:
+ * two that use apt can't run together.
+ *
+ * Each one's output is held until all have finished, then printed whole. What a failed command
+ * said comes last and is all there is on stderr, so the reason isn't lost among the others' lines.
+ */
+export function runTogether(...commands: string[]): string {
+  return [
+    "(",
+    "logs=$(mktemp -d) || exit 1",
+    `trap 'rm -rf "$logs"' EXIT`,
+    'pids=""',
+    ...commands.map(
+      (command, index) => `( set -e\n${command}\n) >"$logs/${index}" 2>&1 & pids="$pids $!"`,
+    ),
+    'index=0; failed=""',
+    "for pid in $pids; do",
+    '  if wait "$pid"; then cat "$logs/$index"; else failed="$failed $index"; fi',
+    "  index=$((index + 1))",
+    "done",
+    'for index in $failed; do cat "$logs/$index" >&2; done',
+    '[ -z "$failed" ]',
+    ")",
   ].join("\n");
 }

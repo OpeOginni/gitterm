@@ -10,6 +10,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   shellQuote,
   terminated,
@@ -128,33 +129,37 @@ export function createBlaxelSandboxTransport(config: {
       throw new SandboxProviderError("not_found", `The Blaxel sandbox is ${sandbox.status}.`);
     return sandbox;
   };
+  const sandboxes = sandboxHandles(running);
 
-  async function run(
-    id: string,
-    command: string,
-    options: NonNullable<Parameters<SandboxTransport["run"]>[2]> = {},
-  ) {
-    const sandbox = await running(id);
-    const timeoutMs = options.timeoutMs ?? 60_000;
+  const run: SandboxTransport["run"] = async (id, command, options) => {
     try {
-      const started = await sandbox.process.exec({
-        command: `bash -c ${shellQuote(command)}`,
-        ...(options.cwd ? { workingDir: options.cwd } : {}),
-        ...(options.env ? { env: options.env } : {}),
-        keepAlive: true,
-        timeout: options.jobTimeoutSeconds ?? Math.ceil(timeoutMs / 1000),
-        waitForCompletion: !options.jobTimeoutSeconds && timeoutMs <= WAIT_LIMIT_MS,
-      });
-      if (options.jobTimeoutSeconds) return { exitCode: 0, stdout: "", stderr: "" };
-      const done =
-        started.status === "running"
-          ? await sandbox.process.wait(started.pid, { maxWait: timeoutMs + 5_000 })
-          : started;
-      if (done.status === "running") return { exitCode: 124, stdout: "", stderr: "Timed out" };
-      return { exitCode: done.exitCode, stdout: done.stdout ?? "", stderr: done.stderr ?? "" };
+      return await sandboxes.use(id, (sandbox) => exec(sandbox, command, options));
     } catch (error) {
       throw failure(error, "run a command");
     }
+  };
+
+  async function exec(
+    sandbox: SandboxInstance,
+    command: string,
+    options: NonNullable<Parameters<SandboxTransport["run"]>[2]> = {},
+  ) {
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const started = await sandbox.process.exec({
+      command: `bash -c ${shellQuote(command)}`,
+      ...(options.cwd ? { workingDir: options.cwd } : {}),
+      ...(options.env ? { env: options.env } : {}),
+      keepAlive: true,
+      timeout: options.jobTimeoutSeconds ?? Math.ceil(timeoutMs / 1000),
+      waitForCompletion: !options.jobTimeoutSeconds && timeoutMs <= WAIT_LIMIT_MS,
+    });
+    if (options.jobTimeoutSeconds) return { exitCode: 0, stdout: "", stderr: "" };
+    const done =
+      started.status === "running"
+        ? await sandbox.process.wait(started.pid, { maxWait: timeoutMs + 5_000 })
+        : started;
+    if (done.status === "running") return { exitCode: 124, stdout: "", stderr: "Timed out" };
+    return { exitCode: done.exitCode, stdout: done.stdout ?? "", stderr: done.stderr ?? "" };
   }
 
   return {
@@ -203,9 +208,12 @@ export function createBlaxelSandboxTransport(config: {
       }
       const id = sandbox.metadata.name;
       try {
-        const check = await run(id, "true", { timeoutMs: 60_000 });
+        const check = await exec(sandbox, "true");
         if (check.exitCode !== 0) throw new Error("sandbox did not run a command");
-        return infoFrom(await get(id));
+        // Blaxel answers a create once the sandbox is usable, so its answer is normally current.
+        const ready = infoFrom(sandbox).state === "running" ? sandbox : await running(id);
+        sandboxes.hold(id, ready);
+        return infoFrom(ready);
       } catch (error) {
         return discardFailedCreate(
           (name) => SandboxInstance.delete(name),
@@ -217,10 +225,15 @@ export function createBlaxelSandboxTransport(config: {
 
     async info(id) {
       try {
-        return infoFrom(await SandboxInstance.get(id));
+        const current = infoFrom(await SandboxInstance.get(id));
+        if (current.state !== "running") sandboxes.drop(id);
+        return current;
       } catch (error) {
         const classified = failure(error, "read the sandbox");
-        if (classified.code === "not_found") return terminated(id);
+        if (classified.code === "not_found") {
+          sandboxes.drop(id);
+          return terminated(id);
+        }
         throw classified;
       }
     },
@@ -244,7 +257,7 @@ export function createBlaxelSandboxTransport(config: {
 
     async destroy(id) {
       try {
-        await SandboxInstance.delete(id);
+        await sandboxes.changing(id, () => SandboxInstance.delete(id));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -255,25 +268,27 @@ export function createBlaxelSandboxTransport(config: {
       const sandbox = await get(id);
       if (infoFrom(sandbox).state === "paused") return;
       try {
-        const status = async () =>
-          (await getSandbox({ path: { sandboxName: id }, throwOnError: true })).data.state;
-        if ((await status()) !== "STANDBY") {
-          await sandbox.system.client.post({
-            baseUrl: sandbox.system.url,
-            url: "/standby",
-            query: { force: true },
-            throwOnError: true,
-          });
-          // A 202 only acknowledges the request; new sandboxes may ignore it.
-          const deadline = Date.now() + 30_000;
-          while ((await status()) !== "STANDBY") {
-            if (Date.now() >= deadline)
-              throw new SandboxProviderError("timeout", "Blaxel did not enter standby.");
-            await new Promise((resolve) => setTimeout(resolve, 1000));
+        await sandboxes.changing(id, async () => {
+          const status = async () =>
+            (await getSandbox({ path: { sandboxName: id }, throwOnError: true })).data.state;
+          if ((await status()) !== "STANDBY") {
+            await sandbox.system.client.post({
+              baseUrl: sandbox.system.url,
+              url: "/standby",
+              query: { force: true },
+              throwOnError: true,
+            });
+            // A 202 only acknowledges the request; new sandboxes may ignore it.
+            const deadline = Date.now() + 30_000;
+            while ((await status()) !== "STANDBY") {
+              if (Date.now() >= deadline)
+                throw new SandboxProviderError("timeout", "Blaxel did not enter standby.");
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
           }
-        }
-        await SandboxInstance.updateMetadata(id, {
-          labels: { ...infoFrom(sandbox).labels, [PAUSED_LABEL]: "true" },
+          await SandboxInstance.updateMetadata(id, {
+            labels: { ...infoFrom(sandbox).labels, [PAUSED_LABEL]: "true" },
+          });
         });
       } catch (error) {
         if (error instanceof SandboxProviderError) throw error;
@@ -286,9 +301,11 @@ export function createBlaxelSandboxTransport(config: {
       const { labels } = infoFrom(await get(id));
       if (labels[PAUSED_LABEL]) {
         delete labels[PAUSED_LABEL];
-        await SandboxInstance.updateMetadata(id, { labels }).catch((error) => {
-          throw failure(error, "resume the sandbox");
-        });
+        await sandboxes
+          .changing(id, () => SandboxInstance.updateMetadata(id, { labels }))
+          .catch((error) => {
+            throw failure(error, "resume the sandbox");
+          });
       }
       const check = await run(id, "true");
       if (check.exitCode !== 0)
@@ -298,18 +315,20 @@ export function createBlaxelSandboxTransport(config: {
     run,
 
     async writeFile(id, path, data) {
-      const sandbox = await running(id);
       try {
-        await sandbox.fs.writeBinary(path, data);
+        await sandboxes.use(id, (sandbox) => sandbox.fs.writeBinary(path, data));
       } catch (error) {
         throw failure(error, "upload a file");
       }
     },
 
     async readFile(id, path) {
-      const sandbox = await running(id);
       try {
-        return new Uint8Array(await (await sandbox.fs.readBinary(path)).arrayBuffer());
+        return await sandboxes.use(
+          id,
+          async (sandbox) =>
+            new Uint8Array(await (await sandbox.fs.readBinary(path)).arrayBuffer()),
+        );
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -317,11 +336,12 @@ export function createBlaxelSandboxTransport(config: {
 
     async preview(id, port) {
       validatePort(port);
-      const sandbox = await running(id);
       try {
-        const preview = await sandbox.previews.createIfNotExists({ port, public: false });
-        const token = await preview.tokens.create(new Date(Date.now() + 24 * 60 * 60_000));
-        return { url: preview.url, headers: { "X-Blaxel-Preview-Token": token.value } };
+        return await sandboxes.use(id, async (sandbox) => {
+          const preview = await sandbox.previews.createIfNotExists({ port, public: false });
+          const token = await preview.tokens.create(new Date(Date.now() + 24 * 60 * 60_000));
+          return { url: preview.url, headers: { "X-Blaxel-Preview-Token": token.value } };
+        });
       } catch (error) {
         throw failure(error, "get a preview link");
       }

@@ -13,6 +13,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   terminated,
   validateLifetime,
@@ -37,6 +38,13 @@ const failure = (error: unknown, action: string) => {
     notFound: (e) => e instanceof NotFoundError,
   });
 };
+
+/** E2B refused the request itself: the sandbox is gone or paused, or its access token changed. */
+const refused = (error: unknown) =>
+  error instanceof AuthenticationError ||
+  (error instanceof NotFoundError && error.name !== "FileNotFoundError");
+/** File requests also answer a stopped sandbox with a timeout, and can be repeated safely. */
+const fileRefused = (error: unknown) => refused(error) || error instanceof TimeoutError;
 
 function resumeFailure(error: unknown) {
   if (
@@ -69,6 +77,8 @@ function infoFrom(info: {
   };
 }
 
+type Connection = { sandbox: Sandbox; expiresAt: number };
+
 /** E2B `base` template: no coding agent. The provider kills (or pauses) at the timeout. */
 export function createE2BSandboxTransport(config: {
   apiKey: string;
@@ -95,19 +105,26 @@ export function createE2BSandboxTransport(config: {
    * so pass the remaining lifetime: a reconnect must never outlive the approved deadline.
    * `resuming` is the info a resume has just read, so it isn't read twice.
    */
-  async function connect(id: string, resuming?: SandboxProviderInfo): Promise<Sandbox> {
+  async function connect(id: string, resuming?: SandboxProviderInfo): Promise<Connection> {
     const current = resuming ?? (await info(id));
     if (current.state === "terminated")
       throw new SandboxProviderError("not_found", "The sandbox no longer exists.");
-    const remaining = Date.parse(current.expiresAt ?? "") - Date.now();
+    const expiresAt = Date.parse(current.expiresAt ?? "");
+    const remaining = expiresAt - Date.now();
     if (!(remaining > 1_000))
       throw new SandboxProviderError("not_found", "The sandbox has reached its lifetime limit.");
     try {
-      return await Sandbox.connect(id, { ...opts, timeoutMs: remaining });
+      return { sandbox: await Sandbox.connect(id, { ...opts, timeoutMs: remaining }), expiresAt };
     } catch (error) {
       throw resuming ? resumeFailure(error) : failure(error, "connect to the sandbox");
     }
   }
+
+  // A connection is reused only while the sandbox has lifetime left, as connect() requires.
+  const connections = sandboxHandles<Connection>(
+    connect,
+    ({ expiresAt }) => expiresAt - Date.now() > 1_000,
+  );
 
   return {
     provider: "e2b",
@@ -152,7 +169,9 @@ export function createE2BSandboxTransport(config: {
         ]);
         if (probe.status === "rejected") throw probe.reason;
         if (details.status === "rejected") throw details.reason;
-        return infoFrom(details.value);
+        const created = infoFrom(details.value);
+        connections.hold(created.id, { sandbox, expiresAt: Date.parse(created.expiresAt ?? "") });
+        return created;
       } catch (error) {
         // Never leave a billable sandbox behind when setup after creation fails.
         return discardFailedCreate(
@@ -163,7 +182,11 @@ export function createE2BSandboxTransport(config: {
       }
     },
 
-    info,
+    async info(id) {
+      const current = await info(id);
+      if (current.state !== "running") connections.drop(id);
+      return current;
+    },
 
     async list(labels) {
       try {
@@ -187,7 +210,7 @@ export function createE2BSandboxTransport(config: {
 
     async destroy(id) {
       try {
-        await Sandbox.kill(id, opts);
+        await connections.changing(id, () => Sandbox.kill(id, opts));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -196,7 +219,7 @@ export function createE2BSandboxTransport(config: {
 
     async pause(id) {
       try {
-        await Sandbox.pause(id, opts);
+        await connections.changing(id, () => Sandbox.pause(id, opts));
       } catch (error) {
         throw failure(error, "pause the sandbox");
       }
@@ -205,12 +228,11 @@ export function createE2BSandboxTransport(config: {
     async resume(id) {
       try {
         // connect() preserves the direct sandbox's remaining lifetime.
-        const current = await info(id);
-        if (current.labels[EXPIRES_LABEL]) {
-          await connect(id, current);
-          return;
-        }
-        await Sandbox.connect(id, opts);
+        await connections.changing(id, async () => {
+          const current = await info(id);
+          if (current.labels[EXPIRES_LABEL]) await connect(id, current);
+          else await Sandbox.connect(id, opts);
+        });
       } catch (error) {
         if (error instanceof SandboxProviderError) throw error;
         throw resumeFailure(error);
@@ -230,11 +252,13 @@ export function createE2BSandboxTransport(config: {
         const { api } = new ApiClient(connection);
         // E2B accepts memory on /connect; SDK 2.46 does not expose it on Sandbox.connect.
         const body = { timeout, memory: false };
-        const { response } = await api.POST("/sandboxes/{sandboxID}/connect", {
-          params: { path: { sandboxID: id } },
-          body,
-          signal: connection.getSignal(),
-        });
+        const { response } = await connections.changing(id, () =>
+          api.POST("/sandboxes/{sandboxID}/connect", {
+            params: { path: { sandboxID: id } },
+            body,
+            signal: connection.getSignal(),
+          }),
+        );
         if (!response.ok)
           throw new SandboxProviderError(
             response.status === 404
@@ -260,34 +284,67 @@ export function createE2BSandboxTransport(config: {
     },
 
     async run(id, command, options = {}) {
-      const sandbox = await connect(id);
       try {
-        const result = await sandbox.commands.run(command, {
-          cwd: options.cwd,
-          envs: options.env,
-          timeoutMs: options.timeoutMs ?? 60_000,
-        });
-        return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+        return await connections.use(
+          id,
+          async ({ sandbox }) => {
+            try {
+              const { exitCode, stdout, stderr } = await sandbox.commands.run(command, {
+                cwd: options.cwd,
+                envs: options.env,
+                timeoutMs: options.timeoutMs ?? 60_000,
+              });
+              return { exitCode, stdout, stderr };
+            } catch (error) {
+              if (!(error instanceof CommandExitError)) throw error;
+              return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
+            }
+          },
+          refused,
+        );
       } catch (error) {
-        if (error instanceof CommandExitError)
-          return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
         throw failure(error, "run a command");
       }
     },
 
     async writeFile(id, path, data) {
-      const sandbox = await connect(id);
       try {
-        await sandbox.files.write(path, new Blob([data as Uint8Array<ArrayBuffer>]));
+        await connections.use(
+          id,
+          ({ sandbox }) => sandbox.files.write(path, new Blob([data as Uint8Array<ArrayBuffer>])),
+          fileRefused,
+        );
       } catch (error) {
         throw failure(error, "upload a file");
       }
     },
 
-    async readFile(id, path) {
-      const sandbox = await connect(id);
+    async writeFiles(id, files) {
+      if (!files.length) return;
       try {
-        return await sandbox.files.read(path, { format: "bytes" });
+        await connections.use(
+          id,
+          ({ sandbox }) =>
+            sandbox.files.write(
+              files.map(({ path, data }) => ({
+                path,
+                data: new Blob([data as Uint8Array<ArrayBuffer>]),
+              })),
+            ),
+          fileRefused,
+        );
+      } catch (error) {
+        throw failure(error, "upload files");
+      }
+    },
+
+    async readFile(id, path) {
+      try {
+        return await connections.use(
+          id,
+          ({ sandbox }) => sandbox.files.read(path, { format: "bytes" }),
+          fileRefused,
+        );
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -295,16 +352,19 @@ export function createE2BSandboxTransport(config: {
 
     async preview(id, port) {
       validatePort(port);
-      const sandbox = await connect(id);
-      const token = sandbox.trafficAccessToken;
-      const headers: Record<string, string> = token ? { "e2b-traffic-access-token": token } : {};
-      return { url: `https://${sandbox.getHost(port)}`, headers };
+      return connections.use(id, async ({ sandbox }) => {
+        const token = sandbox.trafficAccessToken;
+        const headers: Record<string, string> = token ? { "e2b-traffic-access-token": token } : {};
+        return { url: `https://${sandbox.getHost(port)}`, headers };
+      });
     },
 
     snapshots: {
       async create(id, name) {
         try {
-          return (await Sandbox.createSnapshot(id, { ...opts, name })).snapshotId;
+          return (
+            await connections.changing(id, () => Sandbox.createSnapshot(id, { ...opts, name }))
+          ).snapshotId;
         } catch (error) {
           throw failure(error, "snapshot the sandbox");
         }

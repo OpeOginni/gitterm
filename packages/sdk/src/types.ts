@@ -213,8 +213,10 @@ export type WorkspaceCreateInput = {
    * Start from the snapshot you kept of an earlier workspace for this repository
    * (`workspaces.terminate(id, { saveSnapshot: true })`), when one fits: same provider,
    * image and machine size. Its agent is already installed and its repository cloned, with
-   * the files Git ignores (installed dependencies) still there. Without a fitting snapshot
-   * the workspace is created fresh.
+   * the files Git ignores (installed dependencies) still there. Defaults to `true` for
+   * personal workspaces (falling back to a fresh machine if the snapshot cannot start) and
+   * `false` for bots; pass `false` to always start clean, or `true` to fail explicitly with
+   * `PROJECT_SNAPSHOT_FAILED` if the snapshot cannot start.
    */
   useProjectSnapshot?: boolean;
   workspaceProfile?: "standard" | "ssh-enabled";

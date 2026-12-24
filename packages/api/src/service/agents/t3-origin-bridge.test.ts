@@ -63,7 +63,7 @@ server.on("upgrade", (_req, socket, head) => {
   if (head.length) socket.write(head);
   socket.pipe(socket);
 });
-server.listen(Number(process.argv[process.argv.indexOf("--port") + 1]), "127.0.0.1");`,
+setTimeout(() => server.listen(Number(process.argv[process.argv.indexOf("--port") + 1]), "127.0.0.1"), 300);`,
   );
   const child = spawn(
     "node",
@@ -83,7 +83,9 @@ server.listen(Number(process.argv[process.argv.indexOf("--port") + 1]), "127.0.0
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null) throw new Error("Bridge exited before readiness");
       const response = await fetch(`http://127.0.0.1:${port}/ready`).catch(() => null);
-      if (response?.ok) {
+      // The port opens only once T3 answers, so whoever waits for it never meets a 502.
+      if (response) {
+        expect(response.status).toBe(200);
         ready = true;
         break;
       }

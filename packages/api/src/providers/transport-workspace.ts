@@ -7,6 +7,7 @@ import {
   type SandboxTransport,
 } from "@gitterm/agent-runtime/sandbox/types";
 import {
+  cloneCommand,
   provisionWorkspace,
   WorkspaceSetupError,
   type WorkspacePlan,
@@ -74,8 +75,6 @@ const ENTRYPOINT_ONLY_ENV = new Set([
   "WORKSPACE_SETUP_COMMAND_BASE64",
   "WORKSPACE_TOOLING_MANIFEST_BASE64",
 ]);
-
-const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 /** Uses `$GITHUB_APP_TOKEN` from the workspace's env, which GitTerm renews. */
 const GITHUB_APP_CREDENTIAL_HELPER = `git config --global credential.helper '!f() { [ "$1" = get ] || exit 0; printf "%s\\n" "protocol=https" "host=github.com" "username=x-access-token" "password=$GITHUB_APP_TOKEN"; }; f'`;
@@ -324,14 +323,18 @@ function checkout(
 ): NonNullable<WorkspacePlan["checkout"]> {
   const url = repo.url.endsWith(".git") ? repo.url : `${repo.url}.git`;
   const inlineAuth = inlineGitAuthCommands(repo);
-  const base = repo.baseCommit
-    ? ` && GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin ${repo.baseCommit} && git checkout --detach ${repo.baseCommit}`
-    : "";
   return {
     auth: inlineAuth?.configure ?? (repo.authToken ? GITHUB_APP_CREDENTIAL_HELPER : undefined),
     command: snapshot
       ? repositoryCheckoutCommand(repo, url)
-      : `GIT_TERMINAL_PROMPT=0 git clone ${ref ? `--branch ${quote(ref)}` : ""} ${quote(url)} .${base}`,
+      : cloneCommand({
+          url,
+          ref,
+          baseCommit: repo.baseCommit,
+          // An inline token isn't renewed and is lost when the sandbox resumes from disk, after
+          // which git couldn't fetch older contents.
+          partial: !repo.inlineAuth,
+        }),
   };
 }
 

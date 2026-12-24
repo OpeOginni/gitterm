@@ -447,54 +447,6 @@ export class GitHubAppService {
   }
 
   /**
-   * Get public repository information without an integration token.
-   */
-  async getPublicRepository(
-    owner: string,
-    repo: string,
-  ): Promise<{
-    owner: string;
-    repo: string;
-    cloneUrl: string;
-    htmlUrl: string;
-    defaultBranch: string;
-    isFork: boolean;
-    private: boolean;
-  }> {
-    try {
-      const anonOctokit = new Octokit();
-      const { data } = await anonOctokit.repos.get({ owner, repo });
-
-      return {
-        owner: data.owner.login,
-        repo: data.name,
-        cloneUrl: data.clone_url,
-        htmlUrl: data.html_url,
-        defaultBranch: data.default_branch,
-        isFork: data.fork,
-        private: data.private,
-      };
-    } catch (error) {
-      const status = getGitHubErrorStatus(error);
-
-      if (status === 404) {
-        throw new GitHubAPIError("Repository not found", 404);
-      }
-
-      if (status === 403) {
-        throw new GitHubAPIError("Repository access denied", 403);
-      }
-
-      logger.error(
-        "Failed to get public repository",
-        { action: "get_public_repository" },
-        error as Error,
-      );
-      throw new GitHubAPIError("Failed to get repository information");
-    }
-  }
-
-  /**
    * Get GitHub App installation for a user
    * Now includes automatic verification against GitHub API
    *

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as sandboxIndex from "@gitterm/agent-runtime/sandbox/index";
 import { TRPCError } from "@trpc/server";
 import * as computeAccounts from "./compute-accounts";
@@ -6,6 +6,7 @@ import * as providerConfig from "./config/provider-config";
 import { computeAccountNeedsReauthError } from "../utils/compute-account-error";
 import {
   acceptsMinimumLease,
+  clearSandboxTransportCache,
   instaboxMacsAllowed,
   managedSandboxTransport,
 } from "./sandbox-transport";
@@ -89,6 +90,8 @@ function connectedAccount(options: {
 
 const restoreAfter: { mockRestore(): void }[] = [];
 afterEach(() => {
+  setSystemTime();
+  clearSandboxTransportCache();
   for (const spy of restoreAfter.splice(0)) spy.mockRestore();
 });
 
@@ -174,4 +177,48 @@ test("a connection id on a provider without user accounts is ignored", async () 
   await managedSandboxTransport("e2b", undefined, "conn-5");
   expect(created[0]).toEqual({ provider: "e2b", apiKey: "e2b_admin" });
   expect(calls).toHaveLength(0);
+});
+
+test("the deployment's transport is shared until its settings change or five minutes pass", async () => {
+  const { created } = connectedAccount({ tokens: [] });
+  instabox = { apiKey: "key-1" };
+  const first = await managedSandboxTransport("e2b");
+  instabox = { apiKey: "key-1" };
+  expect(await managedSandboxTransport("e2b")).toBe(first);
+  // The same key at another provider is another account.
+  expect(await managedSandboxTransport("boat")).not.toBe(first);
+
+  instabox = { apiKey: "key-2" };
+  const rotated = await managedSandboxTransport("e2b");
+  expect(rotated).not.toBe(first);
+  expect(created.at(-1)).toEqual({ provider: "e2b", apiKey: "key-2" });
+
+  setSystemTime(new Date(Date.now() + 5 * 60_000 + 1));
+  expect(await managedSandboxTransport("e2b")).not.toBe(rotated);
+
+  // Turning the provider off is seen at once.
+  instabox = {};
+  await expect(managedSandboxTransport("e2b")).rejects.toThrow("configured by an admin");
+});
+
+test("a connected account's transport is shared, but its sign-in is still checked each time", async () => {
+  const options = {
+    tokens: ["t1", "t2", "t3", "t4", computeAccountNeedsReauthError("boat")] as (string | Error)[],
+    orgId: "org_1",
+  };
+  const { calls, created } = connectedAccount(options);
+  const first = await managedSandboxTransport("boat", undefined, "conn-6");
+  expect(await managedSandboxTransport("boat", undefined, "conn-6")).toBe(first);
+  // Another user's connection never shares it.
+  expect(await managedSandboxTransport("boat", undefined, "conn-7")).not.toBe(first);
+
+  // A reconnect to another organization bills that one from the next call.
+  options.orgId = "org_2";
+  expect(await managedSandboxTransport("boat", undefined, "conn-6")).not.toBe(first);
+  expect(created.map(({ org }) => org)).toEqual(["org_1", "org_1", "org_2"]);
+
+  await expect(managedSandboxTransport("boat", undefined, "conn-6")).rejects.toMatchObject({
+    computeAccountError: { code: "COMPUTE_ACCOUNT_NEEDS_REAUTH" },
+  });
+  expect(calls).toHaveLength(5);
 });

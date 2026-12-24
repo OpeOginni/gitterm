@@ -18,6 +18,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   terminated,
   validateLifetime,
@@ -152,6 +153,24 @@ export function createBoxdSandboxTransport(
       throw new SandboxProviderError("not_found", `The Boxd machine is ${machine.status}.`);
     return machine;
   };
+  const machines = sandboxHandles(running);
+
+  /** The header that opens a private preview, with a cached machine token. */
+  async function privateHeaders(id: string): Promise<Record<string, string>> {
+    let cached = machineTokens.get(id);
+    if (!cached || cached.expiresAt - Date.now() <= MACHINE_TOKEN_REFRESH_MARGIN_MS) {
+      const minted = await boxd.machineTokens.create({
+        machines: [id],
+        expiresIn: MACHINE_TOKEN_TTL_SECS,
+      });
+      cached = {
+        token: minted.token,
+        expiresAt: minted.expiresAt?.getTime() ?? Date.now() + MACHINE_TOKEN_TTL_SECS * 1000,
+      };
+      machineTokens.set(id, cached);
+    }
+    return { Authorization: `Bearer ${cached.token}` };
+  }
 
   return {
     provider: "boxd",
@@ -220,6 +239,7 @@ export function createBoxdSandboxTransport(
 
       try {
         const ready = await boxd.machines.waitUntilReady(machine.id, { timeout: 120_000 });
+        machines.hold(ready.id, ready);
         return infoFrom(ready);
       } catch (error) {
         return discardFailedCreate(
@@ -232,22 +252,27 @@ export function createBoxdSandboxTransport(
 
     async info(id) {
       try {
-        return infoFrom(await boxd.machines.get(id));
+        const current = infoFrom(await boxd.machines.get(id));
+        if (current.state !== "running") machines.drop(id);
+        return current;
       } catch (error) {
         const classified = failure(error, "read the sandbox");
-        if (classified.code === "not_found") return terminated(id);
+        if (classified.code === "not_found") {
+          machines.drop(id);
+          return terminated(id);
+        }
         throw classified;
       }
     },
 
     async list(labels) {
       try {
-        const machines = await boxd.machines.list({
+        const found = await boxd.machines.list({
           ...(org ? { org } : {}),
           ...(Object.keys(labels).length ? { labels } : {}),
         });
         const items: SandboxProviderInfo[] = [];
-        for (const machine of machines) {
+        for (const machine of found) {
           const item = infoFrom(machine);
           if (item.state === "terminated") continue;
           if (Object.entries(labels).every(([key, value]) => item.labels[key] === value))
@@ -263,7 +288,7 @@ export function createBoxdSandboxTransport(
     async destroy(id) {
       machineTokens.delete(id);
       try {
-        await boxd.machines.delete(id);
+        await machines.changing(id, () => boxd.machines.delete(id));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -274,17 +299,15 @@ export function createBoxdSandboxTransport(
       const machine = await get(id);
       if (machine.status === "hibernated" || machine.status === "stopped") return;
       try {
-        if (machine.status === "suspended") {
+        await machines.changing(id, async () => {
           try {
             await boxd.machines.hibernate(id);
           } catch (error) {
-            if (!(error instanceof ConflictError)) throw error;
+            if (machine.status !== "suspended" || !(error instanceof ConflictError)) throw error;
             await boxd.machines.wake(id);
             await boxd.machines.hibernate(id);
           }
-          return;
-        }
-        await boxd.machines.hibernate(id);
+        });
       } catch (error) {
         throw failure(error, "pause the sandbox");
       }
@@ -296,13 +319,12 @@ export function createBoxdSandboxTransport(
       if (machine.status === "failed" || machine.status === "destroyed")
         throw new SandboxProviderError("not_found", `The Boxd machine is ${machine.status}.`);
       try {
-        if (machine.status === "stopped") {
-          await boxd.machines.start(id);
+        const fromDisk = machine.status === "stopped";
+        await machines.changing(id, async () => {
+          await (fromDisk ? boxd.machines.start(id) : boxd.machines.wake(id));
           await boxd.machines.waitUntilReady(id, { timeout: 120_000 });
-          return { fromDisk: true };
-        }
-        await boxd.machines.wake(id);
-        await boxd.machines.waitUntilReady(id, { timeout: 120_000 });
+        });
+        if (fromDisk) return { fromDisk };
       } catch (error) {
         throw failure(error, "resume the sandbox");
       }
@@ -320,14 +342,15 @@ export function createBoxdSandboxTransport(
     },
 
     async run(id, command, options = {}) {
-      await running(id);
       try {
-        const result = await boxd.machines.exec(id, {
-          command: ["bash", "-c", command],
-          ...(options.cwd ? { cwd: options.cwd } : {}),
-          ...(options.env ? { env: options.env } : {}),
-          timeout: options.timeoutMs ?? 60_000,
-        });
+        const result = await machines.use(id, () =>
+          boxd.machines.exec(id, {
+            command: ["bash", "-c", command],
+            ...(options.cwd ? { cwd: options.cwd } : {}),
+            ...(options.env ? { env: options.env } : {}),
+            timeout: options.timeoutMs ?? 60_000,
+          }),
+        );
         return {
           exitCode: result.exitCode,
           stdout: result.stdout,
@@ -339,18 +362,16 @@ export function createBoxdSandboxTransport(
     },
 
     async writeFile(id, path, data) {
-      await running(id);
       try {
-        await boxd.machines.fs.write(id, path, data);
+        await machines.use(id, () => boxd.machines.fs.write(id, path, data));
       } catch (error) {
         throw failure(error, "upload a file");
       }
     },
 
     async readFile(id, path) {
-      await running(id);
       try {
-        return await boxd.machines.fs.read(id, path);
+        return await machines.use(id, () => boxd.machines.fs.read(id, path));
       } catch (error) {
         throw failure(error, "download a file");
       }
@@ -358,50 +379,50 @@ export function createBoxdSandboxTransport(
 
     async preview(id, port) {
       validatePort(port);
-      const machine = await running(id);
-      const agentPort = machine.labels[AGENT_PORT_LABEL];
-      const isPublic =
-        machine.labels[PUBLIC_PREVIEWS_LABEL] === "true" &&
-        (!agentPort || agentPort === String(port));
       const proxyName = `p${port}`;
-      const desiredAuth = isPublic ? "off" : "on";
+      const listed = async () =>
+        (await boxd.machines.proxies.list(id)).find((item) => item.name === proxyName);
 
       try {
-        let proxies = await boxd.machines.proxies.list(id);
-        let route = proxies.find((item) => item.name === proxyName);
-        if (!route) {
-          try {
-            await boxd.machines.proxies.create(id, proxyName, port, { auth: desiredAuth });
-          } catch (error) {
-            if (!(error instanceof ConflictError)) throw error;
-          }
-          proxies = await boxd.machines.proxies.list(id);
-          route = proxies.find((item) => item.name === proxyName);
-        } else {
-          if (route.port !== port)
-            await boxd.machines.proxies.setPort(id, port, { name: proxyName });
-          if (route.auth !== !isPublic)
-            await boxd.machines.proxies.setAuth(id, desiredAuth, { name: proxyName });
-        }
+        return await machines.use(id, async (machine) => {
+          const agentPort = machine.labels[AGENT_PORT_LABEL];
+          const isPublic =
+            machine.labels[PUBLIC_PREVIEWS_LABEL] === "true" &&
+            (!agentPort || agentPort === String(port));
+          const desiredAuth = isPublic ? "off" : "on";
 
-        const domain = route?.domain || `${proxyName}.${machine.name}.${machine.access.domain}`;
-        const url = `https://${domain}`;
-        if (isPublic) return { url, headers: {} as Record<string, string> };
-
-        let cached = machineTokens.get(id);
-        if (!cached || cached.expiresAt - Date.now() <= MACHINE_TOKEN_REFRESH_MARGIN_MS) {
-          const minted = await boxd.machineTokens.create({
-            machines: [id],
-            expiresIn: MACHINE_TOKEN_TTL_SECS,
-          });
-          cached = {
-            token: minted.token,
-            expiresAt: minted.expiresAt?.getTime() ?? Date.now() + MACHINE_TOKEN_TTL_SECS * 1000,
+          const openRoute = async () => {
+            let route = await listed();
+            if (!route) {
+              try {
+                await boxd.machines.proxies.create(id, proxyName, port, { auth: desiredAuth });
+                // Routes are `<name>.<machine>.<zone>`; ask only when the zone is unknown.
+                const domain = machine.access.domain
+                  ? `${proxyName}.${machine.name}.${machine.access.domain}`
+                  : (await listed())?.domain;
+                if (!domain)
+                  throw new SandboxProviderError("provider", "Boxd did not return a preview URL.");
+                return `https://${domain}`;
+              } catch (error) {
+                // Another caller just made it, maybe with other settings: checked below.
+                if (!(error instanceof ConflictError)) throw error;
+                route = await listed();
+                if (!route) throw error;
+              }
+            }
+            if (route.port !== port)
+              await boxd.machines.proxies.setPort(id, port, { name: proxyName });
+            if (route.auth !== !isPublic)
+              await boxd.machines.proxies.setAuth(id, desiredAuth, { name: proxyName });
+            return `https://${route.domain || `${proxyName}.${machine.name}.${machine.access.domain}`}`;
           };
-          machineTokens.set(id, cached);
-        }
-        const headers: Record<string, string> = { Authorization: `Bearer ${cached.token}` };
-        return { url, headers };
+
+          const [url, headers] = await Promise.all([
+            openRoute(),
+            isPublic ? ({} as Record<string, string>) : privateHeaders(id),
+          ]);
+          return { url, headers };
+        });
       } catch (error) {
         throw failure(error, "get a preview link");
       }

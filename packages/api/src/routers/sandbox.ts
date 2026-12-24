@@ -389,6 +389,12 @@ async function planSandboxMachine(
   );
 }
 
+/** Starts a read alongside others. Its failure is reported only where the result is awaited. */
+function startRead<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => {});
+  return read;
+}
+
 export const sandboxRouter = router({
   machines: accountProcedure("workspace:read")
     .input(z.object({ provider: z.enum(SANDBOX_PROVIDERS) }))
@@ -466,6 +472,9 @@ export const sandboxRouter = router({
         if (existing) return present(await loadSandbox(userId, existing.id));
       }
       const billing = await getBilling();
+      const snapshotLookup = input.snapshotId
+        ? startRead(loadSnapshot(userId, input.snapshotId))
+        : undefined;
       // Independent reads, so they share one round trip. Gitterm's own sandboxes are the default
       // wherever they are offered, so a create that names no provider reads those.
       const [entitlements, sandboxImage, loaded] = await Promise.all([
@@ -508,6 +517,7 @@ export const sandboxRouter = router({
 
       // The sandbox is provisioned at the machine profile it is billed at.
       const allProfiles = provider.machineProfiles;
+      const macLease = providerKey === "instabox" && startRead(instaboxMacsAllowed());
       // Whether a create the user's own account refused could run on GitTerm credits instead.
       let canUseGittermCredits = noGittermCredits;
       // The user's own Boat or InstaBox account the sandbox runs on; null for GitTerm's.
@@ -550,9 +560,7 @@ export const sandboxRouter = router({
           message: `Your plan cannot use ${providerKey} compute.`,
         });
 
-      const snapshot = input.snapshotId
-        ? (await loadSnapshot(userId, input.snapshotId)).snapshot
-        : undefined;
+      const snapshot = (await snapshotLookup)?.snapshot;
       if (snapshot && snapshot.cloudProviderId !== provider.id)
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -574,8 +582,7 @@ export const sandboxRouter = router({
 
       // An InstaBox Mac is offered only once the admin accepts its 24-hour minimum lease. On the
       // user's own account, choosing a Mac accepts it.
-      const instaboxMacs =
-        providerKey === "instabox" && (userAccount || (await instaboxMacsAllowed()));
+      const instaboxMacs = providerKey === "instabox" && (userAccount || (await macLease));
       const profiles = allProfiles.filter(
         (p) => instaboxMacs || !isInstaboxMacProfile(providerKey, p),
       );
@@ -634,6 +641,7 @@ export const sandboxRouter = router({
         (transport) => ({ transport }),
         (error: unknown) => ({ error }),
       );
+      const idleTimeoutLookup = entitlements.idleTimeoutMinutes ?? getIdleTimeoutMinutes();
       let limit: ReturnType<typeof runningLimit> | undefined;
       if (!userAccount) {
         const allowance = await billing.checkRunAllowance(userId, {
@@ -689,10 +697,7 @@ export const sandboxRouter = router({
             : {
                 timeoutMs: Math.max(
                   60_000,
-                  Math.min(
-                    lifetimeMs,
-                    (entitlements.idleTimeoutMinutes ?? (await getIdleTimeoutMinutes())) * 60_000,
-                  ),
+                  Math.min(lifetimeMs, (await idleTimeoutLookup) * 60_000),
                 ),
                 onTimeout: "pause" as const,
               }),

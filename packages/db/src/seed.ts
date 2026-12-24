@@ -16,8 +16,8 @@ import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
 import cliPackage from "../../cli/package.json" with { type: "json" };
-import { npmInstallCommand } from "@gitterm/schema/agent-install";
-import { PI_INSTALL_COMMAND } from "@gitterm/schema/pi";
+import { npmInstallCommand, runTogether } from "@gitterm/schema/agent-install";
+import { piInstallCommand } from "@gitterm/schema/pi";
 import { DAYTONA_MACS, DAYTONA_GPUS, MODAL_GPUS } from "@gitterm/schema/workspace-catalog";
 
 /**
@@ -357,7 +357,7 @@ const GITTERM_CLI = `'@gitterm/cli@<${cliMajor === 0 ? `0.${cliMinor + 1}` : cli
 const BLAXEL_GIT = "command -v git >/dev/null || (apt-get update && apt-get install -y git)";
 const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
 /** Pi's instructions name gitterm commands (workspace rename, ports), so it gets the CLI too. */
-const INSTALL_PI = [PI_INSTALL_COMMAND, npmInstallCommand([GITTERM_CLI])].join("\n");
+const INSTALL_PI = piInstallCommand([GITTERM_CLI]);
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
   "@anthropic-ai/claude-code",
@@ -450,7 +450,7 @@ export const seedImages = [
       boat: {
         setupCommands: [INSTALL_OPENCODE],
       },
-      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
+      blaxel: { setupCommands: [runTogether(BLAXEL_GIT, INSTALL_OPENCODE)] },
       boxd: { setupCommands: [INSTALL_OPENCODE] },
       instabox: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
@@ -488,7 +488,7 @@ export const seedImages = [
       exedev: {
         setupCommands: [INSTALL_T3CODE],
       },
-      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
+      blaxel: { setupCommands: [runTogether(BLAXEL_GIT, INSTALL_T3CODE)] },
       boxd: { setupCommands: [INSTALL_T3CODE] },
       instabox: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
@@ -508,6 +508,7 @@ export const seedImages = [
       vercel: { runtime: "node24" as const, setupCommands: [INSTALL_PI], vcpus: 2 },
       boat: { setupCommands: [INSTALL_PI] },
       exedev: { image: "node:24-bookworm", setupCommands: [INSTALL_PI] },
+      // One after the other: both use apt, which locks.
       blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_PI] },
       boxd: { setupCommands: [INSTALL_PI] },
       instabox: { setupCommands: [INSTALL_PI] },

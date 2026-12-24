@@ -23,6 +23,7 @@ ${T3_ORIGIN_BRIDGE_RUNTIME}`;
 
 const T3_ORIGIN_BRIDGE_RUNTIME = String.raw`
 const http = require("node:http");
+const net = require("node:net");
 const { spawn } = require("node:child_process");
 const origin = new URL(publicOrigin);
 const [binary, ...args] = process.argv.slice(2);
@@ -124,7 +125,16 @@ process.on("SIGINT", () => stop("SIGINT", 0));
 child.on("error", (error) => { console.error("T3 launch failed:", error.message); stop("SIGTERM", 1); });
 child.on("exit", (code) => stop("SIGTERM", code ?? 1));
 server.on("error", (error) => { console.error("T3 origin bridge failed:", error.message); stop("SIGTERM", 1); });
-server.listen(port, "0.0.0.0");
+// Whoever waits for this port takes an open one for a running T3, so open it only once T3
+// accepts connections. If T3 never does, its exit stops the bridge.
+(function listenWhenReady() {
+  const probe = net.connect(upstreamPort, "127.0.0.1");
+  probe.on("connect", () => {
+    probe.destroy();
+    if (!stopping) server.listen(port, "0.0.0.0");
+  });
+  probe.on("error", () => { if (!stopping) setTimeout(listenWhenReady, 50); });
+})();
 if (process.env.WORKSPACE_API_URL && process.env.WORKSPACE_AUTH_TOKEN) {
   // The session count is a nicety: it must never take T3 down with it.
   try { require(require("node:path").join(__dirname, "t3-sessions.cjs")).start(binary, upstreamPort); }

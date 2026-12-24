@@ -1,5 +1,12 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Sandbox } from "e2b";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import {
+  AuthenticationError,
+  CommandExitError,
+  FileNotFoundError,
+  Sandbox,
+  SandboxNotFoundError,
+  TimeoutError,
+} from "e2b";
 import { createE2BSandboxTransport } from "./e2b";
 
 const HOUR = 60 * 60_000;
@@ -16,10 +23,11 @@ const calls: string[] = [];
 const connectTimeouts: (number | undefined)[] = [];
 let probe: () => Promise<void>;
 let read: () => Promise<void>;
+let write: () => Promise<void>;
 let live: { state: string; metadata: Record<string, string>; endAt: Date };
 let spies: { mockRestore(): void }[] = [];
 
-const transport = createE2BSandboxTransport({ apiKey: "k" });
+let transport = createE2BSandboxTransport({ apiKey: "k" });
 const sandbox = {
   sandboxId: "sbx1",
   commands: {
@@ -30,7 +38,23 @@ const sandbox = {
       return { exitCode: 0, stdout: "", stderr: "" };
     },
   },
+  files: {
+    write: async (target: string | { path: string }[]) => {
+      calls.push(`write ${Array.isArray(target) ? target.map((f) => f.path).join(",") : target}`);
+      await write();
+    },
+    read: async (path: string) => {
+      calls.push(`read ${path}`);
+      await write();
+      return new Uint8Array([1]);
+    },
+  },
+  trafficAccessToken: "tok",
+  getHost: (port: number) => `${port}-sbx1.e2b.app`,
 };
+/** What one lookup costs. */
+const LOOKUP = ["getInfo", "gotInfo", "connect"];
+const ran = (command: string) => [`run ${command}`, `ran ${command}`];
 
 /**
  * Bun shares modules between test files, and machine.test.ts replaces `e2b` for good. These
@@ -58,7 +82,8 @@ function isolated() {
   beforeEach(() => {
     calls.length = 0;
     connectTimeouts.length = 0;
-    probe = read = async () => {};
+    probe = read = write = async () => {};
+    transport = createE2BSandboxTransport({ apiKey: "k" });
     live = { state: "running", metadata: {}, endAt: new Date(Date.now() + HOUR) };
     spies = [
       spyOn(Sandbox, "create").mockImplementation((async (
@@ -90,6 +115,7 @@ function isolated() {
     ];
   });
   afterEach(() => {
+    setSystemTime();
     for (const spy of spies) spy.mockRestore();
   });
 
@@ -163,5 +189,170 @@ function isolated() {
     await transport.resume("sbx1");
     expect(calls).toEqual(["getInfo", "gotInfo", "connect"]);
     expect(connectTimeouts).toEqual([undefined]);
+  });
+
+  test("work after create needs no lookup, and later work needs one", async () => {
+    await transport.create({ labels: {}, timeoutMs: HOUR });
+    calls.length = 0;
+    await transport.run("sbx1", "a");
+    await transport.writeFile("sbx1", "/f", new Uint8Array());
+    await transport.writeFiles!("sbx1", [
+      { path: "/g", data: new Uint8Array() },
+      { path: "/h", data: new Uint8Array() },
+    ]);
+    expect(await transport.preview("sbx1", 3000)).toEqual({
+      url: "https://3000-sbx1.e2b.app",
+      headers: { "e2b-traffic-access-token": "tok" },
+    });
+    expect(calls).toEqual([...ran("a"), "write /f", "write /g,/h"]);
+
+    // Another process starts without a connection.
+    transport = createE2BSandboxTransport({ apiKey: "k" });
+    calls.length = 0;
+    await Promise.all([transport.run("sbx1", "b"), transport.preview("sbx1", 3000)]);
+    await transport.readFile("sbx1", "/f");
+    expect(calls).toEqual([...LOOKUP, ...ran("b"), "read /f"]);
+  });
+
+  test("a connection is looked up again after a minute", async () => {
+    await transport.run("sbx1", "a");
+    calls.length = 0;
+    setSystemTime(new Date(Date.now() + 59_000));
+    await transport.run("sbx1", "b");
+    setSystemTime(new Date(Date.now() + 2_000));
+    await transport.run("sbx1", "c");
+    expect(calls).toEqual([...ran("b"), ...LOOKUP, ...ran("c")]);
+  });
+
+  test("a remembered connection is never used past the sandbox's deadline", async () => {
+    live.metadata = { [EXPIRES]: new Date(Date.now() + 30_000).toISOString() };
+    await transport.run("sbx1", "a");
+    // Inside the minute a connection is remembered for, with a second or less of lifetime left.
+    setSystemTime(new Date(Date.now() + 29_500));
+    calls.length = 0;
+    const work: (() => Promise<unknown>)[] = [
+      () => transport.run("sbx1", "b"),
+      () => transport.writeFile("sbx1", "/f", new Uint8Array()),
+      () => transport.writeFiles!("sbx1", [{ path: "/f", data: new Uint8Array() }]),
+      () => transport.readFile("sbx1", "/f"),
+      () => transport.preview("sbx1", 3000),
+    ];
+    for (const attempt of work)
+      await expect(attempt()).rejects.toMatchObject({
+        code: "not_found",
+        message: expect.stringContaining("lifetime limit"),
+      });
+    // Nothing ran, and nothing reconnected: a connect could have extended the deadline.
+    expect(new Set(calls)).toEqual(new Set(["getInfo", "gotInfo"]));
+  });
+
+  test("a sandbox kept alive past the end E2B first gave is looked up, not refused", async () => {
+    live.endAt = new Date(Date.now() + 30_000);
+    await transport.run("sbx1", "a");
+    live.endAt = new Date(Date.now() + HOUR);
+    setSystemTime(new Date(Date.now() + 29_500));
+    calls.length = 0;
+    await transport.run("sbx1", "b");
+    expect(calls).toEqual([...LOOKUP, ...ran("b")]);
+  });
+
+  for (const change of ["pause", "resume", "destroy", "snapshot"] as const)
+    test(`${change} forgets the connection`, async () => {
+      const spies = [
+        spyOn(Sandbox, "pause").mockImplementation((async () => true) as never),
+        spyOn(Sandbox, "createSnapshot").mockImplementation((async () => ({
+          snapshotId: "snap",
+        })) as never),
+      ];
+      try {
+        await transport.run("sbx1", "a");
+        if (change === "snapshot") await transport.snapshots!.create("sbx1", "s");
+        else await transport[change]("sbx1");
+        calls.length = 0;
+        await transport.run("sbx1", "b");
+        expect(calls).toEqual([...LOOKUP, ...ran("b")]);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    });
+
+  test("reading that the sandbox paused forgets the connection", async () => {
+    await transport.run("sbx1", "a");
+    live.state = "paused";
+    await transport.info("sbx1");
+    calls.length = 0;
+    await transport.run("sbx1", "b");
+    expect(calls).toEqual([...LOOKUP, ...ran("b")]);
+  });
+
+  test("a non-zero exit is a result and keeps the connection", async () => {
+    await transport.run("sbx1", "a");
+    calls.length = 0;
+    probe = async () => {
+      throw new CommandExitError({ exitCode: 3, stdout: "o", stderr: "e" });
+    };
+    expect(await transport.run("sbx1", "b")).toEqual({ exitCode: 3, stdout: "o", stderr: "e" });
+    expect(calls).toEqual(["run b"]);
+  });
+
+  /** Fails the next command or file request only. */
+  const once = (error: Error) => {
+    let failed = false;
+    return async () => {
+      if (failed) return;
+      failed = true;
+      throw error;
+    };
+  };
+
+  for (const error of [new SandboxNotFoundError("gone"), new AuthenticationError("old token")])
+    test(`a command a stale connection refused (${error.name}) runs once more`, async () => {
+      await transport.run("sbx1", "a");
+      calls.length = 0;
+      probe = once(error);
+      expect((await transport.run("sbx1", "b")).exitCode).toBe(0);
+      expect(calls).toEqual(["run b", ...LOOKUP, ...ran("b")]);
+    });
+
+  test("a command that may have started is never repeated", async () => {
+    await transport.run("sbx1", "a");
+    for (const [error, code] of [
+      [new TimeoutError("deadline"), "timeout"],
+      [new Error("socket hang up"), "provider"],
+    ] as const) {
+      calls.length = 0;
+      probe = once(error);
+      await expect(transport.run("sbx1", "b")).rejects.toMatchObject({ code });
+      expect(calls.filter((call) => call === "run b")).toHaveLength(1);
+    }
+  });
+
+  test("an upload a stopped sandbox timed out on is repeated on a new connection", async () => {
+    await transport.run("sbx1", "a");
+    calls.length = 0;
+    write = once(new TimeoutError("502"));
+    await transport.writeFile("sbx1", "/f", new Uint8Array());
+    expect(calls).toEqual(["write /f", ...LOOKUP, "write /f"]);
+  });
+
+  test("a missing file is not a stale connection", async () => {
+    await transport.run("sbx1", "a");
+    calls.length = 0;
+    write = once(new FileNotFoundError("no such file"));
+    await expect(transport.readFile("sbx1", "/f")).rejects.toMatchObject({ code: "not_found" });
+    expect(calls.filter((call) => call === "read /f")).toHaveLength(1);
+  });
+
+  test("a sandbox deleted elsewhere is reported as gone", async () => {
+    await transport.run("sbx1", "a");
+    probe = read = async () => {
+      throw new SandboxNotFoundError("gone");
+    };
+    calls.length = 0;
+    await expect(transport.run("sbx1", "b")).rejects.toMatchObject({
+      code: "not_found",
+      message: "The sandbox no longer exists.",
+    });
+    expect(calls).toEqual(["run b", "getInfo"]);
   });
 }

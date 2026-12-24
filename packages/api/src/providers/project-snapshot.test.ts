@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { WorkspaceRepoProvisioning } from "./compute";
-import {
-  gitCredentialPrefix,
-  SCRUB_WORKSPACE_COMMAND,
-  repositoryCheckoutCommand,
-} from "./project-snapshot";
+import { SCRUB_WORKSPACE_COMMAND, repositoryCheckoutCommand } from "./project-snapshot";
 
 const execute = promisify(execFile);
 let root: string;
@@ -73,6 +69,35 @@ test("a machine started from a snapshot is brought to a fresh clone's state, kee
   expect(await readdir(path.join(machine, ".git"))).not.toContain("gitterm-handoff.json");
 });
 
+test("a refresh brings only the branch and the default one, with their history", async () => {
+  await git(origin, "branch", "release");
+  await git(origin, "branch", "other");
+  await checkout();
+  const other = await git(origin, "rev-parse", "other");
+  for (const branch of ["main", "release", "other"]) {
+    await git(origin, "checkout", "-q", branch);
+    await writeFile(path.join(origin, "app.txt"), `${branch}\n`);
+    await git(origin, "commit", "-qam", branch);
+  }
+
+  await checkout({ branch: "release" });
+  const heads = (ref: string) => git(machine, "rev-parse", ref);
+  expect(await heads("HEAD")).toBe(await git(origin, "rev-parse", "release"));
+  expect(await heads("origin/main")).toBe(await git(origin, "rev-parse", "main"));
+  expect(await heads("origin/other")).toBe(other);
+  expect(await git(machine, "rev-parse", "--is-shallow-repository")).toBe("false");
+  expect(await git(machine, "rev-list", "--count", "HEAD")).toBe("2");
+
+  // Without a branch, the default one as origin has it now.
+  await git(origin, "symbolic-ref", "HEAD", "refs/heads/other");
+  await checkout();
+  expect(await git(machine, "symbolic-ref", "--short", "HEAD")).toBe("other");
+  expect(await heads("HEAD")).toBe(await git(origin, "rev-parse", "other"));
+  expect(await git(machine, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).toBe(
+    "origin/other",
+  );
+});
+
 test("a requested branch or tag is checked out from the refreshed clone", async () => {
   await git(origin, "checkout", "-q", "-b", "release");
   await writeFile(path.join(origin, "app.txt"), "release\n");
@@ -110,17 +135,6 @@ test("a refresh that cannot reach the repository fails instead of leaving stale 
   await expect(checkout()).rejects.toThrow();
 });
 
-test("the credential prefix lets one command authenticate without configuring the machine", async () => {
-  expect(gitCredentialPrefix(repo())).toBe("");
-  const prefix = gitCredentialPrefix(repo({ authToken: "tok'en", authUsername: "x-access-token" }));
-  const { stdout } = await execute("bash", [
-    "-c",
-    `${prefix}bash -c 'printf "protocol=https\\nhost=example.com\\n\\n" | git credential fill'`,
-  ]);
-  expect(stdout).toContain("username=x-access-token");
-  expect(stdout).toContain("password=tok'en");
-});
-
 test("preparing a workspace for a snapshot removes credentials and the agent's data", async () => {
   const home = path.join(root, "home");
   const files = [
@@ -132,6 +146,13 @@ test("preparing a workspace for a snapshot removes credentials and the agent's d
     ".claude/projects/project/session.jsonl",
     ".claude.json",
     "xdg config/claude-code/.credentials.json",
+    ".codex/auth.json",
+    ".codex/sessions/2026/12/24/rollout.jsonl",
+    ".t3/userdata/state.sqlite",
+    ".t3/userdata/secrets/signing-key",
+    ".pi/agent/auth.json",
+    ".pi/agent/sessions/project/session.jsonl",
+    ".gitterm/uploads/AbCd1234/screenshot.png",
   ];
   for (const file of [...files, "project/keep.txt"]) {
     await mkdir(path.dirname(path.join(home, file)), { recursive: true });

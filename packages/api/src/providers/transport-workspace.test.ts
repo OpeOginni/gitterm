@@ -110,11 +110,13 @@ test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox ha
 
   const ran = commands.map((entry) => entry.command);
   expect(ran.some((command) => command.includes("credential.helper"))).toBe(true);
-  expect(commands.find((entry) => entry.command.includes("git clone"))?.cwd).toBe(
-    "/home/user/workspace/app",
-  );
+  // One exec makes the directory, signs git in and clones.
+  const clone = ran.find((command) => command.includes("git clone"));
+  expect(clone).toStartWith("mkdir -p '/home/user/workspace/app' || exit\n");
+  expect(clone).toContain("cd '/home/user/workspace/app' || exit\n");
+  expect(clone).toContain("credential.helper");
   const batch = commands.find(({ command }) => command.includes("sudo -n mkdir -p '/run/gitterm'"));
-  expect(batch?.command).toContain("'/home/user/.config/agent.json'");
+  expect(batch?.command).toContain(`"$HOME"'/.config/agent.json'`);
   expect(batch?.env).toMatchObject({ GITTERM_FILE_0: "e30=", GITTERM_FILE_1: "cw==" });
   expect(ran.some((command) => command.includes("nohup setsid bash -lc"))).toBe(true);
 
@@ -139,14 +141,14 @@ test("a workspace started from a project snapshot refreshes its clone instead of
   await gittermProvider.createWorkspace({ ...config(), snapshot: "snap1" });
   expect(created[0]).toMatchObject({ snapshot: "snap1", template: "gitterm-opencode-server" });
   const checkout = commands.find((entry) => entry.command.includes("git fetch --prune origin"));
-  expect(checkout?.cwd).toBe("/home/user/workspace/app");
+  expect(checkout?.command).toContain("cd '/home/user/workspace/app' || exit\n");
   // Still a clone when the snapshot turns out to hold no checkout.
   expect(checkout?.command).toContain(
     "git clone --branch 'main' 'https://github.com/acme/app.git' .",
   );
   // Credentials and agent files are written afresh, and the agent is started as usual.
   expect(commands.some((entry) => entry.command.includes("credential.helper"))).toBe(true);
-  expect(commands.some(({ command }) => command.includes("'/home/user/.config/agent.json'"))).toBe(
+  expect(commands.some(({ command }) => command.includes(`"$HOME"'/.config/agent.json'`))).toBe(
     true,
   );
   expect(commands.some((entry) => entry.command.includes("opencode serve --port 4096"))).toBe(true);
@@ -169,7 +171,9 @@ test("one managed exec writes agent files in order with their requested modes", 
     async run(id: string, command: string, options?: { env?: Record<string, string> }) {
       if (options?.env) {
         batches.push(command);
-        execFileSync("sh", ["-c", command], { env: { ...process.env, ...options.env } });
+        execFileSync("sh", ["-c", command], {
+          env: { ...process.env, ...options.env, HOME: home },
+        });
       }
       return fake.run(id, command);
     },
@@ -205,6 +209,23 @@ test("a large agent file uses the file API while the rest stay batched", async (
   expect(commands.slice(start).filter(({ env }) => env)).toMatchObject([
     { env: { GITTERM_FILE_1: "cw==" } },
   ]);
+});
+
+test("a fresh clone takes the pinned commit, and is partial only with a token that is renewed", async () => {
+  const clone = async (repo: { inlineAuth?: boolean; authToken?: string }) => {
+    const input = config();
+    Object.assign(input.provisioningSpec!.repo!, { baseCommit: "a".repeat(40), ...repo });
+    const start = commands.length;
+    await gittermProvider.createWorkspace(input);
+    return commands.slice(start).find(({ command }) => command.includes("git clone"))!.command;
+  };
+  const partial = "git clone --filter=blob:none --branch 'main'";
+  expect(await clone({ inlineAuth: false })).toContain(partial);
+  expect(await clone({ authToken: undefined })).toContain(partial);
+  const inline = await clone({ inlineAuth: true });
+  expect(inline).toContain("git clone --branch 'main'");
+  expect(inline).not.toContain("--filter");
+  expect(inline).toEndWith(`git checkout --detach '${"a".repeat(40)}'`);
 });
 
 test("a failed clone says why and removes the sandbox", async () => {
@@ -272,6 +293,7 @@ function recorder(
   sandboxHome = home,
 ) {
   const ran: string[] = [];
+  /** Files by the shell target they were written to, or by their path in the file API. */
   const written = new Map<string, string>();
   const inputs: SandboxCreateInput[] = [];
   const transport = {
@@ -282,8 +304,12 @@ function recorder(
       inputs.push(input);
       return { id: "s1", state: "running" as const, labels: {}, startedAt: null, expiresAt: null };
     },
-    async run(_id: string, command: string) {
+    async run(_id: string, command: string, options: { env?: Record<string, string> } = {}) {
       ran.push(command);
+      for (const [, key, target] of command.matchAll(
+        /"\$(GITTERM_FILE_\d+)" \| base64 -d > ([^ )]+)/g,
+      ))
+        written.set(target!, Buffer.from(options.env![key!]!, "base64").toString());
       const stdout = command.endsWith("mint-token")
         ? "pairing-token\n"
         : command.includes('"$HOME"')
@@ -313,15 +339,8 @@ function recorder(
   return { transport, ran, written, inputs };
 }
 
-/** The resume script the workspace wrote with a command, decoded. */
-const resumeScriptOf = (ran: string[]) => {
-  const write = ran.find((command) => command.includes('> "$HOME/.gitterm/resume.sh"'));
-  const encoded = write?.match(/printf %s '([A-Za-z0-9+/=]+)'/)?.[1];
-  return encoded ? Buffer.from(encoded, "base64").toString() : undefined;
-};
-
 test("any provider's transport hosts workspaces, and a resume starts the agent again", async () => {
-  const { ran, inputs } = recorder("daytona", "/home/daytona");
+  const { ran, written, inputs } = recorder("daytona", "/home/daytona");
   try {
     const provider = new TransportWorkspaceProvider("daytona", {
       label: "Daytona",
@@ -342,7 +361,7 @@ test("any provider's transport hosts workspaces, and a resume starts the agent a
     expect(Object.keys(inputs[0]!.env!).sort()).toEqual(["AGENT_VAR", "USER_VAR"]);
     // Daytona doesn't run a resume command, so the workspace keeps one on disk instead.
     expect(inputs[0]!.resumeCommand).toBeUndefined();
-    const script = resumeScriptOf(ran);
+    const script = written.get(`"$HOME"'/.gitterm/resume.sh'`);
     expect(script).toContain("cd '/workspace/app'");
     expect(script).toContain("/dev/tcp/127.0.0.1/4096");
     expect(info.externalServiceId).toBe("sandbox:daytona:s1");
@@ -376,11 +395,22 @@ test("an InstaBox Windows machine is refused for workspaces before anything is c
 
 test("agent files go to the image's own home, which can differ from the provider's", async () => {
   const { written } = recorder("daytona", "/home/daytona", "/workspace");
+  const large = "x".repeat(64 * 1024);
+  const input = config();
+  input.provisioningSpec!.agent.files.push({
+    path: "~/.config/large.json",
+    contentBase64: Buffer.from(large).toString("base64"),
+  });
   try {
     await new TransportWorkspaceProvider("daytona", {
       label: "Daytona",
-    }).createWorkspace({ ...config(), imageProviderMetadata: { daytona: { image: "img" } } });
-    expect(written.get("/workspace/.config/agent.json")).toBe("{}");
+    }).createWorkspace({
+      ...input,
+      imageProviderMetadata: { daytona: { image: "img" } },
+    });
+    // The shell expands the home in a batch; the file API needs the path the sandbox reports.
+    expect(written.get(`"$HOME"'/.config/agent.json'`)).toBe("{}");
+    expect(written.get("/workspace/.config/large.json")).toBe(large);
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }

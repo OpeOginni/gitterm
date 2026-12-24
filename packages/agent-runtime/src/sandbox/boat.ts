@@ -13,6 +13,7 @@ import {
   classifyFailure,
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
+  sandboxHandles,
   SandboxProviderError,
   shellQuote,
   terminated,
@@ -27,6 +28,8 @@ import {
 const profile = SANDBOX_PROVIDER_PROFILES.boat;
 const BASE_URL = "https://boat.dev/api/v1";
 const NAME_PREFIX = "gitterm-sbx-";
+/** The SDK polls every two seconds; a box is often ready sooner. */
+const READY_POLL = { intervalMs: 500 };
 const STOP_TIMEOUT_MS = 5 * 60_000;
 const SNAPSHOT_TIMEOUT_MS = 30 * 60_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -186,37 +189,14 @@ export function createBoatSandboxTransport(
       throw new SandboxProviderError("not_found", `The Boat box is ${box.state}.`);
     return { api: client, id, name: box.name };
   };
-
-  async function command(
-    id: string,
-    script: string,
-    timeoutMs = 60_000,
-    env?: Record<string, string>,
-  ) {
-    try {
-      // Keep secrets in the native env field, out of shell history.
-      const result = await client.command({
-        sandboxId: id,
-        commandRequest: {
-          command: script,
-          env,
-          timeoutSeconds: Math.min(600, Math.max(1, Math.ceil(timeoutMs / 1000))),
-        },
-      });
-      if (!("exitCode" in result)) throw new Error("Boat returned no command result");
-      return {
-        exitCode: result.timedOut ? 124 : (result.exitCode ?? 1),
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
-    } catch (error) {
-      throw await failure(error, "run a command");
-    }
-  }
+  // Holds no token: `client` reads the current one for every request.
+  const boxes = sandboxHandles(running);
 
   async function destroy(id: string) {
     try {
-      await client.deleteSandbox({ sandboxId: id, xAsciiConfirmDelete: id });
+      await boxes.changing(id, () =>
+        client.deleteSandbox({ sandboxId: id, xAsciiConfirmDelete: id }),
+      );
     } catch (error) {
       if (error instanceof ResponseError && error.response.status === 404) return;
       throw await failure(error, "delete the sandbox");
@@ -231,11 +211,12 @@ export function createBoatSandboxTransport(
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const account = input.labels.gitterm_account ?? input.labels.gitterm_workspace ?? "managed";
       const name = `${NAME_PREFIX}${accountHash(account)}-${randomBytes(4).toString("hex")}`;
-      let id: string;
+      let created: Sandbox;
       try {
-        id = (
+        created = (
           await client.create({
             createSandboxRequest: {
+              name,
               type: (input.machine?.size as typeof config.size) ?? config.size,
               ttlSeconds: Math.ceil(input.timeoutMs / 1000),
               noEnv: true,
@@ -245,14 +226,23 @@ export function createBoatSandboxTransport(
               ...(input.env ? { env: input.env } : {}),
             },
           })
-        ).sandbox.id;
+        ).sandbox;
       } catch (error) {
         throw await failure(error, "create a sandbox");
       }
+      const { id } = created;
       try {
-        await waitUntilReady(client, id);
-        await client.update({ sandboxId: id, updateSandboxRequest: { name } });
-        return infoFrom(await get(id));
+        let box =
+          infoFrom(created).state === "running"
+            ? created
+            : await waitUntilReady(client, id, READY_POLL);
+        // The name says which account owns the box, so it must be there before anyone uses it.
+        if (box.name !== name) {
+          await client.update({ sandboxId: id, updateSandboxRequest: { name } });
+          box = await get(id);
+        }
+        boxes.hold(id, { api: client, id, name });
+        return infoFrom(box);
       } catch (error) {
         return discardFailedCreate(destroy, id, await failure(error, "prepare the sandbox"));
       }
@@ -260,10 +250,15 @@ export function createBoatSandboxTransport(
 
     async info(id) {
       try {
-        return infoFrom((await client.get({ sandboxId: id })).sandbox);
+        const current = infoFrom((await client.get({ sandboxId: id })).sandbox);
+        if (current.state !== "running") boxes.drop(id);
+        return current;
       } catch (error) {
         const classified = await failure(error, "read the sandbox");
-        if (classified.code === "not_found") return terminated(id);
+        if (classified.code === "not_found") {
+          boxes.drop(id);
+          return terminated(id);
+        }
         throw classified;
       }
     },
@@ -294,19 +289,21 @@ export function createBoatSandboxTransport(
     // Boat's stop saves the whole disk and releases the machine; resume wakes the same id.
     async pause(id) {
       try {
-        await client.stop({ sandboxId: id });
-        const deadline = Date.now() + STOP_TIMEOUT_MS;
-        for (;;) {
-          const { state, stop } = (await client.get({ sandboxId: id })).sandbox;
-          if (state === "archived") return;
-          if (stop?.status === "failing" || stop?.status === "failed")
-            throw new Error(`Boat could not stop the sandbox: ${stop.error ?? "unknown error"}`);
-          if (state === "error" || state === "cancelled")
-            throw new Error(`The Boat sandbox entered state ${state}.`);
-          if (Date.now() >= deadline)
-            throw new Error("Timed out waiting for Boat to stop the sandbox.");
-          await sleep(500);
-        }
+        await boxes.changing(id, async () => {
+          await client.stop({ sandboxId: id });
+          const deadline = Date.now() + STOP_TIMEOUT_MS;
+          for (;;) {
+            const { state, stop } = (await client.get({ sandboxId: id })).sandbox;
+            if (state === "archived") return;
+            if (stop?.status === "failing" || stop?.status === "failed")
+              throw new Error(`Boat could not stop the sandbox: ${stop.error ?? "unknown error"}`);
+            if (state === "error" || state === "cancelled")
+              throw new Error(`The Boat sandbox entered state ${state}.`);
+            if (Date.now() >= deadline)
+              throw new Error("Timed out waiting for Boat to stop the sandbox.");
+            await sleep(500);
+          }
+        });
       } catch (error) {
         throw await failure(error, "stop the sandbox");
       }
@@ -314,8 +311,10 @@ export function createBoatSandboxTransport(
 
     async resume(id) {
       try {
-        await client.resume({ sandboxId: id, resumeRequest: { noEnv: true } });
-        await waitUntilReady(client, id);
+        await boxes.changing(id, async () => {
+          await client.resume({ sandboxId: id, resumeRequest: { noEnv: true } });
+          await waitUntilReady(client, id, READY_POLL);
+        });
       } catch (error) {
         if (
           error instanceof ResponseError &&
@@ -342,24 +341,42 @@ export function createBoatSandboxTransport(
     },
 
     async run(id, script, options = {}) {
-      await running(id);
       const cd = options.cwd ? `cd ${shellQuote(options.cwd)} && ` : "";
-      return command(id, `${cd}sh -c ${shellQuote(script)}`, options.timeoutMs, options.env);
+      const timeoutSeconds = Math.ceil((options.timeoutMs ?? 60_000) / 1000);
+      try {
+        // Keep secrets in the native env field, out of shell history.
+        const result = await boxes.use(id, () =>
+          client.command({
+            sandboxId: id,
+            commandRequest: {
+              command: `${cd}sh -c ${shellQuote(script)}`,
+              env: options.env,
+              timeoutSeconds: Math.min(600, Math.max(1, timeoutSeconds)),
+            },
+          }),
+        );
+        if (!("exitCode" in result)) throw new Error("Boat returned no command result");
+        return {
+          exitCode: result.timedOut ? 124 : (result.exitCode ?? 1),
+          stdout: result.stdout ?? "",
+          stderr: result.stderr ?? "",
+        };
+      } catch (error) {
+        throw await failure(error, "run a command");
+      }
     },
 
     async writeFile(id, path, data) {
-      const sandbox = await running(id);
       try {
-        await writeBoatFile(sandbox, path, data);
+        await boxes.use(id, (sandbox) => writeBoatFile(sandbox, path, data));
       } catch (error) {
         throw await failure(error, "upload a file");
       }
     },
 
     async readFile(id, path) {
-      const sandbox = await running(id);
       try {
-        return await readBoatFile(sandbox, path);
+        return await boxes.use(id, (sandbox) => readBoatFile(sandbox, path));
       } catch (error) {
         throw await failure(error, "download a file");
       }
@@ -367,9 +384,10 @@ export function createBoatSandboxTransport(
 
     async preview(id, port) {
       validatePort(port);
-      const sandbox = await running(id);
       try {
-        const url = new URL(await getBoatUrl(sandbox, { port, public: false }));
+        const url = new URL(
+          await boxes.use(id, (sandbox) => getBoatUrl(sandbox, { port, public: false })),
+        );
         const token = url.searchParams.get("_token");
         if (!token) throw new Error("Missing private preview token");
         url.searchParams.delete("_token");

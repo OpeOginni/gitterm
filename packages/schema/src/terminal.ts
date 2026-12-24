@@ -5,6 +5,8 @@
  * `tmux.conf` to `TERMINAL_DIR`; this module has the commands that install and serve them.
  */
 
+import { runTogether } from "./agent-install.js";
+
 /** Where the page, `session.sh` and `tmux.conf` live in a workspace. */
 export const TERMINAL_DIR = "~/.gitterm/terminal";
 /** The tmux session the terminal attaches to (named in `session.sh`), which `gitterm move` also starts agents in. */
@@ -30,9 +32,13 @@ export type TerminalAgent = {
  */
 export const TERMINAL_INSTALL_COMMAND = [
   'mkdir -p "$HOME/.local/bin"',
-  `[ -x "$HOME/.local/bin/ttyd" ] || { curl -fsSL -o "$HOME/.local/bin/ttyd" "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.$(uname -m)" && chmod +x "$HOME/.local/bin/ttyd"; }`,
-  'SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"',
-  "command -v tmux >/dev/null || { command -v apt-get >/dev/null && $SUDO apt-get update -qq && $SUDO apt-get install -y -qq tmux; } || { command -v dnf >/dev/null && $SUDO dnf install -y -q tmux; } || echo 'tmux is not installed: the agent stops when the browser terminal closes.'",
+  runTogether(
+    `[ -x "$HOME/.local/bin/ttyd" ] || { curl -fsSL -o "$HOME/.local/bin/ttyd" "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.$(uname -m)" && chmod +x "$HOME/.local/bin/ttyd"; }`,
+    [
+      'SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"',
+      "command -v tmux >/dev/null || { command -v apt-get >/dev/null && $SUDO apt-get update -qq && $SUDO apt-get install -y -qq tmux; } || { command -v dnf >/dev/null && $SUDO dnf install -y -q tmux; } || echo 'tmux is not installed: the agent stops when the browser terminal closes.'",
+    ].join("\n"),
+  ),
 ].join("\n");
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;

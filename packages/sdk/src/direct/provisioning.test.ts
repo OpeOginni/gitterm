@@ -195,14 +195,11 @@ describe("direct provisioning plan", () => {
     expect(resolveDirectImage("  ")).toBe(DIRECT_OPENCODE_SERVER_IMAGE);
     expect(resolveDirectImage("my-registry/opencode:1.2.3")).toBe("my-registry/opencode:1.2.3");
     expect(
-      cloneRepositoryScript(
-        {
-          url: "https://github.com/acme/project.git",
-          name: "project",
-          authToken: "repo-token",
-        },
-        "/workspace/project",
-      ),
+      cloneRepositoryScript({
+        url: "https://github.com/acme/project.git",
+        name: "project",
+        authToken: "repo-token",
+      }),
     ).toContain("rm -rf /tmp/gitterm");
     expect(() =>
       buildDirectProvisioningPlan({
@@ -220,6 +217,16 @@ describe("direct provisioning plan", () => {
         secretFiles: [{ path: "/run/token", content: "bad", mode: 0o1000 }],
       }),
     ).toThrow("Secret file mode");
+  });
+
+  test("a clone with a token fetches every file's history, as the token won't last", () => {
+    const script = (url: string, authToken?: string) =>
+      cloneRepositoryScript({ url, name: "project", authToken });
+    for (const url of ["https://gitlab.com/acme/project", "https://github.com/acme/project"]) {
+      expect(script(url)).toContain("--filter=blob:none");
+      expect(script(url, "token")).toContain(`git clone '${url}' .`);
+      expect(script(url, "token")).not.toContain("--filter=blob:none");
+    }
   });
 
   test("appends additional agent instructions to the global AGENTS.md", () => {

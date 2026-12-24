@@ -2038,6 +2038,15 @@ integration(
       await expect(
         caller(otherId).create({ lifetimeMinutes: 5, snapshotId: listed[0]!.id }),
       ).rejects.toThrow("Snapshot not found");
+      // The snapshot is read early, but a provider the plan can't use is still reported first.
+      providerKeys = [];
+      try {
+        await expect(
+          caller(userId).create({ provider: "e2b", lifetimeMinutes: 5, snapshotId: randomUUID() }),
+        ).rejects.toThrow("Your plan cannot use e2b compute");
+      } finally {
+        providerKeys = null;
+      }
 
       // A new sandbox starts from it, at the size it was saved at.
       const [source] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));

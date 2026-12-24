@@ -2,21 +2,25 @@ import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { db, eq } from "@gitterm/db";
 import { account, user } from "@gitterm/db/schema/auth";
-import { agentType, cloudProvider } from "@gitterm/db/schema/cloud";
+import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { githubAppInstallation, gitIntegration } from "@gitterm/db/schema/integrations";
 import {
   providerConfig as providerConfigTable,
   providerType,
 } from "@gitterm/db/schema/provider-config";
-import { usageSession, workspace } from "@gitterm/db/schema/workspace";
+import { sandboxSnapshot, usageSession, workspace } from "@gitterm/db/schema/workspace";
+import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { UNLIMITED_ENTITLEMENTS } from "@gitterm/schema/billing";
+import { TRPCError } from "@trpc/server";
 import type { Context } from "../../context";
 import * as billing from "../../billing";
 import * as providers from "../../providers";
+import { BeforeAgentSetupError, WorkspaceProvisionError } from "../../providers/compute";
 import * as agents from "../../service/agents";
 import * as providerConfig from "../../service/config/provider-config";
 import * as githubConfig from "../../service/github/config";
 import * as catalog from "../../service/integrations/catalog";
+import * as mcp from "../../service/integrations/mcp";
 import * as proxyCache from "../../service/proxy-cache";
 import { workspaceRouter } from "./managment";
 
@@ -45,6 +49,9 @@ let configId: string | undefined;
 let requests: string[] = [];
 let provisioned: Record<string, any>[] = [];
 let provisionedAt = 0;
+/** Why the provider can't start a machine with this config, when it can't. */
+let refuse: (config: Record<string, any>) => Error | undefined = () => undefined;
+const terminated: string[] = [];
 let allowed = true;
 /** Overrides GitHub's response for a request. */
 let github: (request: { method: string; path: string; body: any }) => Response | undefined;
@@ -79,6 +86,11 @@ beforeAll(async () => {
   const provision = async (config: Record<string, any>) => {
     provisionedAt = performance.now();
     provisioned.push(config);
+    const refusal = refuse(config);
+    if (refusal) {
+      await config.onProvisioned({ externalServiceId: "sandbox:e2b:broken" });
+      throw refusal;
+    }
     return {
       externalServiceId: `sandbox:e2b:${randomUUID()}`,
       upstreamUrl: "https://4096-fake.e2b.app",
@@ -113,6 +125,7 @@ beforeAll(async () => {
     spyOn(providers, "getProviderByCloudProviderId").mockResolvedValue({
       createWorkspace: provision,
       createPersistentWorkspace: provision,
+      terminateWorkspace: async (id: string) => void terminated.push(id),
     } as never),
     spyOn(proxyCache, "invalidateProxyCacheForWorkspace").mockResolvedValue(),
     spyOn(proxyCache, "invalidateAllProxyRouteAccessCache").mockResolvedValue(),
@@ -208,6 +221,8 @@ beforeEach(() => {
   provisioned = [];
   allowed = true;
   github = () => undefined;
+  refuse = () => undefined;
+  terminated.length = 0;
 });
 
 afterAll(async () => {
@@ -229,7 +244,7 @@ afterAll(async () => {
 });
 
 integration("asks GitHub for each fact once before provisioning", async () => {
-  // The first create also looks up the app's bot, which later ones reuse.
+  // The first create also looks up the app's bot and the user, which later ones reuse.
   await create();
   requests = [];
   const samples: number[] = [];
@@ -249,11 +264,8 @@ integration("asks GitHub for each fact once before provisioning", async () => {
     console.info(requests.slice(0, requests.length / runs).join("\n"));
   }
   expect(requests.slice(0, requests.length / runs).toSorted()).toEqual([
-    `GET /app/installations/${installationId}`,
     "GET /repos/acme/app",
     "GET /repos/acme/app/branches/trunk",
-    "GET /user/7",
-    `POST /app/installations/${installationId}/access_tokens`,
     `POST /app/installations/${installationId}/access_tokens scoped`,
   ]);
   expect(provisioned.at(-1)).toMatchObject({
@@ -261,6 +273,93 @@ integration("asks GitHub for each fact once before provisioning", async () => {
     provisioningSpec: { repo: { baseCommit: HEAD, authToken: "scoped-token" } },
     environmentVariables: { GITHUB_APP_TOKEN: "scoped-token", USER_GITHUB_USERNAME: "dev" },
   });
+});
+
+integration("lists the user's connections once, and logs how long each step took", async () => {
+  const listed = spyOn(mcp, "listMcpConnections");
+  const info = spyOn(console, "info");
+  const summary = () =>
+    info.mock.calls.map(([line]) => String(line)).find((line) => line.includes("create-workspace"));
+  try {
+    const [connection] = await db
+      .select()
+      .from(gitIntegration)
+      .where(eq(gitIntegration.userId, userId));
+    await create({ connections: [connection!.id] });
+    expect(listed).toHaveBeenCalledTimes(1);
+    expect(summary()).toMatch(
+      /outcome=success provider=e2b steps=\{.*"check-repository":\d+.*"provision-workspace":\d+.*\} totalMs=\d+$/,
+    );
+    info.mockClear();
+    allowed = false;
+    await expect(create()).rejects.toThrow("No credits left");
+    expect(summary()).toMatch(/outcome=failure provider=e2b steps=\{.*"check-allowance":\d+/);
+  } finally {
+    listed.mockRestore();
+    info.mockRestore();
+  }
+});
+
+integration("a kept project snapshot is used by default, but never decides a create", async () => {
+  const [agent] = await db.select().from(agentType).where(eq(agentType.key, "opencode"));
+  const [catalogImage] = await db.select().from(image).where(eq(image.agentTypeId, agent!.id));
+  const [plain] = [(await create()).workspace];
+  const [snapshot] = await db
+    .insert(sandboxSnapshot)
+    .values({
+      userId,
+      cloudProviderId: plain!.cloudProviderId,
+      machineProfileId: plain!.machineProfileId,
+      imageId: catalogImage!.id,
+      label: "acme/app",
+      repositoryUrl: plain!.repositoryUrl,
+      externalSnapshotId: "snap-1",
+    })
+    .returning();
+  try {
+    provisioned = [];
+    expect((await create()).workspace.snapshotId).toBe(snapshot!.id);
+    await create({ useProjectSnapshot: true });
+    expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1", "snap-1"]);
+
+    // Turned off; and a bot gets none of its owner's files unless it asks.
+    provisioned = [];
+    await create({ useProjectSnapshot: false });
+    await create({ provisioningProfile: "bot" });
+    expect(provisioned.map((config) => config.snapshot)).toEqual([undefined, undefined]);
+
+    // One that no longer starts: the machine it left is deleted and a fresh one is started.
+    provisioned = [];
+    refuse = (config) =>
+      config.snapshot
+        ? new WorkspaceProvisionError("SERVICE_UNAVAILABLE", "E2B couldn't start a machine.")
+        : undefined;
+    const fresh = await create();
+    expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1", undefined]);
+    expect(terminated).toEqual(["sandbox:e2b:broken"]);
+    expect(fresh.workspace).toMatchObject({ status: "running", snapshotId: null });
+    expect(fresh.workspace.externalInstanceId).not.toBe("sandbox:e2b:broken");
+
+    // A caller that asked for it is told instead.
+    provisioned = [];
+    await expect(create({ useProjectSnapshot: true })).rejects.toThrow("PROJECT_SNAPSHOT_FAILED");
+    expect(provisioned).toHaveLength(1);
+
+    // What a fresh machine wouldn't fix is not tried on one, and is reported as itself.
+    for (const [error, message] of [
+      [new BeforeAgentSetupError("install.sh: not found"), "Before-agent setup failed"],
+      [new WorkspaceProvisionError("BAD_REQUEST", "Couldn't clone acme/app."), "Couldn't clone"],
+      [new SandboxProviderError("billing", "E2B needs a plan."), "Failed to create workspace"],
+      [new TRPCError({ code: "FORBIDDEN", message: "Reconnect E2B." }), "Reconnect E2B."],
+    ] as const) {
+      provisioned = [];
+      refuse = () => error;
+      await expect(create()).rejects.toThrow(message);
+      expect(provisioned.map((config) => config.snapshot)).toEqual(["snap-1"]);
+    }
+  } finally {
+    await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, snapshot!.id));
+  }
 });
 
 integration(
@@ -319,6 +418,19 @@ integration(
   },
 );
 
+integration("a private repository the installation doesn't cover is still refused", async () => {
+  github = ({ path, body }) =>
+    path.endsWith("/access_tokens") && body?.repositories
+      ? Response.json({ message: "Unprocessable" }, { status: 422 })
+      : path === "/repos/acme/app"
+        ? notFound()
+        : undefined;
+  await expect(create()).rejects.toThrow(
+    "Can't access repository. Check the URL, or connect GitHub with access to it at",
+  );
+  expect(provisioned).toEqual([]);
+});
+
 integration("a URL that isn't a GitHub repository issues no token", async () => {
   const [connection] = await db
     .select()
@@ -327,8 +439,6 @@ integration("a URL that isn't a GitHub repository issues no token", async () => 
   await expect(
     create({ repo: "https://gitlab.com/acme/app", connections: [connection!.id] }),
   ).rejects.toThrow("Invalid repository URL");
-  // The connection was attached and checked, so only the URL kept a token from being issued.
-  expect(requests).toContain(`GET /app/installations/${installationId}`);
   expect(requests.filter((request) => request.includes("access_tokens"))).toEqual([]);
   expect(provisioned).toEqual([]);
 });
@@ -348,8 +458,18 @@ integration("a credential failure reserves and provisions nothing", async () => 
   expect(after).toHaveLength(before.length);
 });
 
+integration("an installation GitHub still has is kept when it issues no token", async () => {
+  github = ({ path }) => (path.endsWith("/access_tokens") ? notFound() : undefined);
+  await expect(create()).rejects.toThrow("Can't access repository");
+  expect(requests).toContain(`GET /app/installations/${installationId}`);
+  expect(
+    await db.select().from(githubAppInstallation).where(eq(githubAppInstallation.userId, userId)),
+  ).toHaveLength(1);
+});
+
 integration("an installation removed on GitHub stops the create and is cleaned up", async () => {
-  github = ({ path }) => (path === `/app/installations/${installationId}` ? notFound() : undefined);
+  github = ({ path }) =>
+    path.startsWith(`/app/installations/${installationId}`) ? notFound() : undefined;
   await expect(create()).rejects.toThrow("Can't access repository");
   expect(provisioned).toEqual([]);
   expect(
