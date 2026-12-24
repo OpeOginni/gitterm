@@ -86,16 +86,16 @@ For a specialty machine, add one of `macModel`, `windows` or `gpu`:
 
 ### Account fields
 
-| Field       | Required                                 | Default                           | What it does                                                                                        |
-| ----------- | ---------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `provider`  | Yes                                      | None                              | `daytona`                                                                                           |
-| `apiKey`    | No, if you ran `daytona login --api-key` | The Daytona CLI login             | Your Daytona API key, as `{env:VAR}` or `{file:path}`                                               |
-| `target`    | No                                       | Daytona's default                 | Region: `us` or `eu`                                                                                |
-| `snapshot`  | No                                       | None                              | A Daytona snapshot every sandbox starts from, instead of the default image. It carries its own size |
-| `resources` | No                                       | 4 vCPU, 8 GiB memory, 10 GiB disk | `{ "cpu": 2, "memory": 4, "disk": 10 }`: vCPUs, and GiB of memory and disk. Not with `snapshot`     |
-| `macModel`  | No                                       | None                              | macOS on your Daytona Mac reservation: `m4-10c-16g`, `m4pro-12c-24g` or `m4pro-12c-48g`             |
-| `windows`   | No                                       | None                              | Windows: `windows-small`, `windows-medium` or `windows-large`                                       |
-| `gpu`       | No                                       | None                              | A Daytona GPU type, such as `H100`                                                                  |
+| Field       | Required                                 | Default                           | What it does                                                                                                                            |
+| ----------- | ---------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`  | Yes                                      | None                              | `daytona`                                                                                                                               |
+| `apiKey`    | No, if you ran `daytona login --api-key` | The Daytona CLI login             | Your Daytona API key, as `{env:VAR}` or `{file:path}`                                                                                   |
+| `target`    | No                                       | Daytona's default                 | Region: `us` or `eu`                                                                                                                    |
+| `snapshot`  | No                                       | None                              | A Daytona snapshot every sandbox starts from, instead of the default image. It carries its own size                                     |
+| `resources` | No                                       | 4 vCPU, 8 GiB memory, 10 GiB disk | `{ "cpu": 2, "memory": 4, "disk": 10 }`: vCPUs, and GiB of memory and disk. A part you leave out keeps its default. Not with `snapshot` |
+| `macModel`  | No                                       | None                              | macOS on your Daytona Mac reservation: `m4-10c-16g`, `m4pro-12c-24g` or `m4pro-12c-48g`                                                 |
+| `windows`   | No                                       | None                              | Windows: `windows-small`, `windows-medium` or `windows-large`                                                                           |
+| `gpu`       | No                                       | None                              | A Daytona GPU type, such as `H100`                                                                                                      |
 
 Set at most one of `snapshot`, `macModel`, `windows` and `gpu`. Settings that apply to every account, such as `limits`, `snapshots` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).
 

@@ -226,17 +226,27 @@ describe("sandbox account isolation", () => {
         await resolveSandboxAccount({ apiKey: "k", ...config } as SandboxSettings),
       ).machine;
     const vercel = { provider: "vercel", teamId: "t", projectId: "p" };
+    const medium = "4 vCPU, 8 GB memory (medium, the default)";
     for (const config of [
       { provider: "e2b" },
-      { provider: "daytona", target: "eu" },
       vercel,
       { provider: "boat" },
-      { provider: "namespace", arch: "arm64" },
-      { provider: "instabox" },
-      { provider: "computesdk" },
+      { provider: "instabox", snapshot: "" },
     ])
-      expect(await machine(config)).toStartWith("4 vCPU, 8 GB memory (medium, the default).");
-    expect(await machine({ provider: "boxd" })).toStartWith("4 vCPU, 16 GB memory (medium");
+      expect(await machine(config)).toStartWith(`${medium}.`);
+    // What the settings add to the default machine is still named.
+    expect(await machine({ provider: "daytona", target: "eu" })).toStartWith(
+      `${medium}, 10 GiB disk, in eu.`,
+    );
+    expect(await machine({ provider: "namespace", arch: "arm64", region: "eu" })).toStartWith(
+      `${medium}, arm64, in eu.`,
+    );
+    expect(await machine({ provider: "computesdk", providerOrder: ["e2b"] })).toStartWith(
+      `${medium}, on e2b.`,
+    );
+    expect(await machine({ provider: "boxd", region: "fra" })).toStartWith(
+      "4 vCPU, 16 GB memory (medium, the default), in fra.",
+    );
 
     // A Vercel snapshot has no size of its own, so it starts on the default too.
     expect(await machine({ ...vercel, snapshot: "s" })).toStartWith(
@@ -245,7 +255,14 @@ describe("sandbox account isolation", () => {
 
     // Settings that choose a machine are kept.
     expect(await machine({ ...vercel, vcpus: 2 })).toStartWith("2 vCPU, 4 GB memory.");
-    expect(await machine({ provider: "daytona", resources: { cpu: 1 } })).toContain("1 vCPU");
+    // A size with a part missing takes that part from the default.
+    expect(await machine({ provider: "daytona", resources: { disk: 5 } })).toStartWith(
+      "4 vCPU, 8 GiB memory, 5 GiB disk.",
+    );
+    // boxd restores a snapshot at the size it was saved at.
+    expect(await machine({ provider: "boxd", snapshot: "s" })).toStartWith(
+      'The size its snapshot was saved at, from snapshot "s".',
+    );
     expect(await machine({ provider: "instabox", gpu: "l4" })).toContain("GPU (l4)");
     // These providers keep their own default.
     expect(await machine({ provider: "modal", tokenId: "i" })).toContain("Modal's default");
@@ -276,7 +293,7 @@ describe("sandbox account isolation", () => {
       return new Response("{}", { status: 500 });
     }) as never);
     try {
-      for (const config of [{}, { vcpus: 2 }])
+      for (const config of [{}, { vcpus: 2 }, { memoryMb: 16384 }])
         await expect(
           createSandboxBackend(
             await resolveSandboxAccount({ provider: "namespace", apiKey: "k", ...config }),
@@ -288,6 +305,7 @@ describe("sandbox account isolation", () => {
     expect(sent.map((body) => body.shape)).toMatchObject([
       { virtualCpu: 4, memoryMegabytes: 8192 },
       { virtualCpu: 2, memoryMegabytes: 4096 },
+      { virtualCpu: 4, memoryMegabytes: 16384 },
     ]);
   });
 

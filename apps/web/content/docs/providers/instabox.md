@@ -128,7 +128,7 @@ The project lives in `/Users/Shared/gitterm`. A Mac has a fixed size, so `vcpus`
 | `template`           | No                 | The default Linux image   | An InstaBox template id                                                                 |
 | `snapshot`           | No                 | None                      | An InstaBox snapshot every sandbox starts from. The agent then doesn't manage snapshots |
 | `vcpus`              | No                 | `4`                       | vCPUs, on paid InstaBox plans                                                           |
-| `memMiB`             | No                 | `8192`                    | Memory in MiB, on paid InstaBox plans                                                   |
+| `memMiB`             | No                 | `8192`                    | Memory in MiB, on paid InstaBox plans. Set it together with `vcpus`, at 2048 for each   |
 | `gpu`                | No                 | None                      | A GPU selector, such as `l4` or `l4:2`                                                  |
 | `macOS`              | No                 | `false`                   | A dedicated Apple Silicon Mac instead of Linux                                          |
 | `acceptMinimumLease` | With `macOS: true` | `false`                   | Accepts InstaBox's 24-hour minimum Mac lease                                            |

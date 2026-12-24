@@ -159,8 +159,8 @@ reads the local sandbox records.
 
 #### Machine size
 
-With your own key, sandboxes get 4 vCPU and 8 GB of memory (16 GB on boxd). exe.dev, Blaxel and
-Modal keep their own defaults. If a build runs out of memory, or you want something cheaper, set
+With your own key, sandboxes get 4 vCPU and 8 GB of memory (16 GB on boxd), which costs more than
+most providers' own defaults. exe.dev, Blaxel and Modal keep theirs. If a build runs out of memory, or you want something cheaper, set
 the size on the account:
 
 ```jsonc
