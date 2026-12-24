@@ -9,7 +9,7 @@ import { CLOUD_KEY, CONNECT_KEY, type CloudMarker } from "./marker.js";
 import { opencodeAgent, opencodeMachine } from "@gitterm/move/agents/opencode";
 import { moveToCloud } from "@gitterm/move/flows";
 import { gittermCloud } from "@gitterm/move/gitterm";
-import { runtimeClient } from "@gitterm/move/agents/opencode-session";
+import { runtimeClient, wakes } from "@gitterm/move/agents/opencode-session";
 import type { MoveRecord } from "@gitterm/move/records";
 
 export type HandoffOptions = {
@@ -94,8 +94,18 @@ export async function askForm(
   }
 }
 
-/** Refuses what cannot move to the cloud: running processes, and messages waiting to be sent. */
-async function assertMovable(client: OpenCodeClient, sessionID: string, signal: AbortSignal) {
+/**
+ * Refuses what cannot move to the cloud: running processes, and messages waiting to be sent.
+ * /cloud stops running subagents, but a phone move does not, so it refuses them too, before
+ * the user is asked to approve it.
+ */
+async function assertMovable(
+  client: OpenCodeClient,
+  sessionID: string,
+  phone: boolean,
+  signal: AbortSignal,
+) {
+  const retry = phone ? "ask to continue on your phone again" : "run /cloud again";
   const jobs = await client.experimental.job.list(
     { sessionID, status: "running", descendants: true },
     { signal },
@@ -104,13 +114,19 @@ async function assertMovable(client: OpenCodeClient, sessionID: string, signal: 
     throw new HandoffRefused(
       "This session has background commands running. Let them finish or stop them first; running processes cannot move to the cloud.",
     );
-  if (
-    (await client.session.inbox.list({ sessionID }, { signal })).some(
-      (item) => item.type === "user",
-    )
-  )
+  if (phone && jobs.length > 0)
     throw new HandoffRefused(
-      "This session has a message waiting to be sent. Let it run or remove it, then run /cloud again.",
+      `This session has subagents running. Let them finish or stop them, then ${retry}.`,
+    );
+  const inbox = await client.session.inbox.list({ sessionID }, { signal });
+  if (inbox.some((item) => item.type === "user"))
+    throw new HandoffRefused(
+      `This session has a message waiting to be sent. Let it run or remove it, then ${retry}.`,
+    );
+  // Such as a subagent's report, which is about to start the agent again.
+  if (phone && inbox.some(wakes))
+    throw new HandoffRefused(
+      `This session still has work waiting to run. Let it finish, then ${retry}.`,
     );
 }
 
@@ -160,7 +176,7 @@ export async function handoffSession(
   message = "",
 ): Promise<{ workspaceID: string }> {
   const { local, gitterm, options, signal, phone } = deps;
-  await assertMovable(local, sessionID, signal);
+  await assertMovable(local, sessionID, Boolean(phone), signal);
   const sourceDirectory = await realpath(
     (await local.session.get({ sessionID }, { signal })).location.directory,
   );

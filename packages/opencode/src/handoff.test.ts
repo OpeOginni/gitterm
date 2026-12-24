@@ -12,7 +12,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { OpenCodeClient } from "@opencode/client";
 import { GittermError, type GittermClient } from "@gitterm/sdk";
-import { changePrompt, handoffSession, HandoffCancelled, showConnection } from "./handoff";
+import {
+  changePrompt,
+  handoffSession,
+  HandoffCancelled,
+  HandoffRefused,
+  showConnection,
+} from "./handoff";
 import { git } from "@gitterm/move/checkout/snapshot";
 import { loadRecords } from "@gitterm/move/records";
 
@@ -250,6 +256,48 @@ test("phone moves require consent even on a clean checkout and wait for the next
   expect(cloud.entry).toContain(`(checkout ${root})`);
   expect(cloud.notes.some((note) => note.resume)).toBe(false);
   expect(cloud.prompts).toEqual([]);
+});
+
+test("a phone move refuses running subagents and waiting work before asking for approval", async () => {
+  const refusal = async (f: ReturnType<typeof fixture>) => {
+    const error = await handoffSession("ses_test", { ...f.deps, phone: true }).catch((e) => e);
+    expect(error).toBeInstanceOf(HandoffRefused);
+    expect(f.forms).toEqual([]);
+    expect(f.creates()).toBe(0);
+    return (error as Error).message;
+  };
+  const subagent = fixture([]);
+  subagent.local.experimental.job.list = async () =>
+    [
+      {
+        kind: "subagent",
+        id: "job",
+        sessionID: "ses_test",
+        childSessionID: "ses_child",
+        status: "running",
+      },
+    ] as unknown as Jobs;
+  expect(await refusal(subagent)).toContain("subagents running");
+
+  const waiting = async (item: unknown) => {
+    const f = fixture([]);
+    f.local.session.inbox.list = async () => [item] as Inbox;
+    return refusal(f);
+  };
+  const report = { type: "synthetic", payload: { metadata: { source: "subagent" } } };
+  expect(await waiting(report)).toContain("work waiting to run");
+  const message = await waiting({ type: "user", payload: { text: "next" } });
+  expect(message).toContain("message waiting");
+  expect(message).not.toContain("/cloud");
+});
+
+test("a !shell result waiting for the next prompt does not stop a phone move", async () => {
+  cloudServer();
+  const f = fixture([{ changes: "no" }]);
+  f.local.session.inbox.list = async () =>
+    [{ type: "synthetic", payload: { metadata: { source: "shell" } } }] as unknown as Inbox;
+  await handoffSession("ses_test", { ...f.deps, phone: true });
+  expect(f.creates()).toBe(1);
 });
 
 test("uncommitted changes are asked about and go along when the user says so", async () => {
