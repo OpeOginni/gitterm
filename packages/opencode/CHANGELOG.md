@@ -1,5 +1,36 @@
 # @gitterm/opencode
 
+## 0.6.0
+
+### Minor Changes
+
+- 1c2c3a3: Machine names mean the same on every provider. `micro`, `small`, `medium`, `large`, `xlarge` and `2xlarge` are 1, 2, 4, 8, 16 and 32 vCPU, with 2 GB of memory for each or more. Windows, ARM, Mac and GPU machines follow the same pattern, such as `windows-large` and `gpu-rtx4090`.
+
+  You can also say `linux`, `windows`, `arm`, `mac` or `gpu`. You approve the machine the name stands for, at its size: if `large` becomes bigger, you are asked again.
+
+  On a self-hosted server that has run this version's migration, `small` and `large` can mean another size than before. On Daytona, for example, `large` goes from 4 to 8 vCPU. `standard` still means the default machine. gitterm.dev's own machines keep their names.
+
+- 122ebbe: With your own provider key, sandboxes get 4 vCPU and 8 GB of memory when your settings don't choose a size (16 GB on boxd). E2B's default was 512 MB and Daytona's 1 GB, too little for most builds. exe.dev, Blaxel and Modal keep their own defaults.
+
+  - **Cost:** sandboxes on E2B, Daytona, Vercel, Namespace, boxd and ComputeSDK get bigger, so your provider can charge more per hour. Set a size on the account to change it.
+  - **Part of a size:** on Daytona, a part of `resources` you leave out now comes from this default too, so `{ "disk": 5 }` gives 4 vCPU and 8 GiB. The same goes for Namespace's `vcpus` when only `memoryMb` is set.
+  - **Approvals:** an "Always" you gave for an account's default machine covers the bigger default, also in OpenCode. In the CLI, Pi and the skills, `gitterm project reset` makes a project ask again.
+  - **Snapshots:** on E2B, Daytona, Boat, boxd and InstaBox, a snapshot keeps the size it was saved at. Save a new one to get the bigger size. On Boat, a `size` on the account still wins.
+
+### Patch Changes
+
+- b74fd42: "Always" now approves one sandbox machine in a project, not every machine. After you approve the default machine, a GPU or any other named machine asks again, also when a setup snapshot starts on it. A snapshot whose machine isn't known is approved on its own. Approving an upload no longer approves creating sandboxes. An "Always" you gave before covers default machines only.
+
+  `gitterm sandbox list` and the agents' sandbox lists show the machine a sandbox was created on. In the SDK, `approveProject` takes what to approve, `projectApproves` checks it, and `projectSettings().approvals` lists it. `ACCOUNT_DEFAULT` (`@default`) stands for an account's default machine there and on sandbox records. `approvals` replaces the `approved` boolean, also in `gitterm project --json`.
+
+- 1ac8596: Provider sizes match what the providers give:
+
+  - **Daytona:** sandboxes and workspaces get a 10 GiB disk unless you set `disk`. Daytona's own default is 3 GiB.
+  - **Vercel:** a sandbox can live up to 24 hours, as your Vercel plan allows, instead of 5.
+  - **Modal:** `cpu` is described as physical cores, where 1 core is 2 vCPU, and the docs say that a size you set is billed even while idle.
+  - **ComputeSDK:** a disk size reaches ComputeSDK.
+  - **InstaBox:** a Mac is described as 24 GiB of memory and a 256 GiB disk.
+
 ## 0.5.1
 
 ### Patch Changes
