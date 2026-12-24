@@ -12,7 +12,7 @@ import {
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
 import { GCP_CLOUD_PROVIDER, PROVIDER_DEFINITIONS } from "@gitterm/schema";
-import { DEFAULT_MACHINE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
+import { DEFAULT_MACHINE, E2B_SANDBOX_TEMPLATE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
@@ -371,7 +371,6 @@ const INSTALL_T3CODE = npmInstallCommand([
  * per agent and size (built by the runtime release). An admin can set their own instead.
  */
 const E2B_TEMPLATE_OWNER = "brightoginni123";
-const SANDBOX_E2B_TEMPLATE = `${E2B_TEMPLATE_OWNER}/gitterm-sandbox:${RUNTIME_IMAGE_MAJOR}`;
 const SEEDED_E2B_TEMPLATE = /^brightoginni123\/gitterm-/;
 
 /**
@@ -893,21 +892,21 @@ export async function seedDatabase(): Promise<void> {
   const sandboxTemplate = sandboxImage?.providerMetadata?.e2b?.templateId;
   if (
     sandboxImage &&
-    sandboxTemplate !== SANDBOX_E2B_TEMPLATE &&
+    sandboxTemplate !== E2B_SANDBOX_TEMPLATE &&
     /^(base|gitterm-sandbox|brightoginni123\/gitterm-sandbox(:.+)?)$/.test(sandboxTemplate ?? "")
   ) {
     await db
       .update(image)
       .set({
-        imageId: SANDBOX_E2B_TEMPLATE,
+        imageId: E2B_SANDBOX_TEMPLATE,
         providerMetadata: {
           ...sandboxImage.providerMetadata,
-          e2b: { ...sandboxImage.providerMetadata?.e2b, templateId: SANDBOX_E2B_TEMPLATE },
+          e2b: { ...sandboxImage.providerMetadata?.e2b, templateId: E2B_SANDBOX_TEMPLATE },
         },
         updatedAt: new Date(),
       })
       .where(eq(image.id, sandboxImage.id));
-    console.log(`[seed]   Pointed managed E2B sandboxes at "${SANDBOX_E2B_TEMPLATE}"`);
+    console.log(`[seed]   Pointed managed E2B sandboxes at "${E2B_SANDBOX_TEMPLATE}"`);
   }
 
   // =========================================================================

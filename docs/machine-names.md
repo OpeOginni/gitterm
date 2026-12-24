@@ -15,7 +15,7 @@ It covers three things:
   exe.dev, InstaBox, ComputeSDK and Daytona sell exactly that ratio. boxd and Google Cloud give
   4 GB per vCPU, which still keeps the promise.
 - **`medium` (4 vCPU, 8 GB or more) exists on every provider**, and on almost every plan. It
-  becomes the default everywhere.
+  becomes the default.
 - A machine that gives less than its name promises doesn't get the name.
 
 ## Names
@@ -58,7 +58,9 @@ Every account in the settings is usable at once. `account` stays, and now means 
   billing out of sight.
 - **Without `account`**, the first enabled account is the default. Today that is an error.
 - **Size fields on an account** (`size`, `cpu`, `gpu`, `template` and so on) describe its default
-  machine. Without any, the default is `medium`. `size` on a Gitterm account stops being a lock;
+  machine. Without any, the default is `medium`, which also fills in a part left out. exe.dev, Blaxel and Modal keep their own default:
+  `medium` can be more than an exe.dev plan or a free Blaxel account allows, and Modal bills a
+  requested size while it is idle. `size` on a Gitterm account stops being a lock;
   other machines need their own approval instead.
 - **`machines`** holds the user's own names: a standard name, or an account plus that provider's
   options.

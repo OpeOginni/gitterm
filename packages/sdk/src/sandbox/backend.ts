@@ -148,6 +148,8 @@ export function createDirectSandboxBackend(options: {
   transport: SandboxTransport;
   /** Required for providers that never delete an abandoned sandbox on their own. */
   allowUnboundedLifetime?: boolean;
+  /** The provider's options for the machine to use, when the account's settings choose none. */
+  machine?: Record<string, unknown>;
 }): SandboxBackend {
   const account = validateAccountName(options.account);
   const { transport } = options;
@@ -208,6 +210,9 @@ export function createDirectSandboxBackend(options: {
           `${transport.provider} never deletes an abandoned sandbox, so a crashed caller would leave it running and billing. Set "allowUnboundedLifetime": true on account ${account} to accept that and clean up with destroy, or use a managed account (the Gitterm worker enforces lifetimes).`,
         );
       const name = input.name ?? formatAgentActivity(input.activity);
+      // A snapshot starts at the size it was saved at. Only Vercel's have none.
+      const machine =
+        input.snapshot && transport.provider !== "vercel" ? undefined : options.machine;
       return toInfo(
         await transport.create({
           labels: {
@@ -219,6 +224,7 @@ export function createDirectSandboxBackend(options: {
           timeoutMs: input.lifetimeMs,
           onTimeout: "kill",
           publicPreviews: input.publicPreviews,
+          ...(machine ? { machine } : {}),
           ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         }),
       );

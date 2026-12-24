@@ -1,9 +1,10 @@
-import { describe, expect, mock, test } from "bun:test";
+import { spyOn, describe, expect, mock, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MachineOffer } from "../types";
+import type { SandboxSettings } from "./config";
 import { gunzipSync } from "node:zlib";
 import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
@@ -25,6 +26,7 @@ const sandboxes = new Map<string, FakeSandbox>();
 const VALID_KEYS = new Set(["key-team-1", "key-team-2"]);
 let failSetup = false;
 const calls: string[] = [];
+const templates: string[] = [];
 
 function auth(apiKey: string) {
   calls.push(`auth:${apiKey}`);
@@ -55,8 +57,9 @@ mock.module("e2b", () => ({
   RateLimitError,
   TimeoutError,
   Sandbox: {
-    async create(_template: string, options: { apiKey: string; metadata: Record<string, string> }) {
+    async create(template: string, options: { apiKey: string; metadata: Record<string, string> }) {
       auth(options.apiKey);
+      templates.push(template);
       const sandbox: FakeSandbox = {
         id: `sbx${sandboxes.size + 1}`,
         key: options.apiKey,
@@ -215,6 +218,118 @@ describe("sandbox account isolation", () => {
     );
     await expect(backendFor("missing")).rejects.toThrow(/not configured/);
     await expect(resolveSandboxAccount({ accounts: {} })).rejects.toThrow(/No sandbox accounts/);
+  });
+
+  test("an own-key account runs a medium machine unless its settings choose one", async () => {
+    const machine = async (config: object) =>
+      describeSandboxAccount(
+        await resolveSandboxAccount({ apiKey: "k", ...config } as SandboxSettings),
+      ).machine;
+    const vercel = { provider: "vercel", teamId: "t", projectId: "p" };
+    const medium = "4 vCPU, 8 GB memory (medium, the default)";
+    for (const config of [
+      { provider: "e2b" },
+      vercel,
+      { provider: "boat" },
+      { provider: "instabox", snapshot: "" },
+    ])
+      expect(await machine(config)).toStartWith(`${medium}.`);
+    // What the settings add to the default machine is still named.
+    expect(await machine({ provider: "daytona", target: "eu" })).toStartWith(
+      `${medium}, 10 GiB disk, in eu.`,
+    );
+    expect(await machine({ provider: "namespace", arch: "arm64", region: "eu" })).toStartWith(
+      `${medium}, arm64, in eu.`,
+    );
+    expect(await machine({ provider: "computesdk", providerOrder: ["e2b"] })).toStartWith(
+      `${medium}, on e2b.`,
+    );
+    expect(await machine({ provider: "boxd", region: "fra" })).toStartWith(
+      "4 vCPU, 16 GB memory (medium, the default), in fra.",
+    );
+
+    // A Vercel snapshot has no size of its own, so it starts on the default too.
+    expect(await machine({ ...vercel, snapshot: "s" })).toStartWith(
+      '4 vCPU, 8 GB memory (medium, the default), from snapshot "s".',
+    );
+
+    // Settings that choose a machine are kept.
+    expect(await machine({ ...vercel, vcpus: 2 })).toStartWith("2 vCPU, 4 GB memory.");
+    // A size with a part missing takes that part from the default.
+    expect(await machine({ provider: "daytona", resources: { disk: 5 } })).toStartWith(
+      "4 vCPU, 8 GiB memory, 5 GiB disk.",
+    );
+    // boxd restores a snapshot at the size it was saved at.
+    expect(await machine({ provider: "boxd", snapshot: "s" })).toStartWith(
+      'The size its snapshot was saved at, from snapshot "s".',
+    );
+    expect(await machine({ provider: "boat", snapshot: "s" })).toStartWith(
+      'The size its snapshot was saved at, from snapshot "s".',
+    );
+    expect(await machine({ provider: "instabox", gpu: "l4" })).toContain("GPU (l4)");
+    // These providers keep their own default.
+    expect(await machine({ provider: "modal", tokenId: "i" })).toContain("Modal's default");
+    expect(await machine({ provider: "blaxel", workspace: "w" })).toContain("4096 MB");
+    expect(await machine({ provider: "exedev" })).toContain("exe.dev's default");
+
+    templates.length = 0;
+    const request = { lifetimeMs: 600_000, labels: {}, publicPreviews: false };
+    const create = async (config: object) =>
+      createSandboxBackend(
+        await resolveSandboxAccount({
+          provider: "e2b",
+          apiKey: "key-team-1",
+          ...config,
+        } as SandboxSettings),
+      ).create(request);
+    await create({});
+    await create({ template: "mine" });
+    expect(templates).toEqual(["brightoginni123/gitterm-sandbox:1", "mine"]);
+
+    // The size reaches the provider's create call.
+    const sent: { shape?: unknown; type?: string; from?: string }[] = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+      _url: string,
+      init: RequestInit,
+    ) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response("{}", { status: 500 });
+    }) as never);
+    try {
+      for (const config of [{}, { vcpus: 2 }, { memoryMb: 16384 }])
+        await expect(
+          createSandboxBackend(
+            await resolveSandboxAccount({ provider: "namespace", apiKey: "k", ...config }),
+          ).create(request),
+        ).rejects.toThrow();
+      // Boat starts a snapshot at its own size when none is sent, so only a chosen size is sent.
+      for (const [config, snapshot] of [
+        [{}, undefined],
+        [{}, "setup"],
+        [{ snapshot: "pinned" }, undefined],
+        [{ size: "large" }, "setup"],
+        [{ size: "large", snapshot: "pinned" }, undefined],
+      ] as const)
+        await expect(
+          createSandboxBackend(
+            await resolveSandboxAccount({ provider: "boat", apiKey: "k", ...config }),
+          ).create({ ...request, snapshot }),
+        ).rejects.toThrow();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    expect(sent.slice(0, 3).map((body) => body.shape)).toMatchObject([
+      { virtualCpu: 4, memoryMegabytes: 8192 },
+      { virtualCpu: 2, memoryMegabytes: 4096 },
+      { virtualCpu: 4, memoryMegabytes: 16384 },
+    ]);
+    expect(sent.slice(3).map(({ type, from }) => [type, from])).toEqual([
+      ["default", undefined],
+      [undefined, "setup"],
+      [undefined, "pinned"],
+      ["large", "setup"],
+      ["large", "pinned"],
+    ]);
   });
 
   test("an own key needs no Gitterm login", async () => {

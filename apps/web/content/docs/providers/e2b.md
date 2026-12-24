@@ -12,7 +12,7 @@ description: Give OpenCode, Pi, Codex and Claude Code remote E2B sandboxes with 
 | ------------------- | ----------------------------------------------------- |
 | Sandboxes           | Yes, with your own key                                |
 | Cloud workspaces    | With the SDK's direct mode                            |
-| Default image       | E2B's `base` template                                 |
+| Default image       | E2B's `base` template, with 4 vCPU and 8 GB of memory |
 | Previews            | Private or public, chosen when the sandbox is created |
 | Setup snapshots     | Yes                                                   |
 | Abandoned sandbox   | E2B deletes it at its lifetime, even while it is busy |
@@ -78,11 +78,11 @@ For OpenCode, the same object under `sandbox` in the `@gitterm/opencode` plugin 
 
 ### Account fields
 
-| Field      | Required                        | Default           | What it does                                      |
-| ---------- | ------------------------------- | ----------------- | ------------------------------------------------- |
-| `provider` | Yes                             | None              | `e2b`                                             |
-| `apiKey`   | No, if you ran `e2b auth login` | The E2B CLI login | Your E2B API key, as `{env:VAR}` or `{file:path}` |
-| `template` | No                              | `base`            | The E2B template sandboxes start from             |
+| Field      | Required                        | Default                         | What it does                                                                                              |
+| ---------- | ------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `provider` | Yes                             | None                            | `e2b`                                                                                                     |
+| `apiKey`   | No, if you ran `e2b auth login` | The E2B CLI login               | Your E2B API key, as `{env:VAR}` or `{file:path}`                                                         |
+| `template` | No                              | Gitterm's public copy of `base` | The E2B template sandboxes start from. It sets the CPU and memory: E2B's own `base` has 2 vCPU and 512 MB |
 
 Settings that apply to every account, such as `limits`, `snapshots` and `publicPreviews`, are in [Sandbox options](/docs/reference/opencode-plugin#sandbox-options).
 
