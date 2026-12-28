@@ -110,5 +110,13 @@ export const SANDBOXES_RPC = {
       },
     },
   },
-  events: {},
+  events: {
+    signedOut: {
+      schema: {
+        type: "object" as const,
+        properties: { login: { type: "number" } },
+        required: ["login"],
+      },
+    },
+  },
 } as const;

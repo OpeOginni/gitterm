@@ -16,6 +16,7 @@ import {
   type CloudStatus,
 } from "./marker";
 import { SandboxSidebar } from "./sandbox-sidebar";
+import { SANDBOXES_RPC } from "./sidebar";
 
 type Theme = {
   text: { base: RGBA; muted: RGBA; feedback: Record<"success" | "warning", { base: RGBA }> };
@@ -431,6 +432,19 @@ export default Plugin.define({
       context.ui.toast.show({ title, message, variant: "info", sessionID });
       void context.attention.notify({ title, message });
     });
+
+    // Every open project reports the same login, so say it once.
+    let signedOutLogin: number | undefined;
+    const signedOut = context.client.rpc(SANDBOXES_RPC).events.on("signedOut", (event) => {
+      const { login } = event.data as { login: number };
+      if (login === signedOutLogin) return;
+      signedOutLogin = login;
+      context.ui.toast.show({
+        title: "GitTerm login expired",
+        message: "Run `gitterm login`, or replace your API token if you set one.",
+        variant: "warning",
+      });
+    });
     return () => {
       if (open || connect) {
         open = undefined;
@@ -448,6 +462,7 @@ export default Plugin.define({
       commands();
       sidebar();
       sandboxes();
+      signedOut();
       banner();
     };
   },
