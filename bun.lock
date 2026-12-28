@@ -310,7 +310,7 @@
     },
     "packages/cli": {
       "name": "@gitterm/cli",
-      "version": "0.16.1",
+      "version": "0.16.2",
       "bin": {
         "gitterm": "dist/index.js",
       },
