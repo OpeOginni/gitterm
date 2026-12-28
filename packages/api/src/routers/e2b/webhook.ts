@@ -11,15 +11,7 @@ export const e2bWebhookRouter = router({
       const client = getInternalClient({ "e2b-signature": ctx.e2bSignature ?? undefined });
       const result = await client.internal.processE2bWebhook.mutate({ rawBody: ctx.rawBody });
 
-      for (const record of result.updated) {
-        WORKSPACE_EVENTS.emitStatus({
-          workspaceId: record.id,
-          status: record.status,
-          updatedAt: new Date(record.updatedAt),
-          userId: record.userId,
-          workspaceDomain: record.workspaceDomain,
-        });
-      }
+      WORKSPACE_EVENTS.emitUpdated(result.updated);
       return result;
     } catch (error) {
       if (error instanceof TRPCError) throw error;

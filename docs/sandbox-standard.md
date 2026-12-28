@@ -123,6 +123,9 @@ can't see from inside.
   - A confirmed termination settles whatever the workspace's recent activity, `pending`
     workspaces included. A `paused` event can be reversed, so it keeps the staleness guard
     and is dropped when it predates newer activity.
+  - `workspace.provider_event_at` keeps the time of the newest pause or resume reported, even
+    one that changed nothing. An older one arriving later is dropped, so the workspace ends in
+    the provider's latest state whatever order the events arrive in.
   - A crash with unknown recoverability (a Daytona `error` without `recoverable: false`)
     checks the sandbox's live state before clearing the provider handle.
   - `stop_reason` and `stop_reason_detail` clear once the workspace reaches `running`, not

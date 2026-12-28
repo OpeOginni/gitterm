@@ -23,6 +23,24 @@ export const WORKSPACE_EVENTS = {
   emitStatus(payload: WorkspaceStatusEvent) {
     emitter.emit(EVENT_NAME, payload);
   },
+  /** Tell open dashboards about workspaces a status update changed. Dates may arrive serialized. */
+  emitUpdated(
+    rows: Array<
+      Omit<WorkspaceStatusEvent, "workspaceId" | "updatedAt"> & {
+        id: string;
+        updatedAt: Date | string;
+      }
+    >,
+  ) {
+    for (const { id, status, updatedAt, userId, workspaceDomain } of rows)
+      this.emitStatus({
+        workspaceId: id,
+        status,
+        updatedAt: new Date(updatedAt),
+        userId,
+        workspaceDomain,
+      });
+  },
   onStatus(workspaceId: string, listener: (payload: WorkspaceStatusEvent) => void) {
     const scopedListener = (payload: WorkspaceStatusEvent) => {
       if (payload.workspaceId === workspaceId) {
