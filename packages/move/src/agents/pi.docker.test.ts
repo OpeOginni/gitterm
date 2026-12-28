@@ -43,7 +43,8 @@ const local = realpathSync(mkdtempSync(path.join(tmpdir(), "gitterm-pi-docker-")
 afterAll(async () => {
   rmSync(local, { recursive: true, force: true });
   if (enabled) await removeDockerRun(RUN);
-});
+  // Removing the container can take longer than the default 5 seconds in CI.
+}, 60_000);
 
 const ID = "11111111-2222-4333-8444-555555555555";
 
