@@ -10,16 +10,27 @@ const bin = path.join(dir, "t3");
 writeFileSync(
   bin,
   `#!/bin/sh
-if [ "$1 $2" = "environment list" ]; then
+if [ "$1 $2" = "environment unlink" ] && [ "$3" = "env-1" ]; then
+  touch "$T3CODE_HOME/removed"
+elif [ -f "$T3CODE_HOME/removed" ]; then
+  echo '[]'
+elif [ "$1 $2" = "environment list" ]; then
   echo '[{"environmentId":"env-1","label":"repo · GitTerm","urls":["https://760d0112.gitterm.dev/"]}]'
 fi
 `,
   { mode: 0o755 },
 );
-const saved = { cli: process.env.T3CODE_CLI_PATH, home: process.env.T3CODE_HOME };
+const saved = {
+  cli: process.env.T3CODE_CLI_PATH,
+  home: process.env.T3CODE_HOME,
+  user: process.env.HOME,
+};
+process.env.HOME = dir;
 process.env.T3CODE_CLI_PATH = bin;
 process.env.T3CODE_HOME = dir;
 afterAll(() => {
+  if (saved.user === undefined) delete process.env.HOME;
+  else process.env.HOME = saved.user;
   // Later test files in this process get this machine's T3 Code back.
   if (saved.cli === undefined) delete process.env.T3CODE_CLI_PATH;
   else process.env.T3CODE_CLI_PATH = saved.cli;
@@ -28,7 +39,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const { pairEnvironment } = await import("./t3.js");
+const { pairEnvironment, unpairEnvironment } = await import("./t3.js");
 
 test("linking names the workspace's T3 environment and returns the name T3 shows", async () => {
   const sent: unknown[] = [];
@@ -40,6 +51,7 @@ test("linking names the workspace's T3 environment and returns the name T3 shows
   } as unknown as Machine;
 
   const linked = await pairEnvironment(remote, {
+    workspaceId: "ws-1",
     url: "https://760d0112.gitterm.dev",
     cwd: "/workspace/repo",
     access: "full-access",
@@ -65,5 +77,8 @@ test("linking names the workspace's T3 environment and returns the name T3 shows
     environmentId: "env-1",
     environmentName: "repo · GitTerm",
     projectId: "project-1",
+  });
+  await unpairEnvironment("ws-1", async () => {
+    throw new Error("Runtime unavailable");
   });
 });

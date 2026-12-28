@@ -28,6 +28,7 @@ const fakes = [
     () =>
       ({
         workspaces: {
+          get: async (id: string) => existing.find((w) => w.id === id) ?? { id, status: "running" },
           list: async (input: { limit?: number }) => ((listed = input), { workspaces: existing }),
           getRuntimeAccess: async (id: string) => ({ url: `https://${id}.gitterm.dev` }),
         },
@@ -244,6 +245,18 @@ test("unlink without an id lists the T3 machines with what tells them apart", as
   expect(asked).toStartWith("Delete shop · GitTerm · 2?");
   expect(ended).toEqual(["9a8b7c6d-bbbb"]);
   expect(listed.limit).toBe(100);
+});
+
+test("unlink can clean up an older link after the workspace has terminated", async () => {
+  existing = [{ id: "ws-old", status: "terminated", domain: "old.gitterm.dev" }];
+  ended.length = 0;
+  let url = "";
+  spyOn(t3, "unpairEnvironment").mockImplementationOnce(async (_, legacyUrl) => {
+    url = await legacyUrl();
+  });
+  await runT3Unlink({ workspaceId: "ws-old", json: true });
+  expect(url).toBe("https://old.gitterm.dev");
+  expect(ended).toEqual([]);
 });
 
 test("unlink by id waits until threads are back, then still asks before deleting", async () => {

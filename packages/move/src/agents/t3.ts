@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { agentScript } from "../script.js";
@@ -169,16 +170,33 @@ function pairingScopes(access: string) {
   return ["orchestration:read", "orchestration:operate"];
 }
 
-/** The environment linked here at url's origin, if any. */
-async function linkedAt(url: string) {
-  const origin = new URL(url).origin;
-  const linked = JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
+async function linkedEnvironments() {
+  return JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
     environmentId: string;
     label: string;
     urls: string[];
   }>;
-  return linked.find((environment) =>
-    environment.urls.some((item) => URL.canParse(item) && new URL(item).origin === origin),
+}
+
+function address(value: string) {
+  const parsed = new URL(value);
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+async function linkedAt(url: string) {
+  const target = address(url);
+  return (await linkedEnvironments()).find((environment) =>
+    environment.urls.some((item) => URL.canParse(item) && address(item) === target),
+  );
+}
+
+function linkFile(workspaceId: string) {
+  return path.join(
+    homedir(),
+    ".config",
+    "gitterm",
+    "t3-links",
+    `${encodeURIComponent(workspaceId)}.id`,
   );
 }
 
@@ -188,8 +206,10 @@ async function linkedAt(url: string) {
  */
 export async function pairEnvironment(
   remote: Machine,
-  input: { url: string; cwd: string; access: string; name?: string },
+  input: { workspaceId: string; url: string; cwd: string; access: string; name?: string },
 ) {
+  const file = linkFile(input.workspaceId);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const paired = await remote.agent<{ pairingCode: string; projectId: string }>(T3_SCRIPT, "pair", {
     scopes: pairingScopes(input.access),
     cwd: input.cwd,
@@ -206,6 +226,12 @@ export async function pairEnvironment(
   ]);
   const linked = await linkedAt(input.url);
   if (!linked) throw new Error(`Linked ${input.url}, but T3 Code does not list it`);
+  try {
+    await writeFile(file, linked.environmentId, { mode: 0o600 });
+  } catch (error) {
+    await t3(["environment", "unlink", linked.environmentId]);
+    throw error;
+  }
   return {
     environmentId: linked.environmentId,
     /** The machine's name in T3 Code's "Continue on another machine". */
@@ -342,8 +368,15 @@ export async function openReturn(remote: Machine, input: { label?: string } = {}
   return { name: here.label, existing: false, closed: pipe.closed, close };
 }
 
-/** Unlinks the environment at url from this machine's T3 Code, if it is linked. */
-export async function unpairEnvironment(url: string) {
-  const linked = await linkedAt(url).catch(() => undefined);
-  if (linked) await t3(["environment", "unlink", linked.environmentId]);
+export async function unpairEnvironment(workspaceId: string, legacyUrl: () => Promise<string>) {
+  const file = linkFile(workspaceId);
+  const saved = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const id = saved ?? (await linkedAt(await legacyUrl()))?.environmentId;
+  if (!id) return;
+  await t3(["environment", "unlink", id]);
+  if ((await linkedEnvironments()).some((link) => link.environmentId === id))
+    throw new Error(`T3 Code still lists environment ${id}.`);
+  await rm(file, { force: true });
 }
