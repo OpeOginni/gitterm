@@ -163,3 +163,5 @@ In Pi, `gitterm setup` also installs GitTerm's Pi extension: type `/cloud` to mo
 ## T3 Code
 
 T3 Code moves threads between machines itself. Run `gitterm t3 link` in your project to create a T3 Code workspace linked to your T3 Code. It needs a Git repository with at least one commit, and is named `<project> · GitTerm` (`· 2` for the next one) unless you pass `--name`. Then right-click a thread, choose **Continue on another machine** and pick that name. `gitterm t3 unlink` asks which workspace to delete.
+
+If you already deleted the workspace and T3 Code still lists the link, run `gitterm t3 unlink <workspaceId>` on the machine where you linked it.

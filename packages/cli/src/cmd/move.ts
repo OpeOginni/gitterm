@@ -555,6 +555,7 @@ export async function runT3Link(
     const { url, directory } = await cloud.ready(workspaceId);
     reporter.progress("Linking it to your T3 Code");
     const linked = await pairEnvironment(cloud.machine(workspaceId), {
+      workspaceId,
       url,
       cwd: directory,
       access: args.access,
@@ -666,29 +667,42 @@ export async function runT3Unlink(args: JsonArgs & { workspaceId?: string; pause
       ? undefined
       : await chooseT3Workspace(args.pause ? "pause" : "unlink");
     const workspaceId = args.workspaceId ?? picked!.id;
+    const client = createGittermClient();
+    const workspace = args.pause
+      ? undefined
+      : (picked ?? (await client.workspaces.get(workspaceId)));
+    const terminated = workspace?.status === "terminated";
     const name = picked?.name ?? workspaceId;
     const movedBack =
+      !terminated &&
       !args.pause &&
       !args.json &&
       (await confirm(`Move threads on ${name} back to this machine first?`, true));
     if (movedBack) await bringBack(workspaceId, name);
     if (
+      !terminated &&
       !args.pause &&
       !args.json &&
       process.stdin.isTTY &&
       !(await confirm(`Delete ${name}? Work there that hasn't moved back is lost.`))
     )
       return console.log("Kept it.");
-    const client = createGittermClient();
-    const url = await client.workspaces.getRuntimeAccess(workspaceId).then(
-      (runtime) => runtime.url,
-      () => null,
-    );
-    if (url && !args.pause) await unpairEnvironment(url);
-    await gittermCloud(client).end(workspaceId, args.pause ? "pause" : "delete");
+    if (workspace) {
+      await unpairEnvironment(workspaceId, async () => {
+        if (!terminated) {
+          const runtime = await client.workspaces.getRuntimeAccess(workspaceId).catch((error) => {
+            if (!workspace.domain) throw error;
+          });
+          if (runtime?.url) return runtime.url;
+        }
+        if (workspace.domain) return `https://${workspace.domain}`;
+        throw new Error(`Cannot locate the T3 Code link for ${name}.`);
+      });
+    }
+    if (!terminated) await gittermCloud(client).end(workspaceId, args.pause ? "pause" : "delete");
     if (args.json) return printJson({ workspaceId, ended: args.pause ? "paused" : "deleted" });
     if (args.pause) return success("Paused the workspace.");
-    success("Unlinked and deleted the workspace.");
+    success(terminated ? "Removed the T3 Code link." : "Unlinked and deleted the workspace.");
     // The T3 Code app keeps its own connection to the workspace, which only the app can remove.
     console.log(
       chalk.dim(`  If T3 Code still lists ${name} under Settings → Environments, remove it there.`),
