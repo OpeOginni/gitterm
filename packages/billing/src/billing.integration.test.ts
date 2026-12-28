@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { db, eq } from "@gitterm/db";
+import { db, eq, sql } from "@gitterm/db";
 import { user } from "@gitterm/db/schema/auth";
 import { billingCredit, billingMachineRate, billingOverage } from "@gitterm/db/schema/billing";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
@@ -12,7 +12,7 @@ import { getMinutesUsedToday } from "./usage";
 import { closeEndedPeriods } from "./overage";
 import { creditOrder, debitRefund, revokeSubscription, syncSubscription } from "./auth";
 import { recordRefund } from "./analytics/payments";
-import { SIGNUP_CREDIT_CENTS } from "./credits";
+import { grantCredit, SIGNUP_CREDIT_CENTS } from "./credits";
 
 // Opt-in: runs only against an explicit, disposable database.
 const testUrl = process.env.BILLING_DATABASE_TEST_URL;
@@ -310,6 +310,56 @@ describe("managed billing", () => {
       }
     },
   );
+
+  integration("credit doesn't pay for compute a subscription covered", async () => {
+    const userId = await createUser();
+    const balance = async () => (await billing.getAccount(userId))?.credits?.balanceCents;
+    // Everything recorded so far happened this much longer ago.
+    const pass = async (count: number) => {
+      const interval = sql`make_interval(mins => ${count})`;
+      await db
+        .update(billingCredit)
+        .set({ createdAt: sql`${billingCredit.createdAt} - ${interval}` })
+        .where(eq(billingCredit.userId, userId));
+      await db
+        .update(usageSession)
+        .set({
+          startedAt: sql`${usageSession.startedAt} - ${interval}`,
+          stoppedAt: sql`${usageSession.stoppedAt} - ${interval}`,
+        })
+        .where(eq(usageSession.userId, userId));
+    };
+    const use = async (cents: number) => {
+      await pass(minutesFor(cents));
+      await addSession(userId, minutesFor(cents), 0);
+    };
+
+    expect(await balance()).toBe(SIGNUP_CREDIT_CENTS);
+    await use(100);
+    expect(await balance()).toBe(SIGNUP_CREDIT_CENTS - 100);
+
+    await subscribe(userId, "pro");
+    await use(1000);
+    await grantCredit({
+      userId,
+      amountCents: 2500,
+      kind: "purchase",
+      reference: `order:${randomUUID()}`,
+    });
+    await use(500);
+    await setPlan(userId, "credits", null, { source: "system", actor: "system", category: "paid" });
+    // Only what credit paid for before the subscription is gone.
+    expect(await balance()).toBe(SIGNUP_CREDIT_CENTS - 100 + 2500);
+    await use(200);
+    expect(await balance()).toBe(SIGNUP_CREDIT_CENTS - 100 + 2500 - 200);
+  });
+
+  integration("an account that starts on a subscription still gets its signup credit", async () => {
+    const userId = await createUser();
+    await subscribe(userId, "pro");
+    await setPlan(userId, "free", null, { source: "system", actor: "system", category: "free" });
+    expect((await billing.getAccount(userId))?.credits?.balanceCents).toBe(SIGNUP_CREDIT_CENTS);
+  });
 
   integration("spends paid plans' included compute at each size's price", async () => {
     const userId = await createUser();

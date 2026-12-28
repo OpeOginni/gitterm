@@ -5,7 +5,8 @@ import { billingAccountEvent } from "@gitterm/db/schema/billing-analytics";
 import { ensureSubject } from "./analytics/subjects";
 import { currentPlanTerms, ensurePlanVersion } from "./analytics/plan-versions";
 import { getFreeDailyMinuteLimit } from "./free-limit";
-import { toPlanId, type PlanId } from "./plans";
+import { resumeCredit, settleCreditUsage } from "./credits";
+import { PLANS, toPlanId, type PlanId } from "./plans";
 
 /** How an account got its plan. An admin-assigned plan is not evidence of payment. */
 export type CommercialCategory =
@@ -247,6 +248,11 @@ export async function setPlan(
       .onConflictDoUpdate({ target: billingAccount.userId, set: values })
       .returning();
     const after = toAccount(row!);
+    // Each hour of compute is paid once: by the subscription while there is one, else by credit.
+    const wasPrepaid = PLANS[before?.plan ?? "free"].prepaid;
+    const isPrepaid = PLANS[after.plan].prepaid;
+    if (wasPrepaid && !isPrepaid) await settleCreditUsage(tx, userId, now);
+    if (!wasPrepaid && isPrepaid) await resumeCredit(tx, userId, now);
     if (!analyticsId) return true;
 
     const eventType =
