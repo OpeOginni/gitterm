@@ -169,10 +169,9 @@ async function getStandings(
         userId: account.userId,
         start: periods.get(account.userId)!.start,
       })),
-      // Credit pays for compute from the first grant on.
       ...prepaid.map((account) => ({
         userId: account.userId,
-        start: credits.get(account.userId)!.firstAt,
+        start: credits.get(account.userId)!.since,
       })),
     ],
     now,

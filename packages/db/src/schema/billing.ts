@@ -105,7 +105,9 @@ export const billingOverage = pgTable(
 
 /**
  * Prepaid credit, in cents: purchases and the signup credit add, refunds subtract. A user's
- * balance is the sum minus their compute since their first credit, at list prices.
+ * balance is the sum minus their compute since their first credit, at list prices. A
+ * subscription pays for its own compute: when one starts, `usage` subtracts what was spent
+ * until then, and when it ends, `plan_ended` (always 0) marks where credit pays again.
  * `reference` makes each grant happen once (`signup:<user>`, `order:<id>`, `refund:<id>`).
  */
 export const billingCredit = pgTable(
@@ -116,7 +118,9 @@ export const billingCredit = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     amountCents: integer("amount_cents").notNull(),
-    kind: text("kind").$type<"signup" | "purchase" | "refund" | "admin">().notNull(),
+    kind: text("kind")
+      .$type<"signup" | "purchase" | "refund" | "admin" | "usage" | "plan_ended">()
+      .notNull(),
     reference: text("reference").notNull().unique(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
