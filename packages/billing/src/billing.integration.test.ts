@@ -10,7 +10,7 @@ import { PLANS, type PlanId } from "./plans";
 import { setPlan } from "./accounts";
 import { getMinutesUsedToday } from "./usage";
 import { closeEndedPeriods } from "./overage";
-import { creditOrder, debitRefund } from "./auth";
+import { creditOrder, debitRefund, revokeSubscription, syncSubscription } from "./auth";
 import { recordRefund } from "./analytics/payments";
 import { SIGNUP_CREDIT_CENTS } from "./credits";
 
@@ -259,6 +259,55 @@ describe("managed billing", () => {
       expect((await billing.getAccount(userId))?.credits?.creditedCents).toBe(
         SIGNUP_CREDIT_CENTS + 3000,
       );
+    },
+  );
+
+  (creditsProduct && process.env.POLAR_PRO_PRODUCT_ID ? integration : test.skip)(
+    "credits bought during a legacy subscription unlock Credits once it ends, not before",
+    async () => {
+      const at = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
+      const purchase = (userId: string) =>
+        creditOrder({
+          id: `order-${randomUUID()}`,
+          currency: "usd",
+          paid: true,
+          product_id: creditsProduct!,
+          net_amount: 2500,
+          created_at: at(5),
+          customer: { external_id: userId },
+        } as unknown as Parameters<typeof creditOrder>[0]);
+      const subscriptionOf = (userId: string, modifiedDay: number) =>
+        ({
+          id: `sub-${userId}`,
+          status: "active",
+          product_id: process.env.POLAR_PRO_PRODUCT_ID,
+          current_period_start: at(1),
+          current_period_end: at(31),
+          created_at: at(1),
+          modified_at: at(modifiedDay),
+          customer: { external_id: userId },
+        }) as unknown as Parameters<typeof syncSubscription>[0];
+      const planOf = async (userId: string) => (await billing.getEntitlements(userId)).plan;
+
+      const buyer = await createUser();
+      await syncSubscription(subscriptionOf(buyer, 1));
+      await purchase(buyer);
+      expect(await planOf(buyer)).toBe("pro");
+      await revokeSubscription(subscriptionOf(buyer, 10));
+      expect(await planOf(buyer)).toBe("credits");
+
+      // Without a purchase it ends on Free.
+      const other = await createUser();
+      await syncSubscription(subscriptionOf(other, 1));
+      await revokeSubscription(subscriptionOf(other, 10));
+      expect(await planOf(other)).toBe("free");
+
+      // A purchase handled together with a new subscription doesn't replace it.
+      for (let round = 0; round < 20; round++) {
+        const both = await createUser();
+        await Promise.all([purchase(both), syncSubscription(subscriptionOf(both, 1))]);
+        expect(await planOf(both)).toBe("pro");
+      }
     },
   );
 
