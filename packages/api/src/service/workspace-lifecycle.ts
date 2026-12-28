@@ -1,5 +1,5 @@
 import type { SQL } from "drizzle-orm";
-import { and, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "@gitterm/db";
+import { and, db, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { finalizeWorkspaceAgentRuns } from "./agent-run";
@@ -25,8 +25,9 @@ export function notBeingCreated(now = new Date()): SQL {
 
 /**
  * Apply a provider's own pause, resume, or termination of the matching workspaces. Providers
- * retry deliveries, so a pause that predates newer activity is ignored, and a pause only
- * applies to running workspaces. A termination can't be undone, so it always applies, except
+ * deliver late, twice and out of order, so a pause or resume older than the newest one reported
+ * is ignored, as is a pause that predates newer activity. A pause only applies to running
+ * workspaces. A termination can't be undone, so it always applies, except
  * to a workspace still being created.
  */
 export async function settleProviderLifecycleEvent({
@@ -40,20 +41,27 @@ export async function settleProviderLifecycleEvent({
   eventDate: Date;
   stopped?: SandboxStopped;
 }) {
-  const eventIsCurrent = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
+  const afterActivity = sql`coalesce(${workspace.lastActiveAt}, ${workspace.startedAt}) <= ${eventDate.toISOString()}::timestamp`;
   const now = new Date();
   // Lifecycle timestamps are clamped so future clock skew can't block later updates.
   const stampedAt = eventDate > now ? now : eventDate;
 
+  const notNewer = or(isNull(workspace.providerEventAt), lte(workspace.providerEventAt, stampedAt));
+  // Recorded before it is applied, and even when it changes nothing (a resume that arrives
+  // before its pause), so an older report handled later or at the same time is dropped.
+  if (kind !== "terminated")
+    await db.update(workspace).set({ providerEventAt: stampedAt }).where(and(where, notNewer));
+
   if (kind === "resumed") {
     // A Gitterm restart leaves some providers' workspaces pending until this event, stamped
-    // when the sandbox resumed: before the restart recorded its activity, so `eventIsCurrent`
+    // when the sandbox resumed: before the restart recorded its activity, so `afterActivity`
     // would drop it. A started workspace is only taken over once no operation holds it.
     const stampedIso = stampedAt.toISOString();
     const eventIso = eventDate.toISOString();
     const resumed = await updateWorkspaceStatusAndInvalidate(
       and(
         where,
+        notNewer,
         or(
           // A paused workspace (including plain sandboxes without an upstreamUrl) only resumes
           // from an event at least as new as the recorded pause; otherwise a retried resume
@@ -106,7 +114,7 @@ export async function settleProviderLifecycleEvent({
           inArray(workspace.status, ["pending", "running", "paused"]),
           notBeingCreated(now),
         )
-      : and(where, eq(workspace.status, "running"), eventIsCurrent),
+      : and(where, notNewer, eq(workspace.status, "running"), afterActivity),
     terminate
       ? { status: "terminated", terminatedAt: eventDate, externalInstanceId: "", updatedAt: now }
       : { status: "paused", pausedAt: eventDate, updatedAt: stampedAt },

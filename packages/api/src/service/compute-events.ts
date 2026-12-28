@@ -156,15 +156,7 @@ async function handleLifecycle(type: "sandbox.paused" | "sandbox.terminated", ev
       event.data?.stopped ?? (event.data?.reason === "error" ? { reason: "error" } : undefined),
   });
 
-  for (const record of updated) {
-    WORKSPACE_EVENTS.emitStatus({
-      workspaceId: record.id,
-      status: record.status,
-      updatedAt: new Date(record.updatedAt),
-      userId: record.userId,
-      workspaceDomain: record.workspaceDomain,
-    });
-  }
+  WORKSPACE_EVENTS.emitUpdated(updated);
 }
 
 async function deliver(event: ComputeEvent) {

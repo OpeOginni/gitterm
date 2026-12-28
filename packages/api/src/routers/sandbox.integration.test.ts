@@ -1170,6 +1170,37 @@ integration(
   },
 );
 
+integration("pauses and resumes end in the provider's latest state in any order", async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+  const pause = { type: "paused", at: minutesAgo(5) } as const;
+  const resume = { type: "resumed", at: minutesAgo(4) } as const;
+  const pauseAgain = { type: "paused", at: minutesAgo(3) } as const;
+  for (const { delivered, status } of [
+    { delivered: [resume, pause], status: "running" },
+    { delivered: [pause, pauseAgain, resume], status: "paused" },
+    { delivered: [pauseAgain, resume, pause], status: "paused" },
+  ]) {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "any-order", lifetimeMinutes: 5 });
+    const [row] = await db
+      .update(workspace)
+      .set({ startedAt: minutesAgo(10), lastActiveAt: minutesAgo(10) })
+      .where(eq(workspace.id, sandbox.id))
+      .returning();
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    for (const event of delivered) await e2bWebhook(providerId, event.type, event.at);
+    const [settled] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+    expect(settled!.status).toBe(status as "running" | "paused");
+    const sessions = await db
+      .select()
+      .from(usageSession)
+      .where(eq(usageSession.workspaceId, sandbox.id));
+    expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(
+      status === "running" ? 1 : 0,
+    );
+  }
+});
+
 integration("a sandbox is provisioned at the machine profile it is billed at", async () => {
   await terminateAll(userId);
   machineAccess = "smallest";

@@ -170,6 +170,11 @@ export const workspace = pgTable(
      * Reconciling with the provider leaves the workspace to it until this passes.
      */
     operationLeaseUntil: timestamp("operation_lease_until"),
+    /**
+     * When the newest pause or resume the provider reported happened, applied or not. Providers
+     * deliver late, twice and out of order; an older report no longer says anything.
+     */
+    providerEventAt: timestamp("provider_event_at"),
     /** Caller-supplied public image (registry reference or E2B template) used instead of the catalog image. */
     customImage: text("custom_image"),
     reservedSubdomain: text("reserved_subdomain"), // paid feature for custom subdomains

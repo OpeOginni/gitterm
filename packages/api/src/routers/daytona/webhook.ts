@@ -18,15 +18,7 @@ export const daytonaWebhookRouter = router({
         webhookSignature: ctx.daytonaWebhookSignature ?? "",
       });
 
-      for (const record of result.updated) {
-        WORKSPACE_EVENTS.emitStatus({
-          workspaceId: record.id,
-          status: record.status,
-          updatedAt: new Date(record.updatedAt),
-          userId: record.userId,
-          workspaceDomain: record.workspaceDomain,
-        });
-      }
+      WORKSPACE_EVENTS.emitUpdated(result.updated);
 
       return result;
     } catch (error) {

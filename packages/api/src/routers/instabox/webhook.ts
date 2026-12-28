@@ -16,15 +16,7 @@ export const instaboxWebhookRouter = router({
         signature: ctx.instaboxWebhookSignature ?? "",
       });
 
-      for (const record of result.updated) {
-        WORKSPACE_EVENTS.emitStatus({
-          workspaceId: record.id,
-          status: record.status,
-          updatedAt: new Date(record.updatedAt),
-          userId: record.userId,
-          workspaceDomain: record.workspaceDomain,
-        });
-      }
+      WORKSPACE_EVENTS.emitUpdated(result.updated);
       return result;
     } catch (error) {
       console.error("[instabox-webhook] processing failed", {

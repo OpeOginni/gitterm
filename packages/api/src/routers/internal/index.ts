@@ -369,22 +369,14 @@ export const internalRouter = router({
               // Only a confirmed or explained stop is settled: some providers report a failed
               // lookup as gone.
               if (live.status === "paused" || (live.status === "terminated" && live.stopped)) {
-                const [settled] = await settleProviderLifecycleEvent({
+                const settled = await settleProviderLifecycleEvent({
                   where: eq(workspace.id, ws.id),
                   kind: live.status,
                   eventDate: new Date(),
                   stopped: live.stopped,
                 });
-                if (settled) {
-                  paused++;
-                  WORKSPACE_EVENTS.emitStatus({
-                    workspaceId: settled.id,
-                    status: settled.status,
-                    updatedAt: settled.updatedAt,
-                    userId: settled.userId,
-                    workspaceDomain: settled.workspaceDomain,
-                  });
-                }
+                paused += settled.length;
+                WORKSPACE_EVENTS.emitUpdated(settled);
                 return;
               }
               if (live.status !== "running") return;
