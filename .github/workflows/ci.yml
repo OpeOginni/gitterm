@@ -61,6 +61,64 @@ jobs:
       - name: Typecheck
         run: bun run check-types
 
+  database:
+    name: Database tests
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: gitterm_test
+          POSTGRES_PASSWORD: password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: &database postgresql://postgres:password@localhost:5432/gitterm_test
+      WORKSPACE_DATABASE_TEST_URL: *database
+      SANDBOX_DATABASE_TEST_URL: *database
+      BOT_DATABASE_TEST_URL: *database
+      BILLING_DATABASE_TEST_URL: *database
+      COMPUTE_ACCOUNTS_DATABASE_TEST_URL: *database
+      REDIS_URL: &redis redis://localhost:6379
+      REDIS_COORDINATION_TEST_URL: *redis
+      # The products the billing tests send in webhooks.
+      POLAR_STARTER_PRODUCT_ID: starter-product
+      POLAR_PRO_PRODUCT_ID: pro-product
+      POLAR_GROWTH_PRODUCT_ID: growth-product
+      POLAR_CREDITS_PRODUCT_ID: credits-product
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      # The server writes the browser terminal's built page to workspaces.
+      - name: Build packages
+        run: bunx turbo -F @gitterm/cli -F @gitterm/opencode -F @gitterm/terminal build
+      - name: Migrate and seed
+        run: |
+          bun packages/db/src/migrate-cli.ts --prod
+          bun packages/db/src/seed-cli.ts --prod
+      # Every test file that needs one of the databases above; the others run in `checks`.
+      - name: Test
+        run: bun test $(git grep -l '_TEST_URL' -- 'packages/*.test.ts')
+
   agents:
     # Pinned: the versions GitTerm ships. Latest: each agent's newest release, to warn early.
     name: Agent compatibility (${{ matrix.channel }})
