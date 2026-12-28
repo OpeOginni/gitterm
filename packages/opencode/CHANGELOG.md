@@ -1,5 +1,11 @@
 # @gitterm/opencode
 
+## 0.7.2
+
+### Patch Changes
+
+- 9e95f00: When your GitTerm login expires, OpenCode tells you once and stops retrying it. After `gitterm login`, sandboxes work again without restarting OpenCode.
+
 ## 0.7.1
 
 ### Patch Changes

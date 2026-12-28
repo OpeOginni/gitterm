@@ -403,7 +403,7 @@
     },
     "packages/opencode": {
       "name": "@gitterm/opencode",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "dependencies": {
         "@opencode/client": "^2.3.0",
         "busboy": "^1.6.0",
@@ -455,7 +455,7 @@
     },
     "packages/sdk": {
       "name": "@gitterm/sdk",
-      "version": "0.27.1",
+      "version": "0.27.2",
       "dependencies": {
         "@blaxel/core": "^0.3.42",
         "@boatdev/sdk": "^1.16.1",
