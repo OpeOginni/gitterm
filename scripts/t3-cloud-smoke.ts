@@ -158,10 +158,12 @@ try {
     );
     return { exitCode, stdout };
   });
+  process.env.HOME = root;
   process.env.T3CODE_HOME = localBase;
   process.env.T3CODE_CLI_PATH = t3bin;
   const { pairEnvironment, unpairEnvironment } = await import("../packages/move/src/agents/t3");
 
+  const workspaceId = crypto.randomUUID();
   const cases = [
     { name: "a cloned repository", label: "repo · GitTerm", checkout: repo, cwd: cloudRepo },
     {
@@ -175,6 +177,7 @@ try {
     console.log(`# Move ${name}`);
     // As `gitterm t3 link` does: pair the workspace and link it here.
     const environment = await pairEnvironment(cloud, {
+      workspaceId,
       url: cloudUrl,
       cwd,
       access: "full-access",
@@ -197,7 +200,9 @@ try {
     check(existsSync(join(there, "notes.txt")), "the uncommitted file is there");
   }
 
-  await unpairEnvironment(cloudUrl);
+  await unpairEnvironment(workspaceId, async () => {
+    throw new Error("Unlink should use the saved environment ID");
+  });
   const links = JSON.parse(await t3(localBase, "environment", "list", "--json")) as unknown[];
   check(links.length === 0, "unlinked");
   console.log("PASS");
