@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { db, eq, inArray, sql } from "@gitterm/db";
 import { billingAccount } from "@gitterm/db/schema/billing";
 import { billingAccountEvent } from "@gitterm/db/schema/billing-analytics";
@@ -146,9 +147,8 @@ async function insertAccountEvent(
       periodEnd: after.periodEnd,
       subscriptionId: after.subscriptionId,
       provenance: change.provenance ?? "observed",
-      idempotencyKey:
-        change.idempotencyKey ??
-        `${change.source}:${analyticsId}:${eventType}:${now.toISOString()}`,
+      // Without a key every change counts, even two in the same millisecond.
+      idempotencyKey: change.idempotencyKey ?? `${change.source}:${randomUUID()}`,
       metadata: change.metadata ?? null,
     })
     .onConflictDoNothing({ target: billingAccountEvent.idempotencyKey });
