@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.27.2
+
+### Patch Changes
+
+- 9e95f00: When your GitTerm login expires, OpenCode tells you once and stops retrying it. After `gitterm login`, sandboxes work again without restarting OpenCode.
+
 ## 0.27.1
 
 ### Patch Changes
