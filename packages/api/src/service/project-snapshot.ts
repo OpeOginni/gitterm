@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
-import { and, db, desc, eq, gt, isNotNull, isNull, ne, or, sql } from "@gitterm/db";
+import { and, db, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace } from "@gitterm/db/schema/workspace";
 import { PROJECT_SNAPSHOT_PROVIDERS, type ProjectSnapshotProvider } from "../providers/compute";
@@ -150,9 +150,50 @@ export async function projectSnapshotStatus(
 }
 
 /**
+ * Adds the row of a snapshot about to be saved. With a plan limit, the user's snapshots are
+ * counted under a per-user lock first, so parallel saves can't pass it.
+ */
+export async function reserveSnapshot(
+  values: typeof sandboxSnapshot.$inferInsert & { userId: string },
+  limit: number | null,
+): Promise<SnapshotRow> {
+  const { userId, repositoryUrl, cloudProviderId } = values;
+  return db.transaction(async (tx) => {
+    if (limit !== null) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
+      const [{ count }] = (await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(sandboxSnapshot)
+        .where(
+          and(
+            eq(sandboxSnapshot.userId, userId),
+            isNull(sandboxSnapshot.providerConnectionId),
+            or(
+              isNotNull(sandboxSnapshot.externalSnapshotId),
+              gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
+            ),
+            // The project snapshot this save replaces does not take a second slot.
+            repositoryUrl
+              ? sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`
+              : undefined,
+          ),
+        )) as [{ count: number }];
+      if (count >= limit)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `You've reached your plan limit of ${limit} snapshots. Delete one first.`,
+        });
+    }
+    const [created] = await tx.insert(sandboxSnapshot).values(values).returning();
+    return created!;
+  });
+}
+
+/**
  * Keeps a running workspace's disk as the snapshot for its repository, replacing the one
- * saved before. The workspace is prepared first: its agent is stopped and its credentials
- * and conversations are removed, so the caller must delete the workspace afterwards.
+ * saved before, and returns the one kept. The workspace is prepared first: its agent is
+ * stopped and its credentials and conversations are removed, so the caller must delete the
+ * workspace afterwards.
  */
 export async function saveProjectSnapshot(
   row: WorkspaceRow,
@@ -178,44 +219,18 @@ export async function saveProjectSnapshot(
   const { userId, repositoryUrl, cloudProviderId, providerConnectionId } = row;
   const project = sameProject(userId, repositoryUrl, cloudProviderId, providerConnectionId);
 
-  const pending = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
-    if (limit !== null) {
-      // The one this save replaces does not take a second slot.
-      const [{ count }] = (await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(sandboxSnapshot)
-        .where(
-          and(
-            eq(sandboxSnapshot.userId, userId),
-            isNull(sandboxSnapshot.providerConnectionId),
-            or(
-              isNotNull(sandboxSnapshot.externalSnapshotId),
-              gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
-            ),
-            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`,
-          ),
-        )) as [{ count: number }];
-      if (count >= limit)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: `You've reached your plan limit of ${limit} snapshots. Delete one first.`,
-        });
-    }
-    const [created] = await tx
-      .insert(sandboxSnapshot)
-      .values({
-        userId,
-        cloudProviderId,
-        machineProfileId: row.machineProfileId,
-        label: repositoryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, ""),
-        repositoryUrl,
-        imageId: row.imageId,
-        providerConnectionId,
-      })
-      .returning();
-    return created!;
-  });
+  const pending = await reserveSnapshot(
+    {
+      userId,
+      cloudProviderId,
+      machineProfileId: row.machineProfileId,
+      label: repositoryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, ""),
+      repositoryUrl,
+      imageId: row.imageId,
+      providerConnectionId,
+    },
+    limit,
+  );
 
   let external: string;
   try {
@@ -249,18 +264,27 @@ export async function saveProjectSnapshot(
       throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
     throw error;
   }
-  const [saved] = await db
+  await db
     .update(sandboxSnapshot)
     .set({ externalSnapshotId: external })
-    .where(eq(sandboxSnapshot.id, pending.id))
-    .returning();
+    .where(eq(sandboxSnapshot.id, pending.id));
 
-  // One per repository and provider: the older ones go. A provider that refuses keeps its
-  // row, so the snapshot stays listed and can be deleted by hand.
-  const older = await db
+  // One per repository and provider: the newest stays, whichever save finishes last, so saves
+  // at the same time agree on it. One still being saved is left alone. A provider that refuses
+  // keeps its row, so the snapshot stays listed and can be deleted by hand.
+  const [kept, ...older] = await db
     .select()
     .from(sandboxSnapshot)
-    .where(and(project, ne(sandboxSnapshot.id, pending.id)));
+    .where(
+      and(
+        project,
+        or(
+          isNotNull(sandboxSnapshot.externalSnapshotId),
+          lte(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
+        ),
+      ),
+    )
+    .orderBy(desc(sandboxSnapshot.createdAt), desc(sandboxSnapshot.id));
   for (const stale of older) {
     try {
       if (stale.externalSnapshotId) {
@@ -276,7 +300,7 @@ export async function saveProjectSnapshot(
       console.error("Could not delete a replaced project snapshot", stale.id, error);
     }
   }
-  return saved!;
+  return kept!;
 }
 
 /** The provider key of a workspace's cloud provider. */

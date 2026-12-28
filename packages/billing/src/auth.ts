@@ -2,8 +2,14 @@ import { polar, portal, webhooks } from "@polar-sh/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import type { models } from "@polar-sh/sdk/2026-10";
 import env from "@gitterm/env/auth";
-import { getAccount, recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
-import { ensureSignupCredits, getPurchaser, grantCredit, reconcileRefunds } from "./credits";
+import { recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
+import {
+  ensureSignupCredits,
+  getPurchaser,
+  grantCredit,
+  hasPurchasedCredits,
+  reconcileRefunds,
+} from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
 import { getPlanForProduct, isCreditsProduct, polarClient } from "./polar";
 
@@ -86,7 +92,7 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
     console.warn("[polar] Subscription revoked but no external_id (userId)");
     return;
   }
-  // Access has ended - downgrade to free.
+  // Access has ended - downgrade to free, or to the credits bought meanwhile.
   console.log(`[polar] Subscription revoked: user=${userId} - downgrading to free`);
   await setPlan(userId, "free", null, {
     source: "polar_webhook",
@@ -98,6 +104,12 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
     occurredAt: changedAt(subscription, new Date()),
     idempotencyKey: subscriptionKey("revoked", subscription),
   });
+  if (await hasPurchasedCredits(userId))
+    await unlockCredits(
+      userId,
+      changedAt(subscription, new Date()),
+      subscriptionKey("credits", subscription),
+    );
 }
 
 const saveOrder = (order: PolarOrder) =>
@@ -117,13 +129,22 @@ export async function creditOrder(order: PolarOrder): Promise<void> {
   });
   if (!granted && (await getPurchaser(order.id)) !== userId) return;
   await reconcileRefunds(order.id, userId);
-  if ((await getAccount(userId)).plan !== "free") return;
+  await unlockCredits(userId, new Date(order.created_at), `polar:order:${order.id}:credits`);
+}
+
+/**
+ * Moves a Free account to the Credits plan. A legacy subscription keeps its plan until it ends.
+ * A purchase and a revocation both call this after recording theirs, so whichever is handled
+ * last sees the other.
+ */
+async function unlockCredits(userId: string, occurredAt: Date, idempotencyKey: string) {
   await setPlan(userId, "credits", null, {
     source: "polar_webhook",
     actor: "payment_provider",
     category: "paid",
-    occurredAt: new Date(order.created_at),
-    idempotencyKey: `polar:order:${order.id}:credits`,
+    onlyFrom: "free",
+    occurredAt,
+    idempotencyKey,
   });
 }
 

@@ -202,7 +202,8 @@ function staleSubscriptionEvent(
 /**
  * Change a user's plan and record why. A null period bills by calendar month
  * (e.g. admin-assigned plans). The event type is derived from what changed
- * unless given. Returns false when a subscription event was stale and ignored.
+ * unless given. Returns false when it was not applied: a stale subscription event, or an
+ * account that isn't on the `onlyFrom` plan.
  */
 export async function setPlan(
   userId: string,
@@ -213,11 +214,14 @@ export async function setPlan(
     subscriptionId?: string | null;
     subscription?: SubscriptionEvent;
     eventType?: AccountEventType;
+    /** Only change an account on this plan, checked on the locked row. */
+    onlyFrom?: PlanId;
   },
 ): Promise<boolean> {
   const analyticsId = await ensureSubject(userId);
   return db.transaction(async (tx) => {
     const before = await lockAccount(tx, userId);
+    if (change.onlyFrom && (before?.plan ?? "free") !== change.onlyFrom) return false;
     if (change.subscription) {
       const stale = staleSubscriptionEvent(before, change.subscription, period?.start ?? null);
       if (stale) {

@@ -71,6 +71,8 @@ let planAlwaysOn = true;
 const savedSnapshots: string[] = [];
 const deletedSnapshots: string[] = [];
 let failSnapshots = false;
+/** Runs inside the fake provider's snapshot call. */
+let duringSnapshot: ((machineId: string) => Promise<void>) | undefined;
 let machineAccess: "any" | "smallest" = "any";
 /** What each create asked the provider for. */
 const requested = new Map<
@@ -180,8 +182,9 @@ beforeAll(async () => {
       return { url: `https://${port}-fake.e2b.app`, headers: previewHeaders };
     },
     snapshots: {
-      async create(_id: string, name: string) {
+      async create(id: string, name: string) {
         await new Promise((resolve) => setTimeout(resolve, 20));
+        await duringSnapshot?.(id);
         if (failSnapshots) throw new SandboxProviderError("provider", "E2B failed to snapshot.");
         savedSnapshots.push(name);
         return `e2b-${name}`;
@@ -2081,7 +2084,7 @@ integration(
       const refused = results.find(
         (result) => result.status === "rejected",
       ) as PromiseRejectedResult;
-      expect(String(refused.reason)).toContain("plan limit of 2 sandbox snapshots");
+      expect(String(refused.reason)).toContain("plan limit of 2 snapshots");
       // Provider names come from Gitterm's ids, never from the caller's label.
       expect(savedSnapshots.every((name) => /^gitterm-[0-9a-f-]{36}$/.test(name))).toBe(true);
 
@@ -2275,6 +2278,87 @@ integration(
       failSnapshots = false;
       snapshotLimit = null;
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+    }
+  },
+);
+
+integration(
+  "two workspaces of one repository saved at once both finish, and one snapshot is kept",
+  async () => {
+    const { image, agentType } = await import("@gitterm/db/schema/cloud");
+    const [e2b] = await db.select().from(cloudProvider).where(eq(cloudProvider.providerKey, "e2b"));
+    const [opencode] = await db
+      .select({ id: image.id })
+      .from(image)
+      .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
+      .where(eq(agentType.key, "opencode"));
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    // The provider may finish either save first.
+    for (const finishesFirst of ["started-first", "started-second"]) {
+      const repositoryUrl = `https://github.com/acme/both-${randomUUID().slice(0, 8)}`;
+      const saving = new Map<string, PromiseWithResolvers<void>>();
+      const reached = new Map<string, PromiseWithResolvers<void>>();
+      for (const machine of ["started-first", "started-second"]) {
+        saving.set(machine, Promise.withResolvers());
+        reached.set(machine, Promise.withResolvers());
+      }
+      duringSnapshot = async (machine) => {
+        reached.get(machine)!.resolve();
+        await saving.get(machine)!.promise;
+      };
+      savedSnapshots.length = 0;
+      deletedSnapshots.length = 0;
+      try {
+        const deletions = new Map<string, Promise<{ snapshot: { id: string } | null }>>();
+        for (const machine of saving.keys()) {
+          const id = randomUUID();
+          await db.insert(workspace).values({
+            id,
+            userId,
+            externalInstanceId: `sandbox:e2b:${machine}`,
+            imageId: opencode!.id,
+            cloudProviderId: e2b!.id,
+            repositoryUrl,
+            domain: "",
+            status: "running",
+            startedAt: new Date(),
+            updatedAt: new Date(),
+          });
+          deletions.set(
+            machine,
+            workspaces.deleteWorkspace({ workspaceId: id, saveSnapshot: true }),
+          );
+          await reached.get(machine)!.promise;
+        }
+        const finishesLast = [...saving.keys()].find((machine) => machine !== finishesFirst)!;
+        saving.get(finishesFirst)!.resolve();
+        await deletions.get(finishesFirst);
+        saving.get(finishesLast)!.resolve();
+        const last = await deletions.get(finishesLast)!;
+
+        const kept = await db
+          .select()
+          .from(sandboxSnapshot)
+          .where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+        expect(kept).toHaveLength(1);
+        expect(last.snapshot).toEqual({ id: kept[0]!.id });
+        // The provider holds that one and nothing else.
+        const held = savedSnapshots
+          .map((name) => `e2b-${name}`)
+          .filter((id) => !deletedSnapshots.includes(id));
+        expect(savedSnapshots).toHaveLength(2);
+        expect(held).toEqual([kept[0]!.externalSnapshotId!]);
+        const rows = await db
+          .select({ status: workspace.status })
+          .from(workspace)
+          .where(eq(workspace.repositoryUrl, repositoryUrl));
+        expect(rows.map((row) => row.status)).toEqual(["terminated", "terminated"]);
+      } finally {
+        duringSnapshot = undefined;
+        await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+      }
     }
   },
 );

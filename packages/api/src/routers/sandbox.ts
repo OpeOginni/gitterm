@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { on } from "node:events";
 import z from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, db, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "@gitterm/db";
+import { and, asc, db, desc, eq, inArray, isNotNull, ne, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image, machineProfile } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace, workspaceTermination } from "@gitterm/db/schema/workspace";
 import {
@@ -42,6 +42,7 @@ import { createUsageSession } from "../utils/metering";
 import { recordWorkspaceActivity } from "../service/workspace-activity";
 import { getIdleTimeoutMinutes } from "../service/config/system-config";
 import { processWorkspaceTermination } from "../service/workspace-termination";
+import { reserveSnapshot } from "../service/project-snapshot";
 import {
   invalidateWorkspaceCacheAfterMutation,
   updateWorkspaceByIdAndInvalidate,
@@ -154,9 +155,6 @@ async function toTRPCError(error: unknown, account?: SandboxAccount): Promise<un
   }
   return error;
 }
-
-/** A snapshot still being saved after this long was abandoned; it stops counting. */
-const SNAPSHOT_SAVE_WINDOW_MS = 60 * 60_000;
 
 function presentSnapshot(row: typeof sandboxSnapshot.$inferSelect, provider: SandboxProviderKey) {
   return {
@@ -1025,43 +1023,16 @@ export const sandboxRouter = router({
           code: "FORBIDDEN",
           message: "Your plan doesn't include sandbox snapshots. Upgrade to save them.",
         });
-      // Counted and reserved under a per-user lock, so parallel saves can't pass the limit.
-      const pending = await db.transaction(async (tx) => {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`,
-        );
-        if (maxSnapshots !== null) {
-          const [{ count }] = (await tx
-            .select({ count: sql<number>`count(*)::int` })
-            .from(sandboxSnapshot)
-            .where(
-              and(
-                eq(sandboxSnapshot.userId, userId),
-                isNull(sandboxSnapshot.providerConnectionId),
-                or(
-                  isNotNull(sandboxSnapshot.externalSnapshotId),
-                  gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
-                ),
-              ),
-            )) as [{ count: number }];
-          if (count >= maxSnapshots)
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: `You've reached your plan limit of ${maxSnapshots} sandbox snapshots. Delete one first.`,
-            });
-        }
-        const [created] = await tx
-          .insert(sandboxSnapshot)
-          .values({
-            userId,
-            cloudProviderId: row.workspace.cloudProviderId!,
-            machineProfileId: row.workspace.machineProfileId,
-            label: input.label,
-            providerConnectionId: row.workspace.providerConnectionId,
-          })
-          .returning();
-        return created!;
-      });
+      const pending = await reserveSnapshot(
+        {
+          userId,
+          cloudProviderId: row.workspace.cloudProviderId!,
+          machineProfileId: row.workspace.machineProfileId,
+          label: input.label,
+          providerConnectionId: row.workspace.providerConnectionId,
+        },
+        maxSnapshots,
+      );
       let external: string;
       try {
         // Provider snapshot names are shared across the deployment's account; ids are unique.
