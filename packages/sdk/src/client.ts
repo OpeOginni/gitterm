@@ -575,7 +575,7 @@ function toGittermError(serverUrl: string, error: unknown): GittermError {
     return new GittermError(
       code,
       code === "UNAUTHORIZED"
-        ? `${error.message}. Check your GitTerm API token, or create a new one in the dashboard.`
+        ? `${error.message}. Run: gitterm login, or replace your API token if you set one.`
         : error.message,
       status,
     );

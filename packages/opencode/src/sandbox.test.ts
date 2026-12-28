@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { saveConfig } from "@gitterm/sdk";
 
 const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
@@ -41,6 +42,8 @@ const jobView = (status: string) => ({
 let previews = "either";
 /** Account resolutions that fail first, like a GitTerm server that is down at startup. */
 let resolveFailures = 0;
+let resolveError: Error | undefined;
+let resolves = 0;
 const actual = await import("@gitterm/sdk/sandbox");
 // Kept before mocking: mock.module also replaces it on `actual`.
 const realResolve = actual.resolveSandboxAccount;
@@ -66,6 +69,8 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     };
   },
   resolveSandboxAccount: async (...args: Parameters<typeof realResolve>) => {
+    resolves++;
+    if (resolveError) throw resolveError;
     if (resolveFailures > 0) {
       resolveFailures--;
       throw new Error("connect ECONNREFUSED");
@@ -193,7 +198,7 @@ async function createSandbox(options: Record<string, unknown>, input: Record<str
   };
   // One account inline, as most users write it.
   const settings = { provider: "e2b", apiKey: "k", ...options };
-  await registerSandboxTools(ctx as never, settings as never);
+  await registerSandboxTools(ctx as never, settings as never, () => {});
   created.length = 0;
   const result = await create!(input, { sessionID: "ses", agent: "a", messageID: "m", id: "t" });
   return {
@@ -248,6 +253,7 @@ async function tools(reconcileMs?: number, options: Record<string, unknown> = {}
   const added = new Map<string, (input: unknown, context: unknown) => Promise<any>>();
   const posted: Record<string, any>[] = [];
   const asked: string[] = [];
+  const signedOut: number[] = [];
   const ctx = {
     tool: {
       transform: async (transform: (editor: unknown) => void) =>
@@ -270,10 +276,16 @@ async function tools(reconcileMs?: number, options: Record<string, unknown> = {}
     accounts: { e2b: { provider: "e2b", apiKey: "k" } },
     ...options,
   };
-  const unload = await registerSandboxTools(ctx as never, settings as never, 10, reconcileMs);
+  const unload = await registerSandboxTools(
+    ctx as never,
+    settings as never,
+    (login) => signedOut.push(login),
+    10,
+    reconcileMs,
+  );
   const call = (name: string, input: unknown) =>
     added.get(name)!(input, { sessionID: "ses", agent: "a", messageID: "m", id: "t" });
-  return { call, posted, unload, names: [...added.keys()], asked };
+  return { call, posted, unload, names: [...added.keys()], asked, signedOut };
 }
 
 test("sandbox_sync takes the source limit from settings", async () => {
@@ -321,6 +333,39 @@ test("live sandboxes are reconciled, so a pause made in the dashboard reaches th
   await Bun.sleep(30);
   expect(lists).toBe(0);
   saved = [];
+});
+
+test("a rejected login is reported once and not used again until the user signs in", async () => {
+  const home = process.env.HOME;
+  process.env.HOME = await mkdtemp(path.join(tmpdir(), "gitterm-login-"));
+  const signIn = (token: string, createdAt: number) =>
+    saveConfig({ serverUrl: "https://gitterm.test", token, createdAt });
+  await signIn("gt_old", 1);
+  // Not a GittermError from here: the built SDK has one class per entry point.
+  resolveError = Object.assign(new Error("expired"), { code: "UNAUTHORIZED" });
+  const plugin = await tools(10);
+  try {
+    await Bun.sleep(50);
+    resolves = 0;
+    await Bun.sleep(50);
+    expect(resolves).toBe(0);
+    expect(plugin.signedOut).toEqual([1]);
+
+    resolveError = undefined;
+    await signIn("gt_new", 2);
+    await Bun.sleep(50);
+    expect(resolves).toBe(1);
+
+    await signIn("gt_newer", 3);
+    await Bun.sleep(50);
+    expect(resolves).toBe(2);
+    expect(plugin.signedOut).toEqual([1]);
+  } finally {
+    resolveError = undefined;
+    await plugin.unload();
+    await rm(process.env.HOME!, { recursive: true });
+    process.env.HOME = home;
+  }
 });
 
 test("sandbox_pause is offered only where the account can pause", async () => {
@@ -681,6 +726,7 @@ test("sandbox_preview can make a port public, asking first unless publicPreviews
         apiKey: "k",
         publicPreviews,
       } as never,
+      () => {},
     );
     const result = await added.get("sandbox_preview")!(
       { sandboxId: "sbx", port: 3000, public: true, name: "Web app" },

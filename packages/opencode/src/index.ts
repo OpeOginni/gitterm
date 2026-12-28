@@ -455,7 +455,7 @@ export const GittermPlugin = Plugin.define({
     const sandboxOn = sandbox !== false && project.sandbox;
     const cloudOn = cloudOption !== false && project.cloud;
     // Feeds the GUI Sandboxes panel (gui/init.js).
-    await ctx.rpc.register(SANDBOXES_RPC, {
+    const rpc = await ctx.rpc.register(SANDBOXES_RPC, {
       list: async () => {
         const directory = ctx.location.directory;
         const checkout = await realpath(directory).catch(() => directory);
@@ -463,7 +463,11 @@ export const GittermPlugin = Plugin.define({
       },
     });
     const stopSandboxes =
-      account && sandboxOn ? await registerSandboxTools(ctx, account) : undefined;
+      account && sandboxOn
+        ? await registerSandboxTools(ctx, account, (login) => {
+            void rpc.events.emit("signedOut", { login }).catch(() => {});
+          })
+        : undefined;
     const stopCloud =
       (signedIn || !configured) && cloudOn ? await registerCloud(ctx, cloud) : undefined;
     return async () => {

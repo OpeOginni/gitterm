@@ -2,7 +2,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import type { Plugin } from "@opencode/plugin";
-import { ACCOUNT_DEFAULT } from "@gitterm/sdk";
+import { ACCOUNT_DEFAULT, loadConfigSync } from "@gitterm/sdk";
 import {
   captureSource,
   createSandboxBackend,
@@ -145,11 +145,13 @@ function describeJob(
 export async function registerSandboxTools(
   ctx: SetupContext,
   settings: SandboxSettings | undefined,
+  /** Tells the user their login was rejected; `login` is when they made it. */
+  onSignedOut: (login: number) => void,
   /** Tests shorten the job watch interval. */
   watchIntervalMs = WATCH_INTERVAL_MS,
   reconcileMs = RECONCILE_MS,
 ) {
-  let resolved: { account: SandboxAccount; client: SandboxClient } | undefined;
+  let resolved: { account: SandboxAccount; client: SandboxClient; login?: string } | undefined;
   let resolving: Promise<{ account: SandboxAccount; client: SandboxClient }> | undefined;
   const proxies = new Map<string, PreviewProxy>();
   /** Jobs left running by a tool call, keyed `sandbox:job`; each posts one message when done. */
@@ -160,13 +162,14 @@ export async function registerSandboxTools(
   /** Where the account pushes job completions, a push wakes the watch; polling is a fallback. */
   let stopPushes: (() => void) | undefined;
   let unloaded = false;
-  /** The selected account, resolved once it works; a failure is retried on the next call. */
+  /** The selected account, kept until the saved login changes; a failure is retried on the next call. */
   async function selected() {
     if (!settings)
       throw new Error(
         "Gitterm sandboxes are not configured. Add your provider key or GitTerm settings to the plugin options.",
       );
-    if (resolved) return resolved;
+    const login = loadConfigSync()?.token;
+    if (resolved && resolved.login === login) return resolved;
     const options = settings;
     resolving ??= (async () => {
       const account = await resolveSandboxAccount(options);
@@ -174,7 +177,7 @@ export async function registerSandboxTools(
         backend: createSandboxBackend(account),
         limits: options.limits,
       });
-      return (resolved = { account, client });
+      return (resolved = { account, client, login });
     })().finally(() => (resolving = undefined));
     return resolving;
   }
@@ -1137,9 +1140,13 @@ export async function registerSandboxTools(
       .then(resumeWatches)
       .catch(() => {});
 
-  // Refresh the sidebar for changes made outside this plugin.
+  // Refresh the sidebar for changes made outside this plugin. A rejected login stays rejected,
+  // so wait for a new one instead of asking again.
+  let rejected: { token?: string } | undefined;
   const reconcile = settings
     ? setInterval(async () => {
+        const login = loadConfigSync();
+        if (rejected && rejected.token === login?.token) return;
         try {
           const current = await sandbox();
           const { mode, account } = current.identity;
@@ -1148,7 +1155,12 @@ export async function registerSandboxTools(
               record.mode === mode && record.account === account && record.state !== "terminated",
           );
           if (live) await current.list();
-        } catch {}
+          rejected = undefined;
+        } catch (error) {
+          if ((error as { code?: unknown }).code !== "UNAUTHORIZED") return;
+          rejected = { token: login?.token };
+          onSignedOut(login?.createdAt ?? 0);
+        }
       }, reconcileMs)
     : undefined;
 
