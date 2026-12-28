@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.16.2
+
+### Patch Changes
+
+- 7084bd2: `gitterm t3 unlink` now remembers which T3 Code environment to remove even when the workspace URL is unavailable. Run `gitterm t3 unlink <workspaceId>` to clean up a link after the workspace has been deleted.
+
 ## 0.16.1
 
 ### Patch Changes
