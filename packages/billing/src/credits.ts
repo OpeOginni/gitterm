@@ -111,3 +111,13 @@ export async function getPurchaser(orderId: string): Promise<string | null> {
     .where(eq(billingCredit.reference, `order:${orderId}`));
   return row?.userId ?? null;
 }
+
+/** Whether the user ever bought credits. */
+export async function hasPurchasedCredits(userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: billingCredit.id })
+    .from(billingCredit)
+    .where(and(eq(billingCredit.userId, userId), eq(billingCredit.kind, "purchase")))
+    .limit(1);
+  return Boolean(row);
+}
