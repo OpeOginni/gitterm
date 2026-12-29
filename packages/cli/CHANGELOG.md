@@ -1,5 +1,11 @@
 # @gitterm/cli
 
+## 0.16.3
+
+### Patch Changes
+
+- Update the OpenCode client to 2.7.0 and install Pi 1.12.0 on direct providers.
+
 ## 0.16.2
 
 ### Patch Changes

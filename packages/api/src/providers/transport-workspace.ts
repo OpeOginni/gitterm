@@ -1,5 +1,9 @@
 import env from "@gitterm/env/server";
-import { npmInstallCommand } from "@gitterm/schema/agent-install";
+import {
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
+  npmInstallCommand,
+} from "@gitterm/schema/agent-install";
 import { TRPCError } from "@trpc/server";
 import {
   SandboxProviderError,
@@ -43,7 +47,7 @@ import { proxyRouteHeaders } from "../service/proxy-route-headers";
 /** Native Daytona machines skip the Linux image, so the agent is installed at setup. */
 function nativeAgentInstall(windows: boolean, image: string | undefined) {
   const packages = image?.includes("t3code")
-    ? ["t3", "@anthropic-ai/claude-code", "@openai/codex", "@opencode/cli@2", "@gitterm/cli"]
+    ? ["t3", CLAUDE_CODE_PACKAGE, CODEX_PACKAGE, "@opencode/cli@2", "@gitterm/cli"]
     : ["@opencode/cli@2", "@gitterm/cli"];
   // Windows npm needs a Windows path; Node comes with the Cygwin setup.
   return windows

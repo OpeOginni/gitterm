@@ -241,8 +241,8 @@ export type WorkspaceCreateInput = {
     plugins?: string[];
     /**
      * OpenCode config (opencode.json keys) merged over your saved config for
-     * this workspace only. e.g. { permission: { edit: "allow", bash: "allow",
-     * webfetch: "allow" } } disables tool approval prompts in headless runs.
+     * this workspace only. For example, to block Code Mode calls to OpenCode:
+     * { permissions: [{ action: "opencode_api", resource: "*", effect: "deny" }] }.
      */
     config?: Record<string, unknown>;
   };

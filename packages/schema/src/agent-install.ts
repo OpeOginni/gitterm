@@ -8,6 +8,10 @@
  */
 
 const NODE_VERSION = "24.11.1";
+export const CLAUDE_CODE_VERSION = "2.1.358";
+export const CODEX_VERSION = "0.180.0";
+export const CLAUDE_CODE_PACKAGE = `@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`;
+export const CODEX_PACKAGE = `@openai/codex@${CODEX_VERSION}`;
 
 /**
  * Makes Node 22.19 or newer available: the image's own if it has one, otherwise Node
@@ -45,6 +49,7 @@ export function npmInstallCommand(packages: string[]): string {
   return [
     "set -e",
     ENSURE_NODE_COMMAND,
+    'if [ "$(npm --version | cut -d. -f1)" -ge 12 ]; then export npm_config_allow_scripts="@opencode/cli,@anthropic-ai/claude-code"; fi',
     ...(others.length === packages.length
       ? [install]
       : [

@@ -4,6 +4,12 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.27.3
+
+### Patch Changes
+
+- Update the OpenCode client to 2.7.0 and install Pi 1.12.0 on direct providers.
+
 ## 0.27.2
 
 ### Patch Changes

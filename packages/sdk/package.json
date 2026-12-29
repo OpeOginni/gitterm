@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/sdk",
-  "version": "0.27.2",
+  "version": "0.27.3",
   "description": "TypeScript SDK for GitTerm: cloud workspaces, agent runs, and remote sandboxes",
   "homepage": "https://gitterm.dev",
   "license": "MIT",
@@ -67,7 +67,7 @@
     "@gitterm/agent-runtime": "workspace:*",
     "@gitterm/api": "workspace:*",
     "@gitterm/schema": "workspace:*",
-    "@opencode/client": "2.6.1",
+    "@opencode/client": "2.7.0",
     "@trpc/server": "catalog:",
     "@types/bun": "^1.2.6",
     "typescript": "^5.8.2"

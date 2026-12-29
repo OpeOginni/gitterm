@@ -1,5 +1,11 @@
 # @gitterm/agent-runtime
 
+## 0.11.2
+
+### Patch Changes
+
+- Use the OpenCode 2.7 client for workspace connections.
+
 ## 0.11.1
 
 ### Patch Changes

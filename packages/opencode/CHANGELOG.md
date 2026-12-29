@@ -1,5 +1,12 @@
 # @gitterm/opencode
 
+## 0.7.3
+
+### Patch Changes
+
+- Update the OpenCode client to 2.7.0 and install Pi 1.12.0 on direct providers.
+- Remove stale T3 Code links even when the workspace URL is unavailable.
+
 ## 0.7.2
 
 ### Patch Changes

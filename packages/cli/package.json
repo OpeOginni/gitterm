@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/cli",
-  "version": "0.16.2",
+  "version": "0.16.3",
   "description": "Complete suit of gitterm tools in one CLI",
   "keywords": [
     "gitterm",
@@ -47,7 +47,7 @@
     "@gitterm/move": "workspace:*",
     "@gitterm/schema": "workspace:*",
     "@gitterm/sdk": "workspace:*",
-    "@opencode/client": "2.6.1",
+    "@opencode/client": "2.7.0",
     "@types/bun": "^1.2.6",
     "@types/yargs": "^17.0.35",
     "typescript": "^5.0.0"
