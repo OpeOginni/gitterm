@@ -146,8 +146,10 @@ jobs:
             echo "OPENCODE_SMOKE_ANY_VERSION=1" >> "$GITHUB_ENV"
           else
             OPENCODE=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
-            T3=0.1.17
+            T3=0.1.18
           fi
+          mkdir -p "$RUNNER_TEMP/agents"
+          echo '{"allowScripts":{"@opencode/cli":true}}' > "$RUNNER_TEMP/agents/package.json"
           npm install --prefix "$RUNNER_TEMP/agents" "@opencode/cli@$OPENCODE" "t3@$T3" --no-audit --fund=false
           echo "Agents ($CHANNEL): OpenCode $("$RUNNER_TEMP/agents/node_modules/.bin/opencode" --version), $("$RUNNER_TEMP/agents/node_modules/.bin/t3" --version)" >> "$GITHUB_STEP_SUMMARY"
       # The smokes import the OpenCode plugin and the move flows, which resolve built packages;

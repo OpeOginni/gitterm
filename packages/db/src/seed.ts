@@ -17,7 +17,12 @@ import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
 import cliPackage from "../../cli/package.json" with { type: "json" };
-import { npmInstallCommand, runTogether } from "@gitterm/schema/agent-install";
+import {
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
+  npmInstallCommand,
+  runTogether,
+} from "@gitterm/schema/agent-install";
 import { piInstallCommand } from "@gitterm/schema/pi";
 
 /**
@@ -360,8 +365,8 @@ const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
 const INSTALL_PI = piInstallCommand([GITTERM_CLI]);
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
-  "@anthropic-ai/claude-code",
-  "@openai/codex",
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
   "@opencode/cli@2",
   GITTERM_CLI,
 ]);

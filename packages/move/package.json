@@ -17,7 +17,7 @@
   "dependencies": {
     "@gitterm/schema": "workspace:*",
     "@gitterm/sdk": "workspace:*",
-    "@opencode/client": "2.6.1"
+    "@opencode/client": "2.7.0"
   },
   "devDependencies": {
     "@gitterm/agent-runtime": "workspace:*",

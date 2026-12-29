@@ -34,12 +34,13 @@ RUN case "$(uname -m)" in aarch64|arm64) sam_arch=arm64 ;; *) sam_arch=x86_64 ;;
 # /workspace is a persisted volume in GitTerm, so anything installed under it can disappear on mount.
 # OpenCode 2 ships as @opencode/cli; the opencode-ai package stays on 1.x.
 ARG OPENCODE_VERSION=2
+ARG CLAUDE_CODE_VERSION=latest
 ARG GITTERM_CLI_VERSION=latest
 ARG OPENCODE_INSTALL_CACHE_BUST=manual
 RUN echo "opencode install cache bust: ${OPENCODE_INSTALL_CACHE_BUST}" \
     && npm cache clean --force \
     && echo "npm @opencode/cli: $(npm view @opencode/cli@${OPENCODE_VERSION} version)" \
-    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@latest" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
+    && npm install -g "@opencode/cli@${OPENCODE_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@gitterm/cli@${GITTERM_CLI_VERSION}" --prefer-online --no-audit --fund=false \
     && claude --version \
     && echo "installed opencode: $(opencode --version)"
 

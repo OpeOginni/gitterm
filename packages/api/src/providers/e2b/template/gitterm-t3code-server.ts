@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_PACKAGE, CODEX_PACKAGE } from "@gitterm/schema/agent-install";
 import { Template, waitForTimeout, type TemplateClass } from "e2b";
 import { GITTERM_CLI_PACKAGE } from "./cli-package";
 
@@ -20,8 +21,8 @@ export function createT3CodeServerTemplate(
       .npmInstall(
         [
           `t3@${t3Version}`,
-          "@anthropic-ai/claude-code@latest",
-          "@openai/codex@latest",
+          CLAUDE_CODE_PACKAGE,
+          CODEX_PACKAGE,
           `@opencode/cli@${opencodeVersion}`,
           GITTERM_CLI_PACKAGE,
         ],
