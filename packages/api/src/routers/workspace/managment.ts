@@ -1,5 +1,4 @@
 import { randomUUID } from "crypto";
-import { AwsPermissionError, AwsWorkspaceStartupError } from "../../providers/aws/lifecycle";
 import { getAwsAccessProfiles, resolveAwsWorkspaceRole } from "../../providers/aws/access-profiles";
 import z from "zod";
 import { accountProcedure, protectedProcedure, router } from "../../index";
@@ -75,7 +74,6 @@ import {
   getProviderConfigService,
   type DecryptedProviderConfig,
 } from "../../service/config/provider-config";
-import { buildWorkspaceToolingManifestBase64 } from "../../utils/workspace-tooling";
 import { buildWorkspaceEnv, buildWorkspaceProvisioningSpec } from "../../service/workspace-env";
 import { getWorkspaceCommitIdentity } from "../../service/github/commit-identity";
 import { getAgentProvisioner, resolveWorkspaceProviderCredentials } from "../../service/agents";
@@ -338,8 +336,6 @@ async function relaunchWorkspaceSetup(
     .catch((error) => console.warn("Failed to relaunch workspace setup:", error));
 }
 
-/** The port the canonical images' entrypoint serves the agent on (AWS runs the entrypoint). */
-const CONTAINER_RUNTIME_PORT = 7681;
 const WORKSPACE_API_URL =
   process.env.WORKSPACE_API_URL || process.env.INTERNAL_API_URL || "https://api.gitterm.dev/trpc";
 
@@ -1392,16 +1388,7 @@ export const workspaceRouter = router({
             let regions = provider.regions;
             const account = accounts.get(provider.providerKey)?.account ?? null;
 
-            if (provider.providerKey === "aws") {
-              // AWS providers are region-scoped (one cloud_provider row per region).
-              // The pinned region is the region row attached to this provider.
-              // We oldest-first sort to make this deterministic across legacy data
-              // where multiple region rows may be attached.
-              const sorted = [...regions].toSorted(
-                (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-              );
-              regions = sorted.slice(0, 1);
-            } else if (
+            if (
               provider.supportsRegions &&
               !provider.allowUserRegionSelection &&
               regions.length > 0
@@ -1653,14 +1640,7 @@ export const workspaceRouter = router({
             ? eq(workspace.userId, userId)
             : status === "terminated"
               ? and(eq(workspace.userId, userId), eq(workspace.status, "terminated"))
-              : and(
-                  eq(workspace.userId, userId),
-                  or(
-                    eq(workspace.status, "running"),
-                    eq(workspace.status, "pending"),
-                    eq(workspace.status, "paused"),
-                  ),
-                );
+              : and(eq(workspace.userId, userId), ne(workspace.status, "terminated"));
         const scopedStatusCondition = ctx.botIdentity
           ? and(statusOnlyCondition, eq(workspace.botId, ctx.botIdentity.id))
           : statusOnlyCondition;
@@ -2683,7 +2663,7 @@ export const workspaceRouter = router({
           }
         }
 
-        let awsTaskRoleArn: string | undefined;
+        let awsRoleArn: string | undefined;
         if (input.awsAccessProfileId && providerKey !== "aws") {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -2692,7 +2672,7 @@ export const workspaceRouter = router({
         }
         if (providerKey === "aws") {
           try {
-            awsTaskRoleArn = resolveAwsWorkspaceRole(
+            awsRoleArn = resolveAwsWorkspaceRole(
               selectedProviderConfig?.config ?? {},
               input.awsAccessProfileId,
             );
@@ -2808,35 +2788,7 @@ export const workspaceRouter = router({
         let regionRecord: typeof region.$inferSelect | undefined;
 
         if (cloudProviderRecord.supportsRegions) {
-          if (providerKey === "aws") {
-            // AWS providers are region-scoped: each cloud_provider row represents
-            // exactly one AWS region, set when the provider was created via
-            // `aws.createRegionProvider`. The pinned region is the region row
-            // attached to this specific cloud_provider - NOT anything stored on
-            // the shared providerConfig blob (which only holds credentials).
-            //
-            // Reading region from providerConfig.defaultRegion would silently
-            // route deploys to the wrong region when:
-            //   - the provider hasn't been bootstrapped yet (providerConfigId null)
-            //   - the providerConfig points to a stale/shared default config
-            // Always resolve via the attached region row.
-            [regionRecord] = await db
-              .select()
-              .from(region)
-              .where(
-                and(eq(region.cloudProviderId, input.cloudProviderId), eq(region.isEnabled, true)),
-              )
-              .orderBy(asc(region.createdAt))
-              .limit(1);
-
-            if (!regionRecord) {
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message:
-                  "This AWS provider has no enabled region attached. Re-create the provider with a valid region.",
-              });
-            }
-          } else if (cloudProviderRecord.allowUserRegionSelection) {
+          if (cloudProviderRecord.allowUserRegionSelection) {
             // User can select - validate the provided region
             if (input.regionId) {
               [regionRecord] = await db
@@ -3015,7 +2967,6 @@ export const workspaceRouter = router({
         // Validate git integration / repo access first, then generate token if needed
         let githubAppToken: string | undefined;
         let githubAppTokenExpiry: string | undefined;
-        let githubInstallationId: string | undefined;
 
         // One client, so its key is read once. Without credentials of the request's own, the App
         // checks the repository.
@@ -3197,7 +3148,6 @@ export const workspaceRouter = router({
         }
 
         if (installation && !installation.suspended) {
-          githubInstallationId = installation.installationId;
           githubAppToken = repositoryToken?.token?.token;
           githubAppTokenExpiry = repositoryToken?.token?.expiresAt;
         }
@@ -3303,17 +3253,9 @@ export const workspaceRouter = router({
           workspaceCreateLogger.addSecrets([serverPassword]);
         }
 
-        const [credentials, commitIdentity, toolingManifestBase64] = await Promise.all([
+        const [credentials, commitIdentity] = await Promise.all([
           credentialsLookup,
           commitIdentityLookup,
-          workspaceCreateLogger.step("build-tooling-manifest", () =>
-            buildWorkspaceToolingManifestBase64({
-              owner: repoInfo?.owner,
-              repo: repoInfo?.repo,
-              // Only container entrypoints read the manifest, so only they need the repo's files.
-              installationId: providerKey === "aws" ? githubInstallationId : undefined,
-            }),
-          ),
         ]);
         const daytonaWorkspaceApiAccess =
           providerKey !== "daytona" ||
@@ -3346,13 +3288,10 @@ export const workspaceRouter = router({
                 ),
           ),
         );
+        const awsRegion = awsRoleArn && String(selectedProviderConfig?.config.region);
         const awsRuntimeInstructions =
-          providerKey === "aws" && regionRecord
-            ? buildAwsRuntimeInstructions({
-                region: regionRecord.externalRegionIdentifier,
-                location: regionRecord.location,
-                taskRoleArn: awsTaskRoleArn,
-              })
+          awsRoleArn && awsRegion
+            ? buildAwsRuntimeInstructions({ region: awsRegion, roleArn: awsRoleArn })
             : undefined;
         const additionalAgentInstructions = [
           awsRuntimeInstructions,
@@ -3431,12 +3370,7 @@ export const workspaceRouter = router({
         const setupRequested =
           requestedBeforeAgentCommands.length > 0 || afterAgentCommands.length > 0;
         const setupExecutionId = setupRequested ? randomUUID() : undefined;
-        // The setup script's readiness probe must target the port the runtime
-        // actually listens on. SDK providers launch serve.command themselves,
-        // so serve.port is correct; AWS runs the image entrypoint, which serves
-        // on the image's fixed port instead.
-        const setupProbePort =
-          providerKey === "aws" ? CONTAINER_RUNTIME_PORT : agentProvisioning.serve?.port;
+        const setupProbePort = agentProvisioning.serve?.port;
         // Tier 1/2 Daytona sandboxes cannot reach the API: skip push reports
         // (their retry backoff would delay setup ~30s per report) and rely on
         // the server-side polling reconciler instead.
@@ -3517,7 +3451,6 @@ export const workspaceRouter = router({
             ? GOOGLE_ADC_PATH
             : undefined,
           googleProjectId: selectedGoogleCloudIntegration?.projectId,
-          toolingManifestBase64,
           repoOwner: repoInfo?.owner,
           workspaceId,
           workspaceAuthToken,
@@ -3527,9 +3460,9 @@ export const workspaceRouter = router({
           workspaceProvider: providerKey,
           userEnv: workspaceUserEnv,
         });
-        if (providerKey === "aws" && regionRecord) {
-          DEFAULT_DOCKER_ENV_VARS.AWS_REGION = regionRecord.externalRegionIdentifier;
-          DEFAULT_DOCKER_ENV_VARS.AWS_DEFAULT_REGION = regionRecord.externalRegionIdentifier;
+        if (awsRegion) {
+          DEFAULT_DOCKER_ENV_VARS.AWS_REGION = awsRegion;
+          DEFAULT_DOCKER_ENV_VARS.AWS_DEFAULT_REGION = awsRegion;
         }
 
         // Get compute provider
@@ -3545,23 +3478,18 @@ export const workspaceRouter = router({
 
         // Bring-your-own image: swap what the provider runs, keep the catalog
         // record for agent type and provider sizing metadata.
-        let providerImageId = imageRecord.imageId;
         let customImage: string | null = null;
         if (input.image) {
           const resolvedImage = await workspaceCreateLogger.step("resolve-custom-image", () =>
             resolveCustomWorkspaceImage(input.image!, providerKey),
           );
-          if (resolvedImage.kind === "registry") {
-            providerImageId = resolvedImage.reference;
-            customImage = resolvedImage.reference;
-          } else {
-            customImage = resolvedImage.templateId;
-          }
           imageProviderMetadata = withCustomImage(
             imageProviderMetadata,
             providerKey,
             resolvedImage,
           );
+          customImage =
+            resolvedImage.kind === "registry" ? resolvedImage.reference : resolvedImage.templateId;
         }
 
         const candidateSnapshot = await snapshotLookup;
@@ -3630,15 +3558,7 @@ export const workspaceRouter = router({
                 subdomain,
               nameLocked: Boolean(input.name),
               status: "pending",
-              metadata:
-                providerKey === "aws"
-                  ? {
-                      ...input.metadata,
-                      awsProvisioningLeaseExpiresAt: new Date(
-                        Date.now() + 10 * 60_000,
-                      ).toISOString(),
-                    }
-                  : (input.metadata ?? {}),
+              metadata: input.metadata ?? {},
               startedAt: new Date(),
               updatedAt: new Date(),
               persistent: effectivePersistent,
@@ -3684,9 +3604,9 @@ export const workspaceRouter = router({
             onProvisioned,
             workspaceId,
             userId,
-            imageId: providerImageId,
+            imageId: imageRecord.imageId,
             imageProviderMetadata,
-            awsTaskRoleArn,
+            awsRoleArn,
             subdomain,
             repositoryUrl: input.repo,
             repositoryBranch: input.branch,
@@ -3954,12 +3874,7 @@ export const workspaceRouter = router({
             providerKey: selectedProviderKey,
             outcome: "failure",
             latencyMs: Date.now() - provisionStartedAt,
-            reasonCode:
-              error instanceof AwsPermissionError
-                ? "provider_permission"
-                : error instanceof BeforeAgentSetupError
-                  ? "setup_failed"
-                  : "provider_error",
+            reasonCode: error instanceof BeforeAgentSetupError ? "setup_failed" : "provider_error",
           });
         }
         console.error(
@@ -3988,16 +3903,7 @@ export const workspaceRouter = router({
               updatedAt: new Date(),
               // A retry with the same key, say on GitTerm credits, makes a new workspace.
               idempotencyKey: null,
-              metadata:
-                selectedProviderKey === "aws" && error instanceof AwsWorkspaceStartupError
-                  ? {
-                      awsStartupDiagnostics: redactSensitiveText(
-                        JSON.stringify(workspaceCreateLogger.redact(error.diagnostics)),
-                      ),
-                    }
-                  : {
-                      provisioningError: safeProvisioningError,
-                    },
+              metadata: { provisioningError: safeProvisioningError },
             })
             .where(eq(workspace.id, workspaceId))
             .returning({ externalInstanceId: workspace.externalInstanceId });
@@ -4032,18 +3938,6 @@ export const workspaceRouter = router({
             code: "PRECONDITION_FAILED",
             message: `PROJECT_SNAPSHOT_FAILED: The project snapshot could not be started. Create the workspace without it. Reference: ${workspaceId}`,
           });
-        if (error instanceof AwsWorkspaceStartupError) {
-          throw new TRPCError({
-            code: error.diagnostics.stage === "task-start" ? "INTERNAL_SERVER_ERROR" : "TIMEOUT",
-            message: `${error.message} Reference: ${workspaceId}`,
-          });
-        }
-        if (error instanceof AwsPermissionError) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: `${error.message} Reference: ${workspaceId}`,
-          });
-        }
         // Throw a user-friendly error to the client
         if (error instanceof TRPCError) throw error;
         if (error instanceof BeforeAgentSetupError) {

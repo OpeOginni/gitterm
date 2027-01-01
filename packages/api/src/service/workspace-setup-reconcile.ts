@@ -25,7 +25,7 @@ import { redactSensitiveText } from "../utils/redact-secrets";
  * a wrapper that never started — we read the files ourselves:
  *
  * - Daytona: over the provider's exec channel.
- * - Any OpenCode server workspace (Railway, AWS, ...): through the OpenCode
+ * - Any OpenCode server workspace (AWS, E2B, ...): through the OpenCode
  *   file API, which is reachable whenever the agent itself is.
  *
  * If nothing has been heard for STALL_AFTER_MS and the files show the wrapper

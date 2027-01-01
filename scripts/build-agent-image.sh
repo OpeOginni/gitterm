@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build & push a single agent image to Docker Hub (local fallback for CI).
 # Usage: ./scripts/build-agent-image.sh <name>
-# Names: opencode | opencode-server | opencode-aws-server | t3code-server
+# Names: opencode | opencode-server | t3code-server
 
 set -euo pipefail
 
@@ -15,7 +15,7 @@ AGENT_IMAGE_TAG="${AGENT_IMAGE_TAG:-latest}"
 
 name="${1:-}"
 if [[ -z "$name" ]]; then
-  echo "Usage: $0 <opencode|opencode-server|opencode-aws-server|t3code-server>" >&2
+  echo "Usage: $0 <opencode|opencode-server|t3code-server>" >&2
   exit 1
 fi
 
@@ -43,11 +43,6 @@ case "$name" in
     ;;
   opencode-server)
     build_push .docker/Opencode.Server.Dockerfile .docker gitterm-opencode-server "$AGENT_IMAGE_TAG" \
-      --build-arg "OPENCODE_VERSION=${OPENCODE_VERSION}" \
-      --build-arg "OPENCODE_INSTALL_CACHE_BUST=${CACHE_BUST}"
-    ;;
-  opencode-aws-server)
-    build_push .docker/Opencode.Server.AWS.Dockerfile .docker gitterm-opencode-server-aws "$AGENT_IMAGE_TAG" \
       --build-arg "OPENCODE_VERSION=${OPENCODE_VERSION}" \
       --build-arg "OPENCODE_INSTALL_CACHE_BUST=${CACHE_BUST}"
     ;;

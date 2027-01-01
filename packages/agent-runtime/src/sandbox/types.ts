@@ -206,7 +206,7 @@ export type SandboxCreateInput = {
    */
   machine?: Record<string, unknown>;
   /**
-   * Environment for every process in the sandbox, set at creation. Railway and AWS ignore it,
+   * Environment for every process in the sandbox, set at creation. Railway ignores it,
    * so pass per-command env there.
    */
   env?: Record<string, string>;
@@ -286,6 +286,7 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "blaxel",
   "boxd",
   "instabox",
+  "aws",
   "gcp",
   "gitterm",
 ];
@@ -454,17 +455,17 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     workspaceRoot: "/workspace",
   },
   aws: {
-    home: "/root",
+    home: "/home/node",
+    workspaceRoot: "/home/node/workspace",
     capabilities: {
       expiry: "none",
       previews: "private",
-      pause: "state-losing",
+      pause: "stateful",
       maxLifetimeMs: DAY,
       snapshots: "none",
     },
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
-    workspaceRoot: "/workspace",
   },
   gcp: {
     home: "/home/node",

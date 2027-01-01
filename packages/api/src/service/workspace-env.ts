@@ -6,9 +6,8 @@
  * to write. Agent-specific content (config formats, credential files, launch
  * commands) is produced by the agent provisioners in `./agents`; from the spec
  * we derive:
- *  - the env handed to container providers (AWS) for their Docker
- *    entrypoint, via `buildWorkspaceEnv`, and
- *  - SDK providers (E2B/Daytona) apply the spec directly.
+ *  - the workspace's env, via `buildWorkspaceEnv`, and
+ *  - the files, checkout and commands that `TransportWorkspaceProvider` applies.
  */
 
 import { githubAuthProvisioning, githubAuthCommand } from "@gitterm/agent-runtime/github-auth";
@@ -90,7 +89,6 @@ export interface BuildWorkspaceEnvRuntimeParams {
   githubAppTokenExpiry?: string;
   googleApplicationCredentials?: string;
   googleProjectId?: string;
-  toolingManifestBase64: string;
   repoOwner?: string;
   workspaceId: string;
   workspaceAuthToken: string;
@@ -115,7 +113,6 @@ export function buildWorkspaceEnv(
   spec: WorkspaceProvisioningSpec,
   runtime: BuildWorkspaceEnvRuntimeParams,
 ): WorkspaceEnvironmentVariables {
-  const containerCloneCredential = spec.repo?.inlineAuth && runtime.workspaceProvider === "aws";
   const system: SystemWorkspaceEnv = {
     REPO_URL: spec.repo?.url,
     REPO_BRANCH: spec.repo?.branch,
@@ -130,11 +127,6 @@ export function buildWorkspaceEnv(
     CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: runtime.googleApplicationCredentials,
     GOOGLE_CLOUD_PROJECT: runtime.googleProjectId,
     CLOUDSDK_CORE_PROJECT: runtime.googleProjectId,
-    GITTERM_REPOSITORY_USERNAME: containerCloneCredential
-      ? (spec.repo?.authUsername ?? "x-access-token")
-      : undefined,
-    GITTERM_REPOSITORY_TOKEN: containerCloneCredential ? spec.repo?.authToken : undefined,
-    WORKSPACE_TOOLING_MANIFEST_BASE64: runtime.toolingManifestBase64,
     REPO_OWNER: runtime.repoOwner,
     REPO_NAME: spec.repo?.name,
     WORKSPACE_ID: runtime.workspaceId,

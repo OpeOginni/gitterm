@@ -50,9 +50,9 @@ for (const [index, file] of files.entries()) {
     );
     const timing = source
       .split("# STARTUP TIMING")[1]!
-      .split("# REPOSITORY TRUST (also needed when resuming on EFS)")[0]!;
+      .split("# REPOSITORY TRUST (also needed when resuming)")[0]!;
     const trust = source
-      .split("# REPOSITORY TRUST (also needed when resuming on EFS)")[1]!
+      .split("# REPOSITORY TRUST (also needed when resuming)")[1]!
       .split("# FIRST-TIME SETUP")[0]!
       .replaceAll("/workspace/", `${dir}/`);
     const clone = source
@@ -145,23 +145,8 @@ test("GitHub credential helper refreshes expired credentials and reuses its cach
   ).toThrow();
 });
 
-test("only the AWS variant ships the AWS CLI; base images stay lean", () => {
-  const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-  const aws = read("Opencode.Server.AWS.Dockerfile");
-  expect(aws).toContain("awscli-exe-linux-${aws_arch}.zip");
-  expect(aws).toContain("--install-dir /usr/local/aws-cli --bin-dir /usr/local/bin");
-  expect(aws).toContain('CMD ["opencode", "serve", "--port", "7681", "--hostname", "[::]"]');
-  for (const file of [
-    "Opencode.Server.Dockerfile",
-    "T3Code.Server.Dockerfile",
-    "Opencode.Dockerfile",
-  ])
-    expect(read(file)).not.toContain("awscli");
-});
-
 test("workspace images install the shared GitHub credential helper", () => {
   for (const file of [
-    "Opencode.Server.AWS.Dockerfile",
     "Opencode.Server.Dockerfile",
     "T3Code.Server.Dockerfile",
     "Opencode.Dockerfile",
@@ -175,7 +160,6 @@ test("workspace images install the shared GitHub credential helper", () => {
 
 test("each OpenCode and T3 workspace image installs the official Claude Code CLI", () => {
   for (const file of [
-    "Opencode.Server.AWS.Dockerfile",
     "Opencode.Server.Dockerfile",
     "T3Code.Server.Dockerfile",
     "Opencode.Dockerfile",
@@ -187,7 +171,6 @@ test("each OpenCode and T3 workspace image installs the official Claude Code CLI
 
 test("workspace images leave GitHub CLI installation to the agent", () => {
   for (const file of [
-    "Opencode.Server.AWS.Dockerfile",
     "Opencode.Server.Dockerfile",
     "T3Code.Server.Dockerfile",
     "Opencode.Dockerfile",

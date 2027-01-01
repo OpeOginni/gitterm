@@ -98,6 +98,23 @@ const config = (): WorkspaceConfig => ({
   } as never,
 });
 
+test("only the server's approved role is added to an AWS machine", async () => {
+  const provider = new TransportWorkspaceProvider("aws", { label: "AWS" });
+  const aws = { setupCommands: ["true"], instanceType: "m7i.xlarge" };
+  const roleArn = "arn:aws:iam::123456789012:role/gitterm-access-s3";
+  for (const awsRoleArn of [undefined, roleArn])
+    await provider.createWorkspace({
+      ...config(),
+      imageProviderMetadata: { aws },
+      awsRoleArn,
+    });
+  expect(created.splice(0).map(({ machine }) => machine)).toEqual([
+    { instanceType: "m7i.xlarge" },
+    { instanceType: "m7i.xlarge", roleArn },
+  ]);
+  commands.length = 0;
+});
+
 test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox handle", async () => {
   const info = await gittermProvider.createWorkspace(config());
 
@@ -833,7 +850,7 @@ test("an agent that died inside a running sandbox is reported with its exit", as
     // Still running: no exit recorded.
     stdout = "";
     expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toBeNull();
-    // Not a sandbox handle (an ECS service, say): nothing to read.
+    // Not a sandbox handle (a container service, say): nothing to read.
     expect(await inspectWorkspaceAgentExit('{"serviceArn":"x"}')).toBeNull();
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);

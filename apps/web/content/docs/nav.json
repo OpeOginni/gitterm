@@ -62,6 +62,7 @@
         "self-hosting/overview",
         "self-hosting/providers",
         "self-hosting/configuration",
+        "self-hosting/aws",
         "self-hosting/google-cloud",
         "self-hosting/security"
       ]

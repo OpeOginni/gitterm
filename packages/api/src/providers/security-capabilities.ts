@@ -1,9 +1,6 @@
 import { PROVIDER_KEYS, type ProviderKey } from "@gitterm/schema";
 
-export type RuntimeSecretTransport =
-  | "gitterm-broker"
-  | "provider-secret-store"
-  | "provider-sandbox-api";
+export type RuntimeSecretTransport = "gitterm-broker" | "provider-sandbox-api";
 
 export interface ProviderSecurityCapabilities {
   runtimeSecretTransport: RuntimeSecretTransport;
@@ -21,12 +18,7 @@ export const PROVIDER_SECURITY_CAPABILITIES: Record<ProviderKey, ProviderSecurit
     providerReceivesRawSecrets: false,
     cleanup: "workspace-lifecycle",
   },
-  aws: {
-    runtimeSecretTransport: "provider-secret-store",
-    runtimeOnlySecretFiles: true,
-    providerReceivesRawSecrets: true,
-    cleanup: "workspace-lifecycle",
-  },
+  aws: { ...sandboxApi(), providerReceivesRawSecrets: false },
   e2b: sandboxApi(),
   daytona: sandboxApi(),
   vercel: sandboxApi(),

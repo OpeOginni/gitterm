@@ -50,7 +50,7 @@ jobs:
           {
             echo "major=$major"
             echo "build_tag=$major.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-            echo 'images=[{"image":"gitterm-opencode","file":"Opencode.Dockerfile"},{"image":"gitterm-opencode-server","file":"Opencode.Server.Dockerfile"},{"image":"gitterm-opencode-server-aws","file":"Opencode.Server.AWS.Dockerfile"},{"image":"gitterm-t3code-server","file":"T3Code.Server.Dockerfile"},{"image":"gitterm-pi","file":"Pi.Dockerfile"}]'
+            echo 'images=[{"image":"gitterm-opencode","file":"Opencode.Dockerfile"},{"image":"gitterm-opencode-server","file":"Opencode.Server.Dockerfile"},{"image":"gitterm-t3code-server","file":"T3Code.Server.Dockerfile"},{"image":"gitterm-pi","file":"Pi.Dockerfile"}]'
           } >> "$GITHUB_OUTPUT"
       - name: Resolve package versions once
         if: inputs.publish

@@ -26,7 +26,6 @@ const create = (cloud: ReturnType<typeof gittermCloud>, agent: string) =>
 test("a move picks a provider that runs the agent when the default doesn't", async () => {
   const { fake, created } = client([
     provider("p-e2b", "e2b", ["opencode", "t3code"], true),
-    provider("p-aws", "aws", ["pi"]),
     provider("p-daytona", "daytona", ["opencode", "pi"]),
   ]);
   await create(gittermCloud(fake), "pi");

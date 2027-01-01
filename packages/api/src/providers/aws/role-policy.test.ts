@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import {
   buildRoleDiscoveryPolicy,
-  buildTaskRolePolicy,
+  buildRolePolicy,
   POLICY_DISCOVERY_ACTIONS,
   ROLE_DISCOVERY_ACTIONS,
-} from "./task-role-policy";
+} from "./role-policy";
 
-const roleArn = "arn:aws:iam::123456789012:role/team/gitterm-task-workspace";
+const roleArn = "arn:aws:iam::123456789012:role/team/gitterm-access-workspace";
 
-describe("task role policy", () => {
+describe("access profile role policy", () => {
   it("is the discovery baseline when no add-ons are selected", () => {
-    expect(buildTaskRolePolicy(roleArn)).toEqual(buildRoleDiscoveryPolicy(roleArn));
-    const [role, policies] = buildTaskRolePolicy(roleArn).Statement;
+    expect(buildRolePolicy(roleArn)).toEqual(buildRoleDiscoveryPolicy(roleArn));
+    const [role, policies] = buildRolePolicy(roleArn).Statement;
     expect(role).toEqual({ Effect: "Allow", Action: ROLE_DISCOVERY_ACTIONS, Resource: roleArn });
     expect(policies?.Action).toEqual(POLICY_DISCOVERY_ACTIONS);
     expect(policies?.Resource).toEqual([
@@ -21,7 +21,7 @@ describe("task role policy", () => {
   });
 
   it("appends Bedrock statements scoped to the role's partition and account", () => {
-    const policy = buildTaskRolePolicy(roleArn, ["bedrock"]);
+    const policy = buildRolePolicy(roleArn, ["bedrock"]);
     expect(policy.Statement).toHaveLength(5);
     const invoke = policy.Statement.find((statement) => statement.Sid === "GitTermBedrockInvoke");
     expect(invoke?.Action).toContain("bedrock:InvokeModel");
@@ -41,8 +41,8 @@ describe("task role policy", () => {
   });
 
   it("keeps an account placeholder intact for roles that do not exist yet", () => {
-    const placeholder = "arn:aws:iam::<ACCOUNT_ID>:role/gitterm-task-dev";
-    const text = JSON.stringify(buildTaskRolePolicy(placeholder, ["bedrock"]));
+    const placeholder = "arn:aws:iam::<ACCOUNT_ID>:role/gitterm-access-dev";
+    const text = JSON.stringify(buildRolePolicy(placeholder, ["bedrock"]));
     expect(text).toContain("arn:aws:iam::<ACCOUNT_ID>:policy/*");
     expect(text).toContain("arn:aws:bedrock:*:<ACCOUNT_ID>:inference-profile/*");
     expect(text).toContain("arn:aws:bedrock-mantle:*:<ACCOUNT_ID>:project/default");

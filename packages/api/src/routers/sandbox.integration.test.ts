@@ -2041,25 +2041,6 @@ integration(
   60_000,
 );
 
-integration("#4 AWS status errors are failures, not deletions", async () => {
-  const { createAwsSandboxTransport } = await import("../providers/aws/sandbox");
-  const { AwsProvider } = await import("../providers/aws");
-  const denied = Object.assign(
-    new Error("User is not authorized to perform: ecs:DescribeServices"),
-    {
-      name: "AccessDeniedException",
-    },
-  );
-  const spy = spyOn(AwsProvider.prototype, "getStatus").mockRejectedValue(denied);
-  try {
-    await expect(createAwsSandboxTransport("aws-provider").info("{}")).rejects.toThrow(
-      /not authorized/,
-    );
-  } finally {
-    spy.mockRestore();
-  }
-});
-
 integration(
   "snapshots are limited per plan, owned by their user, and start new sandboxes",
   async () => {

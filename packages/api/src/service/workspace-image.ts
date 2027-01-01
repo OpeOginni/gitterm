@@ -14,7 +14,6 @@ import { TRPCError } from "@trpc/server";
 export type CustomImageKind = "registry" | "e2b-template";
 
 const PROVIDER_IMAGE_KIND: Record<string, CustomImageKind> = {
-  aws: "registry",
   daytona: "registry",
   exedev: "registry",
   e2b: "e2b-template",

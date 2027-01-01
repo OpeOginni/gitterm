@@ -17,7 +17,6 @@ const spec: WorkspaceProvisioningSpec = {
 
 function runtime(provider: string) {
   return {
-    toolingManifestBase64: "manifest",
     workspaceId: "workspace-id",
     workspaceAuthToken: "workspace-auth",
     workspaceAgentAuthToken: "agent-auth",
@@ -49,14 +48,7 @@ describe("managed clone credentials", () => {
       expect(spec.agent.files).toEqual([]);
     },
   );
-  test.each(["aws"])("passes inline auth to %s entrypoints", (provider) => {
-    const env = buildWorkspaceEnv(spec, runtime(provider));
-    expect(env.GITTERM_REPOSITORY_USERNAME).toBe("x-access-token");
-    expect(env.GITTERM_REPOSITORY_TOKEN).toBe("inline-pat");
-    expect(env.GITHUB_APP_TOKEN).toBeUndefined();
-  });
-
-  test.each(["e2b", "daytona", "vercel", "boat", "exedev"])(
+  test.each(["e2b", "daytona", "vercel", "boat", "exedev", "aws"])(
     "does not expose inline auth in the %s runtime environment",
     (provider) => {
       const env = buildWorkspaceEnv(spec, runtime(provider));

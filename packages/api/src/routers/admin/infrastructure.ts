@@ -23,7 +23,7 @@ import { getProviderConfigService } from "../../service/config/provider-config";
 import {
   agentProvisionerKeySchema,
   getAllProviderDefinitions,
-  GCP_CLOUD_PROVIDER,
+  OWN_CLOUD_PROVIDER,
   parseProviderMachineOptions,
   providerKeySchema,
 } from "@gitterm/schema";
@@ -280,7 +280,7 @@ export const infrastructureRouter = router({
 
   createProvider: adminProcedure.input(createCloudProviderSchema).mutation(({ input }) =>
     db.transaction(async (tx) => {
-      const isGcp = input.providerKey === "gcp";
+      const ownCloud = input.providerKey === "aws" || input.providerKey === "gcp";
       const [newProvider] = await tx
         .insert(cloudProvider)
         .values({
@@ -289,14 +289,14 @@ export const infrastructureRouter = router({
           supportsRegions: input.supportsRegions,
           allowUserRegionSelection: input.allowUserRegionSelection,
           isEnabled: false,
-          ...(isGcp && GCP_CLOUD_PROVIDER),
+          ...(ownCloud && OWN_CLOUD_PROVIDER),
           createdAt: new Date(),
           updatedAt: new Date(),
         } as NewCloudProvider)
         .returning();
-      if (isGcp && newProvider)
+      if (ownCloud && newProvider)
         await tx.insert(machineProfile).values(
-          PROVIDER_MACHINES.gcp!.map((machine) => ({
+          PROVIDER_MACHINES[input.providerKey]!.map((machine) => ({
             cloudProviderId: newProvider.id,
             ...machine,
             isDefault: machine.key === DEFAULT_MACHINE,
@@ -316,10 +316,7 @@ export const infrastructureRouter = router({
       throw new TRPCError({ code: "NOT_FOUND", message: "Provider not found" });
     }
 
-    if (existingProvider.providerKey === "aws") {
-      updates.allowUserRegionSelection = false;
-    }
-    if (existingProvider.providerKey === "gcp") {
+    if (existingProvider.providerKey === "aws" || existingProvider.providerKey === "gcp") {
       updates.supportsRegions = false;
       updates.allowUserRegionSelection = false;
     }

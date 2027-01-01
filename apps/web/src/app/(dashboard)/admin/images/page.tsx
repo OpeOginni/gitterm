@@ -51,8 +51,8 @@ const PROVIDER_DEFINITIONS = [
   {
     key: "aws",
     label: "AWS",
-    description: "ECS task sizing and health checks.",
-    initial: { cpu: 2048, memory: 4096, containerPort: 7681, healthCheckPath: "/" },
+    description: "setupCommands install the agent. image replaces the Node image they run on.",
+    initial: { setupCommands: [] },
   },
   {
     key: "e2b",

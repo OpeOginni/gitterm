@@ -61,7 +61,7 @@ test("Codex settings are valid native TOML, including nested tables and escaped 
 test("all three native backends receive global instructions and skills", () => {
   const payload = t3codeProvisioner.provision({
     ...context,
-    additionalAgentInstructions: "AWS task role is scoped; do not broaden it.",
+    additionalAgentInstructions: "AWS role is scoped; do not broaden it.",
     opencode: { skills: [{ name: "testing", content: "# Test skill" }] },
   });
   for (const path of [
@@ -70,7 +70,7 @@ test("all three native backends receive global instructions and skills", () => {
     "~/.codex/AGENTS.md",
   ]) {
     expect(content(payload, path)).toContain("gitterm workspace info");
-    expect(content(payload, path)).toContain("AWS task role is scoped");
+    expect(content(payload, path)).toContain("AWS role is scoped");
   }
   for (const root of ["~/.config/opencode/skills", "~/.claude/skills", "~/.agents/skills"]) {
     expect(content(payload, `${root}/testing/SKILL.md`)).toBe("# Test skill");

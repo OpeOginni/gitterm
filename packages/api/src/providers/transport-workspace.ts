@@ -77,7 +77,6 @@ const ENTRYPOINT_ONLY_ENV = new Set([
   "USER_SSH_PUBLIC_KEY",
   "WORKSPACE_BEFORE_AGENT_COMMAND_BASE64",
   "WORKSPACE_SETUP_COMMAND_BASE64",
-  "WORKSPACE_TOOLING_MANIFEST_BASE64",
 ]);
 
 /** Uses `$GITHUB_APP_TOKEN` from the workspace's env, which GitTerm renews. */
@@ -160,7 +159,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       editorResources: _editor,
       ...profile
     } = config.providerConnectionId ? userAccountMetadata(metadata) : metadata;
-    const machine = Object.keys(profile).length ? profile : defaultMachine;
+    const size = Object.keys(profile).length ? profile : defaultMachine;
+    const machine = config.awsRoleArn ? { ...size, roleArn: config.awsRoleArn } : size;
     if (
       this.name === "instabox" &&
       (machine?.windows === true || machine?.template === "windows" || template === "windows")

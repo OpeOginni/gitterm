@@ -28,11 +28,11 @@ import { getIcon } from "@/components/dashboard/create-instance";
 import Image from "next/image";
 
 import { providerStatus, useAdminGuard } from "../_components/admin";
-import { AwsProviderSection } from "./_components/aws-provider-section";
 import type { ProviderRow } from "./_components/types";
 
 const PROVIDER_KEYS = [
   "aws",
+  "gcp",
   "railway",
   "e2b",
   "daytona",
@@ -148,19 +148,14 @@ export default function ProvidersPage() {
     onError: (error) => toast.error(error.message),
   });
 
-  // AWS is one provider per region, so it gets its own section.
-  const { awsProviders, groups } = useMemo(() => {
-    const rows = (providers ?? []) as unknown as ProviderRow[];
-    const others = rows
-      .filter((provider) => provider.providerKey !== "aws")
-      .toSorted((a, b) => a.name.localeCompare(b.name));
-    return {
-      awsProviders: rows.filter((provider) => provider.providerKey === "aws"),
-      groups: GROUPS.map((group) => ({
-        ...group,
-        providers: others.filter((provider) => providerStatus(provider).state === group.state),
-      })).filter((group) => group.providers.length > 0),
-    };
+  const groups = useMemo(() => {
+    const rows = ((providers ?? []) as unknown as ProviderRow[]).toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    return GROUPS.map((group) => ({
+      ...group,
+      providers: rows.filter((provider) => providerStatus(provider).state === group.state),
+    })).filter((group) => group.providers.length > 0);
   }, [providers]);
 
   const addButton = (
@@ -175,7 +170,7 @@ export default function ProvidersPage() {
         <DialogHeader>
           <DialogTitle>Add cloud provider</DialogTitle>
           <DialogDescription>
-            Register another provider. For AWS, add a region in the AWS section instead.
+            Register another provider, such as a second AWS region.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
@@ -271,8 +266,6 @@ export default function ProvidersPage() {
               </Panel>
             </section>
           ))}
-
-          <AwsProviderSection awsProviders={awsProviders} />
 
           {(providers?.length ?? 0) === 0 && (
             <p className="text-[14px] text-fg-3">

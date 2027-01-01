@@ -43,7 +43,7 @@ Gitterm never stores a direct key, and never writes any key to sandbox records, 
 > [!WARNING]
 > A key typed directly into `opencode.json`, instead of `{env:...}` or `{file:...}`, lives in that file. Avoid it.
 
-On AWS, the sandbox's command server accepts requests only with a token derived from the sandbox name and the deployment's encryption key. The token is derived when needed and never stored.
+On AWS, the sandbox's command server accepts requests only with a token derived from the sandbox and the deployment's internal API key. The token is derived when needed and never stored.
 
 ## What is stored locally
 

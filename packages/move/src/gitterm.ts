@@ -2,9 +2,6 @@ import { GittermError, type GittermClient, type WorkspaceProviderSelection } fro
 import { RepositoryUnreachable, type Cloud } from "./flows.js";
 import { remoteMachine } from "./machine.js";
 
-/** Providers that can't run commands in a workspace, which most agents' moves need. */
-const NO_EXEC = new Set(["aws"]);
-
 const unreachableRepository = (error: unknown) =>
   error instanceof GittermError &&
   error.code === "BAD_REQUEST" &&
@@ -18,9 +15,7 @@ const unreachableRepository = (error: unknown) =>
  */
 async function providerFor(client: GittermClient, agent: string) {
   const { providers } = await client.catalog.workspaceOptions();
-  const usable = providers.filter(
-    (provider) => provider.agentKeys.includes(agent) && !NO_EXEC.has(provider.type),
-  );
+  const usable = providers.filter((provider) => provider.agentKeys.includes(agent));
   const provider = usable.find((item) => item.isDefault) ?? usable[0];
   if (!provider) throw new Error(`None of your GitTerm providers can run ${agent} workspaces.`);
   return { type: provider.type, providerId: provider.id } as WorkspaceProviderSelection;
@@ -118,7 +113,7 @@ export function gittermCloud(client: GittermClient, options: GittermCloudOptions
         directory: runtime.directory,
         ...(runtime.headers ? { headers: runtime.headers } : {}),
         ...(runtime.password ? { password: runtime.password } : {}),
-        canExec: !runtime.providerKey || !NO_EXEC.has(runtime.providerKey),
+        canExec: true,
       };
     },
     machine: (workspaceId) =>

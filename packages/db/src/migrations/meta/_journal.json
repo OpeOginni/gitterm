@@ -428,6 +428,13 @@
       "when": 1798460200887,
       "tag": "0060_provider_event_at",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798810370727,
+      "tag": "0061_aws_ec2",
+      "breakpoints": true
     }
   ]
 }

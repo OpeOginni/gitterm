@@ -41,7 +41,7 @@ router. GitTerm handles ownership, expiry and preview credentials. Custom Dayton
 use the native SDK when the two clients resolve different endpoints.
 
 AWS is managed-only, because it
-runs on the deployment's ECS cluster and load balancer.
+runs on private EC2 instances that only the deployment can reach.
 
 | Provider  | managed | direct                             | Image                                    | Abandoned sandbox                                                                         | Previews                                                                 |
 | --------- | ------- | ---------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -56,7 +56,7 @@ runs on the deployment's ECS cluster and load balancer.
 | boxd      | Yes     | Yes                                | boxd Ubuntu 24.04 VM                     | Deleted at the lifetime (`deleteAfter`); hibernates on pause                              | Private (`Authorization: Bearer` machine token), or public if created so |
 | InstaBox  | Yes     | Yes                                | InstaBox Debian Firecracker microVM      | Deleted at the lifetime (`deleteAfterSeconds`, up to 24 h); suspends on pause (Macs stop) | Private (`Authorization: Bearer` port token), or public if created so    |
 | Railway   | Yes     | Yes, with `allowUnboundedLifetime` | `node:22-bookworm-slim` + command server | Never deleted by the provider                                                             | Private (command-server token); port 8080 reserved                       |
-| AWS       | Yes     | No                                 | `node:22-bookworm-slim` + command server | Never deleted by the provider                                                             | Private (command-server token); port 8080 reserved                       |
+| AWS       | Yes     | No                                 | `node:24-bookworm` + command server      | Never deleted by the provider                                                             | Private (command-server token); port 39087 reserved                      |
 
 In managed mode the Gitterm worker terminates every sandbox at its lifetime
 (`autoTerminateAt`), whatever the provider does. In direct mode only the provider can
@@ -64,11 +64,11 @@ clean up after a crashed caller. For exe.dev and Railway, which never do, the ac
 must set `"allowUnboundedLifetime": true` to accept that a crash leaves the sandbox
 running and billing. Otherwise creation is refused.
 
-Railway and AWS have no command API. A stock Node image runs a small Gitterm command
+Railway, AWS and Google Cloud have no command API. A stock Node image runs a small Gitterm command
 server as its start command; it is not an agent. It runs `sh -c`, reads and writes
 files, and forwards preview requests carrying `x-gitterm-port`, all only for requests
-with the `x-gitterm-token` header. The token is an HMAC of the provider credential (AWS:
-the deployment's encryption key) and the sandbox name. It is derived when needed and
+with the `x-gitterm-token` header. The token is an HMAC of the provider credential (AWS and
+Google Cloud: the deployment's internal API key) and the sandbox name. It is derived when needed and
 never stored.
 
 Provider limits that change behaviour:
@@ -195,13 +195,13 @@ status of a request made without the access header.
 - **Private (default where the provider allows it):** without the access header the provider answers 401 or 403 (E2B, Daytona, Boat, and the command server; see the provider table). Give it to tools through the loopback proxy (`startPreviewProxy`, the plugin's `localProxy`, or `gitterm sandbox preview --serve`), never to a model. Each preview gets its own hostname, `p-<random>.localhost` (browsers and Node resolve it to loopback), served from `/`, so root-relative assets and client-side routes work. Cookies are scoped by host, so the preview's cookies and its JavaScript never see those of other local apps or other previews, and the app's own cookie names keep working. Opening the returned URL exchanges its one-time token for an HttpOnly cookie; requests without it get 401, and requests for any other host (including plain `127.0.0.1`) get 421. Requests always go to the provider's host: a path that normalizes to `//other-host/...` cannot redirect the access headers. The proxy lasts as long as the process. It does not carry WebSockets.
 - **Public:** chosen at creation (`publicPreviews`) and fixed for the sandbox's life, because E2B cannot change it later. It needs a separate approval, unless `"publicPreviews": true` in the settings makes every sandbox public (the setting is the approval). In direct mode E2B, Daytona, boxd, and InstaBox can do both; Vercel is always public, and Boat, exe.dev, Railway, and AWS are always private. Managed sandboxes do better; see below.
 
-**Managed previews go through Gitterm.** For managed E2B, Daytona, Boat, exe.dev, Blaxel, boxd, and
-InstaBox sandboxes, Gitterm serves each preview at `https://<port>-<subdomain>.<domain>` and adds
+**Managed previews go through Gitterm.** For managed E2B, Daytona, Boat, exe.dev, Blaxel, boxd,
+InstaBox, AWS, and Google Cloud sandboxes, Gitterm serves each preview at `https://<port>-<subdomain>.<domain>` and adds
 the provider's access header itself, so the provider URL stays private. A sandbox created
 with public previews gets URLs anyone can open; otherwise they open only for the owner
 signed in to Gitterm in a browser. This works on Boat too, which has no public mode of its
 own. The result still carries the direct provider access, for the loopback proxy and
-browser automation. Managed Vercel, Railway, and AWS previews work as in direct mode.
+browser automation. Managed Vercel and Railway previews work as in direct mode.
 Preview URLs survive an idle pause and answer again once the sandbox resumes; if one
 does not, open the preview again to refresh its route.
 
@@ -396,7 +396,7 @@ start from it instead of redoing it. Off by default.
 
 ```sh
 # Unit and Docker-backed tests (no provider spend). The Docker suite runs twice: through
-# `docker exec`, and through the command server that Railway and AWS sandboxes use.
+# `docker exec`, and through the command server that Railway, AWS and Google Cloud sandboxes use.
 bun test packages/sdk/src/sandbox
 GITTERM_SANDBOX_DOCKER_TESTS=1 bun test packages/sdk/src/sandbox/docker.test.ts
 

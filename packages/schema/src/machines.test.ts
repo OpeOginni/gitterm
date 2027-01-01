@@ -94,7 +94,8 @@ test("the migration renames machines to names in this list", () => {
     ...sql.matchAll(/^\s*\('(\w+)', '([\w-]+)', [^,]+, '[^']*', '([\w-]+)', '([^']*)'\)/gm),
   ];
   expect(renames.length).toBeGreaterThan(50);
-  for (const [, provider, from, to, name] of renames)
+  // Migration 0061 replaces AWS's machines.
+  for (const [, provider, from, to, name] of renames.filter(([, provider]) => provider !== "aws"))
     expect([
       provider,
       from,

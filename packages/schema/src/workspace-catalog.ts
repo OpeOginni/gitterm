@@ -60,8 +60,8 @@ export function supportsWorkload(providerKey: string, workload: ProviderWorkload
   return parsed.success && PROVIDER_WORKLOADS[parsed.data].includes(workload);
 }
 
-/** A Google Cloud provider row, seeded or added by an admin. */
-export const GCP_CLOUD_PROVIDER = {
+/** A provider row for the deployment's own AWS or Google Cloud, seeded or added by an admin. */
+export const OWN_CLOUD_PROVIDER = {
   isSandbox: true,
   supportsPersistence: true,
   autoPersistent: true,
@@ -87,10 +87,12 @@ export const providerMachineOptionsSchemas = {
   railway: z.object({}).strict(),
   aws: z
     .object({
-      cpu: z.number().int().positive().optional(),
-      memory: z.number().int().positive().optional(),
-      ephemeralStorageGiB: z.number().int().min(20).max(200).optional(),
-      architecture: z.enum(["X86_64", "ARM64"]).optional(),
+      instanceType: z
+        .string()
+        .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, "Use an EC2 instance type such as m7i.xlarge.")
+        .optional(),
+      /** Room for files. An instance that can hibernate gets its memory size on top. */
+      diskGb: z.number().int().min(20).max(500).optional(),
     })
     .strict(),
   e2b: z
@@ -271,7 +273,6 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
       type: z.literal("aws"),
       accessProfile: z.uuid().optional(),
       ...providerSelectionBase,
-      region: z.string().min(1).optional(),
     })
     .strict(),
   ...(

@@ -259,88 +259,13 @@ On a Mac the project lives in `/Users/Shared/gitterm`, and pausing stops the mac
 
 ## AWS
 
-AWS runs cloud workspaces and sandboxes as ECS Fargate tasks behind a shared load balancer, on the server's own AWS account. It works only through a self-hosted server: there is no own-key mode, and the SDK's direct mode doesn't support it. Each AWS region is its own provider.
+AWS starts one private EC2 instance per sandbox or workspace in your own account. It needs a region, a subnet and a security group, and can use the server's IAM role instead of an access key. See [AWS sandboxes](/docs/self-hosting/aws).
 
-#### Get AWS credentials
-
-Gitterm needs control-plane credentials: an IAM user's access key that can manage ECS, the load balancer, EFS and CloudFormation. Workspaces never get these; they get temporary credentials from their ECS task role.
-
-1. In Gitterm, add the region first (step 1 under [Add a region](#add-a-region)), then open its **Setup & IAM policy** section.
-2. Enter your 12-digit AWS account ID and copy or download the generated policy. It is scoped to that region, its CloudFormation stack and the selected task role.
-3. In the AWS IAM console, create a dedicated IAM user without console access. Never use root credentials.
-4. Create a customer-managed policy from the generated JSON and attach it to the user.
-5. Create an access key for "an application running outside AWS" and copy the key ID and secret.
-
-Changing the region or task role changes the policy: generate it again and update the attached one. After upgrading Gitterm, do the same and choose **Apply** again, because new releases can need new permissions. A missing permission fails workspace creation with `AWS denied <action>`.
-
-#### Add a region
-
-AWS isn't listed with the other providers. Each AWS region is its own provider, with its own ECS cluster, load balancer and EFS. The quick path below lets Gitterm create all of that with CloudFormation.
-
-Before you start, the region needs a default VPC with public subnets in at least two availability zones, and you need the IAM user from [Get AWS credentials](#get-aws-credentials).
-
-1. In **Admin → Cloud providers**, under **AWS regions**, choose **Add region**. Pick the region, keep or change the display label, and create it.
-2. Open the new provider and fill in **Credentials**:
-
-   | Field                 | Required | What it is                                                                                                                                |
-   | --------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Access Key ID**     | Yes      | The IAM user's access key ID                                                                                                              |
-   | **Secret Access Key** | Yes      | The IAM user's secret access key                                                                                                          |
-   | **Default Region**    | Yes      | Filled in from the region you added                                                                                                       |
-   | **Task role**         | Yes      | **Create new role** with a name starting `gitterm-task-` (suggested: `gitterm-task-<region>`), or **Use existing role** with its full ARN |
-   | **Allow Public SSH**  | No       | Lets editors reach tasks over SSH. On by default                                                                                          |
-
-3. Choose **Provision**.
-
-   Gitterm creates a CloudFormation stack named `gitterm-<region>` with the ECS cluster, an internet-facing load balancer with an HTTP listener on port 80, security groups, the task execution role, a CloudWatch log group (`/gitterm/workspaces`) and an EFS file system. It saves the resulting ARNs and IDs into the provider's settings and enables it.
-
-4. Attach the permissions your workspaces need to the task role in IAM, such as S3 or Bedrock. Gitterm gives it only read access to its own policies, so the agent can explain what it may do. **View role permissions** shows that baseline policy, with optional add-ons, to copy into IAM.
-
-You should see the stack name next to **Stack**, and the region listed as **Configured**. Users can then pick AWS for cloud workspaces and sandboxes (`"provider": "aws"` on a managed account). AWS needs no webhook.
-
-AWS sandboxes sign their commands with a key derived from `ENCRYPTION_MASTER_KEY` (or `BETTER_AUTH_SECRET` when it isn't set). Set `ENCRYPTION_MASTER_KEY` so the key stays the same. See [Configuration](/docs/self-hosting/configuration).
-
-To wire up the cluster, networking, roles and load balancer yourself instead, fill in every field by hand: ECS cluster ARN, VPC ID, subnet IDs, security group IDs, load balancer listener ARN and base URL, and the task execution and task role ARNs, plus an optional EFS file system and log group. See the [AWS provider guide](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/aws/README.md) for the full field list, the IAM policy and how cleanup works.
-
-#### Access profiles
-
-An access profile is another task role users can pick when creating a workspace, for example one with S3 access for a data team. Under **AWS access profiles** in the provider, give it a name and description, create or import its role, and choose **Add for all users**. Every user of the provider can pick every profile, so add only roles you mean to share. Add each profile role's exact ARN to the IAM user's policy too. Removing a profile only stops new selections; it doesn't delete the role or change running workspaces.
-
-#### Reset and delete
-
-**Reset** rebuilds the stack and keeps the provider, its credentials and profiles. **Delete** removes the stack, the provider and its credentials. Both delete the shared EFS file system with its data and the CloudWatch logs, and both keep the task role in IAM. Gitterm refuses while the provider has any workspace that isn't terminated, paused ones included.
-
-#### Use AWS from agents and the SDK
-
-Users reach AWS through a managed account on the server. In `~/.config/gitterm/sandbox.json` (or under `sandbox` in the OpenCode plugin options), after `gitterm login --server https://gitterm.example.com/api`:
+To use it from an agent, run `gitterm login --server https://gitterm.example.com/api`, then in `~/.config/gitterm/sandbox.json`:
 
 ```json
 { "serverUrl": "https://gitterm.example.com/api", "provider": "aws" }
 ```
-
-Leave `provider` out if AWS is the server's only or preferred provider. For cloud workspaces, `providerId` picks the region's provider and `accessProfile` one of its [access profiles](#access-profiles); `client.catalog.workspaceOptions()` lists both:
-
-```ts
-import { createGittermClient } from "@gitterm/sdk";
-
-const client = createGittermClient({ serverUrl: "https://gitterm.example.com/api" });
-
-const { workspace } = await client.workspaces.create({
-  repo: "https://github.com/acme/product",
-  provider: { type: "aws", providerId: "<provider id>", accessProfile: "<profile id>" },
-  persistent: true,
-});
-```
-
-`persistent: true` keeps `/workspace` across a pause, on EFS.
-
-#### Things to know about AWS
-
-- The quick setup's load balancer serves plain HTTP. Gitterm proxies every request to it with a routing header that is not a secret. Don't expose sensitive apps without their own authentication.
-- Previews are always private. Port 8080 is reserved for the command server in AWS sandboxes. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
-- Pausing scales the task to zero. A sandbox loses its files and processes; sync again after it resumes. A workspace keeps `/workspace` only with persistent storage.
-- Terminating shows as done right away. The ECS service, load balancer rules and EFS access point are removed in the background, and a cleanup sweep retries anything left over.
-- The default images don't include the AWS CLI. For workspaces that need it, the guide explains how to register Gitterm's AWS image.
 
 ## Related
 

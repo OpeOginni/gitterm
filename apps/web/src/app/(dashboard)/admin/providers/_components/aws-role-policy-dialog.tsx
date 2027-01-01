@@ -2,10 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import {
-  buildTaskRolePolicy,
-  TASK_ROLE_ADDONS,
-  type TaskRoleAddon,
-} from "@gitterm/api/providers/aws/task-role-policy";
+  buildRolePolicy,
+  ROLE_ADDONS,
+  type RoleAddon,
+} from "@gitterm/api/providers/aws/role-policy";
 import {
   Dialog,
   DialogContent,
@@ -45,14 +45,11 @@ function PermissionRow({
   );
 }
 
-/**
- * Shows the policy a workspace task role needs, with optional add-ons an admin
- * can toggle before copying the JSON into IAM.
- */
+/** The policy for an access profile's role, with add-ons to toggle before copying it into IAM. */
 export function AwsRolePolicyDialog({ roleArn, trigger }: { roleArn: string; trigger: ReactNode }) {
-  const [addons, setAddons] = useState<TaskRoleAddon[]>([]);
-  const policy = JSON.stringify(buildTaskRolePolicy(roleArn, addons), null, 2);
-  const roleName = roleArn.split("/").at(-1) || "gitterm-task-role";
+  const [addons, setAddons] = useState<RoleAddon[]>([]);
+  const policy = JSON.stringify(buildRolePolicy(roleArn, addons), null, 2);
+  const roleName = roleArn.split("/").at(-1) || "gitterm-access-role";
   const isPlaceholder = roleArn.includes(ACCOUNT_PLACEHOLDER);
 
   return (
@@ -60,10 +57,9 @@ export function AwsRolePolicyDialog({ roleArn, trigger }: { roleArn: string; tri
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Task role permissions</DialogTitle>
+          <DialogTitle>Role permissions</DialogTitle>
           <DialogDescription>
-            What a workspace role needs, plus optional add-ons for the agent's own work. Attach the
-            JSON in IAM. GitTerm never writes application permissions.
+            Attach this to the role in IAM. GitTerm never changes your roles.
           </DialogDescription>
         </DialogHeader>
 
@@ -72,16 +68,16 @@ export function AwsRolePolicyDialog({ roleArn, trigger }: { roleArn: string; tri
         <div className="grid gap-3 md:grid-cols-2">
           <PermissionRow
             id="aws-role-baseline"
-            title="Baseline · required"
-            detail="Read-only discovery of this role and of managed policies. GitTerm adds it to roles it creates. Imported roles need it attached by you."
+            title="Baseline"
+            detail="Lets the agent read what this role may do before it tries."
             control={<Switch id="aws-role-baseline" checked disabled />}
           />
-          {(Object.keys(TASK_ROLE_ADDONS) as TaskRoleAddon[]).map((key) => (
+          {(Object.keys(ROLE_ADDONS) as RoleAddon[]).map((key) => (
             <PermissionRow
               key={key}
               id={`aws-role-addon-${key}`}
-              title={TASK_ROLE_ADDONS[key].label}
-              detail={TASK_ROLE_ADDONS[key].description}
+              title={ROLE_ADDONS[key].label}
+              detail={ROLE_ADDONS[key].description}
               control={
                 <Switch
                   id={`aws-role-addon-${key}`}

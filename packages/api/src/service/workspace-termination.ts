@@ -13,8 +13,8 @@ import {
 } from "./workspace-mutations";
 import { deleteAllWorkspaceRouteAccess } from "./workspace-route-access";
 
-/** Terminate a user's workspace. Queued teardown waits for remote cleanup, including AWS. */
-export async function terminateWorkspace(userId: string, workspaceId: string, background = true) {
+/** Terminate a user's workspace. Resolves once the provider has deleted it. */
+export async function terminateWorkspace(userId: string, workspaceId: string) {
   const fetchedWorkspace = await db.query.workspace.findFirst({
     where: and(eq(workspace.id, workspaceId), eq(workspace.userId, userId)),
     with: { volume: true },
@@ -97,15 +97,8 @@ export async function terminateWorkspace(userId: string, workspaceId: string, ba
       await db.delete(volume).where(eq(volume.id, fetchedWorkspace.volume.id));
   };
 
-  const cleanupInBackground = background && provider.providerKey === "aws";
-  if (cleanupInBackground) {
-    void runTerminationCleanup().catch((error) =>
-      console.error(`Failed to finish background termination for workspace ${workspaceId}:`, error),
-    );
-  } else {
-    await runTerminationCleanup();
-  }
-  return { workspace: updatedWorkspace, success: true, cleanupInBackground };
+  await runTerminationCleanup();
+  return { workspace: updatedWorkspace, success: true, cleanupInBackground: false };
 }
 
 // A dead process releases its claim automatically on a later worker pass.
@@ -152,7 +145,7 @@ export async function processWorkspaceTermination(userId: string, workspaceId: s
     await renewal;
   };
   try {
-    await terminateWorkspace(userId, workspaceId, false);
+    await terminateWorkspace(userId, workspaceId);
     await stopHeartbeat();
     const completed = await db
       .delete(workspaceTermination)
@@ -187,8 +180,6 @@ export async function processWorkspaceTermination(userId: string, workspaceId: s
  * - Success removes the entry (only our generation; a late provisioning requeue survives).
  * - Failure releases the lease for an immediate worker retry; the workspace is already
  *   terminated for the user and for billing, so the request reports background cleanup.
- * - AWS cleanup runs in the background as before; its lease simply expires and the worker
- *   confirms or retries it.
  * A second request for a workspace whose cleanup is still pending retries it immediately.
  */
 export async function deleteWorkspaceForUser(userId: string, workspaceId: string) {

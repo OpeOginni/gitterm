@@ -278,10 +278,15 @@ export const PROVIDER_MACHINES: Record<string, CatalogMachine[]> = {
     ({ vcpus }) => ({ machineType: `e2-standard-${vcpus}`, diskGb: vcpus === 2 ? 20 : 40 }),
     { gbPerVcpu: 4 },
   ),
-  aws: sizes(["micro", "small", "medium", "large", "xlarge"], ({ vcpus, memoryGb }) => ({
-    cpu: vcpus * 1024,
-    memory: memoryGb * 1024,
-  })),
+  // EC2's own size names are about one step behind: its `large` has 2 vCPU.
+  aws: sizes(
+    ["small", "medium", "large", "xlarge", "2xlarge"],
+    ({ vcpus }) => ({
+      instanceType: `m7i.${{ 2: "large", 4: "xlarge", 8: "2xlarge", 16: "4xlarge", 32: "8xlarge" }[vcpus]}`,
+      diskGb: vcpus === 2 ? 20 : 40,
+    }),
+    { gbPerVcpu: 4 },
+  ),
 };
 
 /** Names from before they were standard, where the old one isn't used for something else now. */

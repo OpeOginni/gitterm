@@ -110,6 +110,7 @@ export function getWorkspaceProjectPath(
           "boxd",
           "instabox",
           "aws",
+          "gcp",
         ].includes(providerKey ?? "")
       ? "workspace"
       : undefined;
@@ -131,7 +132,9 @@ export function getWorkspaceProjectPath(
               ? "/home/boxd"
               : providerKey === "instabox"
                 ? "/data/home/workspace"
-                : "/workspace";
+                : providerKey === "aws" || providerKey === "gcp"
+                  ? "/home/node/workspace"
+                  : "/workspace";
   return repoName ? `${base}/${repoName}` : base;
 }
 

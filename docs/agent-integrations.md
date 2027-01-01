@@ -177,10 +177,6 @@ account in GitTerm before creating a T3 workspace, or use an API key and complet
 native ChatGPT sign-in after pairing. OpenCode 2 remains compatible with those
 older dashboard credentials.
 
-AWS still uses the image's callback to issue links and does not implement
-provider exec. Generate another link inside T3's Connections settings, or restart
-the workspace to have the entrypoint report a fresh link.
-
 Deployment requires rebuilding T3 Docker images/E2B templates and running the normal
 catalog seed to apply changed runtime
 metadata. Existing workspaces keep their current images/config files until
