@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import type { Route } from "next";
-import { ArrowUpRight, Box, ChevronLeft, ChevronRight, Search, Terminal, X } from "lucide-react";
+import { ArrowUpRight, Box, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { trpc } from "@/utils/trpc";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Seg } from "@/components/site/seg";
+import { CreateInstanceDialog } from "@/components/dashboard/create-instance/create-instance-dialog";
 import { CopyField } from "@/components/dashboard/copy-field";
 import { INSTALL_SETUP } from "@/lib/site/providers";
 import { formatHourlyPrice } from "@/components/dashboard/create-instance/types";
@@ -42,10 +43,6 @@ export function InstanceList({ kind }: { kind: "agents" | "sandboxes" }) {
   const workspacesQuery = useActiveWorkspaces();
   const providersQuery = useQuery(trpc.workspace.listCloudProviders.queryOptions());
   const snapshotsQuery = useQuery(trpc.sandbox.snapshots.queryOptions());
-  // Most agents need a model key to answer, so the empty list offers that step too.
-  const credentialsQuery = useQuery(trpc.modelCredentials.listMyCredentials.queryOptions());
-  const needsModelKey =
-    credentialsQuery.data && !credentialsQuery.data.credentials.some((c) => c.isActive);
 
   // The filters and search, shown while loading too so the list doesn't jump when it arrives.
   const toolbar = (counts?: Record<StatusFilter, number>, hourly = 0) => (
@@ -150,23 +147,24 @@ export function InstanceList({ kind }: { kind: "agents" | "sandboxes" }) {
         </div>
       </div>
     ) : (
-      <div className="space-y-8">
-        {toolbar()}
-        <div className="flex flex-col items-center rounded-xl border border-line px-6 py-16 text-center">
-          <span className="flex size-10 items-center justify-center rounded-lg bg-fill">
-            <Terminal className="size-[18px] text-fg-3" />
-          </span>
-          <h2 className="mt-4 font-display text-[18px] font-semibold tracking-[-0.01em] text-fg">
-            No workspaces yet
+      <div className="grid gap-10 pt-4 md:grid-cols-2 md:gap-0 md:divide-x md:divide-line">
+        <div className="flex flex-col items-start md:pr-10">
+          <h2 className="font-display text-[20px] font-semibold tracking-[-0.015em] text-fg">
+            Start in the cloud
           </h2>
-          <p className="mt-1.5 max-w-sm text-[13.5px] leading-relaxed text-fg-3">
-            Start one from a GitHub repo, or from a blank terminal.
+          <p className="mt-1.5 mb-5 max-w-sm text-[14px] leading-relaxed text-fg-3">
+            Pick a repo. The agent keeps going with your laptop closed.
           </p>
-          {needsModelKey && (
-            <Button size="sm" variant="secondary" className="mt-5" asChild>
-              <Link href={"/dashboard/models" as Route}>Add a model key</Link>
-            </Button>
-          )}
+          <CreateInstanceDialog />
+        </div>
+        <div className="flex flex-col items-start md:pl-10">
+          <h2 className="font-display text-[20px] font-semibold tracking-[-0.015em] text-fg">
+            Connect the agent on your laptop
+          </h2>
+          <p className="mt-1.5 mb-5 max-w-sm text-[14px] leading-relaxed text-fg-3">
+            It runs builds and tests in a sandbox, and can move a session here.
+          </p>
+          <CopyField value={INSTALL_SETUP} className="w-full max-w-md" />
         </div>
       </div>
     );
@@ -218,6 +216,14 @@ export function InstanceList({ kind }: { kind: "agents" | "sandboxes" }) {
       )}
     </div>
   );
+}
+
+/** The header's button; the empty list has its own. */
+export function NewWorkspaceButton() {
+  const { data } = useActiveWorkspaces();
+  return data?.workspaces.some((workspace) => !isSandbox(workspace)) ? (
+    <CreateInstanceDialog />
+  ) : null;
 }
 
 /** A workspace row's shape: icon, name and details, then status, main button and chevron. */

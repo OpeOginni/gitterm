@@ -17,7 +17,8 @@ import { CreateCloudInstance } from "./create-cloud-instance";
 import { usePrefetchCreateInstanceData } from "./use-prefetch-create-instance-data";
 import type { CreateInstanceResult } from "./types";
 
-const DIALOG_DESCRIPTION = "Start a cloud workspace for your coding agent.";
+const DIALOG_DESCRIPTION =
+  "An agent works on your repo in the cloud, even with your laptop closed.";
 
 export function CreateInstanceDialog() {
   const [open, setOpen] = useState(false);

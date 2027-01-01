@@ -29,6 +29,7 @@ import { authClient } from "@/lib/auth-client";
 import { isBillingEnabled } from "@gitterm/env/web";
 import type { Route } from "next";
 import {
+  agentLabel,
   formatHourlyPrice,
   formatMachineSize,
   getIcon,
@@ -71,6 +72,7 @@ interface WorkspaceCredential {
 export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstanceProps) {
   const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("");
+  const [showOptions, setShowOptions] = useState(false);
   const [subdomain, setSubdomain] = useState("");
   const [userAgentTypeId, setUserAgentTypeId] = useState<string | null>(null);
   const [userCloudProviderId, setUserCloudProviderId] = useState<string | null>(null);
@@ -304,9 +306,14 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     !!selectedCloudProvider?.allowUserRegionSelection &&
     availableRegions.length > 0;
 
-  // Agent and Cloud fill the first row; the optional fields pair up after them, and an odd one
-  // out takes the whole row.
+  // One cloud is no choice, unless it has an account to sign in to.
+  const hasCloudChoice =
+    !isLoadingCloudProviders && (cloudProviders.length !== 1 || !!selectedCloudProvider?.account);
+
+  // Fields pair up into rows, and an odd one out takes the whole row.
   const halfCells = [
+    "agent",
+    hasCloudChoice && "cloud",
     shouldShowRegionSelector && "region",
     availableMachineProfiles.length > 1 && "machine",
     githubAvailability?.enabled && "github",
@@ -322,10 +329,24 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const selectedRegion =
     (availableRegions.find(({ id }) => id === userRegionId) ?? availableRegions[0])?.id ?? "";
 
-  const supportsMcp =
-    getAgentCapabilities(selectedAgent?.provisionerKey ?? "")?.mcpConnections === true;
+  // OpenCode is the default, so the form doesn't change shape while the agents load.
+  const agentKey = selectedAgent?.provisionerKey ?? "opencode";
+  const supportsMcp = getAgentCapabilities(agentKey)?.mcpConnections === true;
   const selectedIntegrations =
     (googleCloudIntegrationId !== "none" ? 1 : 0) + (supportsMcp ? mcpConnectionIds.length : 0);
+
+  // Without a provider nothing can start, so the reason is never folded away.
+  const optionsOpen = showOptions || hasNoProviders;
+  const optionsSummary = [
+    selectedAgent && agentLabel(selectedAgent.name),
+    hasCloudChoice && selectedCloudProvider?.name,
+    selectedMachineProfile?.name,
+    selectedMachineProfile && machinePrice(selectedMachineProfile, true),
+    selectedIntegrations > 0 &&
+      `${selectedIntegrations} integration${selectedIntegrations === 1 ? "" : "s"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const handleCloudChange = (cloudProviderId: string) => {
     setAccountError(null);
@@ -478,416 +499,33 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
       label: match.git_integration.providerAccountLogin,
     };
   }, [integrations, selectedGitIntegrationId]);
+  const gitIdentity =
+    selectedGitIntegration?.label ??
+    (selectedGitIntegrationId === "global-pat"
+      ? `Shared GitHub PAT (@${githubAvailability?.accountLogin})`
+      : "None (public repos only)");
 
   return (
     <>
       <div className="grid gap-4 py-4">
-        {/* ── 1. Repo + Branch (top priority) ── */}
         <GitHubRepositoryBranchField
           repoUrl={repoUrl}
           branch={branch}
           onRepoUrlChange={setRepoUrl}
           onBranchChange={setBranch}
           integration={selectedGitIntegration}
+          showBranch={showOptions}
           disabled={isSubmitting}
         />
 
-        {/* ── 2. Subdomain ── */}
-        <div className="grid gap-1.5">
-          <Label htmlFor="cloud-subdomain" className="text-[13px] font-medium text-fg-2">
-            Subdomain <span className="font-normal text-fg-4">(optional)</span>
-          </Label>
-          <Input
-            id="cloud-subdomain"
-            placeholder="my-workspace"
-            value={subdomain}
-            onChange={(e) => setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-            disabled={!subdomainPermissions?.canUseCustomCloudSubdomain}
-            className="h-9"
-          />
-          <p className="text-[12.5px] text-fg-4">
-            {subdomainPermissions?.canUseCustomCloudSubdomain ? (
-              subdomain ? (
-                <>
-                  Available at{" "}
-                  <span className="font-mono text-[#e2c47c]">
-                    {getWorkspaceDisplayUrl(subdomain)}
-                  </span>
-                </>
-              ) : (
-                "Auto-generated if left empty"
-              )
-            ) : (
-              <span className="inline-flex items-center gap-1 flex-wrap">
-                Auto-generated.
-                {isBillingEnabled() && (
-                  <Link
-                    href={"/dashboard/settings/account#billing" as Route}
-                    className="inline-flex items-center gap-1 text-[#e2c47c] hover:underline underline-offset-2"
-                  >
-                    <Sparkles className="size-3" />
-                    Add credits to choose a subdomain
-                  </Link>
-                )}
-              </span>
-            )}
-          </p>
-        </div>
-
-        {/* ── 3. Agent + Cloud (+ Region) ── */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <Label className="text-[13px] font-medium text-fg-2">Agent</Label>
-            <Select value={selectedAgentTypeId} onValueChange={setUserAgentTypeId}>
-              <SelectTrigger className="h-9 w-full">
-                {selectedAgent ? (
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Image
-                      src={getIcon(selectedAgent.name) || "/placeholder.svg"}
-                      alt={selectedAgent.name}
-                      width={16}
-                      height={16}
-                      className="h-4 w-4 shrink-0"
-                    />
-                    <span className="truncate">{selectedAgent.name}</span>
-                  </div>
-                ) : (
-                  <SelectValue placeholder="Select agent" />
-                )}
-              </SelectTrigger>
-              {isLoadingAgentTypes ? (
-                <SelectContent>
-                  <SelectItem value="loading" disabled>
-                    Loading...
-                  </SelectItem>
-                </SelectContent>
-              ) : (
-                <SelectContent>
-                  {availableAgents.length > 0 ? (
-                    availableAgents.map((agent) => (
-                      <SelectItem key={agent.id} value={agent.id}>
-                        <div className="flex items-center gap-2">
-                          <Image
-                            src={getIcon(agent.name) || "/placeholder.svg"}
-                            alt={agent.name}
-                            width={16}
-                            height={16}
-                            className="h-4 w-4 shrink-0"
-                          />
-                          <span>{agent.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))
-                  ) : (
-                    <SelectItem value="none" disabled>
-                      No agents found
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              )}
-            </Select>
-          </div>
-
-          <div className="grid gap-1.5 min-w-0">
-            <Label className="text-[13px] font-medium text-fg-2">Cloud</Label>
-            <div className="flex gap-2 min-w-0">
-              <Select
-                value={selectedCloudProviderId}
-                onValueChange={handleCloudChange}
-                disabled={hasNoProviders}
-              >
-                <SelectTrigger className="h-9 w-full min-w-0">
-                  <SelectValue placeholder={hasNoProviders ? "No providers" : "Select cloud"} />
-                </SelectTrigger>
-                {isLoadingCloudProviders ? (
-                  <SelectContent>
-                    <SelectItem value="loading" disabled>
-                      Loading...
-                    </SelectItem>
-                  </SelectContent>
-                ) : (
-                  <SelectContent>
-                    {cloudProviders.length > 0
-                      ? cloudProviders.map((cloud) => (
-                          <SelectItem key={cloud.id} value={cloud.id}>
-                            <div className="flex items-center">
-                              <Image
-                                src={getIcon(cloud.name) || "/placeholder.svg"}
-                                alt={cloud.name}
-                                width={16}
-                                height={16}
-                                className="mr-2 h-4 w-4"
-                              />
-                              {cloud.name}
-                              {cloud.location && (
-                                <span className="ml-1.5 font-mono text-[12.5px] text-fg-4">
-                                  {cloud.location}
-                                </span>
-                              )}
-                              {cloud.account?.status === "connected" ? (
-                                <span className="ml-1.5 text-[12.5px] text-fg-4">Your account</span>
-                              ) : cloud.account?.status === "needs_reauth" ? (
-                                <span className="ml-1.5 text-[12.5px] text-[#fb923c]">
-                                  Sign in again
-                                </span>
-                              ) : null}
-                            </div>
-                          </SelectItem>
-                        ))
-                      : null}
-                  </SelectContent>
-                )}
-              </Select>
-
-              {hasNoProviders && isAdmin ? (
-                <Link
-                  href={"/admin/providers" as Route}
-                  className="inline-flex shrink-0 items-center gap-1 self-center text-[13px] font-medium text-[#e2c47c] hover:underline underline-offset-2"
-                >
-                  Add a provider
-                  <ArrowUpRight className="size-3.5" />
-                </Link>
-              ) : null}
-            </div>
-          </div>
-
-          {shouldShowRegionSelector ? (
-            <div
-              className={cn("grid content-start gap-1.5", wideCell === "region" && "sm:col-span-2")}
-            >
-              <Label className="text-[13px] font-medium text-fg-2">Region</Label>
-              <Select
-                value={selectedRegion}
-                onValueChange={handleRegionChange}
-                disabled={availableRegions.length === 0}
-              >
-                <SelectTrigger className="h-9 w-full min-w-0 [&>span]:truncate">
-                  <SelectValue
-                    placeholder={availableRegions.length > 0 ? "Region" : "No regions"}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableRegions.map((region) => (
-                    <SelectItem key={region.id} value={region.id}>
-                      {region.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-
-          {availableMachineProfiles.length > 1 && (
-            <div
-              className={cn(
-                "grid content-start gap-1.5",
-                wideCell === "machine" && "sm:col-span-2",
-              )}
-            >
-              <Label className="text-[13px] font-medium text-fg-2">Machine</Label>
-              <Select
-                value={selectedMachineProfileId}
-                onValueChange={(id) => {
-                  setAccountError(null);
-                  setUserMachineProfileId(id);
-                }}
-              >
-                <SelectTrigger className="h-9 w-full">
-                  <SelectValue placeholder="Select machine size">
-                    {selectedMachineProfile && (
-                      <span className="flex min-w-0 items-baseline gap-2">
-                        <span className="truncate">{selectedMachineProfile.name}</span>
-                        <span className="font-mono text-[12.5px] whitespace-nowrap text-fg-4">
-                          {formatMachineSize(selectedMachineProfile) ?? selectedMachineProfile.key}
-                        </span>
-                        {machinePrice(selectedMachineProfile, true) && (
-                          <span className="truncate font-mono text-[12.5px] text-fg-4">
-                            {machinePrice(selectedMachineProfile, true)}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent align="start" className="w-(--radix-select-trigger-width)">
-                  {/* Sizes the plan allows come first; locked ones follow, in their usual order. */}
-                  {availableMachineProfiles
-                    .toSorted(
-                      (a, b) => Number(a.available === false) - Number(b.available === false),
-                    )
-                    .map((profile) => (
-                      <SelectItem
-                        key={profile.id}
-                        value={profile.id}
-                        disabled={profile.available === false}
-                        // Let the item's text fill the row, so "Paid plans" sits at the right edge.
-                        className="*:[span]:last:min-w-0 *:[span]:last:flex-1"
-                      >
-                        {/* Two lines so the menu fits the trigger's width. */}
-                        <span className="grid min-w-0 flex-1 gap-0.5 py-0.5">
-                          <span className="flex items-baseline justify-between gap-3">
-                            <span className="truncate">{profile.name}</span>
-                            {profile.available === false && !billedByAccount && (
-                              <span className="shrink-0 text-[12px] text-[#e2c47c]">
-                                Paid plans
-                              </span>
-                            )}
-                          </span>
-                          <span className="truncate font-mono text-[12px] text-fg-4">
-                            {[formatMachineSize(profile) ?? profile.key, machinePrice(profile)]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-              {hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
-                <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
-              ) : selectedMachineProfile?.description ? (
-                <p className="text-[12.5px] text-fg-4">{selectedMachineProfile.description}</p>
-              ) : null}
-              {isBillingEnabled() &&
-                !billedByAccount &&
-                usableMachineProfiles.length < availableMachineProfiles.length && (
-                  <Link
-                    href={"/dashboard/settings/account#billing" as Route}
-                    className="inline-flex items-center gap-1 text-[12.5px] text-[#e2c47c] hover:underline underline-offset-2"
-                  >
-                    <Sparkles className="size-3" />
-                    Add credits for larger machines
-                  </Link>
-                )}
-            </div>
-          )}
-          {/* With one size there is no picker, but its lease must still be shown. */}
-          {availableMachineProfiles.length <= 1 &&
-            hasMacLease(selectedCloudProvider, selectedMachineProfile) && (
-              <p className="text-[12.5px] text-fg-3 sm:col-span-2">{MAC_LEASE_NOTE}</p>
-            )}
-
-          {canKeepAlwaysOn ? (
-            <label className="flex items-start gap-2.5 text-[13px] sm:col-span-2">
-              <Checkbox
-                className="mt-0.5"
-                checked={alwaysOn}
-                onCheckedChange={(checked) => setAlwaysOn(checked === true)}
-              />
-              <span>
-                <span className="font-medium text-fg-2">Keep running when idle</span>
-                <span className="mt-0.5 block leading-relaxed text-fg-3">
-                  {isBillingEnabled()
-                    ? "Always-on workspaces aren't paused for inactivity, so compute keeps accruing while idle."
-                    : "Always-on workspaces aren't paused for inactivity."}
-                </span>
-              </span>
-            </label>
-          ) : null}
-
-          {/* ── 3. GitHub Connection ── */}
-          {githubAvailability?.enabled ? (
-            <div
-              className={cn("grid content-start gap-1.5", wideCell === "github" && "sm:col-span-2")}
-            >
-              {hasIntegrations ? (
-                <Label className="flex items-center gap-1.5 text-[13px] font-medium text-fg-2">
-                  GitHub account
-                  <Link
-                    href="/dashboard/integrations"
-                    aria-label="Manage integrations"
-                    className="text-fg-4 transition-colors hover:text-fg-2"
-                  >
-                    <ArrowUpRight className="size-3.5" />
-                  </Link>
-                </Label>
-              ) : (
-                // Nothing to pick yet, so the whole label leads to where an account is connected.
-                <Link
-                  href="/dashboard/integrations"
-                  className="group flex w-fit items-center gap-1.5 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg"
-                >
-                  GitHub account
-                  <ArrowUpRight className="size-3.5 text-fg-4 transition-colors group-hover:text-fg-2" />
-                </Link>
-              )}
-              <div className="flex items-center gap-2">
-                <Select
-                  value={selectedGitIntegrationId}
-                  onValueChange={setuserGitIntegrationId}
-                  disabled={!hasIntegrations}
-                >
-                  <SelectTrigger className="h-9 min-w-0 flex-1">
-                    <SelectValue
-                      placeholder={hasIntegrations ? "Select account" : "No connections"}
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None (public repos only)</SelectItem>
-                    {integrations?.map((installation) => (
-                      <SelectItem
-                        key={installation.git_integration.id}
-                        value={`app:${installation.git_integration.id}`}
-                      >
-                        <div className="flex items-center">
-                          <Image
-                            src="/github.svg"
-                            alt="GitHub"
-                            width={16}
-                            height={16}
-                            className="mr-2 h-4 w-4"
-                          />
-                          {installation.git_integration.providerAccountLogin} · GitHub App
-                        </div>
-                      </SelectItem>
-                    ))}
-                    {githubAvailability.mode === "pat" ? (
-                      <SelectItem value="global-pat">
-                        Shared GitHub PAT (@{githubAvailability.accountLogin})
-                      </SelectItem>
-                    ) : null}
-                  </SelectContent>
-                </Select>
-                {/* Help sits beside the picker so it never covers the controls above */}
-                <HelpHint label="What does a GitHub connection do?">
-                  Connect a GitHub account to enable commit, push, fork and private repo access.
-                </HelpHint>
-              </div>
-            </div>
-          ) : null}
-
-          {awsAccessProfiles.length > 0 && (
-            <div className="grid gap-1.5 sm:col-span-2">
-              <Label htmlFor="aws-access-profile" className="text-[13px] font-medium text-fg-2">
-                AWS access
-              </Label>
-              <Select
-                value={selectedAwsProfileId ?? "none"}
-                onValueChange={(id) =>
-                  setAwsProfileSelection(
-                    id === "none" ? null : { providerId: selectedCloudProviderId, id },
-                  )
-                }
-              >
-                <SelectTrigger id="aws-access-profile" className="h-9 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No AWS access</SelectItem>
-                  {awsAccessProfiles.map((profile) => (
-                    <SelectItem key={profile.id} value={profile.id}>
-                      {profile.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[12.5px] leading-relaxed text-fg-3">
-                {awsAccessProfiles.find(({ id }) => id === selectedAwsProfileId)?.description ||
-                  "Gives the agent temporary credentials for a role in the AWS account."}
-              </p>
-            </div>
-          )}
-        </div>
+        {githubAvailability?.enabled && !hasIntegrations ? (
+          <Link
+            href="/dashboard/integrations"
+            className="-mt-2 w-fit text-[13px] text-fg-3 underline decoration-line-2 underline-offset-4 hover:text-fg"
+          >
+            Connect GitHub for private repos
+          </Link>
+        ) : null}
 
         {/* ── 3b. Model providers ── */}
         {credentialGroups.length > 0 ? (
@@ -899,41 +537,338 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
             }
           />
         ) : credentialsData ? (
-          <ModelProviderEmpty />
+          <ModelProviderEmpty hasFreeModels={agentKey === "opencode"} />
         ) : null}
 
-        {/* ── 4b. Optional integrations, folded away until someone wants one ── */}
-        {isGoogleCloudAvailable || mcpConnections.length > 0 || canSetUpIntegration ? (
-          <div className="min-w-0 rounded-xl bg-fill">
-            <button
-              type="button"
-              aria-expanded={showIntegrations}
-              onClick={() => setShowIntegrations((value) => !value)}
-              className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-fill-2"
-            >
-              <Plus className="size-4 shrink-0 text-fg-3" />
-              <span className="shrink-0 text-[13px] font-medium text-fg-2">Add integrations</span>
-              <span className="truncate text-[13px] text-fg-4">{integrationTypes.join(", ")}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-2">
-                {selectedIntegrations > 0 ? (
-                  <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[12.5px] font-medium text-[#e2c47c]">
-                    {selectedIntegrations} selected
-                  </span>
-                ) : null}
-                <ChevronDown
-                  className={cn(
-                    "size-4 text-fg-4 transition-transform",
-                    showIntegrations && "rotate-180",
-                  )}
+        <button
+          type="button"
+          aria-expanded={optionsOpen}
+          onClick={() => setShowOptions((value) => !value)}
+          className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md text-left text-[13px] text-fg-3 transition-colors hover:text-fg"
+        >
+          <ChevronDown
+            className={cn("size-4 shrink-0 transition-transform", !optionsOpen && "-rotate-90")}
+          />
+          <span className="shrink-0 font-medium">Options</span>
+          {!optionsOpen && <span className="truncate text-fg-4">{optionsSummary}</span>}
+        </button>
+        {/* Its own line, as the summary above is cut short on phones. */}
+        {!optionsOpen && githubAvailability?.enabled && hasIntegrations ? (
+          <p className="-mt-2 min-w-0 text-[13px] text-fg-3 wrap-anywhere">
+            GitHub account: <span className="font-medium text-fg">{gitIdentity}</span>
+          </p>
+        ) : null}
+        {!optionsOpen && hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
+          <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
+        ) : null}
+
+        {optionsOpen ? (
+          <>
+            {subdomainPermissions?.canUseCustomCloudSubdomain ? (
+              <div className="grid gap-1.5">
+                <Label htmlFor="cloud-subdomain" className="text-[13px] font-medium text-fg-2">
+                  Subdomain <span className="font-normal text-fg-4">(optional)</span>
+                </Label>
+                <Input
+                  id="cloud-subdomain"
+                  placeholder="my-workspace"
+                  value={subdomain}
+                  onChange={(e) =>
+                    setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))
+                  }
+                  className="h-9"
                 />
-              </span>
-            </button>
-            {showIntegrations ? (
-              <div className="space-y-4 px-3.5 pt-1 pb-3.5">
-                {isGoogleCloudAvailable ? (
-                  <div className="grid gap-1.5">
+                <p className="text-[12.5px] text-fg-4">
+                  {subdomain ? (
+                    <>
+                      Available at{" "}
+                      <span className="font-mono text-[#e2c47c]">
+                        {getWorkspaceDisplayUrl(subdomain)}
+                      </span>
+                    </>
+                  ) : (
+                    "Auto-generated if left empty"
+                  )}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                className={cn(
+                  "grid content-start gap-1.5",
+                  wideCell === "agent" && "sm:col-span-2",
+                )}
+              >
+                <Label className="text-[13px] font-medium text-fg-2">Agent</Label>
+                <Select value={selectedAgentTypeId} onValueChange={setUserAgentTypeId}>
+                  <SelectTrigger className="h-9 w-full">
+                    {selectedAgent ? (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Image
+                          src={getIcon(selectedAgent.name) || "/placeholder.svg"}
+                          alt={selectedAgent.name}
+                          width={16}
+                          height={16}
+                          className="h-4 w-4 shrink-0"
+                        />
+                        <span className="truncate">{agentLabel(selectedAgent.name)}</span>
+                      </div>
+                    ) : (
+                      <SelectValue placeholder="Select agent" />
+                    )}
+                  </SelectTrigger>
+                  {isLoadingAgentTypes ? (
+                    <SelectContent>
+                      <SelectItem value="loading" disabled>
+                        Loading...
+                      </SelectItem>
+                    </SelectContent>
+                  ) : (
+                    <SelectContent>
+                      {availableAgents.length > 0 ? (
+                        availableAgents.map((agent) => (
+                          <SelectItem key={agent.id} value={agent.id}>
+                            <div className="flex items-center gap-2">
+                              <Image
+                                src={getIcon(agent.name) || "/placeholder.svg"}
+                                alt={agent.name}
+                                width={16}
+                                height={16}
+                                className="h-4 w-4 shrink-0"
+                              />
+                              <span>{agentLabel(agent.name)}</span>
+                            </div>
+                          </SelectItem>
+                        ))
+                      ) : (
+                        <SelectItem value="none" disabled>
+                          No agents found
+                        </SelectItem>
+                      )}
+                    </SelectContent>
+                  )}
+                </Select>
+              </div>
+
+              {hasCloudChoice ? (
+                <div className="grid min-w-0 content-start gap-1.5">
+                  <Label className="text-[13px] font-medium text-fg-2">Cloud</Label>
+                  <div className="flex gap-2 min-w-0">
+                    <Select
+                      value={selectedCloudProviderId}
+                      onValueChange={handleCloudChange}
+                      disabled={hasNoProviders}
+                    >
+                      <SelectTrigger className="h-9 w-full min-w-0">
+                        <SelectValue
+                          placeholder={hasNoProviders ? "No providers" : "Select cloud"}
+                        />
+                      </SelectTrigger>
+                      {isLoadingCloudProviders ? (
+                        <SelectContent>
+                          <SelectItem value="loading" disabled>
+                            Loading...
+                          </SelectItem>
+                        </SelectContent>
+                      ) : (
+                        <SelectContent>
+                          {cloudProviders.length > 0
+                            ? cloudProviders.map((cloud) => (
+                                <SelectItem key={cloud.id} value={cloud.id}>
+                                  <div className="flex items-center">
+                                    <Image
+                                      src={getIcon(cloud.name) || "/placeholder.svg"}
+                                      alt={cloud.name}
+                                      width={16}
+                                      height={16}
+                                      className="mr-2 h-4 w-4"
+                                    />
+                                    {cloud.name}
+                                    {cloud.location && (
+                                      <span className="ml-1.5 font-mono text-[12.5px] text-fg-4">
+                                        {cloud.location}
+                                      </span>
+                                    )}
+                                    {cloud.account?.status === "connected" ? (
+                                      <span className="ml-1.5 text-[12.5px] text-fg-4">
+                                        Your account
+                                      </span>
+                                    ) : cloud.account?.status === "needs_reauth" ? (
+                                      <span className="ml-1.5 text-[12.5px] text-[#fb923c]">
+                                        Sign in again
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </SelectItem>
+                              ))
+                            : null}
+                        </SelectContent>
+                      )}
+                    </Select>
+
+                    {hasNoProviders && isAdmin ? (
+                      <Link
+                        href={"/admin/providers" as Route}
+                        className="inline-flex shrink-0 items-center gap-1 self-center text-[13px] font-medium text-[#e2c47c] hover:underline underline-offset-2"
+                      >
+                        Add a provider
+                        <ArrowUpRight className="size-3.5" />
+                      </Link>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {shouldShowRegionSelector ? (
+                <div
+                  className={cn(
+                    "grid content-start gap-1.5",
+                    wideCell === "region" && "sm:col-span-2",
+                  )}
+                >
+                  <Label className="text-[13px] font-medium text-fg-2">Region</Label>
+                  <Select
+                    value={selectedRegion}
+                    onValueChange={handleRegionChange}
+                    disabled={availableRegions.length === 0}
+                  >
+                    <SelectTrigger className="h-9 w-full min-w-0 [&>span]:truncate">
+                      <SelectValue
+                        placeholder={availableRegions.length > 0 ? "Region" : "No regions"}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableRegions.map((region) => (
+                        <SelectItem key={region.id} value={region.id}>
+                          {region.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
+
+              {availableMachineProfiles.length > 1 && (
+                <div
+                  className={cn(
+                    "grid content-start gap-1.5",
+                    wideCell === "machine" && "sm:col-span-2",
+                  )}
+                >
+                  <Label className="text-[13px] font-medium text-fg-2">Machine</Label>
+                  <Select
+                    value={selectedMachineProfileId}
+                    onValueChange={(id) => {
+                      setAccountError(null);
+                      setUserMachineProfileId(id);
+                    }}
+                  >
+                    <SelectTrigger className="h-9 w-full">
+                      <SelectValue placeholder="Select machine size">
+                        {selectedMachineProfile && (
+                          <span className="flex min-w-0 items-baseline gap-2">
+                            <span className="truncate">{selectedMachineProfile.name}</span>
+                            <span className="font-mono text-[12.5px] whitespace-nowrap text-fg-4">
+                              {formatMachineSize(selectedMachineProfile) ??
+                                selectedMachineProfile.key}
+                            </span>
+                            {machinePrice(selectedMachineProfile, true) && (
+                              <span className="truncate font-mono text-[12.5px] text-fg-4">
+                                {machinePrice(selectedMachineProfile, true)}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="start" className="w-(--radix-select-trigger-width)">
+                      {/* Sizes the plan allows come first; locked ones follow, in their usual order. */}
+                      {availableMachineProfiles
+                        .toSorted(
+                          (a, b) => Number(a.available === false) - Number(b.available === false),
+                        )
+                        .map((profile) => (
+                          <SelectItem
+                            key={profile.id}
+                            value={profile.id}
+                            disabled={profile.available === false}
+                            // Let the item's text fill the row, so "Paid plans" sits at the right edge.
+                            className="*:[span]:last:min-w-0 *:[span]:last:flex-1"
+                          >
+                            {/* Two lines so the menu fits the trigger's width. */}
+                            <span className="grid min-w-0 flex-1 gap-0.5 py-0.5">
+                              <span className="flex items-baseline justify-between gap-3">
+                                <span className="truncate">{profile.name}</span>
+                                {profile.available === false && !billedByAccount && (
+                                  <span className="shrink-0 text-[12px] text-[#e2c47c]">
+                                    Paid plans
+                                  </span>
+                                )}
+                              </span>
+                              <span className="truncate font-mono text-[12px] text-fg-4">
+                                {[formatMachineSize(profile) ?? profile.key, machinePrice(profile)]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
+                    <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
+                  ) : selectedMachineProfile?.description ? (
+                    <p className="text-[12.5px] text-fg-4">{selectedMachineProfile.description}</p>
+                  ) : null}
+                  {isBillingEnabled() &&
+                    !billedByAccount &&
+                    usableMachineProfiles.length < availableMachineProfiles.length && (
+                      <Link
+                        href={"/dashboard/settings/account#billing" as Route}
+                        className="inline-flex items-center gap-1 text-[12.5px] text-[#e2c47c] hover:underline underline-offset-2"
+                      >
+                        <Sparkles className="size-3" />
+                        Add credits for larger machines
+                      </Link>
+                    )}
+                </div>
+              )}
+              {/* With one size there is no picker, but its lease must still be shown. */}
+              {availableMachineProfiles.length <= 1 &&
+                hasMacLease(selectedCloudProvider, selectedMachineProfile) && (
+                  <p className="text-[12.5px] text-fg-3 sm:col-span-2">{MAC_LEASE_NOTE}</p>
+                )}
+
+              {canKeepAlwaysOn ? (
+                <label className="flex items-start gap-2.5 text-[13px] sm:col-span-2">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={alwaysOn}
+                    onCheckedChange={(checked) => setAlwaysOn(checked === true)}
+                  />
+                  <span>
+                    <span className="font-medium text-fg-2">Keep running when idle</span>
+                    <span className="mt-0.5 block leading-relaxed text-fg-3">
+                      {isBillingEnabled()
+                        ? "Always-on workspaces aren't paused for inactivity, so compute keeps accruing while idle."
+                        : "Always-on workspaces aren't paused for inactivity."}
+                    </span>
+                  </span>
+                </label>
+              ) : null}
+
+              {/* ── 3. GitHub Connection ── */}
+              {githubAvailability?.enabled ? (
+                <div
+                  className={cn(
+                    "grid content-start gap-1.5",
+                    wideCell === "github" && "sm:col-span-2",
+                  )}
+                >
+                  {hasIntegrations ? (
                     <Label className="flex items-center gap-1.5 text-[13px] font-medium text-fg-2">
-                      Google Cloud identity
+                      GitHub account
                       <Link
                         href="/dashboard/integrations"
                         aria-label="Manage integrations"
@@ -942,100 +877,234 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                         <ArrowUpRight className="size-3.5" />
                       </Link>
                     </Label>
-                    <div className="flex items-center gap-2">
-                      <Select
-                        value={googleCloudIntegrationId}
-                        onValueChange={setGoogleCloudIntegrationId}
-                      >
-                        <SelectTrigger className="h-9">
-                          <SelectValue placeholder="Select service account" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="none">None</SelectItem>
-                          {googleCloudIntegrations.map((integration) => (
-                            <SelectItem key={integration.id} value={integration.id}>
-                              {integration.name} · {integration.projectId}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <HelpHint label="How is Google Cloud authenticated?">
-                        Gitterm exchanges a five-minute workspace identity through Google Workload
-                        Identity Federation. No service-account JSON key is stored.
-                      </HelpHint>
-                    </div>
-                  </div>
-                ) : null}
-
-                {mcpConnections.length > 0 ? (
-                  <div className="space-y-3">
-                    <Label className="text-[13px] font-medium text-fg-2">
-                      MCP servers and Executor
-                    </Label>
-                    <p className="text-[13px] leading-relaxed text-fg-3">
-                      {supportsMcp
-                        ? "The agent in this workspace gets access to the connections you select."
-                        : "MCP connections need an OpenCode workspace. T3 Code isn't supported yet."}
-                    </p>
-                    {connectionsError ? (
-                      <p role="alert" className="text-[13px] text-red-300">
-                        Couldn't load connections. You can create a workspace without MCP tools.
-                      </p>
-                    ) : null}
-                    {mcpConnections.map((connection) => (
-                      <label
-                        key={connection.id}
-                        className="flex items-center gap-2.5 text-[13px] text-fg-2"
-                      >
-                        <Checkbox
-                          disabled={
-                            !supportsMcp ||
-                            connection.status !== "connected" ||
-                            (mcpConnectionIds.length >= 30 &&
-                              !mcpConnectionIds.includes(connection.id))
-                          }
-                          checked={
-                            supportsMcp &&
-                            connection.status === "connected" &&
-                            mcpConnectionIds.includes(connection.id)
-                          }
-                          onCheckedChange={(checked) =>
-                            setMcpConnectionIds((ids) =>
-                              checked === true
-                                ? [...new Set([...ids, connection.id])]
-                                : ids.filter((id) => id !== connection.id),
-                            )
-                          }
-                        />
-                        <span className="min-w-0 flex-1 truncate">{connection.name}</span>
-                        <span className="shrink-0 text-[12.5px] text-fg-4">
-                          {connection.status === "connected"
-                            ? connection.integration === "executor"
-                              ? "Executor"
-                              : "MCP"
-                            : "Needs attention"}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                ) : null}
-
-                {/* One link, not a row per integration, so new connectors don't grow the dialog. With
-                    nothing to pick yet it is the whole section, so it sits centred. */}
-                <Link
-                  href={"/dashboard/integrations" as Route}
-                  className={cn(
-                    "flex items-center gap-1.5 text-[13px] text-[#e2c47c] hover:underline underline-offset-2",
-                    !hasPickableIntegrations && "mx-auto w-fit py-3",
+                  ) : (
+                    // Nothing to pick yet, so the whole label leads to where an account is connected.
+                    <Link
+                      href="/dashboard/integrations"
+                      className="group flex w-fit items-center gap-1.5 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg"
+                    >
+                      GitHub account
+                      <ArrowUpRight className="size-3.5 text-fg-4 transition-colors group-hover:text-fg-2" />
+                    </Link>
                   )}
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={selectedGitIntegrationId}
+                      onValueChange={setuserGitIntegrationId}
+                      disabled={!hasIntegrations}
+                    >
+                      <SelectTrigger className="h-9 min-w-0 flex-1">
+                        <SelectValue
+                          placeholder={hasIntegrations ? "Select account" : "No connections"}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">None (public repos only)</SelectItem>
+                        {integrations?.map((installation) => (
+                          <SelectItem
+                            key={installation.git_integration.id}
+                            value={`app:${installation.git_integration.id}`}
+                          >
+                            <div className="flex items-center">
+                              <Image
+                                src="/github.svg"
+                                alt="GitHub"
+                                width={16}
+                                height={16}
+                                className="mr-2 h-4 w-4"
+                              />
+                              {installation.git_integration.providerAccountLogin} · GitHub App
+                            </div>
+                          </SelectItem>
+                        ))}
+                        {githubAvailability.mode === "pat" ? (
+                          <SelectItem value="global-pat">
+                            Shared GitHub PAT (@{githubAvailability.accountLogin})
+                          </SelectItem>
+                        ) : null}
+                      </SelectContent>
+                    </Select>
+                    {/* Help sits beside the picker so it never covers the controls above */}
+                    <HelpHint label="What does a GitHub connection do?">
+                      Connect a GitHub account to enable commit, push, fork and private repo access.
+                    </HelpHint>
+                  </div>
+                </div>
+              ) : null}
+
+              {awsAccessProfiles.length > 0 && (
+                <div className="grid gap-1.5 sm:col-span-2">
+                  <Label htmlFor="aws-access-profile" className="text-[13px] font-medium text-fg-2">
+                    AWS access
+                  </Label>
+                  <Select
+                    value={selectedAwsProfileId ?? "none"}
+                    onValueChange={(id) =>
+                      setAwsProfileSelection(
+                        id === "none" ? null : { providerId: selectedCloudProviderId, id },
+                      )
+                    }
+                  >
+                    <SelectTrigger id="aws-access-profile" className="h-9 w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No AWS access</SelectItem>
+                      {awsAccessProfiles.map((profile) => (
+                        <SelectItem key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[12.5px] leading-relaxed text-fg-3">
+                    {awsAccessProfiles.find(({ id }) => id === selectedAwsProfileId)?.description ||
+                      "Gives the agent temporary credentials for a role in the AWS account."}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Folded away until someone wants one. */}
+            {isGoogleCloudAvailable || mcpConnections.length > 0 || canSetUpIntegration ? (
+              <div className="min-w-0 rounded-xl bg-fill">
+                <button
+                  type="button"
+                  aria-expanded={showIntegrations}
+                  onClick={() => setShowIntegrations((value) => !value)}
+                  className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-fill-2"
                 >
-                  <Plus className="size-3.5" />
-                  {hasPickableIntegrations ? "Add more integrations" : "Set up an integration"}
-                  <ArrowUpRight className="size-3.5" />
-                </Link>
+                  <Plus className="size-4 shrink-0 text-fg-3" />
+                  <span className="shrink-0 text-[13px] font-medium text-fg-2">
+                    Add integrations
+                  </span>
+                  <span className="truncate text-[13px] text-fg-4">
+                    {integrationTypes.join(", ")}
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center gap-2">
+                    {selectedIntegrations > 0 ? (
+                      <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[12.5px] font-medium text-[#e2c47c]">
+                        {selectedIntegrations} selected
+                      </span>
+                    ) : null}
+                    <ChevronDown
+                      className={cn(
+                        "size-4 text-fg-4 transition-transform",
+                        showIntegrations && "rotate-180",
+                      )}
+                    />
+                  </span>
+                </button>
+                {showIntegrations ? (
+                  <div className="space-y-4 px-3.5 pt-1 pb-3.5">
+                    {isGoogleCloudAvailable ? (
+                      <div className="grid gap-1.5">
+                        <Label className="flex items-center gap-1.5 text-[13px] font-medium text-fg-2">
+                          Google Cloud identity
+                          <Link
+                            href="/dashboard/integrations"
+                            aria-label="Manage integrations"
+                            className="text-fg-4 transition-colors hover:text-fg-2"
+                          >
+                            <ArrowUpRight className="size-3.5" />
+                          </Link>
+                        </Label>
+                        <div className="flex items-center gap-2">
+                          <Select
+                            value={googleCloudIntegrationId}
+                            onValueChange={setGoogleCloudIntegrationId}
+                          >
+                            <SelectTrigger className="h-9">
+                              <SelectValue placeholder="Select service account" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">None</SelectItem>
+                              {googleCloudIntegrations.map((integration) => (
+                                <SelectItem key={integration.id} value={integration.id}>
+                                  {integration.name} · {integration.projectId}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <HelpHint label="How is Google Cloud authenticated?">
+                            Gitterm exchanges a five-minute workspace identity through Google
+                            Workload Identity Federation. No service-account JSON key is stored.
+                          </HelpHint>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {mcpConnections.length > 0 ? (
+                      <div className="space-y-3">
+                        <Label className="text-[13px] font-medium text-fg-2">
+                          MCP servers and Executor
+                        </Label>
+                        <p className="text-[13px] leading-relaxed text-fg-3">
+                          {supportsMcp
+                            ? "The agent in this workspace gets access to the connections you select."
+                            : "MCP connections need an OpenCode workspace. T3 Code isn't supported yet."}
+                        </p>
+                        {connectionsError ? (
+                          <p role="alert" className="text-[13px] text-red-300">
+                            Couldn't load connections. You can create a workspace without MCP tools.
+                          </p>
+                        ) : null}
+                        {mcpConnections.map((connection) => (
+                          <label
+                            key={connection.id}
+                            className="flex items-center gap-2.5 text-[13px] text-fg-2"
+                          >
+                            <Checkbox
+                              disabled={
+                                !supportsMcp ||
+                                connection.status !== "connected" ||
+                                (mcpConnectionIds.length >= 30 &&
+                                  !mcpConnectionIds.includes(connection.id))
+                              }
+                              checked={
+                                supportsMcp &&
+                                connection.status === "connected" &&
+                                mcpConnectionIds.includes(connection.id)
+                              }
+                              onCheckedChange={(checked) =>
+                                setMcpConnectionIds((ids) =>
+                                  checked === true
+                                    ? [...new Set([...ids, connection.id])]
+                                    : ids.filter((id) => id !== connection.id),
+                                )
+                              }
+                            />
+                            <span className="min-w-0 flex-1 truncate">{connection.name}</span>
+                            <span className="shrink-0 text-[12.5px] text-fg-4">
+                              {connection.status === "connected"
+                                ? connection.integration === "executor"
+                                  ? "Executor"
+                                  : "MCP"
+                                : "Needs attention"}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {/* One link, not a row per integration, so new connectors don't grow the dialog. With
+                    nothing to pick yet it is the whole section, so it sits centred. */}
+                    <Link
+                      href={"/dashboard/integrations" as Route}
+                      className={cn(
+                        "flex items-center gap-1.5 text-[13px] text-[#e2c47c] hover:underline underline-offset-2",
+                        !hasPickableIntegrations && "mx-auto w-fit py-3",
+                      )}
+                    >
+                      <Plus className="size-3.5" />
+                      {hasPickableIntegrations ? "Add more integrations" : "Set up an integration"}
+                      <ArrowUpRight className="size-3.5" />
+                    </Link>
+                  </div>
+                ) : null}
               </div>
             ) : null}
-          </div>
+          </>
         ) : null}
       </div>
 
@@ -1061,13 +1130,10 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
           {isSubmitting ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              Creating...
+              Starting...
             </>
           ) : (
-            <>
-              <Plus className="size-4" />
-              Create workspace
-            </>
+            <>Start workspace</>
           )}
         </Button>
       </DialogFooter>

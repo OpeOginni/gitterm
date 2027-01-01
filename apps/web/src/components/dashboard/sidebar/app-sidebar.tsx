@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, BookOpen, ChevronsUpDown, LogOut, Menu, Settings } from "lucide-react";
 import { Brand as BrandMark } from "@/components/site/site-header";
 import { authClient } from "@/lib/auth-client";
@@ -19,6 +20,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBillingAccount } from "@/lib/billing";
+import { trpc } from "@/utils/trpc";
 import { ADMIN_GROUP, NAV_GROUPS, activeHref, type NavGroup } from "./nav-config";
 import { SetupChecklist } from "./setup-checklist";
 
@@ -147,10 +149,18 @@ function UserMenu({ user, onNavigate }: { user: SessionUser; onNavigate?: () => 
   );
 }
 
+/** Only useful once there is a snapshot, so the link waits for the first one. */
+const SNAPSHOTS_HREF = "/dashboard/snapshots";
+
 function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
   const { data: session, isPending } = authClient.useSession();
   const user = session?.user as SessionUser | undefined;
-  const groups = user?.role === "admin" ? [...NAV_GROUPS, ADMIN_GROUP] : NAV_GROUPS;
+  const pathname = usePathname();
+  const { data: snapshots } = useQuery(trpc.sandbox.snapshots.queryOptions());
+  const hidden = snapshots?.length || pathname === SNAPSHOTS_HREF ? null : SNAPSHOTS_HREF;
+  const groups = (user?.role === "admin" ? [...NAV_GROUPS, ADMIN_GROUP] : NAV_GROUPS).map(
+    (group) => ({ ...group, items: group.items.filter((item) => item.href !== hidden) }),
+  );
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-16 shrink-0 items-center px-5">
