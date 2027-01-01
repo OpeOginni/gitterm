@@ -16,13 +16,13 @@ A cloud workspace runs while you use it, pauses when it goes idle, resumes when 
 
 ## Pause, resume and terminate
 
-| Action    | Dashboard (workspace row)    | CLI                                         | SDK                                                    |
-| --------- | ---------------------------- | ------------------------------------------- | ------------------------------------------------------ |
-| Pause     | **Pause** in the details     | `gitterm workspace pause <workspaceId>`     | `client.workspaces.pause(id)`                          |
-| Resume    | **Restart** on a paused row  | `gitterm workspace restart <workspaceId>`   | `client.workspaces.restart(id)` or `ensureRunning(id)` |
-| Terminate | **Terminate** in the details | `gitterm workspace terminate <workspaceId>` | `client.workspaces.terminate(id)`                      |
+| Action    | Dashboard (workspace row)    | CLI                                      | SDK                                                    |
+| --------- | ---------------------------- | ---------------------------------------- | ------------------------------------------------------ |
+| Pause     | **Pause** in the details     | `gitterm workspace pause <workspaceId>`  | `client.workspaces.pause(id)`                          |
+| Resume    | **Restart** on a paused row  | `gitterm workspace resume <workspaceId>` | `client.workspaces.restart(id)` or `ensureRunning(id)` |
+| Terminate | **Terminate** in the details | `gitterm workspace delete <workspaceId>` | `client.workspaces.terminate(id)`                      |
 
-`<workspaceId>` is the workspace's id; `gitterm workspace list` prints it. `gitterm workspace stop` is an alias for `pause`.
+`<workspaceId>` is the workspace's id; `gitterm workspace list` prints it.
 
 Pausing stops compute and ends the current usage session. Resuming starts compute again with the files that were kept (see below). `ensureRunning()` resumes a paused workspace and waits until it is running.
 
@@ -61,7 +61,7 @@ On managed Gitterm, a paused workspace is deleted after your account's retention
 Terminating deletes the workspace at the provider. It cannot be undone, so push any work you want to keep first.
 
 ```sh
-gitterm workspace terminate <workspaceId> --yes
+gitterm workspace delete <workspaceId> --yes
 ```
 
 ```ts

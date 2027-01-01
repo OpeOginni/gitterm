@@ -1,6 +1,7 @@
 # Machine names and accounts
 
-Status: steps 1 and 2 of the [build order](#build-order) are built, the rest is design. Provider facts were read from each provider's docs and the SDK
+Status: steps 1 and 2 of the [build order](#build-order) are built. `gitterm run` covers one machine of step 4, and a
+machine can be named on your own provider account too. The rest is design. Provider facts were read from each provider's docs and the SDK
 versions we install on Dec 23, 2026. Nothing here was tested against a live provider account.
 
 It covers three things:

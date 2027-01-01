@@ -184,7 +184,7 @@ The account name is what OpenCode's [approval rules](#approvals) match. A single
 "sandbox": {
   "provider": "e2b",
   "apiKey": "{env:E2B_API_KEY}",
-  "limits": { "maxSandboxes": 2, "maxLifetimeMinutes": 60, "defaultLifetimeMinutes": 30, "maxJobMinutes": 30 },
+  "limits": { "maxSandboxes": 5, "maxLifetimeMinutes": 60, "defaultLifetimeMinutes": 30, "maxJobMinutes": 30 },
   "exclude": ["fixtures/large/**"],
   "maxSourceMiB": 512
 }
@@ -255,7 +255,7 @@ Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask
 
 ### Codex, Claude Code and other agents
 
-The `gitterm` CLI decides when to ask. Creating, syncing and applying need your approval: the command fails with `NEEDS_APPROVAL`, the `gitterm-sandbox` skill has the agent ask you (yes once, always, or no), and it runs again with `--yes` or `--always`. After **Always**, [those steps](#what-always-covers) just run in that checkout. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm sandbox` command as well.
+They run builds and tests with `gitterm run -- <command>`, which the `gitterm-sandbox` skill teaches them. `gitterm setup` asks you once whether they may do that without asking. Otherwise the command fails with `NEEDS_APPROVAL`, the agent asks you (once, always in this project, or always in every project here), and it runs again with your answer. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm` command as well.
 
 ### What "Always" covers
 
@@ -264,7 +264,9 @@ In Pi and the `gitterm` CLI:
 - **Creating a sandbox:** that machine on that account, or the account's default machine. Another machine, such as a GPU, asks again, and so does the same name when it becomes a different size. A sandbox started from a setup snapshot counts as the machine the snapshot was saved on. If that isn't known, as with a snapshot from an older version, you approve that one snapshot. Approving the default machine covers whatever size the default is, also when you change it in the settings or an update makes it bigger.
 - **Syncing and applying:** every sandbox on that account. Approving one of its machines covers this too.
 
-It is saved on your computer only, for the whole checkout. `gitterm project` shows what you approved, and `gitterm project reset` makes the project ask again. An "Always" from before version 0.15 of the CLI now covers default machines only.
+- **Spending, on a Gitterm account:** up to $5 a month of sandbox use, then it asks again. `gitterm sandbox limit 10` changes that for this computer, and `off` removes it. The limit is checked before a sandbox starts or a command runs, so a command already running can go a little over. It doesn't cover your own provider accounts, whose costs Gitterm can't see, or an "Always" given before version 0.17 of the CLI.
+
+It is saved on your computer only, for the whole checkout and its Git worktrees, or for every project if you chose that. `gitterm project` shows what you approved, and `gitterm project reset` makes the project ask again. An "Always" from before version 0.15 of the CLI covers default machines only.
 
 ## The CLI
 

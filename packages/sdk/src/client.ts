@@ -209,6 +209,8 @@ export type GittermClient = {
     /** Providers you can use on this server, and the one `create` uses when you don't name one. */
     providers(): Promise<{ providers: SandboxProviderKey[]; default: SandboxProviderKey | null }>;
     machines(provider: SandboxProviderKey): Promise<MachineOffer[]>;
+    /** What your sandboxes have cost this calendar month (UTC). Null where nothing is billed. */
+    spend(): Promise<{ usedCents: number | null }>;
     create(input: ManagedSandboxCreateInput): Promise<ManagedSandbox>;
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
@@ -876,6 +878,7 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
     sandboxes: {
       providers: () => run(() => trpc.sandbox.providers.query()),
       machines: (provider) => run(() => trpc.sandbox.machines.query({ provider })),
+      spend: () => run(() => trpc.sandbox.spend.query()),
       create: (input) => run(() => trpc.sandbox.create.mutate(input)),
       list: (input) => run(() => trpc.sandbox.list.query(input)),
       get: (sandboxId) => run(() => trpc.sandbox.get.query({ sandboxId })),

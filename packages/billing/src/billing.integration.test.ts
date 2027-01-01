@@ -461,6 +461,22 @@ describe("managed billing", () => {
     expect(today).toBeLessThanOrEqual(31);
   });
 
+  integration("sandbox spend counts this month's sandboxes, not workspaces", async () => {
+    const userId = await createUser();
+    expect(await billing.getSandboxSpend(userId)).toBe(0);
+    await addSession(userId, 20, 0);
+    const sandbox = await addSession(userId, 30, 0);
+    await db
+      .update(workspace)
+      .set({ externalInstanceId: "sandbox:gitterm:test" })
+      .where(eq(workspace.id, sandbox));
+    const now = new Date();
+    const monthMinutes =
+      (now.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) / minutes(1);
+    const expected = Math.min(30, monthMinutes) * CENTS_PER_MINUTE;
+    expect(Math.abs((await billing.getSandboxSpend(userId))! - expected)).toBeLessThanOrEqual(1);
+  });
+
   integration("pay-as-you-go continues up to the spend cap", async () => {
     const userId = await createUser();
     await subscribe(userId, "pro");

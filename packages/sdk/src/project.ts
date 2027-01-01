@@ -10,7 +10,9 @@ import path from "node:path";
  * { "/Users/me/code/shop": { "cloud": false, "approved": ["gitterm/@default", "modal"] } }
  * ```
  *
- * `approved` is what the user chose "Always" for; see `projectApproves`.
+ * `approved` is what the user chose "Always" for; see `projectApproves`. The entry `"*"` is for
+ * every project on this computer, and holds the `monthlyLimit` in dollars for what runs without
+ * asking, and `auto`, which sends agents' slow tests and checks without them choosing to. A Git worktree shares its main checkout's entry.
  *
  * Every GitTerm integration honours it: the CLI, the OpenCode plugin, Pi's extension and the
  * skills. `gitterm project disable|enable` changes it.
@@ -31,8 +33,14 @@ export type ProjectSettings = {
 /** `approved: true` is from before approvals named a machine. */
 type Saved = Record<
   string,
-  Partial<Record<ProjectFeature, boolean>> & { approved?: true | string[] }
+  Partial<Record<ProjectFeature, boolean>> & {
+    approved?: true | string[];
+    /** Only on `EVERYWHERE`. Null is no limit. */
+    monthlyLimit?: number | null;
+  }
 >;
+
+const EVERYWHERE = "*";
 
 /**
  * Stands for an account's default machine where a machine is named. Machine names have no `@`, so
@@ -72,14 +80,26 @@ const real = (directory: string) => {
   }
 };
 
+/** The main checkout when `directory` is the root of a linked Git worktree, else `directory`. */
+function mainCheckout(directory: string): string {
+  let pointer: string;
+  try {
+    pointer = readFileSync(path.join(directory, ".git"), "utf8");
+  } catch {
+    return directory;
+  }
+  const common = /^gitdir: (.+)[\\/]worktrees[\\/][^\\/]+\s*$/.exec(pointer)?.[1];
+  return common ? real(path.resolve(directory, common).replace(/[\\/]\.git$/, "")) : directory;
+}
+
 /**
- * The switches for the project `directory` is in: those saved for it or the nearest folder
- * above it. A broken file is an error, never a silent "on".
+ * The switches for the project `directory` is in: those saved for it, for the checkout it is a
+ * worktree of, or for the nearest folder above it. A broken file is an error, never a silent "on".
  */
 export function projectSettings(directory: string): ProjectSettings {
   const saved = load();
   for (let dir = real(directory); ; dir = path.dirname(dir)) {
-    const entry = saved[dir];
+    const entry = saved[dir] ?? saved[mainCheckout(dir)];
     if (entry)
       return {
         sandbox: entry.sandbox !== false,
@@ -93,15 +113,19 @@ export function projectSettings(directory: string): ProjectSettings {
 
 /** Changes what is saved for the project at `root`; an empty entry is removed. */
 function update(root: string, change: (entry: Saved[string]) => void) {
+  const key = mainCheckout(real(root));
+  write(key, change);
+  return projectSettings(key);
+}
+
+function write(key: string, change: (entry: Saved[string]) => void) {
   const saved = load();
-  const key = real(root);
   const entry = { ...saved[key] };
   change(entry);
   if (Object.keys(entry).length) saved[key] = entry;
   else delete saved[key];
   mkdirSync(path.dirname(projectsFilePath()), { recursive: true });
   writeFileSync(projectsFilePath(), `${JSON.stringify(saved, null, 2)}\n`);
-  return projectSettings(key);
 }
 
 /** Turns features on or off for the project at `root`. */
@@ -118,17 +142,42 @@ export const setProjectFeatures = (root: string, features: ProjectFeature[], on:
  * that machine, with `ACCOUNT_DEFAULT` for the account's default one. `<account>` alone uploads to and
  * applies files from that account's sandboxes, which approving any of its machines also covers.
  */
-export const projectApproves = ({ approvals }: ProjectSettings, scope: string) =>
+export const projectApproves = ({ approvals }: Pick<ProjectSettings, "approvals">, scope: string) =>
   approvals.some((saved) => {
     const creates = scope.includes("/");
     if (saved === ANY_DEFAULT) return !creates || scope.endsWith(`/${ACCOUNT_DEFAULT}`);
     return saved === scope || (!creates && saved.startsWith(`${scope}/`));
   });
 
+const addApproval = (scope: string) => (entry: Saved[string]) => {
+  entry.approved = [...new Set([...savedApprovals(entry), scope])];
+};
+
 /** Saves "Always" for `scope` (see `projectApproves`) in the project at `root`. */
-export const approveProject = (root: string, scope: string) =>
-  update(root, (entry) => {
-    entry.approved = [...new Set([...savedApprovals(entry), scope])];
+export const approveProject = (root: string, scope: string) => update(root, addApproval(scope));
+
+/** What the user allowed in every project on this computer. */
+export type ComputerSettings = {
+  approvals: string[];
+  /** Dollars a month for what runs without asking; null for no limit, undefined when never set. */
+  monthlyLimit: number | null | undefined;
+};
+
+export function computerSettings(): ComputerSettings {
+  const entry = load()[EVERYWHERE] ?? {};
+  return {
+    approvals: savedApprovals(entry),
+    monthlyLimit: entry.monthlyLimit,
+  };
+}
+
+/** Saves "Always" for `scope` in every project on this computer. */
+export const approveEverywhere = (scope: string) => write(EVERYWHERE, addApproval(scope));
+
+/** Sets the dollars a month for what runs without asking; null for no limit. */
+export const setMonthlyLimit = (dollars: number | null) =>
+  write(EVERYWHERE, (entry) => {
+    entry.monthlyLimit = dollars;
   });
 
 /** Forgets everything saved for the project at `root`: all on, and asking again. */

@@ -418,6 +418,13 @@ export function createBilling(): Billing {
       );
     },
 
+    async getSandboxSpend(userId) {
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const usage = await getRetailUsage([{ userId, start }], now, "sandboxes");
+      return Math.ceil(usage.get(userId)!.micros / 10_000);
+    },
+
     async getAccount(userId) {
       const standing = (await getStandings([userId])).get(userId)!;
       const plan = PLANS[standing.account.plan];

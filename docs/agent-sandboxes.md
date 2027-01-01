@@ -278,7 +278,7 @@ The sandbox settings are the same for every agent. In OpenCode they go under `sa
             "gitterm": { "size": "medium" },
           },
           "limits": {
-            "maxSandboxes": 2,
+            "maxSandboxes": 5,
             "maxLifetimeMinutes": 60,
             "defaultLifetimeMinutes": 30,
             "maxJobMinutes": 30,

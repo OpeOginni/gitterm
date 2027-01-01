@@ -3,6 +3,8 @@ import { DEFAULT_GITTERM_SERVER_URL, getWorkspaceEnvironment } from "@gitterm/sd
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
 import pkg from "../package.json" with { type: "json" };
+import { runCommand } from "./cmd/run.js";
+import { splitRunArguments } from "./run-setup.js";
 import { runAuthStatus, runLogin, runLogout } from "./cmd/auth.js";
 import {
   runWorkspaceGet,
@@ -18,10 +20,12 @@ import {
   runSandboxArtifact,
   runSandboxCancel,
   runSandboxCreate,
-  runSandboxDestroy,
+  runSandboxDelete,
   runSandboxExec,
   runSandboxJob,
+  runSandboxLimit,
   runSandboxList,
+  runSandboxMachines,
   runSandboxPause,
   runSandboxPreview,
   runSandboxRename,
@@ -81,11 +85,39 @@ const yesOption = {
 const alwaysOption = {
   always: {
     type: "boolean" as const,
-    description: "Approve, and stop asking for this in this project (on this machine)",
+    description: "Approve, and stop asking for this in this project (on this computer)",
+  },
+  everywhere: {
+    type: "boolean" as const,
+    description: "Approve, and stop asking for this in every project on this computer",
   },
 };
+const machineOption = {
+  machine: {
+    type: "string" as const,
+    description: "small, medium, large or another from `gitterm sandbox machines`",
+  },
+};
+const runOptions = {
+  ...machineOption,
+  timeout: { type: "number" as const, description: "Minutes before it is stopped (default 30)" },
+  install: {
+    type: "boolean" as const,
+    default: true,
+    description: "Install the project's dependencies first (--no-install skips it)",
+  },
+  account: { type: "string" as const, description: "Sandbox account from the settings file" },
+  dir: { type: "string" as const, description: "Where to run it (default: cwd)" },
+  ...sessionOption,
+  ...yesOption,
+  ...alwaysOption,
+};
 
-const cli = yargs(hideBin(process.argv)).scriptName("gitterm").usage("$0 <command> [options]");
+const { own, command: commandToRun } = splitRunArguments(hideBin(process.argv));
+/** Left out in a terminal, the user picks one. */
+const pickedId = { type: "string" as const, description: "Picked from a list when left out" };
+
+const cli = yargs(own).scriptName("gitterm").usage("$0 <command> [options]");
 
 let workspaceEnvironment = null;
 try {
@@ -166,7 +198,11 @@ if (workspaceEnvironment) {
               })
               .options(jsonOption),
           (argv) =>
-            runPortVisibility({ port: argv.port, visibility: argv.visibility, json: argv.json }),
+            runPortVisibility({
+              port: argv.port,
+              visibility: argv.visibility,
+              json: argv.json,
+            }),
         )
         .command(
           "close <port>",
@@ -214,6 +250,17 @@ if (workspaceEnvironment) {
         )
         .demandCommand(1, "Please specify an auth command")
         .strict(),
+    )
+    .command(
+      "run",
+      "Run a command on another machine: gitterm run [options] -- npm test",
+      (b) =>
+        b
+          .usage(
+            'gitterm run [options] -- <command>\n\nSends this checkout, uncommitted changes included, to a sandbox and runs the command there. Quote it to use && or pipes there: gitterm run -- "npm run build && npm test"',
+          )
+          .options(runOptions),
+      (argv) => runCommand({ ...argv, command: commandToRun }),
     )
     .command(
       "upgrade",
@@ -432,6 +479,24 @@ if (workspaceEnvironment) {
           (argv) => runSandboxAccount(argv),
         )
         .command(
+          "machines",
+          "List the machines this account can start",
+          (b) => b.options(sandboxOptions),
+          (argv) => runSandboxMachines(argv),
+        )
+        .command(
+          "limit [amount]",
+          "Show or set the dollars a month approved sandboxes may use without asking, or off",
+          (b) => b.positional("amount", { type: "string" }).options(sandboxOptions),
+          (argv) => runSandboxLimit(argv),
+        )
+        .command(
+          "run",
+          "The same as `gitterm run`",
+          (b) => b.options(runOptions),
+          (argv) => runCommand({ ...argv, command: commandToRun }),
+        )
+        .command(
           "create",
           "Create a billable sandbox",
           (b) =>
@@ -441,7 +506,7 @@ if (workspaceEnvironment) {
                 type: "string",
                 description: "Why it exists, e.g. 'run integration tests'",
               },
-              machine: { type: "string", description: "Machine key from gitterm sandbox account" },
+              ...machineOption,
               lifetime: {
                 type: "number",
                 description:
@@ -584,18 +649,15 @@ if (workspaceEnvironment) {
           (argv) => runSandboxApply(argv),
         )
         .command(
-          "resume <sandboxId>",
-          "Resume a managed sandbox paused for inactivity",
-          (b) =>
-            b
-              .positional("sandboxId", { type: "string", demandOption: true })
-              .options(checkoutOption),
+          "resume [sandboxId]",
+          "Resume a paused sandbox",
+          (b) => b.positional("sandboxId", pickedId).options(checkoutOption),
           (argv) => runSandboxResume(argv),
         )
         .command(
-          "pause <sandboxId>",
-          "Pause a sandbox to stop billing; its files are kept and using it resumes it",
-          (b) => b.positional("sandboxId", { type: "string", demandOption: true }),
+          "pause [sandboxId]",
+          "Pause a running sandbox; its files are kept",
+          (b) => b.positional("sandboxId", pickedId),
           (argv) => runSandboxPause(argv),
         )
         .command(
@@ -659,10 +721,11 @@ if (workspaceEnvironment) {
             .strict(),
         )
         .command(
-          "destroy <sandboxId>",
-          "Delete a sandbox and confirm it is gone",
-          (b) => b.positional("sandboxId", { type: "string", demandOption: true }),
-          (argv) => runSandboxDestroy(argv),
+          // `destroy` is its old name, still used by agents' integrations.
+          ["delete [sandboxId]", "destroy"],
+          "Delete a sandbox permanently",
+          (b) => b.positional("sandboxId", pickedId).options(yesOption),
+          (argv) => runSandboxDelete(argv),
         )
         .demandCommand(1, "Please specify a sandbox command")
         .strict(),
@@ -686,60 +749,53 @@ if (workspaceEnvironment) {
               },
             }),
           async (argv) => {
-            await runWorkspaceList({ json: argv.json, status: argv.status, limit: argv.limit });
+            await runWorkspaceList({
+              json: argv.json,
+              status: argv.status,
+              limit: argv.limit,
+            });
           },
         )
         .command(
           "get [workspaceId]",
           "Show details for a workspace",
-          (builder) =>
-            builder
-              .positional("workspaceId", {
-                type: "string",
-                description: "Picked from a list when left out",
-              })
-              .options(jsonOption),
+          (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
           async (argv) => {
-            await runWorkspaceGet({ json: argv.json, workspaceId: argv.workspaceId });
+            await runWorkspaceGet({
+              json: argv.json,
+              workspaceId: argv.workspaceId,
+            });
           },
         )
         .command(
           "pause [workspaceId]",
           "Pause a running workspace",
-          (builder) =>
-            builder
-              .positional("workspaceId", {
-                type: "string",
-                description: "Picked from a list when left out",
-              })
-              .options(jsonOption),
+          (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
           async (argv) => {
-            await runWorkspacePause({ json: argv.json, workspaceId: argv.workspaceId });
+            await runWorkspacePause({
+              json: argv.json,
+              workspaceId: argv.workspaceId,
+            });
           },
         )
         .command(
           "stop [workspaceId]",
-          "Alias for pause",
-          (builder) =>
-            builder
-              .positional("workspaceId", {
-                type: "string",
-                description: "Picked from a list when left out",
-              })
-              .options(jsonOption),
+          false,
+          (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
           async (argv) => {
-            await runWorkspacePause({ json: argv.json, workspaceId: argv.workspaceId });
+            await runWorkspacePause({
+              json: argv.json,
+              workspaceId: argv.workspaceId,
+            });
           },
         )
         .command(
-          "restart [workspaceId]",
-          "Restart a paused workspace",
+          // `restart` and `terminate` are the old names.
+          ["resume [workspaceId]", "restart"],
+          "Resume a paused workspace",
           (builder) =>
             builder
-              .positional("workspaceId", {
-                type: "string",
-                description: "Picked from a list when left out",
-              })
+              .positional("workspaceId", pickedId)
               .option("from-disk", {
                 type: "boolean",
                 description:
@@ -755,21 +811,15 @@ if (workspaceEnvironment) {
           },
         )
         .command(
-          "terminate [workspaceId]",
-          "Terminate a workspace permanently",
+          ["delete [workspaceId]", "terminate"],
+          "Delete a workspace permanently",
           (builder) =>
-            builder
-              .positional("workspaceId", {
-                type: "string",
-                description: "Picked from a list when left out",
-              })
-              .options(jsonOption)
-              .option("yes", {
-                alias: "y",
-                type: "boolean",
-                description: "Skip the confirmation prompt",
-                default: false,
-              }),
+            builder.positional("workspaceId", pickedId).options(jsonOption).option("yes", {
+              alias: "y",
+              type: "boolean",
+              description: "Skip the confirmation prompt",
+              default: false,
+            }),
           async (argv) => {
             await runWorkspaceTerminate({
               json: argv.json,

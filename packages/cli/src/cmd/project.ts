@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   ACCOUNT_DEFAULT,
+  computerSettings,
   projectSettings,
   projectsFilePath,
   resetProject,
@@ -40,9 +41,10 @@ export async function runProjectStatus(args: { json?: boolean }) {
       console.log(
         `${LABELS[feature]}: ${settings[feature] ? chalk.green("on") : chalk.yellow("off")}`,
       );
+    const approvals = [...new Set([...settings.approvals, ...computerSettings().approvals])];
     if (settings.sandbox)
       console.log(
-        `Sandbox steps: ask before creating, syncing and applying${settings.approvals.length ? `, except on ${settings.approvals.map(describeScope).join(", ")}` : ""}`,
+        `Sandbox steps: ask before creating, syncing and applying${approvals.length ? `, except on ${approvals.map(describeScope).join(", ")}` : ""}`,
       );
     if (settings.root) console.log(chalk.dim(`Set for ${settings.root} in ${projectsFilePath()}`));
   } catch (error) {

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setProjectFeatures } from "@gitterm/sdk";
+import { setMonthlyLimit, setProjectFeatures } from "@gitterm/sdk";
 
 let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
   status: "failed",
@@ -44,7 +44,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
   captureSource: async (directory: string, options: Parameters<typeof actual.captureSource>[1]) => {
     captures.push(options);
     return {
-      snapshot: { id: "snap_1", digest: "digest", root: directory },
+      snapshot: { id: "snap_1", digest: "digest", root: directory, files: [] },
       archive: Buffer.alloc(0),
     };
   },
@@ -62,11 +62,13 @@ mock.module("@gitterm/sdk/sandbox", () => ({
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     capabilities: { previews: "either" },
-    create: async (input: { machine?: string }) => (
-      woke.push("create"),
-      machines.push(input.machine),
-      { id: "sbx", account: "e2b", expiresAt: null }
-    ),
+    create: async (input: { machine?: string; project: string; purpose: string }) => {
+      woke.push("create");
+      machines.push(input.machine);
+      const record = { id: "sbx", account: "e2b", expiresAt: null };
+      listed.push({ ...record, ...input, state: "running" });
+      return record;
+    },
     list: async () => listed,
     snapshotEffect: "pauses",
     setupSnapshots: async () => setupSnapshots,
@@ -89,6 +91,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
         log: { text: "", offset: 0, nextOffset: 0, totalBytes: 0 },
       }
     ),
+    limits: { maxLifetimeMinutes: 1440, defaultLifetimeMinutes: 30, maxJobMinutes: 30 },
     sync: async (_ref: unknown, captured: Awaited<ReturnType<typeof actual.captureSource>>) => ({
       snapshot: captured.snapshot,
       verified: true,
@@ -118,6 +121,8 @@ const {
   runSandboxSync,
   setUpOwnProvider,
 } = await import("./sandbox.js");
+
+const { runCommand } = await import("./run.js");
 
 afterEach(() => {
   process.exitCode = 0;
@@ -621,5 +626,62 @@ test("setup on the GitTerm plan signs in first, and a non-default provider stays
     ] as const)
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
+  }
+});
+
+test("commands run at once share one sandbox, and the next one reuses it", async () => {
+  await inProject(async (checkout) => {
+    listed = [];
+    woke.length = 0;
+    execs.length = 0;
+    const run = (command: string) => runCommand({ command: [command], dir: checkout, yes: true });
+    await Promise.all([run("npm test"), run("npm run build")]);
+    await run("npm run lint");
+    expect(woke.filter((call) => call === "create")).toHaveLength(1);
+    expect(execs.map((item) => item.command.split("\n").at(-1)).sort()).toEqual([
+      "npm run build",
+      "npm run lint",
+      "npm test",
+    ]);
+  });
+});
+
+test("'Always' on a Gitterm account stops at the month's limit, which the user can raise", async () => {
+  let usedCents = 499;
+  const server = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      const { pathname } = new URL(request.url);
+      const answer = (data: unknown) => Response.json([{ result: { data } }]);
+      if (pathname.endsWith("/sandbox.providers"))
+        return answer({ providers: ["gitterm"], default: "gitterm" });
+      if (pathname.endsWith("/sandbox.spend")) return answer({ usedCents });
+      return new Response("not found", { status: 404 });
+    },
+  });
+  const settings = {
+    account: "gitterm",
+    accounts: { gitterm: { serverUrl: server.url.origin } },
+  };
+  const token = process.env.GITTERM_API_TOKEN;
+  process.env.GITTERM_API_TOKEN = "gt_test";
+  try {
+    await inProject(async (checkout, errors) => {
+      const run = (extra: object = {}) =>
+        runCommand({ command: ["npm test"], dir: checkout, ...extra });
+      await run({ everywhere: true });
+      await run();
+      usedCents = 500;
+      await expect(run()).rejects.toThrow("exit");
+      expect(errors.at(-1)).toContain("$5.00 of the $5 you allowed");
+      // Only a yes for this one run, not another "always", gets past the limit.
+      expect(errors.at(-1)).not.toContain("--always");
+      setMonthlyLimit(10);
+      await run();
+    }, settings);
+  } finally {
+    server.stop(true);
+    if (token === undefined) delete process.env.GITTERM_API_TOKEN;
+    else process.env.GITTERM_API_TOKEN = token;
   }
 });

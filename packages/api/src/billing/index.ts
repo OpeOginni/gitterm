@@ -24,6 +24,7 @@ export const unlimitedBilling: Billing = {
   checkRunAllowance: async () => ({ allowed: true }),
   getUsersOverAllowance: async () => new Set(),
   getAccount: async () => null,
+  getSandboxSpend: async () => null,
   updateSettings: billingDisabled,
   getMachinePrices: async () => new Map(),
   setMachinePrice: billingDisabled,

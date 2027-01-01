@@ -39,7 +39,7 @@ Creates a sandbox. Billing starts now. No coding agent runs in it.
 | `publicPreviews`  | boolean | No       | The `publicPreviews` option, else `false` | Makes every preview reachable by anyone with the URL. Fixed for the sandbox's life. Needs a separate approval unless the plugin's `publicPreviews` option is on. Has no effect where previews are always private; see [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider). |
 | `snapshot`        | string  | No       | The newest snapshot for this checkout     | Only with the `snapshots` option. A setup snapshot id from `sandbox_list` to start from, or `none` for a clean sandbox.                                                                                                                                                                               |
 
-Creation fails when the account already has `maxSandboxes` live sandboxes. What happens at the end of the lifetime depends on the account and provider; see [Providers](/docs/sandboxes/providers).
+Creation fails when the account already has `maxSandboxes` sandboxes running. What happens at the end of the lifetime depends on the account and provider; see [Providers](/docs/sandboxes/providers).
 
 ## sandbox_list
 
@@ -191,7 +191,7 @@ Codex, Claude Code and other agents use these commands, as the `gitterm-sandbox`
 | `sandbox_apply`    | `gitterm sandbox apply <id> <artifact> <target>`             |
 | `sandbox_pause`    | `gitterm sandbox pause <id>`                                 |
 | `sandbox_rename`   | `gitterm sandbox rename <id> "<activity>"`                   |
-| `sandbox_destroy`  | `gitterm sandbox destroy <id>`                               |
+| `sandbox_destroy`  | `gitterm sandbox delete <id>`                                |
 | `sandbox_snapshot` | `gitterm sandbox snapshot save` / `delete`                   |
 
 A job left running doesn't wake these agents when it ends: they read it with `gitterm sandbox job <id> <jobId> --wait 300`.

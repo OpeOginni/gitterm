@@ -516,6 +516,13 @@ const CHOOSES_MACHINE: {
   computesdk: ["size", "image"],
 };
 
+/** The same for the providers that keep their own default. */
+const CHOOSES_OWN_DEFAULT = {
+  exedev: ["cpu", "memory", "disk"],
+  modal: ["cpu", "memoryMiB", "gpu", "windows", "snapshot"],
+  blaxel: ["memory"],
+} satisfies { [P in OwnKeyAccountConfig["provider"]]?: (keyof ConfigOf<P>)[] };
+
 /** The machine of an own-key account that doesn't choose one, or undefined when it does. */
 function defaultMachine(config: OwnKeyAccountConfig): CatalogMachine | undefined {
   const chooses: readonly string[] | undefined = CHOOSES_MACHINE[config.provider];
@@ -645,8 +652,20 @@ export function machineApproval(machines: MachineOffer[], key: string): string {
   return size ? `${key}@${size}` : key;
 }
 
-export async function listSandboxMachines(account: SandboxAccount) {
-  if (account.ownKey) return [];
+export async function listSandboxMachines(account: SandboxAccount): Promise<MachineOffer[]> {
+  if (account.ownKey) {
+    const standard = defaultMachine(account.config)?.key;
+    return (PROVIDER_MACHINES[account.provider] ?? []).map((machine) => ({
+      id: machine.key,
+      key: machine.key,
+      name: machine.name,
+      description: machine.description ?? null,
+      vcpus: machine.vcpus,
+      memoryGb: machine.memoryGb,
+      priceMicrosPerHour: null,
+      isDefault: machine.key === standard,
+    }));
+  }
   const offers = await account.client.sandboxes.machines(account.provider);
   const { size } = account.config;
   return size ? offers.filter((offer) => offer === findMachine(offers, size)) : offers;
@@ -666,9 +685,9 @@ export function describeSandboxAccount(account: SandboxAccount): SandboxAccountS
     pinnedSnapshot:
       account.ownKey && "snapshot" in account.config ? (account.config.snapshot ?? null) : null,
     machine:
-      account.ownKey || account.config.size
+      !account.ownKey && account.config.size
         ? `${describeMachine(account)} Only the user can change this, in the settings of sandbox account "${name}".`
-        : "Choose a listed machine or omit it for the default.",
+        : `${describeMachine(account)} Name a listed machine to use another.`,
   };
   if (account.ownKey) {
     const credential = directCredential(account.config);
@@ -728,6 +747,27 @@ export function createSandboxBackend(account: SandboxAccount): SandboxBackend {
         apiKey: credential.value,
       }),
       machine: machine?.providerOptions,
+      namedMachine(key) {
+        const named = findMachine(PROVIDER_MACHINES[provider] ?? [], key);
+        if (!named) return undefined;
+        const chosen: readonly string[] = [
+          ...(CHOOSES_MACHINE[config.provider] ?? []),
+          ...(Object.hasOwn(CHOOSES_OWN_DEFAULT, config.provider)
+            ? CHOOSES_OWN_DEFAULT[config.provider as keyof typeof CHOOSES_OWN_DEFAULT]
+            : []),
+        ];
+        const rest = Object.fromEntries(
+          Object.entries(options).filter(([option]) => !chosen.includes(option)),
+        ) as typeof options;
+        return {
+          machine: named.providerOptions,
+          transport: createSandboxTransport({
+            ...rest,
+            ...(config.provider === "e2b" ? { template: E2B_SANDBOX_TEMPLATE } : {}),
+            apiKey: credential.value,
+          }),
+        };
+      },
     }),
     (error) => isSandboxProviderError(error) && error.code === "auth",
     `This is your own ${PROVIDER_NAMES[provider]} key, not Gitterm's: check sandbox account "${name}" in your settings.`,

@@ -144,7 +144,7 @@ reads the local sandbox records.
   "provider": "e2b",
   "apiKey": "{env:E2B_API_KEY}",
   "limits": {
-    "maxSandboxes": 2,
+    "maxSandboxes": 5,
     "maxLifetimeMinutes": 60,
     "defaultLifetimeMinutes": 30,
     "maxJobMinutes": 30
