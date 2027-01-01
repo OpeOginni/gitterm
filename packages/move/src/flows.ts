@@ -67,7 +67,7 @@ export type ReturnConfirmations = {
 };
 
 export const cloudWentOn = (workspaceId: string) =>
-  `The cloud session or checkout may have changed after it was copied, so workspace ${workspaceId} was kept running. Check it before ending it with: gitterm ws terminate ${workspaceId}`;
+  `The cloud session or checkout may have changed after it was copied, so workspace ${workspaceId} was kept running. Check it before ending it with: gitterm ws delete ${workspaceId}`;
 
 export class ReturnDeclined extends Error {
   /** How the CLI reports it (`--json`), so a caller can ask and run again with --force. */
@@ -553,7 +553,7 @@ export async function returnFromCloud(
       .end(record.workspaceId, options.end)
       .catch(
         warn(
-          `Could not ${options.end} workspace ${record.workspaceId} (run gitterm ws ${options.end === "pause" ? "pause" : "terminate"} ${record.workspaceId})`,
+          `Could not ${options.end} workspace ${record.workspaceId} (run gitterm ws ${options.end === "pause" ? "pause" : "delete"} ${record.workspaceId})`,
         ),
       );
   return {

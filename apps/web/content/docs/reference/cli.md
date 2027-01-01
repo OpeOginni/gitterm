@@ -74,7 +74,7 @@ gitterm run -- "cargo build && cargo test"
 | `gitterm workspace resume <workspaceId>` |                                                                        | Resume a paused workspace                                                               |
 | `gitterm workspace delete <workspaceId>` | `--yes`, `-y`                                                          | Delete for good. Asks first unless you pass `--yes`. With `--json`, `--yes` is required |
 
-In a terminal, leave out an id to pick from a list; the `sandbox` `pause`, `resume` and `delete` commands do the same. The earlier names `workspace restart`, `workspace terminate` and `sandbox destroy` still work.
+In a terminal, leave out an id to pick from a list; the `sandbox` `pause`, `resume` and `delete` commands do the same.
 
 The CLI does not create workspaces. Use the dashboard, the SDK, or `/move`. See [Cloud workspaces](/docs/workspaces/overview#ways-to-create-one).
 

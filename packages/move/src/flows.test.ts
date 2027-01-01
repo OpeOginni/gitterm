@@ -97,7 +97,7 @@ test("a return whose workspace cannot be ended is still done, and says so", asyn
   const result = await returnFromCloud(deps, record!, { force: false, end: "delete" });
 
   expect(result.warnings).toEqual([
-    "Could not delete workspace ws-1 (run gitterm ws terminate ws-1): API down",
+    "Could not delete workspace ws-1 (run gitterm ws delete ws-1): API down",
   ]);
   expect(await readFile(path.join(source, "hello.txt"), "utf8")).toBe("from the cloud\n");
   const session = JSON.parse(await readFile(path.join(localHome, "s1.json"), "utf8"));

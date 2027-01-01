@@ -1187,7 +1187,7 @@ async function startPausedWorkspace(
         if (error instanceof SandboxProviderError && error.code === "disk_resume_required") {
           throw new WorkspaceLifecycleTRPCError(
             "WORKSPACE_DISK_RESUME_REQUIRED",
-            "The workspace cannot resume from memory. Confirm Restart from disk in the dashboard or use workspace restart --from-disk.",
+            "The workspace cannot resume from memory. Confirm Restart from disk in the dashboard, or use --from-disk with the gitterm CLI.",
             "CONFLICT",
           );
         }

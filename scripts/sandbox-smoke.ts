@@ -159,8 +159,8 @@ async function cliSmoke() {
     const paused = cli("pause", created.id);
     check("cli: pause", paused.state === "paused", paused.state);
   }
-  const destroyed = cli("destroy", created.id);
-  check("cli: destroy", destroyed.state === "terminated");
+  const deleted = cli("delete", created.id);
+  check("cli: delete", deleted.state === "terminated");
 }
 
 try {

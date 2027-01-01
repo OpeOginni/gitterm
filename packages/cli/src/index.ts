@@ -721,9 +721,15 @@ if (workspaceEnvironment) {
             .strict(),
         )
         .command(
-          // `destroy` is its old name, still used by agents' integrations.
-          ["delete [sandboxId]", "destroy"],
+          "delete [sandboxId]",
           "Delete a sandbox permanently",
+          (b) => b.positional("sandboxId", pickedId).options(yesOption),
+          (argv) => runSandboxDelete(argv),
+        )
+        .command(
+          // The old name, which Pi extensions and skills people already installed still call.
+          "destroy [sandboxId]",
+          false,
           (b) => b.positional("sandboxId", pickedId).options(yesOption),
           (argv) => runSandboxDelete(argv),
         )
@@ -779,19 +785,7 @@ if (workspaceEnvironment) {
           },
         )
         .command(
-          "stop [workspaceId]",
-          false,
-          (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
-          async (argv) => {
-            await runWorkspacePause({
-              json: argv.json,
-              workspaceId: argv.workspaceId,
-            });
-          },
-        )
-        .command(
-          // `restart` and `terminate` are the old names.
-          ["resume [workspaceId]", "restart"],
+          "resume [workspaceId]",
           "Resume a paused workspace",
           (builder) =>
             builder
@@ -811,7 +805,7 @@ if (workspaceEnvironment) {
           },
         )
         .command(
-          ["delete [workspaceId]", "terminate"],
+          "delete [workspaceId]",
           "Delete a workspace permanently",
           (builder) =>
             builder.positional("workspaceId", pickedId).options(jsonOption).option("yes", {
