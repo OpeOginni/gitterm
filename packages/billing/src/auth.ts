@@ -164,49 +164,71 @@ export async function debitRefund(refund: PolarRefund): Promise<void> {
 // Refunds carry no customer external id; reports link them through their order.
 const saveRefund = (refund: PolarRefund) => recordRefund(refund, "webhook", null);
 
+/** A Polar failure must not fail a sign-up: checkout creates a missing customer by external ID. */
+function keepSignUpsWithoutPolar(plugin: ReturnType<typeof polar>): BetterAuthPlugin {
+  return {
+    ...plugin,
+    init(ctx) {
+      const result = plugin.init(ctx);
+      const { create } = result.options.databaseHooks.user;
+      const createCustomer = create.after;
+      create.after = async (user, context) => {
+        try {
+          await createCustomer(user, context);
+        } catch (error) {
+          console.error(`[polar] No customer created at sign-up: user=${user.id}`, error);
+        }
+      };
+      return result;
+    },
+  };
+}
+
 // Omit Polar's usage plugin: only the server may report usage.
 export function createBillingAuthPlugins(): BetterAuthPlugin[] {
   if (!polarClient) return [];
   return [
-    polar({
-      client: polarClient,
-      createCustomerOnSignUp: true,
-      use: [
-        portal(),
-        ...(env.POLAR_WEBHOOK_SECRET
-          ? [
-              webhooks({
-                secret: env.POLAR_WEBHOOK_SECRET,
-                onPayload: async (payload) => {
-                  console.log("[polar] Webhook received:", payload.type);
-                },
-                // Active covers new subscriptions; updated covers renewals and plan changes.
-                onSubscriptionActive: (payload) => syncSubscription(payload.data),
-                onSubscriptionUpdated: (payload) => syncSubscription(payload.data),
-                onSubscriptionCanceled: (payload) =>
-                  syncCancellation(payload.data, "cancellation_requested"),
-                onSubscriptionUncanceled: (payload) =>
-                  syncCancellation(payload.data, "cancellation_withdrawn"),
-                onSubscriptionRevoked: (payload) => revokeSubscription(payload.data),
-                onOrderCreated: (payload) => saveOrder(payload.data),
-                onOrderUpdated: (payload) => saveOrder(payload.data),
-                onOrderPaid: async (payload) => {
-                  await saveOrder(payload.data);
-                  await creditOrder(payload.data);
-                },
-                onOrderRefunded: (payload) => saveOrder(payload.data),
-                onRefundCreated: async (payload) => {
-                  await saveRefund(payload.data);
-                  await debitRefund(payload.data);
-                },
-                onRefundUpdated: async (payload) => {
-                  await saveRefund(payload.data);
-                  await debitRefund(payload.data);
-                },
-              }),
-            ]
-          : []),
-      ],
-    }),
+    keepSignUpsWithoutPolar(
+      polar({
+        client: polarClient,
+        createCustomerOnSignUp: true,
+        use: [
+          portal(),
+          ...(env.POLAR_WEBHOOK_SECRET
+            ? [
+                webhooks({
+                  secret: env.POLAR_WEBHOOK_SECRET,
+                  onPayload: async (payload) => {
+                    console.log("[polar] Webhook received:", payload.type);
+                  },
+                  // Active covers new subscriptions; updated covers renewals and plan changes.
+                  onSubscriptionActive: (payload) => syncSubscription(payload.data),
+                  onSubscriptionUpdated: (payload) => syncSubscription(payload.data),
+                  onSubscriptionCanceled: (payload) =>
+                    syncCancellation(payload.data, "cancellation_requested"),
+                  onSubscriptionUncanceled: (payload) =>
+                    syncCancellation(payload.data, "cancellation_withdrawn"),
+                  onSubscriptionRevoked: (payload) => revokeSubscription(payload.data),
+                  onOrderCreated: (payload) => saveOrder(payload.data),
+                  onOrderUpdated: (payload) => saveOrder(payload.data),
+                  onOrderPaid: async (payload) => {
+                    await saveOrder(payload.data);
+                    await creditOrder(payload.data);
+                  },
+                  onOrderRefunded: (payload) => saveOrder(payload.data),
+                  onRefundCreated: async (payload) => {
+                    await saveRefund(payload.data);
+                    await debitRefund(payload.data);
+                  },
+                  onRefundUpdated: async (payload) => {
+                    await saveRefund(payload.data);
+                    await debitRefund(payload.data);
+                  },
+                }),
+              ]
+            : []),
+        ],
+      }),
+    ),
   ];
 }
