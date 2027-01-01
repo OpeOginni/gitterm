@@ -1,10 +1,8 @@
 import {
   Box,
-  Braces,
   Container,
   Cpu,
   Gauge,
-  History,
   Layers,
   Plug,
   Server,
@@ -14,10 +12,7 @@ import {
   Cloud,
   LayoutDashboard,
   Link2,
-  ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
-  UserRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -26,7 +21,7 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 
 /**
  * Everything in the dashboard, in the order people need it: what they run, what their agents
- * connect to, then their own settings. Admin tools are appended for admins.
+ * connect to, then settings. Admin tools are appended for admins.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -47,21 +42,20 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "Settings",
-    items: [
-      { href: "/dashboard/settings/account", label: "Account", icon: UserRound },
-      { href: "/dashboard/settings/history", label: "Workspace history", icon: History },
-      {
-        href: "/dashboard/settings/agent-defaults",
-        label: "Agent defaults",
-        icon: SlidersHorizontal,
-      },
-      // Hidden while editor (SSH) access is not offered; see settings/ssh/page.tsx.
-      // { href: "/dashboard/settings/ssh", label: "SSH keys", icon: KeyRound },
-      { href: "/dashboard/settings/api", label: "API tokens", icon: Braces },
-      { href: "/dashboard/settings/privacy", label: "Privacy", icon: ShieldCheck },
-    ],
+    label: null,
+    items: [{ href: "/dashboard/settings", label: "Settings", icon: Settings2 }],
   },
+];
+
+/** The settings pages, shown as tabs above each of them. */
+export const SETTINGS_TABS = [
+  { href: "/dashboard/settings/account", label: "Account" },
+  { href: "/dashboard/settings/history", label: "Workspace history" },
+  { href: "/dashboard/settings/agent-defaults", label: "Agent defaults" },
+  // Hidden while editor (SSH) access is not offered; see settings/ssh/page.tsx.
+  // { href: "/dashboard/settings/ssh", label: "SSH keys" },
+  { href: "/dashboard/settings/api", label: "API tokens" },
+  { href: "/dashboard/settings/privacy", label: "Privacy" },
 ];
 
 export const ADMIN_GROUP: NavGroup = {

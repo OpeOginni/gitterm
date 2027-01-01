@@ -207,7 +207,7 @@ const SUGGESTED_PROVIDERS: ProviderGroup[] = [
 ];
 
 /** Shown instead of the picker when the user has no saved model credentials. */
-export function ModelProviderEmpty() {
+export function ModelProviderEmpty({ hasFreeModels }: { hasFreeModels: boolean }) {
   return (
     <Link
       href={"/dashboard/models" as Route}
@@ -217,7 +217,9 @@ export function ModelProviderEmpty() {
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] font-medium text-fg">Model providers</span>
         <span className="block text-[12.5px] leading-snug text-fg-3">
-          Add an OpenCode Go, OpenAI, Anthropic or OpenRouter key to use your own models
+          {hasFreeModels
+            ? "Runs on free models. Add a key to use your own."
+            : "Add a key, or sign in inside the agent once it runs."}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-[#e2c47c]">

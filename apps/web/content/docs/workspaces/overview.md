@@ -37,12 +37,14 @@ Before you start:
 Steps:
 
 1. Open **Workspaces** and click **New workspace**.
-2. Enter the repository. Optionally set a **Branch**; leave it empty to use the repository default.
-3. Pick an **Agent** and a **Cloud** provider. Where the provider offers them, pick a **Region** and a **Machine** size.
-4. Under **GitHub account**, pick a connection. **None (public repos only)** works for public repositories only.
-5. Optional: open **Add integrations** to attach a **Google Cloud identity** or **MCP servers and Executor**.
-6. Optional: turn on **Keep running when idle**. See [Lifecycle](/docs/workspaces/lifecycle#keep-running-when-idle).
-7. Click **Create workspace**.
+2. Enter the repository. Connect GitHub first for a private one.
+3. Optional: open **Options** to change what the workspace runs on. Only the choices you have are shown:
+   - the **Branch**; empty uses the repository default
+   - the **Agent**, **Cloud** provider, **Region** and **Machine** size
+   - the **GitHub account**; **None (public repos only)** works for public repositories only
+   - **Add integrations**, to attach a **Google Cloud identity** or **MCP servers and Executor**
+   - **Keep running when idle**; see [Lifecycle](/docs/workspaces/lifecycle#keep-running-when-idle)
+4. Click **Start workspace**.
 
 You should see the new workspace as a row under **Workspaces**. Once it is running, the row shows a button to connect, and clicking the row shows the rest. See [Connect to a workspace](/docs/workspaces/connect).
 

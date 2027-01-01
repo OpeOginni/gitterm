@@ -256,6 +256,7 @@ export function RepositoryStepBody({
       </div>
 
       <GitHubRepositoryBranchField
+        showBranch
         repoUrl={repoUrl}
         branch={branch}
         onRepoUrlChange={onRepoUrlChange}

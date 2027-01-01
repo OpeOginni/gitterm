@@ -35,6 +35,8 @@ interface GitHubRepositoryBranchFieldProps {
   onRepoUrlChange: (value: string) => void;
   onBranchChange: (value: string) => void;
   integration: GitIntegrationSelection | null;
+  /** The branch is optional, so it shows only when asked for, or when the repo isn't found. */
+  showBranch: boolean;
   disabled?: boolean;
 }
 
@@ -101,6 +103,7 @@ export function GitHubRepositoryBranchField({
   onRepoUrlChange,
   onBranchChange,
   integration,
+  showBranch,
   disabled = false,
 }: GitHubRepositoryBranchFieldProps) {
   const [isBranchListOpen, setIsBranchListOpen] = useState(false);
@@ -117,7 +120,12 @@ export function GitHubRepositoryBranchField({
   const branchSourceRef = useRef<"empty" | "default" | "manual" | "url">("empty");
   const repoIdentityRef = useRef("");
 
-  const parsedRepository = useMemo(() => parseGitHubRepositoryInput(repoUrl), [repoUrl]);
+  // "github.com/acme/s" already parses, so typed text counts only once the field is left.
+  const [isTyping, setIsTyping] = useState(false);
+  const parsedRepository = useMemo(
+    () => (isTyping ? null : parseGitHubRepositoryInput(repoUrl)),
+    [isTyping, repoUrl],
+  );
   const hasGitHubUrl = repoUrl.trim().length > 0;
   const accessMode = integration ? "integration" : "public";
 
@@ -224,6 +232,7 @@ export function GitHubRepositoryBranchField({
   ]);
 
   const handleRepoSelect = (repo: Repository) => {
+    setIsTyping(false);
     onRepoUrlChange(repo.htmlUrl);
     setIsRepoListOpen(false);
   };
@@ -250,10 +259,10 @@ export function GitHubRepositoryBranchField({
 
   // -- decide what the branch row looks like --
 
-  const showBranchPicker = !!parsedRepository;
   const branchFromUrl = parsedRepository?.branchFromUrl;
   const isResolvingRepo = !!integration && !!parsedRepository && repositoryQuery.isLoading;
   const resolveError = !!integration && !!parsedRepository && repositoryQuery.error;
+  const showBranchPicker = (showBranch && hasGitHubUrl) || !!resolveError;
   const canPickBranch = !!integration && !!resolvedRepository && !branchFromUrl;
   const isRepoDropdownOpen = !!integration && isRepoListOpen && !parsedRepository && !listInline;
   const showInlineRepoList = !!integration && !parsedRepository && listInline;
@@ -353,13 +362,17 @@ export function GitHubRepositoryBranchField({
                   }
                   value={repoUrl}
                   onChange={(event) => {
+                    const { inputType } = event.nativeEvent as InputEvent;
+                    setIsTyping(!inputType?.startsWith("insertFrom"));
                     onRepoUrlChange(event.target.value);
                     if (integration) setIsRepoListOpen(true);
                   }}
+                  onBlur={() => setIsTyping(false)}
                   onClick={() => {
                     if (integration) setIsRepoListOpen(true);
                   }}
                   onKeyDown={(event) => {
+                    if (event.key === "Enter") setIsTyping(false);
                     if (integration && event.key === "ArrowDown") {
                       event.preventDefault();
                       setIsRepoListOpen(true);
@@ -401,7 +414,10 @@ export function GitHubRepositoryBranchField({
           </div>
         )}
         {/* Only once the text is neither a URL nor a search with results. */}
-        {!parsedRepository && hasGitHubUrl && (!integration || filteredRepos.length === 0) ? (
+        {!isTyping &&
+        !parsedRepository &&
+        hasGitHubUrl &&
+        (!integration || filteredRepos.length === 0) ? (
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[#fb923c]">
             <AlertCircle className="size-3.5" />
             Enter a valid GitHub URL

@@ -65,6 +65,9 @@ export interface MachineProfile {
   os?: "linux" | "macos" | "windows";
 }
 
+/** Agent names say how they run ("TTYD"); people pick by what they get. */
+export const agentLabel = (name: string) => name.replace("(TTYD)", "in the terminal");
+
 /** InstaBox bills a Mac on the user's own account for at least 24 hours. */
 export const hasMacLease = (
   provider: Pick<CloudProvider, "providerKey" | "account"> | null | undefined,

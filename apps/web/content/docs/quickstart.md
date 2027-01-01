@@ -11,38 +11,20 @@ Your agent and your files stay local. The agent runs one command in a remote san
 
 ### Before you start
 
-- OpenCode installed, open in a Git checkout.
-- An E2B API key. Any supported provider works; see [Providers](/docs/sandboxes/providers). To use your Gitterm account instead of your own key, see [Managed accounts](/docs/sandboxes/setup#managed-accounts).
+- OpenCode installed, and a Git checkout to work in.
+- Node.js 22.12 or newer.
 
 ### Steps
 
-1. Install Gitterm's OpenCode plugin:
+1. Set up your agents:
 
    ```sh
-   opencode plugin add @gitterm/opencode
+   npx @gitterm/cli@latest setup
    ```
 
-2. Put your key in an environment variable, in the shell you start OpenCode from. Replace `<your-e2b-key>` with your key:
+   It asks which agents to set up, then offers to sign you in. Signed in, sandboxes run on your Gitterm account and use its credit. To pay your own provider instead, say yes when it asks about your own provider account, or run `gitterm sandbox setup` later.
 
-   ```sh
-   export E2B_API_KEY=<your-e2b-key>
-   ```
-
-3. In your OpenCode config, replace the `@gitterm/opencode` entry with this object. OpenCode replaces `{env:E2B_API_KEY}` with the variable's value when it loads the config, so the key never sits in the file.
-
-   ```jsonc
-   {
-     "$schema": "https://opencode.ai/config.json",
-     "plugins": [
-       {
-         "package": "@gitterm/opencode",
-         "options": { "sandbox": { "provider": "e2b", "apiKey": "{env:E2B_API_KEY}" } },
-       },
-     ],
-   }
-   ```
-
-4. Restart OpenCode and ask the agent:
+2. Restart OpenCode in your checkout and ask the agent:
 
    ```text
    Create a sandbox, sync this checkout to it, and run npm test there.
@@ -52,14 +34,14 @@ Your agent and your files stay local. The agent runs one command in a remote san
 
    You should see a job result such as `Job job_… in sandbox …: succeeded, exit 0`, followed by the test output.
 
-5. Ask the agent to destroy the sandbox.
+3. Ask the agent to destroy the sandbox.
 
    You should see `Sandbox <id> is terminated (confirmed with the provider).`
 
-Using Pi, Codex or Claude Code? Run `npx @gitterm/cli@latest setup`, and put the account in `~/.config/gitterm/sandbox.json` instead: `{ "provider": "e2b", "apiKey": "{env:E2B_API_KEY}" }`. See [Setup](/docs/sandboxes/setup).
+Pi, Codex and Claude Code work the same way: `setup` covers them too. To write the settings by hand, see [Setup](/docs/sandboxes/setup).
 
 > [!WARNING]
-> Your E2B account is billed while the sandbox exists. E2B deletes it at the end of its lifetime (30 minutes by default), but destroying it yourself stops charges sooner.
+> A sandbox uses credit, or bills your provider, while it exists. It is deleted at the end of its lifetime, but destroying it yourself stops charges sooner.
 
 Next: [Sandbox tools](/docs/sandboxes/tools) and [Jobs and previews](/docs/sandboxes/jobs-and-previews).
 
@@ -76,8 +58,8 @@ A cloud workspace runs the agent itself in the cloud.
 ### Steps
 
 1. Sign in to the dashboard and click **New workspace**.
-2. Pick a GitHub repository and branch. Then choose the **Agent** (OpenCode, OpenCode (TTYD), or T3 Code), **Cloud**, **Region**, and **Machine**.
-3. Click **Create workspace**.
+2. Pick a GitHub repository. **Options** holds the rest: the branch, agent, machine and integrations.
+3. Click **Start workspace**.
 
    You should see the new workspace in your dashboard. When it is running, open it in the browser or connect a local client; see [Connect](/docs/workspaces/connect).
 
