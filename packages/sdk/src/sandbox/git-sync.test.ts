@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SandboxBackend } from "./backend";
@@ -106,6 +106,16 @@ test("sync uploads only locally filtered files without fetching the GitHub commi
     "current.digest",
     "current.files",
   ]);
+});
+
+test("an edited file is newer than what was built before the sync", async () => {
+  const { backend, home } = localBackend();
+  await uploadSource(backend, "sbx", await captureSource(repo));
+  const built = Date.now();
+  await uploadSource(backend, "sbx", await captureSource(repo));
+  // Cargo and make compare these dates to decide what to rebuild.
+  const { mtimeMs } = await stat(path.join(home, "project", "a.txt"));
+  expect(mtimeMs).toBeGreaterThan(built - 1_000);
 });
 
 test("a damaged upload leaves the project and its last snapshot as they were", async () => {

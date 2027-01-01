@@ -345,7 +345,8 @@ export async function uploadSource(
       // Staging files are removed whether the upload succeeds or fails.
       'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.files"\' EXIT',
       'mkdir -p "$S" "$P"; mkdir "$B.stage"',
-      `head -c ${archive.byteLength} "$U" | tar --no-same-owner -xzf - -C "$B.stage"`,
+      // `m`: a file is as new as its upload, so tools that compare dates (cargo, make) rebuild it.
+      `head -c ${archive.byteLength} "$U" | tar --no-same-owner -xzmf - -C "$B.stage"`,
       `tail -c ${listGz.byteLength + sumsGz.byteLength} "$U" | head -c ${listGz.byteLength} | gzip -dc > "$B.files"`,
       `tail -c ${sumsGz.byteLength} "$U" | gzip -dc > "$B.sha256"`,
       'for f in "$B.stage"/gitterm-pax/*; do [ -e "$f" ] || break; echo "unexpected pax placeholder" >&2; exit 4; done',
