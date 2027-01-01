@@ -347,7 +347,8 @@ const SYNC_HELPERS = [
   "}",
   "acquire_lock() {",
   '  L="$S/publish.lock"; n=0',
-  '  until mkdir "$L" 2>/dev/null; do',
+  // Not `mkdir`: Ubuntu 26.04's lets several processes believe they made the same directory.
+  '  until (set -C; : > "$L") 2>/dev/null; do',
   '    if [ -n "$(find "$L" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then rm -rf "$L"; continue; fi',
   '    n=$((n + 1)); [ "$n" -lt 900 ] || { echo "another sync is still publishing" >&2; exit 7; }',
   '    if [ "$n" -lt 20 ]; then sleep 0.05; else sleep 0.2; fi',
