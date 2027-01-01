@@ -119,6 +119,14 @@ app.get("/api/github/callback", async (c) => {
       // Get installation details from GitHub
       const installationData = await githubAppService.getInstallationDetails(installationId);
 
+      if (!(await githubAppService.canConnectInstallation(session.user.id, installationData))) {
+        console.warn("[GitHub Setup] Refused an installation the user doesn't administer:", {
+          userId: session.user.id,
+          installationId,
+        });
+        return c.redirect(`${webUrl}/dashboard/integrations?error=installation_not_yours`);
+      }
+
       // Store installation in database
       await githubAppService.storeInstallation({
         userId: session.user.id,

@@ -1,6 +1,8 @@
 import { Octokit } from "@octokit/rest";
 import { createAppAuth } from "@octokit/auth-app";
 import { db, eq, and } from "@gitterm/db";
+import { account as authAccount } from "@gitterm/db/schema/auth";
+import { isManaged } from "@gitterm/env/server";
 import {
   githubAppInstallation,
   gitIntegration,
@@ -10,6 +12,9 @@ import { logger } from "../../utils/logger";
 import { githubRepositoryAppConfig } from "./config";
 import { decodePrivateKey } from "./private-key";
 import { githubCommitIdentity, type GitIdentity } from "../git-commit-identity";
+
+/** Enough to tell an organization's owner from a member who administers a few repositories. */
+const MAX_CHECKED_REPOS = 50;
 
 // The app's bot account never changes; only its public name and noreply address are kept.
 let commitIdentity: { appId: string; identity: Promise<GitIdentity> } | undefined;
@@ -551,6 +556,46 @@ export class GitHubAppService {
       );
       throw new GitHubAPIError("Failed to fetch installation details from GitHub");
     }
+  }
+
+  /**
+   * Whether the user may connect this installation. Anyone can open the callback with the ID of an
+   * installation they don't own, so the ID alone proves nothing.
+   */
+  async canConnectInstallation(
+    userId: string,
+    installation: { id: number; account: { id: number; type: string } },
+  ): Promise<boolean> {
+    const [github] = await db
+      .select({ id: authAccount.accountId })
+      .from(authAccount)
+      .where(and(eq(authAccount.userId, userId), eq(authAccount.providerId, "github")));
+    // Self-hosted users are added by their admin and may have no GitHub sign-in to check against.
+    if (!github) return !isManaged();
+    if (installation.account.type !== "Organization")
+      return String(installation.account.id) === github.id;
+
+    // Whoever installs the app for an organization administers the repositories they gave it.
+    const installationId = String(installation.id);
+    const repos = (await this.listAccessibleRepos(installationId))
+      .toSorted((a, b) => Number(b.private) - Number(a.private))
+      .slice(0, MAX_CHECKED_REPOS);
+    if (!repos.length) return false;
+    const { token } = await this.getUserToServerToken(installationId);
+    const octokit = new Octokit({ auth: token });
+    const { data: user } = await octokit.request("GET /user/{account_id}", {
+      account_id: Number(github.id),
+    });
+    const permissions = await Promise.all(
+      repos.map((repo) =>
+        octokit.repos.getCollaboratorPermissionLevel({
+          owner: repo.owner,
+          repo: repo.name,
+          username: user.login,
+        }),
+      ),
+    );
+    return permissions.every(({ data }) => data.permission === "admin");
   }
 
   /**

@@ -60,6 +60,8 @@ export function IntegrationCallbackHandler({
         missing_installation_id: "GitHub callback missing installation ID",
         invalid_setup_action: "Invalid setup action from GitHub",
         installation_failed: "Failed to save GitHub installation",
+        installation_not_yours:
+          "Sign in with the GitHub account that owns it, or administers all its repositories",
         callback_failed: "GitHub callback failed",
       };
       toast.error(errorMessages[error] || "Failed to connect GitHub App", {
