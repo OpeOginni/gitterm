@@ -1,6 +1,8 @@
 import { Octokit } from "@octokit/rest";
 import { createAppAuth } from "@octokit/auth-app";
 import { db, eq, and } from "@gitterm/db";
+import { account as authAccount } from "@gitterm/db/schema/auth";
+import { isManaged } from "@gitterm/env/server";
 import {
   githubAppInstallation,
   gitIntegration,
@@ -10,6 +12,9 @@ import { logger } from "../../utils/logger";
 import { githubRepositoryAppConfig } from "./config";
 import { decodePrivateKey } from "./private-key";
 import { githubCommitIdentity, type GitIdentity } from "../git-commit-identity";
+
+/** Repository roles read from GitHub at once while checking an installation. */
+const ROLE_CHECK_CONCURRENCY = 10;
 
 // The app's bot account never changes; only its public name and noreply address are kept.
 let commitIdentity: { appId: string; identity: Promise<GitIdentity> } | undefined;
@@ -550,6 +555,55 @@ export class GitHubAppService {
         error as Error,
       );
       throw new GitHubAPIError("Failed to fetch installation details from GitHub");
+    }
+  }
+
+  /**
+   * Whether the user may connect this installation. Anyone can open the callback with the ID of an
+   * installation they don't own, so the ID alone proves nothing.
+   */
+  async canConnectInstallation(
+    userId: string,
+    installation: { id: number; account: { id: number; type: string } },
+  ): Promise<boolean> {
+    const [github] = await db
+      .select({ id: authAccount.accountId })
+      .from(authAccount)
+      .where(and(eq(authAccount.userId, userId), eq(authAccount.providerId, "github")));
+    // Self-hosted users are added by their admin and may have no GitHub sign-in to check against.
+    if (!github) return !isManaged();
+    if (installation.account.type !== "Organization")
+      return installation.account.type === "User" && String(installation.account.id) === github.id;
+
+    // Whoever installs the app for an organization administers the repositories they gave it.
+    // Every one is checked: a skipped repository could be one they can't reach.
+    const { token } = await this.getUserToServerToken(String(installation.id));
+    const octokit = new Octokit({ auth: token });
+    const { data: user } = await octokit.request("GET /user/{account_id}", {
+      account_id: Number(github.id),
+    });
+    const checked = new Set<number>();
+    for (let page = 1; ; page++) {
+      const { data } = await octokit.apps.listReposAccessibleToInstallation({
+        per_page: 100,
+        page,
+      });
+      if (!data.repositories.length) return false;
+      for (let i = 0; i < data.repositories.length; i += ROLE_CHECK_CONCURRENCY) {
+        const permissions = await Promise.all(
+          data.repositories.slice(i, i + ROLE_CHECK_CONCURRENCY).map((repo) =>
+            octokit.repos.getCollaboratorPermissionLevel({
+              owner: repo.owner.login,
+              repo: repo.name,
+              username: user.login,
+            }),
+          ),
+        );
+        if (!permissions.every((role) => role.data.permission === "admin")) return false;
+      }
+      for (const repo of data.repositories) checked.add(repo.id);
+      if (page * 100 >= data.total_count || data.repositories.length < 100)
+        return checked.size === data.total_count;
     }
   }
 
