@@ -158,7 +158,15 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       sshTemplateId: _ssh,
       editorResources: _editor,
       ...profile
-    } = config.providerConnectionId ? userAccountMetadata(metadata) : metadata;
+    } = config.providerConnectionId
+      ? {
+          ...userAccountMetadata(metadata),
+          // The caller chose this one, so unlike the admin's it is meant for their account.
+          ...(config.customImage
+            ? { [this.name === "e2b" ? "templateId" : "image"]: config.customImage }
+            : {}),
+        }
+      : metadata;
     const size = Object.keys(profile).length ? profile : defaultMachine;
     const machine = config.awsRoleArn ? { ...size, roleArn: config.awsRoleArn } : size;
     if (
@@ -170,6 +178,10 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     if (native && (config.snapshot || snapshot))
       throw new Error(
         "A Linux snapshot cannot start a native Daytona workspace. Choose a clean machine.",
+      );
+    if (native && config.customImage)
+      throw new Error(
+        "A custom image cannot start a native Daytona workspace. Choose a Linux machine.",
       );
     const repo = spec?.repo;
     const ref = repo?.checkoutRef || repo?.branch;

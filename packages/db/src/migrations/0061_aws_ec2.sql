@@ -1,6 +1,24 @@
 -- AWS runs sandboxes on EC2 instances instead of ECS: see apps/web/content/docs/self-hosting/aws.md.
 -- An existing AWS provider keeps its region, keys and access profiles. It is off until an admin adds
 -- a subnet and a security group.
+-- This version can't delete ECS services, so it must not forget any. Migrations share a transaction:
+-- raising leaves the database as it was for the old version to finish the cleanup.
+DO $$
+DECLARE "remaining" text;
+BEGIN
+  SELECT string_agg("w"."id"::text, ', ' ORDER BY "w"."id") INTO "remaining"
+  FROM "workspace" "w"
+  JOIN "cloud_provider" "c" ON "c"."id" = "w"."cloud_provider_id"
+  WHERE "c"."provider_key" = 'aws'
+    AND ("w"."status" <> 'terminated'
+      OR "w"."external_instance_id" <> ''
+      OR EXISTS (SELECT 1 FROM "workspace_termination" "q" WHERE "q"."workspace_id" = "w"."id"));
+  IF "remaining" IS NOT NULL THEN
+    RAISE EXCEPTION 'AWS workspaces still have ECS resources or a pending deletion: %', "remaining"
+      USING HINT = 'Nothing was changed. Run the previous GitTerm version, delete these workspaces and wait for their cleanup, then upgrade. See https://gitterm.dev/docs/self-hosting/aws#upgrade-from-ecs';
+  END IF;
+END $$;
+--> statement-breakpoint
 UPDATE "provider_config" "c"
 SET "config_metadata" = jsonb_strip_nulls(jsonb_build_object(
       'region', "c"."config_metadata"->'defaultRegion',
@@ -55,31 +73,3 @@ WHERE "c"."provider_key" = 'aws';
 UPDATE "image"
 SET "provider_metadata" = "provider_metadata" - 'aws', "updated_at" = now()
 WHERE "provider_metadata" ? 'aws';
---> statement-breakpoint
--- An ECS workspace can't be reached or deleted from here on.
-UPDATE "usage_session" "s"
-SET "stopped_at" = greatest("s"."started_at", now()::timestamp),
-    "duration_minutes" = greatest(1, ceil(extract(epoch from (now()::timestamp - "s"."started_at")) / 60))::int,
-    "stop_source" = 'error'
-FROM "workspace" "w"
-JOIN "cloud_provider" "c" ON "c"."id" = "w"."cloud_provider_id"
-WHERE "w"."id" = "s"."workspace_id" AND "c"."provider_key" = 'aws' AND "s"."stopped_at" IS NULL;
---> statement-breakpoint
-DELETE FROM "workspace_termination" "q"
-USING "workspace" "w", "cloud_provider" "c"
-WHERE "w"."id" = "q"."workspace_id" AND "c"."id" = "w"."cloud_provider_id" AND "c"."provider_key" = 'aws';
---> statement-breakpoint
-UPDATE "workspace" "w"
-SET "status" = 'terminated',
-    "terminated_at" = coalesce("w"."terminated_at", now()),
-    "auth_version" = "w"."auth_version" + 1,
-    "external_instance_id" = '',
-    "external_running_deployment_id" = NULL,
-    "upstream_url" = NULL,
-    "exposed_ports" = NULL,
-    "editor_connection" = NULL,
-    "updated_at" = now()
-FROM "cloud_provider" "c"
-WHERE "c"."id" = "w"."cloud_provider_id"
-  AND "c"."provider_key" = 'aws'
-  AND ("w"."status" <> 'terminated' OR "w"."external_instance_id" <> '');

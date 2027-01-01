@@ -133,6 +133,8 @@ Continue with [First sign-in](#first-sign-in).
 
 ### Upgrade
 
+If you run workspaces on AWS, read [Upgrade from ECS](/docs/self-hosting/aws#upgrade-from-ecs) first.
+
 Back up the database first:
 
 ```sh

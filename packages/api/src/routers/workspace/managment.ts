@@ -180,6 +180,7 @@ import {
 } from "../../service/workspace-setup";
 import { resolveCustomWorkspaceImage, withCustomImage } from "../../service/workspace-image";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
+import { isProviderResourceNotFound } from "../../providers/resource-not-found";
 import { workspaceModelsSchema } from "@gitterm/schema/workspace-models";
 import { getModelProviderDefinition } from "@gitterm/schema/model-providers";
 import { getPortVisibility, portVisibilitySchema } from "@gitterm/schema/workspace-ports";
@@ -1159,27 +1160,45 @@ async function startPausedWorkspace(
         };
       } catch (error) {
         void recordResume("failure");
-        if (recovery && resumed) {
+        let leftRunning = error instanceof SandboxProviderError && error.mayBeRunning === true;
+        if (resumed) {
           const [current] = await db
             .select({ status: workspace.status })
             .from(workspace)
             .where(eq(workspace.id, record.id));
           if (current?.status === "pending") {
-            await compute
+            leftRunning = await compute
               .pauseWorkspace(
                 record.externalInstanceId,
                 regionIdentifier,
                 record.externalRunningDeploymentId ?? undefined,
               )
-              .catch((cause) =>
-                console.error("Could not pause workspace after restart failed:", cause),
+              .then(
+                () => false,
+                (cause) => {
+                  console.error("Could not pause workspace after restart failed:", cause);
+                  return !isProviderResourceNotFound(cause);
+                },
               );
           }
         }
-        await updateWorkspaceStatusAndInvalidate(
+        // The worker only checks and pauses `running` workspaces, so one that may still run has to
+        // stay one. Its old activity time lets the next idle pass pause it.
+        const [settled] = await updateWorkspaceStatusAndInvalidate(
           and(eq(workspace.id, record.id), eq(workspace.status, "pending")),
-          { status: "paused", updatedAt: new Date() },
+          leftRunning
+            ? {
+                status: "running",
+                pausedAt: null,
+                lastActiveAt: record.lastActiveAt ?? record.startedAt,
+                updatedAt: new Date(),
+              }
+            : { status: "paused", updatedAt: new Date() },
         );
+        if (settled && leftRunning) {
+          await ensureOpenUsageSession(record.id, record.userId);
+          WORKSPACE_EVENTS.emitUpdated([settled]);
+        }
         if (error instanceof SandboxProviderError && error.code === "disk_resume_required") {
           throw new WorkspaceLifecycleTRPCError(
             "WORKSPACE_DISK_RESUME_REQUIRED",
@@ -3606,6 +3625,7 @@ export const workspaceRouter = router({
             userId,
             imageId: imageRecord.imageId,
             imageProviderMetadata,
+            customImage,
             awsRoleArn,
             subdomain,
             repositoryUrl: input.repo,

@@ -18,6 +18,7 @@ import {
   discardFailedCreate,
   SANDBOX_PROVIDER_PROFILES,
   SandboxProviderError,
+  stopFailedResume,
   terminated,
   validateLifetime,
   type SandboxProviderInfo,
@@ -236,6 +237,27 @@ export function createAwsSandboxTransport(
     return undefined;
   }
 
+  /** Hibernates the instance where it can, and stops it otherwise. */
+  async function stop(vm: Instance) {
+    const send = (Hibernate: boolean) =>
+      ec2((options) =>
+        client.send(
+          new StopInstancesCommand({ InstanceIds: [vm.InstanceId!], Hibernate }),
+          options,
+        ),
+      );
+    if (!vm.HibernationOptions?.Configured) return void (await send(false));
+    try {
+      await send(true);
+    } catch (error) {
+      // EC2 refuses to hibernate for about two minutes after a launch.
+      const refused =
+        error instanceof SandboxProviderError && error.code === "provider" && error.providerCode;
+      if (!refused) throw error;
+      await send(false);
+    }
+  }
+
   const transport: SandboxTransport = {
     provider: "aws",
     ...PROFILE,
@@ -361,35 +383,23 @@ export function createAwsSandboxTransport(
     },
     async pause(id) {
       const vm = await settled(id, Date.now() + READY_MS);
-      if (vm.State?.Name !== "running") return;
-      const stop = (Hibernate: boolean) =>
-        ec2((options) =>
-          client.send(new StopInstancesCommand({ InstanceIds: [id], Hibernate }), options),
-        );
-      if (!vm.HibernationOptions?.Configured) return void (await stop(false));
-      try {
-        await stop(true);
-      } catch (error) {
-        // EC2 refuses to hibernate for about two minutes after a launch.
-        const refused =
-          error instanceof SandboxProviderError && error.code === "provider" && error.providerCode;
-        if (!refused) throw error;
-        await stop(false);
-      }
+      if (vm.State?.Name === "running") await stop(vm);
     },
     async resume(id) {
       const deadline = Date.now() + READY_MS;
       const vm = await settled(id, deadline);
-      if (vm.State?.Name !== "stopped") return void (await ready(vm, deadline));
-      await ec2((options) =>
-        client.send(new StartInstancesCommand({ InstanceIds: [id] }), options),
-      );
       try {
+        if (vm.State?.Name === "stopped")
+          await ec2((options) =>
+            client.send(new StartInstancesCommand({ InstanceIds: [id] }), options),
+          );
         await ready(vm, deadline);
       } catch (error) {
-        // The caller keeps it as paused, so it must not run on unseen.
-        await transport.pause(id).catch(() => undefined);
-        throw error;
+        // EC2 refused the start, so nothing runs.
+        if (error instanceof SandboxProviderError && error.providerCode) throw error;
+        // Stopped even if EC2 still reports it stopped: that can be out of date after a start, and
+        // stopping a stopped instance does nothing.
+        return stopFailedResume(async () => stop(await settled(id, Date.now() + READY_MS)), error);
       }
     },
     async run(id, command, options) {

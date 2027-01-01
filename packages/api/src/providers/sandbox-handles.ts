@@ -2,6 +2,7 @@ import type { ComputeProvider, WorkspaceStatusResult } from "./compute";
 import {
   destroyAndConfirm,
   SandboxProviderError,
+  stopFailedResume,
   type SandboxStopped,
 } from "@gitterm/agent-runtime/sandbox/types";
 import { transportForSandboxHandle } from "../service/sandbox-transport";
@@ -108,14 +109,7 @@ export function withSandboxHandles(
                   : {}),
               };
             } catch (error) {
-              if (recovery) {
-                await sandbox.transport
-                  .pause(sandbox.id)
-                  .catch((cause) =>
-                    console.error("Could not pause workspace after disk recovery failed:", cause),
-                  );
-              }
-              throw error;
+              return stopFailedResume(() => transport.pause(id), error);
             }
           };
         case "getStatus":
