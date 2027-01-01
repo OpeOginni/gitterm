@@ -32,7 +32,7 @@ installed, it offers to update it.
   cloud workspace to move to.
 - **Every agent that reads skills** (Claude Code, Codex, ...): the `gitterm-cloud` skill, so you
   can ask the agent to move its session to the cloud, and the `gitterm-sandbox` skill, so it
-  runs builds and tests in a sandbox with `gitterm sandbox`.
+  runs builds and tests on another machine with `gitterm run`.
 
 Then it offers to sign you in (the same page creates an account if you don't have one), and to
 run sandboxes on your own provider account instead of your GitTerm plan: the same as
@@ -62,8 +62,21 @@ gitterm workspace list
 
 # 3. Manage a workspace
 gitterm workspace pause <workspaceId>
-gitterm workspace restart <workspaceId>
+gitterm workspace resume <workspaceId>
 ```
+
+## Run a command on another machine
+
+```bash
+gitterm run -- npm test
+gitterm run --machine large -- "cargo build && cargo test"
+```
+
+Sends this checkout, uncommitted changes included, to a sandbox, installs the project's
+dependencies when they changed, prints the output as it comes, and exits with the command's exit
+code. The sandbox is kept for the next run. The first time, it asks: once, always in this project
+(`--always`), or in every project on this computer (`--everywhere`). On a GitTerm account those
+stop at $5 a month; `gitterm sandbox limit` changes that.
 
 ## Remote sandboxes
 
@@ -92,9 +105,9 @@ gitterm sandbox cancel <id> <jobId>
 gitterm sandbox preview <id> 3000 --command "npm run dev" --name "Web app" --serve
 gitterm sandbox artifact <id> <jobId> dist/app.tar.gz
 gitterm sandbox apply <id> <localPath> dist/app.tar.gz  # checked against that job's snapshot
-gitterm sandbox resume <id>                # managed sandboxes paused for inactivity
+gitterm sandbox resume <id>
 gitterm sandbox rename <id> "run e2e tests" # GitTerm accounts only
-gitterm sandbox destroy <id>
+gitterm sandbox delete <id>
 ```
 
 Add `--account <name>` to use another account. Direct accounts need no Gitterm login.
@@ -150,22 +163,23 @@ gitterm auth status
 
 ## Commands
 
-| Command                                                                              | Description                       |
-| ------------------------------------------------------------------------------------ | --------------------------------- |
-| `gitterm setup [--yes]`                                                              | Set up your agents and sign in    |
-| `gitterm move [message]`                                                             | Move this session to the cloud    |
-| `gitterm return [workspaceId]`                                                       | Bring a moved session back        |
-| `gitterm moves`                                                                      | List sessions in the cloud        |
-| `gitterm t3 link [--repo <url> \| --no-repo] [--name <name>]`                        | Link a T3 Code workspace          |
-| `gitterm t3 unlink [workspaceId]`                                                    | Unlink and delete it              |
-| `gitterm login [--server <url>]`                                                     | Sign in via device-code flow      |
-| `gitterm logout`                                                                     | Clear saved credentials           |
-| `gitterm auth status [--json]`                                                       | Show the logged-in account        |
-| `gitterm workspace list [--status <active\|all\|terminated>] [--limit <n>] [--json]` | List your workspaces              |
-| `gitterm workspace get [workspaceId] [--json]`                                       | Show details for a workspace      |
-| `gitterm workspace pause [workspaceId] [--json]`                                     | Pause a running workspace         |
-| `gitterm workspace restart [workspaceId] [--json]`                                   | Restart a paused workspace        |
-| `gitterm workspace terminate [workspaceId] [--yes] [--json]`                         | Terminate a workspace permanently |
+| Command                                                                              | Description                      |
+| ------------------------------------------------------------------------------------ | -------------------------------- |
+| `gitterm setup [--yes]`                                                              | Set up your agents and sign in   |
+| `gitterm run [--machine <name>] -- <command>`                                        | Run a command on another machine |
+| `gitterm move [message]`                                                             | Move this session to the cloud   |
+| `gitterm return [workspaceId]`                                                       | Bring a moved session back       |
+| `gitterm moves`                                                                      | List sessions in the cloud       |
+| `gitterm t3 link [--repo <url> \| --no-repo] [--name <name>]`                        | Link a T3 Code workspace         |
+| `gitterm t3 unlink [workspaceId]`                                                    | Unlink and delete it             |
+| `gitterm login [--server <url>]`                                                     | Sign in via device-code flow     |
+| `gitterm logout`                                                                     | Clear saved credentials          |
+| `gitterm auth status [--json]`                                                       | Show the logged-in account       |
+| `gitterm workspace list [--status <active\|all\|terminated>] [--limit <n>] [--json]` | List your workspaces             |
+| `gitterm workspace get [workspaceId] [--json]`                                       | Show details for a workspace     |
+| `gitterm workspace pause [workspaceId] [--json]`                                     | Pause a running workspace        |
+| `gitterm workspace resume [workspaceId] [--json]`                                    | Resume a paused workspace        |
+| `gitterm workspace delete [workspaceId] [--yes] [--json]`                            | Delete a workspace permanently   |
 
 In a terminal, leave out `workspaceId` to pick an active workspace. Pass the ID
 when using `--json` or running without a terminal. If more than one session is in

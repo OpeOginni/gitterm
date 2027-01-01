@@ -25,7 +25,7 @@ import {
 } from "../ui.js";
 import pkg from "../../package.json" with { type: "json" };
 import { signIn } from "./auth.js";
-import { setUpOwnProvider } from "./sandbox.js";
+import { askToRunWithoutAsking, setUpOwnProvider } from "./sandbox.js";
 
 type JsonArgs = { json?: boolean };
 
@@ -213,6 +213,7 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       ))
     )
       await setUpOwnProvider();
+    if (ask) await askToRunWithoutAsking();
     if (args.json) return printJson({ agents, skills, signedIn: signedIn ?? null });
 
     if (signedIn) success(`Signed in to GitTerm as ${signedIn}.`);
@@ -229,7 +230,7 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       `  ${chalk.bold("Other agents")}: ask it to move this session to the cloud (gitterm-cloud skill).`,
     );
     console.log(
-      "\nRun builds and tests in a sandbox: ask your agent. `gitterm sandbox setup` changes where they run, and `gitterm project disable sandbox` or `cloud` turns either off for a project.",
+      "\nRun builds and tests on another machine: your agents use `gitterm run -- <command>`, and so can you. `gitterm sandbox setup` changes where they run, and `gitterm project disable sandbox` or `cloud` turns either off for a project.",
     );
   } catch (err) {
     handleError(err, args.json);

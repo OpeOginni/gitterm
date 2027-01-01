@@ -13,6 +13,7 @@ import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 import type { ManagedSandbox } from "../types.js";
 import { ACCOUNT_DEFAULT } from "../project.js";
 import { mapLimit } from "./source.js";
+import { SANDBOX_PROVIDER_NAMES } from "./types.js";
 import type {
   SandboxCapabilities,
   SandboxCommandResult,
@@ -157,6 +158,10 @@ export function createDirectSandboxBackend(options: {
   allowUnboundedLifetime?: boolean;
   /** The provider's options for the machine to use, when the account's settings choose none. */
   machine?: Record<string, unknown>;
+  /** A machine by its standard name, such as `large`, or undefined when the provider has none. */
+  namedMachine?: (
+    name: string,
+  ) => { transport: SandboxTransport; machine: Record<string, unknown> } | undefined;
 }): SandboxBackend {
   const account = validateAccountName(options.account);
   const { transport } = options;
@@ -236,9 +241,11 @@ export function createDirectSandboxBackend(options: {
     home: transport.home,
     capabilities: transport.capabilities,
     async create(input) {
-      if (input.machine)
+      // A named machine replaces the size in the account's settings, so it has its own transport.
+      const named = input.machine ? options.namedMachine?.(input.machine) : undefined;
+      if (input.machine && !named)
         throw new SandboxAccountError(
-          "Direct machine settings are pinned to the provider account.",
+          `${SANDBOX_PROVIDER_NAMES[transport.provider]} has no machine ${JSON.stringify(input.machine)}. Run \`gitterm sandbox machines\` to see them.`,
         );
       if (transport.capabilities.expiry === "none" && !options.allowUnboundedLifetime)
         throw new Error(
@@ -247,8 +254,10 @@ export function createDirectSandboxBackend(options: {
       const name = input.name ?? formatAgentActivity(input.activity);
       // A snapshot starts at the size it was saved at. Only Vercel's have none.
       const machine =
-        input.snapshot && transport.provider !== "vercel" ? undefined : options.machine;
-      const info = await transport.create({
+        input.snapshot && transport.provider !== "vercel"
+          ? undefined
+          : (named?.machine ?? options.machine);
+      const info = await (named?.transport ?? transport).create({
         labels: {
           ...input.labels,
           [ACCOUNT_LABEL]: account,

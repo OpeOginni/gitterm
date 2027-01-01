@@ -111,10 +111,26 @@ const snapshotFile = (id: string, root: string) =>
 const LOCK_STALE_MS = 30_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** An exclusive lock file; a holder that died releases it once it is stale. */
-async function withFileLock<T>(target: string, action: () => Promise<T>): Promise<T> {
+/** Whether the process that wrote this lock still runs. One still being written counts as held. */
+async function lockHeld(lock: string): Promise<boolean> {
+  const pid = Number(await readFile(lock, "utf8").catch(() => ""));
+  if (!pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** An exclusive lock file. One whose holder died, or that is older than `staleMs`, is taken over. */
+export async function withFileLock<T>(
+  target: string,
+  action: () => Promise<T>,
+  staleMs = LOCK_STALE_MS,
+): Promise<T> {
   const lock = `${target}.lock`;
-  const deadline = Date.now() + 2 * LOCK_STALE_MS;
+  const deadline = Date.now() + 2 * staleMs;
   while (true) {
     try {
       await writeFile(lock, String(process.pid), { flag: "wx", mode: 0o600 });
@@ -125,7 +141,7 @@ async function withFileLock<T>(target: string, action: () => Promise<T>): Promis
         (info) => Date.now() - info.mtimeMs,
         () => 0,
       );
-      if (age > LOCK_STALE_MS) await rm(lock, { force: true });
+      if (age > staleMs || !(await lockHeld(lock))) await rm(lock, { force: true });
       else if (Date.now() > deadline) throw new Error(`Timed out waiting for ${lock}`);
       else await sleep(5 + Math.random() * 20);
     }

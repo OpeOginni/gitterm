@@ -45,7 +45,7 @@ export type SandboxLimits = {
 };
 
 export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
-  maxSandboxes: 2,
+  maxSandboxes: 5,
   maxLifetimeMinutes: 60,
   defaultLifetimeMinutes: 30,
   maxJobMinutes: 30,
@@ -370,10 +370,10 @@ export function createSandboxClient(options: {
         // Before creating: a failure after it would leave the sandbox billing and untracked.
         input.machine ?? (input.snapshot ? recordedMachine(input.snapshot) : ACCOUNT_DEFAULT),
       ]);
-      const live = existing.filter((item) => item.state !== "terminated");
+      const live = existing.filter((item) => item.state === "running" || item.state === "pending");
       if (live.length >= limits.maxSandboxes)
         throw new Error(
-          `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
+          `Account ${identity.account} already has ${live.length} sandbox(es) running; the approved limit is ${limits.maxSandboxes}. Pause or delete one first.`,
         );
       const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
       const info = await backend.create({

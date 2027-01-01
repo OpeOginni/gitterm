@@ -163,7 +163,7 @@ Set these under `sandbox.limits`. Any field you leave out uses its default.
 
 | Limit                    | Default | What it does                                                                                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxSandboxes`           | `2`     | Live sandboxes per account. `sandbox_create` fails at the limit.                                                                                                            |
+| `maxSandboxes`           | `5`     | Sandboxes running at once per account. Paused ones don't count. `sandbox_create` fails at the limit.                                                                        |
 | `maxLifetimeMinutes`     | `60`    | Longest lifetime `sandbox_create` accepts.                                                                                                                                  |
 | `defaultLifetimeMinutes` | `30`    | Lifetime when the agent does not set one.                                                                                                                                   |
 | `maxJobMinutes`          | `30`    | Longest job timeout. Jobs default to 10 minutes or this, whichever is less. Preview servers run until the sandbox's lifetime ends, or this long where the sandbox has none. |

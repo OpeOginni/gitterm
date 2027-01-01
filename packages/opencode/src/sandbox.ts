@@ -408,7 +408,7 @@ export async function registerSandboxTools(
         renameOn
           ? "When you reuse a sandbox for a different task, rename it with sandbox_rename so the user can tell what it is for."
           : "",
-        "Manage sandboxes only with these tools. If one you need is missing, tell the user instead of using the gitterm CLI.",
+        "For one build, test run or install, `gitterm run -- <command>` in the shell does it all in one step. Otherwise manage sandboxes only with these tools: if one you need is missing, tell the user instead of using the gitterm CLI.",
         snapshotsOn
           ? "This account keeps setup snapshots: new sandboxes can start from one with dependencies and services already set up. After a slow setup (installs, toolchains, databases) succeeds, save one with sandbox_snapshot; a checkout can have several. sandbox_create and sandbox_list show which exist and which are out of date."
           : "",

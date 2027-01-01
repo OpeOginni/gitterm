@@ -432,19 +432,19 @@ async function runProvider(provider: ProviderKey, selectedMcpId?: string): Promi
     await step(result.steps, "pause with account CLI", () =>
       runCli(["workspace", "pause", workspaceId!]),
     );
-    await step(result.steps, "restart with account CLI", () =>
-      runCli(["workspace", "restart", workspaceId!]),
+    await step(result.steps, "resume with account CLI", () =>
+      runCli(["workspace", "resume", workspaceId!]),
     );
-    await step(result.steps, "verify restarted workspace", () =>
+    await step(result.steps, "verify resumed workspace", () =>
       client.workspaces.ensureRunning(workspaceId!, {
         timeoutMs: ensureRunningTimeoutMs,
       }),
     );
     if (workspaceApiAccess) {
-      await step(result.steps, "verify Context7 MCP after restart", verifyMcp);
+      await step(result.steps, "verify Context7 MCP after resume", verifyMcp);
     }
-    await step(result.steps, "terminate with account CLI", () =>
-      runCli(["workspace", "terminate", workspaceId!, "--yes"]),
+    await step(result.steps, "delete with account CLI", () =>
+      runCli(["workspace", "delete", workspaceId!, "--yes"]),
     );
     terminated = true;
     result.cleanup = "terminated";

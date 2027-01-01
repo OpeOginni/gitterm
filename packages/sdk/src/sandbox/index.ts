@@ -80,6 +80,7 @@ export {
   type JobRecord,
   type SandboxRecord,
   type SandboxStore,
+  withFileLock,
 } from "./store.js";
 export { startPreviewProxy, type PreviewProxy } from "./proxy.js";
 export { CLI_LOGIN_PROVIDERS, cliLogin, type CliLogin } from "./cli-login.js";

@@ -173,6 +173,8 @@ export interface Billing {
   /** Which of these users have used up their allowance, so their running workspaces stop. */
   getUsersOverAllowance(userIds: string[]): Promise<Set<string>>;
   getAccount(userId: string): Promise<BillingAccount | null>;
+  /** Cents the user's sandboxes have cost this calendar month (UTC); null when billing is off. */
+  getSandboxSpend(userId: string): Promise<number | null>;
   updateSettings(userId: string, settings: BillingSettings): Promise<void>;
   /** Current hourly price of each machine profile, in millionths of a dollar. */
   getMachinePrices(machineProfileIds: string[]): Promise<Map<string, number>>;

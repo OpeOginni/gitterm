@@ -114,7 +114,7 @@ export async function runWorkspaceRestart(args: WorkspaceArgs & { fromDisk?: boo
   let spin: Ora | null = null;
   try {
     const workspaceId = await workspaceFor(args, "paused");
-    spin = startSpinner("Restarting workspace...", args.json);
+    spin = startSpinner("Resuming workspace...", args.json);
     const result = await createGittermClient().workspaces.restart(workspaceId, {
       mode: args.fromDisk ? "disk" : undefined,
     });
@@ -127,10 +127,10 @@ export async function runWorkspaceRestart(args: WorkspaceArgs & { fromDisk?: boo
 
     success(
       result.status !== "running"
-        ? "Workspace restarting..."
+        ? "Workspace resuming..."
         : result.fromDisk
           ? "Workspace started from disk. Running processes were not restored."
-          : "Workspace restarted.",
+          : "Workspace resumed.",
     );
   } catch (err) {
     spin?.stop();
@@ -143,18 +143,17 @@ export async function runWorkspaceTerminate(args: WorkspaceArgs & { yes?: boolea
     const workspaceId = await workspaceFor(args);
     if (!args.yes && !args.json) {
       const confirmed = await confirm(
-        `Terminate workspace ${chalk.bold(workspaceId)}? This cannot be undone.`,
+        `Delete workspace ${chalk.bold(workspaceId)}? This cannot be undone.`,
       );
       if (!confirmed) {
-        console.error("Aborted. Pass --yes to skip this prompt.");
-        process.exit(1);
+        throw new Error("Not deleted. Pass --yes to skip this question.");
       }
     } else if (!args.yes && args.json) {
       // JSON mode is for scripts; require the explicit flag instead of prompting.
-      handleError(new Error("Refusing to terminate without --yes in --json mode."), args.json);
+      handleError(new Error("Deleting a workspace with --json needs --yes."), args.json);
     }
 
-    const spin = startSpinner("Terminating workspace...", args.json);
+    const spin = startSpinner("Deleting workspace...", args.json);
     try {
       const result = await createGittermClient().workspaces.terminate(workspaceId);
       spin?.stop();
@@ -166,8 +165,8 @@ export async function runWorkspaceTerminate(args: WorkspaceArgs & { yes?: boolea
 
       success(
         result.cleanupInBackground
-          ? "Workspace terminated. Cloud resources are being cleaned up in the background."
-          : "Workspace terminated.",
+          ? "Workspace deleted. Its machine is being cleaned up in the background."
+          : "Workspace deleted.",
       );
     } catch (err) {
       spin?.stop();

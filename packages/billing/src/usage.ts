@@ -70,6 +70,7 @@ export async function getRetailUsage(
   /** `end` bounds an ended period; without it usage counts up to now. */
   periods: Array<{ userId: string; start: Date; end?: Date }>,
   now = new Date(),
+  only?: "sandboxes",
 ): Promise<Map<string, RetailUsage>> {
   if (periods.length === 0) return new Map();
   const nowAt = sql`${now.toISOString()}::timestamp`;
@@ -105,6 +106,7 @@ export async function getRetailUsage(
       limit 1
     ) rate on true
     where s.started_at < p.period_end and ${sessionEnd(nowAt)} > p.period_start
+      ${only === "sandboxes" ? sql`and w.external_instance_id like 'sandbox:%'` : sql``}
     group by s.user_id
   `);
 

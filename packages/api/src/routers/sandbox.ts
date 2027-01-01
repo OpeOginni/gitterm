@@ -426,6 +426,10 @@ export const sandboxRouter = router({
           : null,
       ).filter((p) => p.available);
     }),
+  /** Lets a client stop starting sandboxes on its own once the user's monthly limit is used. */
+  spend: accountProcedure("workspace:read").query(async ({ ctx }) => ({
+    usedCents: await (await getBilling()).getSandboxSpend(ctx.session.user.id),
+  })),
   /** Sandbox providers you can use here, and the one used when you don't name one. */
   providers: accountProcedure("workspace:read").query(async ({ ctx }) =>
     sandboxProviders(

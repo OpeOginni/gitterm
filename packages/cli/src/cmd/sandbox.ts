@@ -3,13 +3,16 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import {
   ACCOUNT_DEFAULT,
+  approveEverywhere,
   approveProject,
   assertProjectAllows,
+  computerSettings,
   createGittermClient,
   DEFAULT_GITTERM_SERVER_URL,
   loadConfig,
   projectApproves,
   projectSettings,
+  setMonthlyLimit,
 } from "@gitterm/sdk";
 import {
   captureSource,
@@ -32,6 +35,8 @@ import {
   type SandboxAccount,
   type SandboxAccountConfig,
   type SandboxClient,
+  type SandboxLimits,
+  type SandboxRecord,
   type SandboxSettings,
 } from "@gitterm/sdk/sandbox";
 import chalk from "chalk";
@@ -48,19 +53,22 @@ import {
 import { signIn } from "./auth.js";
 import { describeScope, projectRoot } from "./project.js";
 
-type Common = { json?: boolean; account?: string };
+export type Common = { json?: boolean; account?: string };
+
+/** Dollars a month an "Always" covers on a Gitterm account, until the user sets another limit. */
+export const DEFAULT_MONTHLY_LIMIT = 5;
 
 /** With no settings file, sandboxes go through the signed-in GitTerm account. */
 const loadSettings = async (): Promise<SandboxSettings> => loadSandboxSettingsFile() ?? {};
 
 /** Refuses when sandboxes are turned off for the project at `dir` on this machine. */
-const allowed = (dir?: string) => assertProjectAllows(dir ?? process.cwd(), "sandbox");
+export const allowed = (dir?: string) => assertProjectAllows(dir ?? process.cwd(), "sandbox");
 
 /** The checkout a command works on, as the path its records and setup snapshots use. */
 const checkout = (dir?: string) => realpath(dir ?? process.cwd());
 
 /** Variables from the settings' env files, read from the checkout. Later files win. */
-async function envFileVars(settings: SandboxSettings, dir?: string) {
+export async function envFileVars(settings: SandboxSettings, dir?: string) {
   const vars: Record<string, string> = Object.create(null);
   if (!settings.envFiles?.length) return vars;
   const root = await checkout(dir);
@@ -85,8 +93,9 @@ function snapshotsOn(settings: SandboxSettings, client: SandboxClient, account: 
   );
 }
 
-async function clientFor(
+export async function clientFor(
   args: Common,
+  limits?: Partial<SandboxLimits>,
 ): Promise<{ client: SandboxClient; settings: SandboxSettings; account: SandboxAccount }> {
   const settings = await loadSettings();
   const account = await resolveSandboxAccount(settings, args.account);
@@ -95,12 +104,12 @@ async function clientFor(
     account,
     client: createSandboxClient({
       backend: createSandboxBackend(account),
-      limits: settings.limits,
+      limits: { ...limits, ...settings.limits },
     }),
   };
 }
 
-const refOf = (client: SandboxClient, id: string) => ({ ...client.identity, id });
+export const refOf = (client: SandboxClient, id: string) => ({ ...client.identity, id });
 
 async function guarded<T>(
   args: Common,
@@ -120,37 +129,112 @@ async function guarded<T>(
   }
 }
 
+export type Approval = { yes?: boolean; always?: boolean; everywhere?: boolean; dir?: string };
+
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+/**
+ * Why an "Always" doesn't cover starting compute right now: this month's sandboxes have used up
+ * the limit it came with. Null when it does.
+ */
+async function overLimit(account: SandboxAccount): Promise<string | null> {
+  const { monthlyLimit } = computerSettings();
+  // The provider bills an account of the user's own, and GitTerm doesn't see what it costs.
+  if (account.ownKey || monthlyLimit == null) return null;
+  const { usedCents } = await account.client.sandboxes.spend().catch(() => {
+    throw new Error(
+      `This Gitterm server can't say what sandboxes cost, so the $${monthlyLimit} a month limit can't be checked. Update the server, or run \`gitterm sandbox limit off\`.`,
+    );
+  });
+  if (usedCents === null || usedCents < monthlyLimit * 100) return null;
+  return `Sandboxes have used ${dollars(usedCents)} of the $${monthlyLimit} you allowed this month. Run this anyway?`;
+}
+
+/** Saves "Always" for `scope` in every project, within the limit that comes with it. */
+export function allowEverywhere(scope: string) {
+  approveEverywhere(scope);
+  if (computerSettings().monthlyLimit === undefined) setMonthlyLimit(DEFAULT_MONTHLY_LIMIT);
+}
+
 /**
  * Asks before a step that costs money or shares the checkout. Routine steps (create, sync,
- * apply) pass the `scope` an "Always" is saved for in this project (see `projectApproves`), and
- * don't ask once it is; secrets and public previews have none and ask every time. `--yes`
- * approves once; `--always` also saves the scope. Without a terminal, a step that needs asking
- * fails with NEEDS_APPROVAL, carrying the question, so an agent or plugin asks the user. A
- * command asks at most one question, so `--yes` answers only what was asked.
+ * apply) pass the `scope` an "Always" is saved for (see `projectApproves`), in this project or on
+ * this computer, and don't ask once it is; secrets and public previews have none and ask every
+ * time. One that starts compute also passes the `account`, whose monthly limit the "Always" stays
+ * within. `--yes` approves once; `--always` and `--everywhere` also save the scope. Without a
+ * terminal, a step that needs asking fails with NEEDS_APPROVAL, carrying the question, so an
+ * agent or plugin asks the user. A command asks at most one question, so `--yes` answers only
+ * what was asked.
  */
-async function approve(
-  args: Common & { yes?: boolean; always?: boolean; dir?: string },
+export async function approve(
+  args: Common & Approval,
   question: string,
   scope?: string,
+  account?: SandboxAccount,
 ) {
   const root = await projectRoot(args.dir);
-  if (scope && args.always) return void approveProject(root, scope);
-  if (args.yes || (scope && projectApproves(projectSettings(root), scope))) return;
-  const always = scope ? `Always on ${describeScope(scope)} in this project` : false;
+  const save = (everywhere: boolean) => {
+    if (everywhere) return allowEverywhere(scope!);
+    approveProject(root, scope!);
+    if (computerSettings().monthlyLimit === undefined) setMonthlyLimit(DEFAULT_MONTHLY_LIMIT);
+  };
+  if (scope && (args.always || args.everywhere)) save(args.everywhere === true);
+  else if (args.yes) return;
+  if (
+    scope &&
+    (projectApproves(projectSettings(root), scope) || projectApproves(computerSettings(), scope))
+  ) {
+    const over = account && (await overLimit(account));
+    if (!over) return;
+    question = over;
+    scope = undefined;
+  }
+  const { monthlyLimit = DEFAULT_MONTHLY_LIMIT } = computerSettings();
+  const upTo = account && !account.ownKey && monthlyLimit ? `, up to $${monthlyLimit} a month` : "";
+  const always = scope
+    ? `Always on ${describeScope(scope)} in this project${upTo}`
+    : (false as const);
+  const everywhere = scope
+    ? `Always on ${describeScope(scope)} in every project on this computer${upTo}`
+    : (false as const);
   if (args.json || !process.stdin.isTTY)
     throw Object.assign(
       new Error(
-        `Needs the user's approval: ${question} Ask them, then run again with --yes${scope ? `, or with --always to stop asking on ${describeScope(scope)} in this project` : ""}.`,
+        `Needs the user's approval: ${question} Ask them, then run again with --yes (this once)${scope ? `, --always (always in this project${upTo}) or --everywhere (always in every project on this computer${upTo})` : ""}.`,
       ),
-      { code: "NEEDS_APPROVAL", details: { question, always } },
+      { code: "NEEDS_APPROVAL", details: { question, always, everywhere } },
     );
-  const answer = always
-    ? await choose(question, ["Yes", always, "No"])
-    : (await confirm(question))
-      ? 0
-      : 2;
-  if (scope && answer === 1) approveProject(root, scope);
-  if (answer === 2) throw new Error("Not approved.");
+  if (!always) {
+    if (!(await confirm(question))) throw new Error("Not approved.");
+    return;
+  }
+  const answer = await choose(question, ["Yes", always, everywhere as string, "No"]);
+  if (answer === 3) throw new Error("Not approved.");
+  if (answer > 0) save(answer === 2);
+}
+
+/**
+ * Asks once, at setup, what agents would otherwise stop to ask in every project. Skipped when it
+ * was answered before, or when there is no account to run on yet.
+ */
+export async function askToRunWithoutAsking() {
+  const account = await loadSettings()
+    .then(resolveSandboxAccount)
+    .catch(() => null);
+  if (!account) return;
+  const scope = `${account.name}/${ACCOUNT_DEFAULT}`;
+  if (projectApproves(computerSettings(), scope)) return;
+  const { monthlyLimit = DEFAULT_MONTHLY_LIMIT } = computerSettings();
+  const cost = account.ownKey
+    ? `, charged to ${describeSandboxAccount(account).chargedTo}`
+    : monthlyLimit
+      ? `, up to $${monthlyLimit} a month`
+      : "";
+  const answer = await choose(
+    `Let your agents run builds and tests in sandboxes without asking? That sends them the project's files${cost}.`,
+    ["Yes, in every project on this computer", "Ask me in each project"],
+  );
+  if (answer === 0) allowEverywhere(scope);
 }
 
 /** A job that ended without succeeding fails the CLI too, so scripts and CI see it. */
@@ -200,6 +284,67 @@ export async function runSandboxAccount(args: Common) {
       console.log(`charged to: ${summary.chargedTo}`);
       console.log(`machine: ${summary.machine}`);
       for (const m of summary.machines) console.log(`${m.key}  ${m.name}  ${m.description ?? ""}`);
+    },
+  );
+}
+
+/** Every machine the account can start, under the names all providers share. */
+export async function runSandboxMachines(args: Common) {
+  await guarded(
+    args,
+    "Reading machines...",
+    async () =>
+      listSandboxMachines(await resolveSandboxAccount(await loadSettings(), args.account)),
+    (machines) => {
+      if (!machines.length) return console.log("This account offers no choice of machine.");
+      for (const machine of machines)
+        console.log(
+          [
+            chalk.bold(machine.key),
+            machine.vcpus && `${machine.vcpus} vCPU`,
+            machine.memoryGb && `${machine.memoryGb} GB`,
+            machine.priceMicrosPerHour != null && `$${machine.priceMicrosPerHour / 1e6}/hour`,
+            machine.isDefault && "default",
+            machine.description && chalk.dim(machine.description),
+          ]
+            .filter(Boolean)
+            .join("  "),
+        );
+    },
+  );
+}
+
+/** Shows or sets what sandboxes may cost a month before GitTerm asks again. */
+export async function runSandboxLimit(args: Common & { amount?: string }) {
+  await guarded(
+    args,
+    "Reading the limit...",
+    async () => {
+      if (args.amount !== undefined) {
+        const amount = args.amount === "off" ? null : Number(args.amount.replace(/^\$/, ""));
+        if (amount !== null && !(amount > 0))
+          throw new Error("Give the limit in dollars a month, such as 10, or off.");
+        setMonthlyLimit(amount);
+      }
+      const account = await resolveSandboxAccount(await loadSettings(), args.account);
+      const { monthlyLimit = DEFAULT_MONTHLY_LIMIT } = computerSettings();
+      return {
+        monthlyLimit,
+        usedCents: account.ownKey
+          ? null
+          : await account.client.sandboxes.spend().then(
+              (spend) => spend.usedCents,
+              () => null,
+            ),
+      };
+    },
+    ({ monthlyLimit, usedCents }) => {
+      console.log(
+        monthlyLimit === null
+          ? "No limit: approved sandboxes never ask because of cost."
+          : `Approved sandboxes run without asking up to $${monthlyLimit} a month on a Gitterm account.`,
+      );
+      if (usedCents !== null) console.log(`Used this month: ${dollars(usedCents)}`);
     },
   );
 }
@@ -273,6 +418,7 @@ export async function runSandboxCreate(
       args,
       `Create a billable sandbox${what} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
       askPublic ? undefined : `${account.name}/${approval}`,
+      account,
     );
     await guarded(
       args,
@@ -568,34 +714,62 @@ export async function runSandboxApply(
   }
 }
 
-export async function runSandboxResume(args: Common & { sandboxId: string; dir?: string }) {
-  await guarded(
-    args,
-    "Resuming...",
-    async () => {
-      allowed(args.dir);
-      const { client } = await clientFor(args);
-      const record = await client.resume(refOf(client, args.sandboxId));
-      return { ...record, filesKept: client.capabilities.pause === "stateful" };
-    },
-    (record) =>
-      success(
-        `Sandbox ${record.id} is ${record.state}${record.filesKept ? "" : ". This provider discarded files and processes while paused: sync again before running commands."}`,
-      ),
+/** The sandbox named, or one picked from a list, as `gitterm workspace` commands do. */
+async function sandboxFor(
+  args: Common & { sandboxId?: string },
+  client: SandboxClient,
+  state?: SandboxRecord["state"],
+): Promise<string> {
+  if (args.sandboxId) return args.sandboxId;
+  if (args.json || !process.stdin.isTTY)
+    throw new Error("Name a sandbox id: `gitterm sandbox list` shows them.");
+  const offered = (await client.list()).filter((record) =>
+    state ? record.state === state : record.state !== "terminated",
   );
+  if (!offered.length) throw new Error(`You have no ${state ?? "live"} sandboxes.`);
+  return offered[
+    await choose(
+      "Which sandbox?",
+      offered.map((record) => `${record.name}  ${chalk.dim(`${record.state} · ${record.id}`)}`),
+    )
+  ]!.id;
 }
 
-export async function runSandboxPause(args: Common & { sandboxId: string }) {
-  await guarded(
-    args,
-    "Pausing...",
-    async () => {
-      const { client } = await clientFor(args);
-      return client.pause(refOf(client, args.sandboxId));
-    },
-    (record) =>
-      success(`Sandbox ${record.id} is ${record.state}. Its files are kept; using it resumes it.`),
-  );
+export async function runSandboxResume(args: Common & { sandboxId?: string; dir?: string }) {
+  try {
+    allowed(args.dir);
+    const { client } = await clientFor(args);
+    const sandboxId = await sandboxFor(args, client, "paused");
+    await guarded(
+      args,
+      "Resuming sandbox...",
+      async () => ({
+        ...(await client.resume(refOf(client, sandboxId))),
+        filesKept: client.capabilities.pause === "stateful",
+      }),
+      (record) =>
+        success(
+          `Sandbox ${record.id} resumed${record.filesKept ? "." : ". This provider discarded its files and processes while paused: sync again before running commands."}`,
+        ),
+    );
+  } catch (error) {
+    handleError(error, args.json);
+  }
+}
+
+export async function runSandboxPause(args: Common & { sandboxId?: string }) {
+  try {
+    const { client } = await clientFor(args);
+    const sandboxId = await sandboxFor(args, client, "running");
+    await guarded(
+      args,
+      "Pausing sandbox...",
+      () => client.pause(refOf(client, sandboxId)),
+      (record) => success(`Sandbox ${record.id} paused. Its files are kept; using it resumes it.`),
+    );
+  } catch (error) {
+    handleError(error, args.json);
+  }
 }
 
 /** `--name` sets the name as given; an activity names it after what it is for now. */
@@ -711,31 +885,72 @@ export async function runSandboxSnapshotDelete(args: Common & { snapshotId: stri
   );
 }
 
-export async function runSandboxDestroy(args: Common & { sandboxId: string }) {
-  await guarded(
-    args,
-    "Destroying...",
-    async () => {
-      const { client } = await clientFor(args);
-      return client.destroy(refOf(client, args.sandboxId));
-    },
-    (record) => success(`Sandbox ${record.id} is ${record.state} (confirmed with the provider)`),
-  );
+export async function runSandboxDelete(args: Common & { sandboxId?: string; yes?: boolean }) {
+  try {
+    const { client } = await clientFor(args);
+    const sandboxId = await sandboxFor(args, client);
+    // An agent deletes what it created; a person is asked, as for a workspace.
+    if (
+      process.stdin.isTTY &&
+      !args.json &&
+      !args.yes &&
+      !(await confirm(`Delete sandbox ${chalk.bold(sandboxId)}? This cannot be undone.`))
+    )
+      throw new Error("Not deleted. Pass --yes to skip this question.");
+    await guarded(
+      args,
+      "Deleting sandbox...",
+      () => client.destroy(refOf(client, sandboxId)),
+      (record) => success(`Sandbox ${record.id} deleted (confirmed with the provider).`),
+    );
+  } catch (error) {
+    handleError(error, args.json);
+  }
 }
 
 // ---------- gitterm sandbox setup ----------
 
-/** Providers a sandbox account can use with your own key. Railway is deprecated. `key` names
- * the credential in prompts when it isn't an API key. */
-const DIRECT: ReadonlyArray<{ provider: string; name: string; env: string; key?: string }> = [
+type DirectProvider = {
+  provider: string;
+  name: string;
+  /** The variable its own tools read the credential from. */
+  env: string;
+  /** What the provider calls the credential, when it isn't an API key. */
+  credential?: string;
+  /** What else an account needs, asked in the same words for every provider. */
+  fields?: { key: string; label: string; example?: string }[];
+};
+
+/** Providers a sandbox account can use with your own key. Railway is deprecated. */
+const DIRECT: readonly DirectProvider[] = [
   { provider: "e2b", name: "E2B", env: "E2B_API_KEY" },
   { provider: "daytona", name: "Daytona", env: "DAYTONA_API_KEY" },
-  { provider: "vercel", name: "Vercel", env: "VERCEL_TOKEN" },
+  {
+    provider: "vercel",
+    name: "Vercel",
+    env: "VERCEL_TOKEN",
+    credential: "access token",
+    fields: [
+      { key: "teamId", label: "team ID", example: "team_…" },
+      { key: "projectId", label: "project ID", example: "prj_…" },
+    ],
+  },
   { provider: "boat", name: "Boat", env: "BOAT_API_KEY" },
   { provider: "exedev", name: "exe.dev", env: "EXEDEV_API_KEY" },
-  { provider: "modal", name: "Modal", env: "MODAL_TOKEN_SECRET", key: "Modal token secret" },
-  { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
-  { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
+  {
+    provider: "modal",
+    name: "Modal",
+    env: "MODAL_TOKEN_SECRET",
+    credential: "token secret",
+    fields: [{ key: "tokenId", label: "token ID", example: "ak-…" }],
+  },
+  {
+    provider: "blaxel",
+    name: "Blaxel",
+    env: "BL_API_KEY",
+    fields: [{ key: "workspace", label: "workspace name" }],
+  },
+  { provider: "namespace", name: "Namespace", env: "NSC_TOKEN", credential: "token" },
   { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
   { provider: "instabox", name: "InstaBox", env: "INSTABOX_API_KEY" },
   { provider: "computesdk", name: "ComputeSDK", env: "COMPUTE_API_KEY" },
@@ -910,13 +1125,15 @@ async function directAccount(): Promise<{
     provider,
     name,
     env,
-    key: keyName = `${name} API key`,
+    credential = "API key",
+    fields = [],
   } = DIRECT[
     await choose(
       "Which provider?",
       DIRECT.map((item) => item.name),
     )
   ]!;
+  const keyName = `${name} ${credential}`;
   // The credential is always asked about: none set means the provider CLI's login.
   const account: Record<string, unknown> = { provider, apiKey: undefined, apiKeyEnv: undefined };
   let key: string | undefined;
@@ -940,19 +1157,11 @@ async function directAccount(): Promise<{
     if (!process.env[variable])
       warn(`${variable} is not set in this shell. Set it where your agents start.`);
   }
-  if (provider === "vercel") {
-    account.teamId = await ask("Vercel team id (team_…):");
-    account.projectId = await ask("Vercel project id (prj_…):");
-    if (!account.teamId || !account.projectId)
-      throw new Error("Vercel sandboxes need a team id and a project id.");
-  }
-  if (provider === "modal") {
-    account.tokenId = await ask("Modal token id (ak-…):");
-    if (!account.tokenId) throw new Error("Modal sandboxes need a token id.");
-  }
-  if (provider === "blaxel") {
-    account.workspace = await ask("Blaxel workspace:");
-    if (!account.workspace) throw new Error("Blaxel sandboxes need a workspace.");
+  for (const field of fields) {
+    account[field.key] = await ask(
+      `${name} ${field.label}${field.example ? ` (${field.example})` : ""}:`,
+    );
+    if (!account[field.key]) throw new Error(`${name} sandboxes need a ${field.label}.`);
   }
   if (provider === "computesdk") {
     // Without an order ComputeSDK uses the organization's saved routing, credits included.
