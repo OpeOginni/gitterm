@@ -7,14 +7,14 @@ import path from "node:path";
 import { remoteMachine } from "./machine.js";
 
 /** A workspace that is this machine's shell, which, like some providers, throws on failure. */
-function shell(limit = 120_000) {
+function shell(limit = 120_000, greeting = "") {
   const commands: string[] = [];
   const exec = async (command: string) => {
     if (Buffer.byteLength(command) > limit)
       throw new Error(`command of ${command.length} characters`);
     commands.push(command);
     const child = spawn("bash", ["-c", command]);
-    let stdout = "";
+    let stdout = greeting;
     child.stdout.on("data", (chunk) => (stdout += chunk));
     const exitCode = await new Promise<number>((resolve) =>
       child.on("close", (code) => resolve(code ?? 1)),
@@ -28,7 +28,7 @@ function shell(limit = 120_000) {
 test("files go up and come back intact under the exe.dev command limit", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "gitterm-machine-"));
   try {
-    const { exec, commands } = shell(63_000);
+    const { exec, commands } = shell(63_000, "Welcome to your workspace\n");
     const machine = remoteMachine(exec);
     for (const size of [0, 10, 55 << 10, 200_000, 7 << 20]) {
       const data = randomBytes(size);

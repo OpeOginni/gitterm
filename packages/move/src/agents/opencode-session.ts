@@ -123,6 +123,7 @@ export async function stopSession(
 ): Promise<boolean> {
   const deadline = Date.now() + 15_000;
   let stopped = false;
+  let wait = Math.min(pollMs, 50);
   for (let quiet = 0; quiet < 3; ) {
     if (Date.now() > deadline) throw new Error("The agent did not stop. Stop it, then try again.");
     const [active, jobs, inbox] = await Promise.all([
@@ -142,13 +143,15 @@ export async function stopSession(
     } else {
       quiet = 0;
       stopped = true;
+      wait = Math.min(pollMs, 50);
       await Promise.all(
         running.map((id) =>
           client.session.interrupt({ sessionID: id }, { signal }).catch(() => {}),
         ),
       );
     }
-    await delay(pollMs, undefined, { signal });
+    await delay(wait, undefined, { signal });
+    wait = Math.min(pollMs, wait * 2);
   }
   return stopped;
 }
@@ -200,6 +203,7 @@ export async function offersModel(
   const deadline = Date.now() + 15_000;
   let previous = -1;
   let steady = 0;
+  let wait = Math.min(pollMs, 100);
   for (;;) {
     const { data } = await client.model.list({ location: { directory } }, { signal });
     if (data.some((entry) => entry.providerID === model.providerID && entry.id === model.id))
@@ -207,7 +211,8 @@ export async function offersModel(
     steady = data.length > 0 && data.length === previous ? steady + 1 : 0;
     previous = data.length;
     if (steady >= 4 || Date.now() >= deadline) return false;
-    await delay(pollMs, undefined, { signal });
+    await delay(wait, undefined, { signal });
+    wait = Math.min(pollMs, wait * 2);
   }
 }
 
