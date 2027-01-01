@@ -5,6 +5,7 @@ import {
   parseImageReference,
   parseWwwAuthenticate,
   resolveCustomWorkspaceImage,
+  withCustomImage,
 } from "./workspace-image";
 
 describe("parseImageReference", () => {
@@ -128,4 +129,19 @@ describe("resolveCustomWorkspaceImage", () => {
       /does not support custom images/,
     );
   });
+});
+
+test("a custom image replaces the catalog's image and prebuilt snapshot, not its settings", () => {
+  const catalog = {
+    daytona: { image: "catalog:1", snapshot: "prebuilt", setupCommands: ["install agent"] },
+    e2b: { templateId: "catalog", setupCommands: ["install agent"] },
+  };
+  const registry = { kind: "registry", reference: "ghcr.io/acme/runner:1" } as const;
+  expect(withCustomImage(catalog, "daytona", registry)).toEqual({
+    ...catalog,
+    daytona: { image: "ghcr.io/acme/runner:1", setupCommands: ["install agent"] },
+  });
+  expect(withCustomImage(catalog, "e2b", { kind: "e2b-template", templateId: "acme" }).e2b).toEqual(
+    { templateId: "acme" },
+  );
 });

@@ -1,3 +1,4 @@
+import type { ImageProviderMetadata } from "@gitterm/db/schema/cloud";
 import { TRPCError } from "@trpc/server";
 
 /**
@@ -215,4 +216,19 @@ export async function resolveCustomWorkspaceImage(
       ? { ...parsed, tag: null, digest }
       : parsed;
   return { kind, reference: formatImageReference(pinned) };
+}
+
+/** An image's provider settings, starting from the caller's image instead of the catalog's. */
+export function withCustomImage(
+  metadata: ImageProviderMetadata | null | undefined,
+  providerKey: string,
+  image: ResolvedCustomImage,
+): ImageProviderMetadata {
+  if (image.kind === "e2b-template") return { ...metadata, e2b: { templateId: image.templateId } };
+  // The sizes and setup commands stay. A prebuilt snapshot would be used instead of the image.
+  const catalog = metadata?.[providerKey as "daytona" | "exedev"];
+  return {
+    ...metadata,
+    [providerKey]: { ...catalog, image: image.reference, snapshot: undefined },
+  };
 }
