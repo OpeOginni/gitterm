@@ -10,7 +10,9 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import * as sandboxWorkspace from "@gitterm/agent-runtime/sandbox/workspace";
 import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
+import type { ImageProviderMetadata } from "@gitterm/db/schema/cloud";
 import * as transportModule from "../service/sandbox-transport";
+import { withCustomImage, type ResolvedCustomImage } from "../service/workspace-image";
 import * as timeouts from "../service/workspace-timeouts";
 import type { WorkspaceConfig } from "./compute";
 import { getProviderByCloudProviderId } from ".";
@@ -497,7 +499,7 @@ test("an image the sandbox service doesn't offer is refused before anything is c
 
 /** A transport for `provider` that records what the generic provider asks of it. */
 function recorder(
-  provider: "daytona" | "e2b" | "vercel" | "boat" | "instabox",
+  provider: "daytona" | "exedev" | "e2b" | "vercel" | "boat" | "instabox",
   home: string,
   sandboxHome = home,
 ) {
@@ -891,6 +893,72 @@ test("on the user's own account, the admin's prebuilt images give way to the ins
     });
     expect(inputs[1]!.template).toBeUndefined();
     expect(inputs[1]!.snapshot).toBe("user-snap");
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("on the user's own account, the caller's image starts and the admin's does not", async () => {
+  const start = async (
+    provider: "daytona" | "exedev" | "e2b",
+    catalog: Record<string, unknown>,
+    image?: ResolvedCustomImage,
+  ) => {
+    const { ran, inputs } = recorder(provider, "/home/user");
+    const metadata = { [provider]: catalog } as ImageProviderMetadata;
+    await new TransportWorkspaceProvider(provider, { label: provider }).createWorkspace({
+      ...config(),
+      providerConnectionId: "conn-1",
+      imageProviderMetadata: image ? withCustomImage(metadata, provider, image) : metadata,
+      customImage: image && (image.kind === "registry" ? image.reference : image.templateId),
+    });
+    return {
+      input: inputs[0]!,
+      installed: ran.some((command) => command.includes("install-agent")),
+    };
+  };
+  try {
+    const catalog = {
+      image: "admin-image",
+      snapshot: "admin-snap",
+      setupCommands: ["install-agent"],
+    };
+    const registry = { kind: "registry", reference: "ghcr.io/acme/runner:1" } as const;
+    for (const provider of ["daytona", "exedev"] as const) {
+      const own = await start(provider, { ...catalog, cpu: 4 }, registry);
+      expect(own.input).toMatchObject({ template: registry.reference, machine: { cpu: 4 } });
+      expect(own.input.snapshot).toBeUndefined();
+      expect(own.installed).toBe(true);
+      expect((await start(provider, catalog)).input.template).toBeUndefined();
+    }
+
+    const template = { kind: "e2b-template", templateId: "acme-template" } as const;
+    const e2b = { templateId: "admin-template", setupCommands: ["install-agent"] };
+    const own = await start("e2b", e2b, template);
+    expect(own.input.template).toBe("acme-template");
+    expect(own.installed).toBe(false);
+    expect((await start("e2b", e2b)).input.template).toBeUndefined();
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("a custom image is refused on a native Daytona machine before anything is created", async () => {
+  const { inputs } = recorder("daytona", "/home/daytona");
+  try {
+    for (const machine of [{ macModel: "m4-10c-16g" }, { windows: "windows-small" }])
+      for (const providerConnectionId of [null, "conn-1"])
+        await expect(
+          new TransportWorkspaceProvider("daytona", { label: "Daytona" }).createWorkspace({
+            ...config(),
+            providerConnectionId,
+            customImage: "ghcr.io/acme/runner:1",
+            imageProviderMetadata: {
+              daytona: { image: "ghcr.io/acme/runner:1", ...machine },
+            } as never,
+          }),
+        ).rejects.toThrow("A custom image cannot start a native Daytona workspace");
+    expect(inputs).toHaveLength(0);
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }
