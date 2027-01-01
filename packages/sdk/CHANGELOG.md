@@ -4,6 +4,26 @@
 changes and is listed under **Breaking** below; patch releases never change public types or
 behaviour you could have relied on.
 
+## 0.28.0
+
+### Minor Changes
+
+- 5af82f5: AWS runs each sandbox and workspace on its own EC2 instance instead of ECS. It keeps its files across a pause, hibernates with its memory where the instance type allows, and GitTerm serves its previews. An AWS provider's region is now one of its settings, so the SDK's `region` and custom `image` options are gone for AWS. Delete AWS workspaces before you upgrade a self-hosted server: the upgrade stops while any are left.
+- 0a2655e: A sandbox sync sends only the files that changed and still checks the whole project. Starting a command and reading its output take far fewer round trips.
+
+  Two syncs to one sandbox at the same time no longer get in each other's way on Ubuntu 26.04, where `mkdir` can't be used as a lock.
+
+- e2cbe1e: `gitterm run -- <command>` runs a build or test suite on another machine as if it ran here: it sends the checkout, installs dependencies when they changed, streams the output and returns the exit code. `gitterm setup` asks once whether agents may do this without asking. An "Always" can now cover every project on this computer and applies to a repository's Git worktrees, and on a GitTerm account it stops at $5 a month (`gitterm sandbox limit`). Update a self-hosted GitTerm server first, since the limit needs it.
+- e2cbe1e: The same words for every provider and command. `--machine small`, `medium`, `large` and the other standard names now work on your own provider accounts, and `gitterm sandbox machines` lists them. Sandboxes and workspaces share `pause`, `resume` and `delete`, and pick from a list when no id is given. They replace `workspace stop`, `restart` and `terminate`, which are gone, and `sandbox destroy`. `gitterm sandbox setup` asks every provider's questions the same way. Up to five sandboxes can run at once per account, and paused ones don't count.
+- 64f7b39: `gitterm sandbox auto on` sends your agents' tests, linters and type checks to a sandbox when this computer is busy, its disk is nearly full, or a sandbox was clearly faster. Otherwise they run here as usual. It works in Claude Code, OpenCode and Pi, is off by default, never asks in the middle of a turn, and runs the command here when a sandbox can't be used.
+
+  The `gitterm-sandbox` skill and Pi's extension now only explain how to use another machine. When to use one is up to you.
+
+### Patch Changes
+
+- 9f60852: The `gitterm` command and the OpenCode plugin start faster: a provider's code loads only when it is used.
+- dfc7c5f: Files synced to a sandbox get a current date instead of 1970, so `cargo` and `make` there notice an edit instead of testing the previous build.
+
 ## 0.27.3
 
 ### Patch Changes
