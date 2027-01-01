@@ -1,7 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SandboxBackend } from "./backend";
@@ -56,7 +68,7 @@ function localBackend() {
         throw new Error("Sync must not run Git in the sandbox");
       }
       calls.push("run");
-      const result = spawnSync("bash", ["-c", command]);
+      const result = spawnSync("bash", ["-c", command], { timeout: 30_000 });
       return {
         exitCode: result.status ?? 1,
         stdout: `${result.stdout}`,
@@ -234,6 +246,136 @@ test("delta sync: unchanged skips upload, sandbox edits are put back, deletes di
     "now in folder\n",
   );
 });
+
+test("a file whose kind changed in the sandbox is put back, whether or not anything is sent", async () => {
+  const dir = await makeTempRepo({
+    "plain file.txt": "plain\n",
+    "run.sh": "#!/bin/sh\n",
+    "edit.txt": "0\n",
+    "outer/inner/deep.txt": "deep\n",
+  });
+  await chmod(path.join(dir, "run.sh"), 0o755);
+  await symlink("plain file.txt", path.join(dir, "link"));
+  const { backend, home, calls } = localBackend();
+  const project = (name: string) => path.join(home, "project", name);
+  let base = await captureSource(dir);
+  await uploadSource(backend, "sbx", base);
+
+  const changes: Record<string, () => Promise<void>> = {
+    "file to executable": () => chmod(project("plain file.txt"), 0o755),
+    "executable to file": () => chmod(project("run.sh"), 0o644),
+    "file to link with the same content": async () => {
+      await rename(project("plain file.txt"), path.join(home, "moved"));
+      await symlink(path.join(home, "moved"), project("plain file.txt"));
+    },
+    "link to file with the same content": async () => {
+      await rm(project("link"));
+      await writeFile(project("link"), "plain\n");
+    },
+    "folder to link with the same content": async () => {
+      await rename(project("outer"), path.join(home, "moved-outer"));
+      await symlink(path.join(home, "moved-outer"), project("outer"));
+    },
+    "nested folder to link with the same content": async () => {
+      await rename(project("outer/inner"), path.join(home, "moved-inner"));
+      await symlink(path.join(home, "moved-inner"), project("outer/inner"));
+    },
+    "file to named pipe": async () => {
+      await rm(project("plain file.txt"));
+      execFileSync("mkfifo", [project("plain file.txt")]);
+    },
+  };
+  let edits = 0;
+  for (const [change, apply] of Object.entries(changes))
+    for (const edited of [false, true]) {
+      await rm(path.join(home, "moved-outer"), { recursive: true, force: true });
+      await rm(path.join(home, "moved-inner"), { recursive: true, force: true });
+      await apply();
+      if (edited) await writeFile(path.join(dir, "edit.txt"), `${++edits}\n`);
+      const next = await captureSource(dir);
+      calls.length = 0;
+      await uploadSource(backend, "sbx", next, base.snapshot);
+      base = next;
+      expect([change, calls]).toEqual([
+        change,
+        edited ? ["write", "run", "write", "run"] : ["run", "write", "run"],
+      ]);
+      const plain = await lstat(project("plain file.txt"));
+      expect([change, plain.isFile(), plain.mode & 0o111]).toEqual([change, true, 0]);
+      expect([change, (await lstat(project("run.sh"))).mode & 0o100]).toEqual([change, 0o100]);
+      expect([change, (await lstat(project("link"))).isSymbolicLink()]).toEqual([change, true]);
+      for (const folder of ["outer", "outer/inner"])
+        expect([change, (await lstat(project(folder))).isDirectory()]).toEqual([change, true]);
+      expect(await readFile(project("outer/inner/deep.txt"), "utf8")).toBe("deep\n");
+    }
+
+  // Put back once, it is not sent again.
+  calls.length = 0;
+  await uploadSource(backend, "sbx", base, base.snapshot);
+  expect(calls).toEqual(["run"]);
+}, 60_000);
+
+test("a sync never changes what a link in the sandbox points to", async () => {
+  const dir = await makeTempRepo({
+    "edit.txt": "0\n",
+    "outer/inner/edit.txt": "0\n",
+    "outer/inner/gone.txt": "gone\n",
+    "outer/inner/keep.txt": "keep\n",
+  });
+  const local = (name: string) => path.join(dir, name);
+  const base = await captureSource(dir);
+  await writeFile(local("outer/inner/edit.txt"), "1\n");
+  const edited = await captureSource(dir);
+  await writeFile(local("outer/inner/edit.txt"), "0\n");
+  await rm(local("outer/inner/gone.txt"));
+  const deleted = await captureSource(dir);
+
+  for (const next of [edited, deleted])
+    for (const known of [base.snapshot, undefined])
+      for (const folder of ["outer", "outer/inner"]) {
+        const { backend, home } = localBackend();
+        await uploadSource(backend, "sbx", base);
+        const outside = path.join(home, "outside");
+        const inner = folder === "outer" ? path.join(outside, "inner") : outside;
+        await rename(path.join(home, "project", folder), outside);
+        await symlink(outside, path.join(home, "project", folder));
+        // A link further down must survive too, not only the files.
+        await rm(path.join(inner, "edit.txt"));
+        await symlink("keep.txt", path.join(inner, "edit.txt"));
+        if (folder === "outer") {
+          await rename(inner, path.join(home, "deeper"));
+          await symlink(path.join(home, "deeper"), inner);
+        }
+
+        await uploadSource(backend, "sbx", next, known);
+
+        if (folder === "outer") expect((await lstat(inner)).isSymbolicLink()).toBe(true);
+        expect((await readdir(inner)).toSorted()).toEqual(["edit.txt", "gone.txt", "keep.txt"]);
+        expect((await lstat(path.join(inner, "edit.txt"))).isSymbolicLink()).toBe(true);
+        expect(await readFile(path.join(inner, "gone.txt"), "utf8")).toBe("gone\n");
+        expect(await readFile(path.join(inner, "keep.txt"), "utf8")).toBe("keep\n");
+        const project = path.join(home, "project/outer/inner");
+        expect((await lstat(path.join(home, "project", folder))).isDirectory()).toBe(true);
+        expect(await readFile(path.join(project, "edit.txt"), "utf8")).toBe(
+          next === edited ? "1\n" : "0\n",
+        );
+        expect(existsSync(path.join(project, "gone.txt"))).toBe(next === edited);
+      }
+
+  // A linked project folder is refused, whether all, some or no files would be sent.
+  const { backend, home } = localBackend();
+  await uploadSource(backend, "sbx", base);
+  await rename(path.join(home, "project"), path.join(home, "outside"));
+  await symlink(path.join(home, "outside"), path.join(home, "project"));
+  for (const [next, known] of [
+    [deleted, undefined],
+    [deleted, base.snapshot],
+    [base, base.snapshot],
+  ] as const)
+    await expect(uploadSource(backend, "sbx", next, known)).rejects.toThrow(/exit 8.*symlink/s);
+  expect(await readFile(path.join(home, "outside/outer/inner/gone.txt"), "utf8")).toBe("gone\n");
+  expect((await readdir(home)).toSorted()).toEqual([".gitterm", "outside", "project"]);
+}, 60_000);
 
 test("two concurrent delta syncs from the same base end in one consistent snapshot", async () => {
   const dir = await makeTempRepo({ "shared.txt": "base\n" });
