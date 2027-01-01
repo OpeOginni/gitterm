@@ -7,7 +7,7 @@ links point at the [`v2.4.1` tag](https://github.com/anomalyco/opencode/tree/v2.
 
 - **Sandbox tools.** The agent runs builds, tests and previews in a remote sandbox while the
   conversation and files stay on the user's machine.
-- **`/cloud`.** It moves a live session to a cloud workspace and back: the conversation, the Git
+- **`/move`.** It moves a live session to a cloud workspace and back: the conversation, the Git
   checkout with uncommitted changes, and an agent that is mid-answer.
 
 The move logic is shared with the `gitterm` CLI and our Pi extension, so the plugin is mostly
@@ -42,10 +42,10 @@ architecture and handoff flow are in [`internals.md`](./internals.md).
                                   session.import, prompt
 ```
 
-`/cloud [message]`:
+`/move [message]`:
 
 1. Signs in to GitTerm with a device code if needed, shown in a form.
-2. If the session is already in a workspace, whether `/cloud` or the CLI moved it, reconnects to that one instead of creating a second.
+2. If the session is already in a workspace, whether `/move` or the CLI moved it, reconnects to that one instead of creating a second.
 3. Asks whether to bring uncommitted changes, only if there are any.
 4. If the agent is running, interrupts it and every subagent until they stay stopped.
 5. Packs the checkout and exports the session.
@@ -53,7 +53,7 @@ architecture and handoff flow are in [`internals.md`](./internals.md).
 7. Imports the session under the same ID and adds an instruction entry saying it changed machines.
 8. Restarts the agent with `prompt` (your message) or `synthetic({ resume: true })`.
 
-`/cloud-return` does the reverse:
+`/return` does the reverse:
 
 1. Checks the cloud agent is at rest and copies the cloud's conversation and checkout.
 2. Applies the checkout locally, asking first if local work changed.
@@ -66,7 +66,7 @@ architecture and handoff flow are in [`internals.md`](./internals.md).
 | ------------------------------------------------- | ------------------------------------------------------------------------ |
 | `Plugin.define` + `options`                       | Server and terminal halves from one package                              |
 | `ctx.rpc.register` / `context.client.rpc`         | Progress events from server to terminal, and cancel from terminal back   |
-| `ctx.command.transform`                           | `/cloud` and `/cloud-return`                                             |
+| `ctx.command.transform`                           | `/move` and `/return`                                                    |
 | `ctx.tool.transform` with `namespace`             | The sandbox tools, grouped, with the main ones pinned in code mode       |
 | `ctx.permission.assert`                           | Asking before a sandbox gets local files, secrets or a public preview    |
 | `ctx.session.hook("prompt")`                      | Asks before a local message forks a conversation that lives in the cloud |
@@ -97,7 +97,7 @@ What worked well and should stay:
 `ctx.command.reload()` publishes `Command.Event.Updated` with `{}` ([command.ts:70](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/command.ts#L70)). The bus only adds a location when a `Location.Service` is in context ([bus.ts:512-517](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/bus.ts#L512-L517)), and plugin code runs without one ([plugin.ts:83-87](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/plugin.ts#L83-L87)). The terminal drops events with no location ([data.ts:1460](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/client/src/solid/data.ts#L1460)). So a command a plugin adds at runtime is invisible until restart.
 
 - Workaround: our terminal plugin listens for `command.updated` and calls `location.command.invalidate()` and `sync()` itself.
-- We have since stopped adding `/cloud-return` at runtime. The CLI can move a session without the plugin knowing, so the command is always there and says so when the session isn't in the cloud (see 4.8, commands per project).
+- We have since stopped adding `/return` at runtime. The CLI can move a session without the plugin knowing, so the command is always there and says so when the session isn't in the cloud (see 4.8, commands per project).
 - Likely the same, untested: `skill.updated` from [skill.ts:159](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/skill.ts#L159).
 
 ### 3.2 The terminal leaves a session that is deleted and imported again
@@ -137,7 +137,7 @@ identical in both modes, so a client can't tell whether a restart will be recove
 
 ### 3.7 A config change can unload a plugin in the middle of a command
 
-A config change reloads every plugin from the first changed entry onward ([plugin.ts:122-140](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/plugin.ts#L122-L140)). We hit this for real: `/cloud-return` stashes local changes. If the project's `opencode.json` was uncommitted and lists our plugin, the stash changes our entry, and OpenCode unloads the plugin halfway through the return.
+A config change reloads every plugin from the first changed entry onward ([plugin.ts:122-140](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/plugin.ts#L122-L140)). We hit this for real: `/return` stashes local changes. If the project's `opencode.json` was uncommitted and lists our plugin, the stash changes our entry, and OpenCode unloads the plugin halfway through the return.
 
 Delaying the reload until running commands finish, or letting a plugin say it is busy, would fix it.
 
@@ -149,7 +149,7 @@ Ordered by how much code they would have saved us.
 
 - The plugin `session` domain is a `Pick` of the HTTP API with no `export`, `import`, `fork`, `active`, `inbox`, `form` or `job` ([promise/session.ts:225-245](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/plugin/src/promise/session.ts#L225-L245)). The plugin context has no client ([promise/plugin.ts:27-61](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/plugin/src/promise/plugin.ts#L27-L61)), and `ctx.rpc` only reaches methods plugins register, not the server's own API.
 - So our server plugin builds a second, authenticated client to its own server, through `Service.discover()` or a `localServerUrl` option.
-- Under `opencode --standalone` the server is on a random port ([standalone.ts:20](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli/src/services/standalone.ts#L20)) and removes `OPENCODE_SERVER_PASSWORD` from its environment ([server-process.ts:89](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli/src/server-process.ts#L89)). There `/cloud` can't work at all, and we tell users to run `opencode serve` themselves.
+- Under `opencode --standalone` the server is on a random port ([standalone.ts:20](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli/src/services/standalone.ts#L20)) and removes `OPENCODE_SERVER_PASSWORD` from its environment ([server-process.ts:89](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli/src/server-process.ts#L89)). There `/move` can't work at all, and we tell users to run `opencode serve` themselves.
 
 Proposal: `ctx.client`, an `OpenCodeClient` already bound to the host server and the plugin's
 location, like the terminal plugin's `context.client`. Or widen the `Pick`. Either way a plugin
@@ -259,7 +259,7 @@ valid. OpenCode keeps the system prompt fixed on purpose
 - **Export leaves out instruction entries** ([transfer.ts:61-66](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/session/transfer.ts#L61-L66)). Right for us, but not documented.
 - **Client errors carry `_tag`, not the HTTP status**, for declared errors. A `status` field would help generic handling.
 - **Plugins can't register a job kind.** OpenCode's own long work (shells, subagents, Code Mode, video) shows in the job list and can be cancelled, but a plugin's long work, like our sandbox jobs, can't show in the job list or survive a reload. We keep our own records and restart our watches on load.
-- **Commands are per project.** `/cloud-return` shows in every session of the checkout ([command.ts:13-17](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/plugin/src/promise/command.ts#L13-L17)), and only makes sense in one. An optional `when(sessionID)` would fix it.
+- **Commands are per project.** `/return` shows in every session of the checkout ([command.ts:13-17](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/plugin/src/promise/command.ts#L13-L17)), and only makes sense in one. An optional `when(sessionID)` would fix it.
 - **RPC before plugins load.** A call that arrives before a project's plugins load fails with `rpc.unavailable` ([rpc.ts:110](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/rpc.ts#L110)) instead of waiting. Worth a note in the RPC docs that callers should retry.
 - **Running a script without Node.** We run our restore script locally with `BUN_BE_BUN=1 <opencode binary> -e`. It relies on OpenCode staying a Bun executable. A supported `opencode run-script` would be safer.
 

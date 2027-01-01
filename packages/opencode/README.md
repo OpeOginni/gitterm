@@ -6,7 +6,6 @@
   your own provider key or a GitTerm plan. The conversation and your files stay here.
 - **`/move`.** Move the whole session (conversation, commits and, if you choose, uncommitted
   changes) to a GitTerm cloud workspace, and bring it back with `/return`.
-  Their old names, `/cloud` and `/cloud-return`, still work.
 
 It replaces `@gitterm/opencode-sandbox` and `@gitterm/opencode-cloud`; see
 [Moving from the old plugins](#moving-from-the-old-plugins).

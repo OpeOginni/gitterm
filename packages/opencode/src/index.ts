@@ -335,16 +335,8 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   }
 
   await ctx.command.transform((editor) => {
-    /** The old names, from before these matched `gitterm move` and `gitterm return`, still work. */
-    const add = (
-      name: string,
-      old: string,
-      command: Omit<Parameters<typeof editor.add>[0], "name">,
-    ) => {
-      editor.add({ ...command, name });
-      editor.add({ ...command, name: old, description: `The same as /${name}` });
-    };
-    add("move", "cloud", {
+    editor.add({
+      name: "move",
       description:
         "Move this session to a GitTerm cloud workspace (billed while it runs). Text after it is sent there",
       async execute({ sessionID, prompt }) {
@@ -352,7 +344,8 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
       },
     });
     // Commands are listed once per project; a CLI move may happen later.
-    add("return", "cloud-return", {
+    editor.add({
+      name: "return",
       description: "Bring this session and its changes back from its GitTerm cloud workspace",
       async execute({ sessionID }) {
         begin(sessionID);

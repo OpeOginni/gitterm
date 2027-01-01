@@ -14,7 +14,7 @@ The words are the same in every app:
 | Claude Code, Codex or a terminal | `gitterm move`                                                             | `gitterm return`                      |
 | T3 Code                          | `gitterm t3 link` once, then T3 Code's own **Continue on another machine** | **Continue on another machine** again |
 
-Only T3 Code has a link step: it moves threads itself, and only to machines it knows. Before version 0.17 of the CLI, `/move` and `/return` were called `/cloud` and `/cloud-return`, which still work.
+Only T3 Code has a link step: it moves threads itself, and only to machines it knows.
 
 While the session is in the cloud, nothing syncs: later local edits are not uploaded, and cloud changes reach your checkout only when you return the session. This page covers OpenCode. Other agents move with the `gitterm` CLI; see [Other agents](#other-agents).
 

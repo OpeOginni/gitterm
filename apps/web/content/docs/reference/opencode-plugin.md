@@ -213,8 +213,6 @@ Which sandbox tools ask for approval, and how to pre-approve them: [Approvals](/
 | `/move`   | Moves this session into a cloud workspace, where the agent continues. Run again in the same session to reconnect, or to retry a move that failed. See [Move a session](/docs/workspaces/move-a-session). |
 | `/return` | Brings the session, and the cloud's commits, changes and conversation, back to this checkout, then ends the workspace. See [Bring a session back](/docs/workspaces/return-a-session).                    |
 
-Their old names, `/cloud` and `/cloud-return`, still work.
-
 Run `/return` yourself in the original local session. It needs a Gitterm server that includes cloud return (managed Gitterm does); against an older self-hosted server, `/move` fails until the server is updated.
 
 ## In the OpenCode terminal

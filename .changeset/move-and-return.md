@@ -3,4 +3,4 @@
 "@gitterm/opencode": minor
 ---
 
-In OpenCode and Pi, `/move` and `/return` now match `gitterm move` and `gitterm return`. `/cloud` and `/cloud-return` keep working.
+In OpenCode and Pi, `/cloud` is now `/move` and `/cloud-return` is now `/return`, like `gitterm move` and `gitterm return`. The old names are gone.

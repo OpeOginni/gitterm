@@ -271,13 +271,7 @@ export default function (pi) {
       return { action: "handled" };
     });
 
-    /** The old names, from before these matched "gitterm move" and "gitterm return", still work. */
-    const command = (name, old, definition) => {
-      pi.registerCommand(name, definition);
-      pi.registerCommand(old, { ...definition, description: "The same as /" + name });
-    };
-
-    command("move", "cloud", {
+    pi.registerCommand("move", {
       description: "Move this session and its checkout to a GitTerm cloud workspace",
       handler: async (args, ctx) => {
         await ctx.waitForIdle();
@@ -312,7 +306,7 @@ export default function (pi) {
       },
     });
 
-    command("return", "cloud-return", {
+    pi.registerCommand("return", {
       description: "Bring this session back from its GitTerm cloud workspace",
       handler: async (args, ctx) => {
         await ctx.waitForIdle();

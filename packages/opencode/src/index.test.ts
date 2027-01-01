@@ -114,7 +114,7 @@ const moved = (changes: Partial<MoveRecord>) =>
 
 test("signed out, no sandbox account: commands and the phone handoff can sign in", async () => {
   expect(await setup()).toMatchObject({
-    commands: ["move", "cloud", "return", "cloud-return"],
+    commands: ["move", "return"],
     hooks: ["prompt", "fork"],
     rpc: ["gitterm.sandboxes: list", "gitterm.cloud: cancel"],
     tools: ["gitterm_cloud"],
@@ -184,7 +184,7 @@ test("signed in to GitTerm: sandbox tools through that account, and /move", asyn
   // A server that refuses at once: nothing here needs it to answer.
   const result = await setup({ serverUrl: "http://127.0.0.1:9", token: "test-token" });
   expect(result.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
-  expect(result.commands).toEqual(["move", "cloud", "return", "cloud-return"]);
+  expect(result.commands).toEqual(["move", "return"]);
 });
 
 test("/return finds a move made after the plugin started, from the CLI too", async () => {
@@ -232,7 +232,7 @@ test("the options can turn each part off, as a project's own opencode.json does"
   const signedIn = { serverUrl: "http://127.0.0.1:9", token: "test-token" };
   const noSandbox = await setup({ ...signedIn, sandbox: false });
   expect(noSandbox.tools).toEqual(["gitterm_cloud"]);
-  expect(noSandbox.commands).toEqual(["move", "cloud", "return", "cloud-return"]);
+  expect(noSandbox.commands).toEqual(["move", "return"]);
   const noCloud = await setup({ ...signedIn, cloud: false });
   expect(noCloud.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
   expect(noCloud.tools).not.toContain("gitterm_cloud");

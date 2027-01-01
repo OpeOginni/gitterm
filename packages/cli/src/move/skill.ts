@@ -48,7 +48,7 @@ this session to show it.” Do no more work here: the move
 starts after your turn ends, this finished turn moves too, and the cloud session waits for the
 user's next prompt.
 
-If you don't have the tool or the session already moved, tell the user to type \`/move\` (\`/cloud\` in older versions) in
+If you don't have the tool or the session already moved, tell the user to type \`/move\` in
 the original OpenCode session and scan the QR code with the OpenCode app. To bring it back, ask
 them to type \`/return\` here on their machine; only the user can run it.
 
