@@ -1,8 +1,7 @@
-import { Daytona, GpuType, Image, type Sandbox } from "@daytonaio/sdk";
+import type { Daytona as DaytonaClient, Sandbox } from "@daytonaio/sdk";
 import { daytonaMac, isMac } from "./daytona-mac";
 import { randomBytes } from "node:crypto";
 import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
-import { daytonaV0 } from "@computesdk/daytona";
 import { directInstances } from "./computesdk";
 import {
   classifyFailure,
@@ -18,6 +17,10 @@ import {
 } from "./types";
 
 const profile = SANDBOX_PROVIDER_PROFILES.daytona;
+let sdkPromise: Promise<typeof import("@daytonaio/sdk")> | undefined;
+const loadSdk = () => (sdkPromise ??= import("@daytonaio/sdk"));
+let v0Promise: Promise<typeof import("@computesdk/daytona")> | undefined;
+const loadV0 = () => (v0Promise ??= import("@computesdk/daytona"));
 /** The most a new organization may give one sandbox. Daytona's own default, 3, fills up on install. */
 const DISK_GIB = 10;
 /** Daytona's default snapshots ship coding agent CLIs; sandboxes use a plain image instead. */
@@ -65,24 +68,44 @@ export function createDaytonaSandboxTransport(config: {
   networkAccess?: boolean;
 }): SandboxTransport {
   if (!config.apiKey?.trim()) throw new SandboxProviderError("auth", "Daytona apiKey is empty.");
-  const client = new Daytona({
-    apiKey: config.apiKey,
-    ...(config.target ? { target: config.target } : {}),
-  });
+  let clientPromise: Promise<DaytonaClient> | undefined;
+  const getClient = () =>
+    (clientPromise ??= loadSdk().then(
+      ({ Daytona }) =>
+        new Daytona({
+          apiKey: config.apiKey,
+          ...(config.target ? { target: config.target } : {}),
+        }),
+    ));
   let macClient: ReturnType<typeof daytonaMac> | undefined;
   const mac = () => (macClient ??= daytonaMac(config.apiKey));
   // The two SDK generations read different endpoint variables. Never split one account
   // between a self-hosted control plane and Daytona Cloud.
   const cloud = "https://app.daytona.io/api";
   const endpoint = process.env.DAYTONA_API_URL || process.env.DAYTONA_SERVER_URL || cloud;
-  const direct =
-    endpoint === (process.env.DAYTONA_V0_API_URL || cloud)
-      ? directInstances("Daytona", daytonaV0({ apiKey: config.apiKey }).instances)
-      : undefined;
+  const useDirect = endpoint === (process.env.DAYTONA_V0_API_URL || cloud);
+  type DirectClient = ReturnType<
+    typeof directInstances<
+      NonNullable<
+        Awaited<
+          ReturnType<
+            ReturnType<typeof import("@computesdk/daytona").daytonaV0>["instances"]["getById"]
+          >
+        >
+      >
+    >
+  >;
+  let directPromise: Promise<DirectClient> | undefined;
+  const getDirect = useDirect
+    ? () =>
+        (directPromise ??= loadV0().then(({ daytonaV0 }) =>
+          directInstances("Daytona", daytonaV0({ apiKey: config.apiKey }).instances),
+        ))
+    : undefined;
 
   const get = async (id: string) => {
     try {
-      return await client.get(id);
+      return await (await getClient()).get(id);
     } catch (error) {
       throw failure(error, "read the sandbox");
     }
@@ -96,9 +119,9 @@ export function createDaytonaSandboxTransport(config: {
   // Files and previews use the native SDK, commands the direct adapter where there is one.
   const boxes = sandboxHandles(running);
   const instances =
-    direct &&
+    getDirect &&
     sandboxHandles(async (id) => {
-      const instance = await direct.get(id);
+      const instance = await (await getDirect()).get(id);
       const { state } = instance.getInstance();
       if (state !== "started")
         throw new SandboxProviderError("not_found", `The Daytona sandbox is ${state}.`);
@@ -162,6 +185,7 @@ export function createDaytonaSandboxTransport(config: {
           "provider",
           "Choose windows-small, windows-medium or windows-large.",
         );
+      const { GpuType, Image } = await loadSdk();
       const gpuType = Object.values(GpuType).find((type) => type === gpu && type !== "11184809");
       if (gpu && (!gpuType || !kill))
         throw new SandboxProviderError(
@@ -174,6 +198,7 @@ export function createDaytonaSandboxTransport(config: {
       };
       let sandbox: Sandbox;
       try {
+        const client = await getClient();
         sandbox = await client.create(
           {
             ...(windows || input.snapshot || config.snapshot
@@ -248,7 +273,7 @@ export function createDaytonaSandboxTransport(config: {
     async info(id) {
       if (isMac(id)) return mac().info(id);
       try {
-        const current = infoFrom(await client.get(id));
+        const current = infoFrom(await (await getClient()).get(id));
         if (current.state !== "running") drop(id);
         return current;
       } catch (error) {
@@ -264,6 +289,7 @@ export function createDaytonaSandboxTransport(config: {
     async list(labels) {
       if (config.macModel) return mac().list(labels);
       try {
+        const client = await getClient();
         const items: SandboxProviderInfo[] = [];
         for await (const sandbox of client.list({ labels })) {
           items.push(infoFrom(sandbox));
@@ -279,7 +305,7 @@ export function createDaytonaSandboxTransport(config: {
       if (isMac(id)) return mac().destroy(id);
       try {
         // Wait for Daytona to finish; by default delete() returns once it is accepted.
-        await changing(id, async () => (await client.get(id)).delete(180, true));
+        await changing(id, async () => (await (await getClient()).get(id)).delete(180, true));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
         if (classified.code !== "not_found") throw classified;
@@ -292,9 +318,9 @@ export function createDaytonaSandboxTransport(config: {
       if (labels?.gitterm_gpu)
         throw new SandboxProviderError("provider", "Daytona GPUs are ephemeral and cannot pause.");
       if (labels?.gitterm_windows) return changing(id, async () => (await get(id)).pause());
-      if (direct)
-        return changing(id, () =>
-          direct.pause(id, async (instance) => {
+      if (getDirect)
+        return changing(id, async () =>
+          (await getDirect()).pause(id, async (instance) => {
             const sandbox = instance.getInstance();
             if (sandbox.labels?.gitterm_expires_at) await sandbox.setAutoDeleteInterval(-1);
           }),
@@ -315,7 +341,7 @@ export function createDaytonaSandboxTransport(config: {
       if (isMac(id)) return mac().resume(id);
       try {
         return await changing(id, async () => {
-          const instance = await direct?.get(id);
+          const instance = getDirect ? await (await getDirect()).get(id) : undefined;
           const sandbox = instance?.getInstance() ?? (await get(id));
           const state = String(sandbox.state);
           if (state === "error" && sandbox.recoverable) {
@@ -457,6 +483,7 @@ export function createDaytonaSandboxTransport(config: {
       },
       async delete(snapshotId) {
         try {
+          const client = await getClient();
           await client.snapshot.delete(await client.snapshot.get(snapshotId));
         } catch (error) {
           const classified = failure(error, "delete the snapshot");

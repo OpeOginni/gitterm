@@ -1,61 +1,55 @@
 #!/usr/bin/env node
-import { DEFAULT_GITTERM_SERVER_URL, getWorkspaceEnvironment } from "@gitterm/sdk";
-import yargs from "yargs";
-import { hideBin } from "yargs/helpers";
+import nodeModule from "node:module";
 import pkg from "../package.json" with { type: "json" };
-import { runAutoHook, runSandboxAuto } from "./cmd/auto.js";
-import { runCommand } from "./cmd/run.js";
-import { SENT_BECAUSE, splitRunArguments } from "./run-setup.js";
-import { runAuthStatus, runLogin, runLogout } from "./cmd/auth.js";
-import {
-  runWorkspaceGet,
-  runWorkspaceList,
-  runWorkspacePause,
-  runWorkspaceRestart,
-  runWorkspaceTerminate,
-} from "./cmd/workspace.js";
-import { handleError } from "./ui.js";
-import {
-  runSandboxAccount,
-  runSandboxApply,
-  runSandboxArtifact,
-  runSandboxCancel,
-  runSandboxCreate,
-  runSandboxDelete,
-  runSandboxExec,
-  runSandboxJob,
-  runSandboxLimit,
-  runSandboxList,
-  runSandboxMachines,
-  runSandboxPause,
-  runSandboxPreview,
-  runSandboxRename,
-  runSandboxResume,
-  runSandboxSetup,
-  runSandboxSnapshotDelete,
-  runSandboxSnapshotList,
-  runSandboxSnapshotSave,
-  runSandboxSync,
-} from "./cmd/sandbox.js";
-import {
-  runMove,
-  runMoves,
-  runReturn,
-  runSetup,
-  runT3Link,
-  runT3Return,
-  runT3Unlink,
-  runUpgrade,
-} from "./cmd/move.js";
-import { runProjectReset, runProjectSet, runProjectStatus } from "./cmd/project.js";
-import {
-  runCurrentWorkspaceInfo,
-  runCurrentWorkspaceRename,
-  runPortClose,
-  runPortList,
-  runPortOpen,
-  runPortVisibility,
-} from "./cmd/current-workspace.js";
+
+const loadAuth = () => import("./cmd/auth.js");
+const loadAuto = () => import("./cmd/auto.js");
+const loadCurrentWorkspace = () => import("./cmd/current-workspace.js");
+const loadMove = () => import("./cmd/move.js");
+const loadProject = () => import("./cmd/project.js");
+const loadRun = () => import("./cmd/run.js");
+const loadSandbox = () => import("./cmd/sandbox.js");
+const loadWorkspace = () => import("./cmd/workspace.js");
+const reportError = async (err: unknown) => (await import("./ui.js")).handleError(err);
+
+const rawArgs = process.argv.slice(2);
+const hasWorkspaceEnv = Boolean(
+  process.env.WORKSPACE_API_URL || process.env.WORKSPACE_AUTH_TOKEN || process.env.WORKSPACE_ID,
+);
+
+// Fast paths avoid parsing yargs and the SDK for frequent invocations.
+if (
+  !hasWorkspaceEnv &&
+  rawArgs.length === 1 &&
+  (rawArgs[0] === "--version" || rawArgs[0] === "-v")
+) {
+  console.log(pkg.version);
+  process.exit(0);
+}
+
+// Warm V8 bytecode cache for dynamically loaded command and SDK chunks on Node 22.8+.
+try {
+  nodeModule.enableCompileCache?.();
+} catch {
+  // Missing on older runtimes or unwritable cache directory.
+}
+if (
+  !hasWorkspaceEnv &&
+  rawArgs[0] === "auto-hook" &&
+  (rawArgs.length === 1 || (rawArgs.length === 2 && !rawArgs[1]!.startsWith("-")))
+) {
+  await (await loadAuto()).runAutoHook(rawArgs[1]);
+  process.exit(0);
+}
+
+const [{ default: yargs }, { hideBin }, { SENT_BECAUSE, splitRunArguments }, sdk] =
+  await Promise.all([
+    import("yargs"),
+    import("yargs/helpers"),
+    import("./run-setup.js"),
+    import("@gitterm/sdk"),
+  ]);
+const { DEFAULT_GITTERM_SERVER_URL, getWorkspaceEnvironment } = sdk;
 
 const jsonOption = {
   json: {
@@ -128,7 +122,7 @@ let workspaceEnvironment = null;
 try {
   workspaceEnvironment = getWorkspaceEnvironment();
 } catch (error) {
-  handleError(error);
+  await reportError(error);
 }
 
 if (workspaceEnvironment) {
@@ -139,7 +133,8 @@ if (workspaceEnvironment) {
           "info",
           "Show this workspace",
           (builder) => builder.options(jsonOption),
-          (argv) => runCurrentWorkspaceInfo({ json: argv.json }),
+          async (argv) =>
+            (await loadCurrentWorkspace()).runCurrentWorkspaceInfo({ json: argv.json }),
         )
         .command(
           "rename <activity..>",
@@ -153,8 +148,8 @@ if (workspaceEnvironment) {
                 description: "What the agent is doing, e.g. 'fix login redirect'",
               })
               .options(jsonOption),
-          (argv) =>
-            runCurrentWorkspaceRename({
+          async (argv) =>
+            (await loadCurrentWorkspace()).runCurrentWorkspaceRename({
               activity: (argv.activity as string[]).join(" "),
               json: argv.json,
             }),
@@ -168,7 +163,7 @@ if (workspaceEnvironment) {
           "list",
           "List open ports",
           (builder) => builder.options(jsonOption),
-          (argv) => runPortList({ json: argv.json }),
+          async (argv) => (await loadCurrentWorkspace()).runPortList({ json: argv.json }),
         )
         .command(
           "open <port>",
@@ -182,8 +177,8 @@ if (workspaceEnvironment) {
                 description: "Allow anyone with the URL to reach the port (default: private)",
               })
               .options(jsonOption),
-          (argv) =>
-            runPortOpen({
+          async (argv) =>
+            (await loadCurrentWorkspace()).runPortOpen({
               port: argv.port,
               name: argv.name,
               visibility:
@@ -202,8 +197,8 @@ if (workspaceEnvironment) {
                 demandOption: true,
               })
               .options(jsonOption),
-          (argv) =>
-            runPortVisibility({
+          async (argv) =>
+            (await loadCurrentWorkspace()).runPortVisibility({
               port: argv.port,
               visibility: argv.visibility,
               json: argv.json,
@@ -214,7 +209,8 @@ if (workspaceEnvironment) {
           "Close a port",
           (builder) =>
             builder.positional("port", { type: "number", demandOption: true }).options(jsonOption),
-          (argv) => runPortClose({ port: argv.port, json: argv.json }),
+          async (argv) =>
+            (await loadCurrentWorkspace()).runPortClose({ port: argv.port, json: argv.json }),
         )
         .demandCommand(1, "Please specify a port command")
         .strict(),
@@ -232,7 +228,7 @@ if (workspaceEnvironment) {
           default: DEFAULT_GITTERM_SERVER_URL,
         }),
       async (argv) => {
-        await runLogin({ serverUrl: argv.server }).catch((err) => handleError(err));
+        await (await loadAuth()).runLogin({ serverUrl: argv.server }).catch(reportError);
       },
     )
     .command(
@@ -240,7 +236,7 @@ if (workspaceEnvironment) {
       "Clear saved credentials",
       () => {},
       async () => {
-        await runLogout().catch((err) => handleError(err));
+        await (await loadAuth()).runLogout().catch(reportError);
       },
     )
     .command("auth", "Manage authentication", (auth) =>
@@ -250,7 +246,7 @@ if (workspaceEnvironment) {
           "Show the logged-in account",
           (builder) => builder.options(jsonOption),
           async (argv) => {
-            await runAuthStatus({ json: argv.json });
+            await (await loadAuth()).runAuthStatus({ json: argv.json });
           },
         )
         .demandCommand(1, "Please specify an auth command")
@@ -265,13 +261,13 @@ if (workspaceEnvironment) {
             'gitterm run [options] -- <command>\n\nSends this checkout, uncommitted changes included, to a sandbox and runs the command there. Quote it to use && or pipes there: gitterm run -- "npm run build && npm test"',
           )
           .options(runOptions),
-      (argv) => runCommand({ ...argv, command: commandToRun }),
+      async (argv) => (await loadRun()).runCommand({ ...argv, command: commandToRun }),
     )
     .command(
       "upgrade",
       "Update GitTerm and refresh agent integrations",
       () => {},
-      () => runUpgrade(),
+      async () => (await loadMove()).runUpgrade(),
     )
     .command(
       "setup",
@@ -285,7 +281,7 @@ if (workspaceEnvironment) {
             description: "Set up every agent found without asking, and skip sign-in",
           },
         }),
-      (argv) => runSetup(argv),
+      async (argv) => (await loadMove()).runSetup(argv),
     )
     .command(
       "move [message]",
@@ -328,7 +324,7 @@ if (workspaceEnvironment) {
                 "Attach your default connections too (--no-default-connections leaves them off)",
             },
           }),
-      (argv) => runMove(argv),
+      async (argv) => (await loadMove()).runMove(argv),
     )
     .command(
       "return [workspaceId]",
@@ -353,13 +349,13 @@ if (workspaceEnvironment) {
           message: { type: "string", description: "What the local agent should do next" },
           detached: { type: "boolean", hidden: true, default: false },
         }),
-      (argv) => runReturn(argv),
+      async (argv) => (await loadMove()).runReturn(argv),
     )
     .command(
       "moves",
       "List sessions from this machine that are in the cloud",
       (b) => b.options(jsonOption),
-      (argv) => runMoves(argv),
+      async (argv) => (await loadMove()).runMoves(argv),
     )
     .command("t3", "T3 Code extras", (t3) =>
       t3
@@ -407,13 +403,13 @@ if (workspaceEnvironment) {
                   "Attach your default connections too (--no-default-connections leaves them off)",
               },
             }),
-          (argv) => runT3Link(argv),
+          async (argv) => (await loadMove()).runT3Link(argv),
         )
         .command(
           "return [workspaceId]",
           "Let a workspace reach this machine's T3 Code, to move threads back",
           (b) => b.positional("workspaceId", { type: "string" }),
-          (argv) => runT3Return(argv),
+          async (argv) => (await loadMove()).runT3Return(argv),
         )
         .command(
           "unlink [workspaceId]",
@@ -423,7 +419,7 @@ if (workspaceEnvironment) {
               ...jsonOption,
               pause: { type: "boolean", description: "Pause instead of deleting" },
             }),
-          (argv) => runT3Unlink(argv),
+          async (argv) => (await loadMove()).runT3Unlink(argv),
         )
         .demandCommand(1, "Please specify a t3 command")
         .strict(),
@@ -432,7 +428,7 @@ if (workspaceEnvironment) {
       "auto-hook [input]",
       false,
       (b) => b.positional("input", { type: "string" }),
-      (argv) => runAutoHook(argv.input),
+      async (argv) => (await loadAuto()).runAutoHook(argv.input),
     )
     .command("project", "Turn sandboxes or cloud moves on or off for this project", (project) =>
       project
@@ -440,7 +436,7 @@ if (workspaceEnvironment) {
           ["status", "$0"],
           "Show what this project allows",
           (b) => b.options(jsonOption),
-          (argv) => runProjectStatus(argv),
+          async (argv) => (await loadProject()).runProjectStatus(argv),
         )
         .command(
           "disable <feature>",
@@ -452,7 +448,7 @@ if (workspaceEnvironment) {
                 demandOption: true,
               })
               .options(jsonOption),
-          (argv) => runProjectSet({ ...argv, on: false }),
+          async (argv) => (await loadProject()).runProjectSet({ ...argv, on: false }),
         )
         .command(
           "enable <feature>",
@@ -464,13 +460,13 @@ if (workspaceEnvironment) {
                 demandOption: true,
               })
               .options(jsonOption),
-          (argv) => runProjectSet({ ...argv, on: true }),
+          async (argv) => (await loadProject()).runProjectSet({ ...argv, on: true }),
         )
         .command(
           "reset",
           "Forget this project's settings: everything on, and sandbox steps ask again",
           (b) => b.options(jsonOption),
-          (argv) => runProjectReset(argv),
+          async (argv) => (await loadProject()).runProjectReset(argv),
         )
         .strict(),
     )
@@ -481,25 +477,25 @@ if (workspaceEnvironment) {
           "setup",
           "Choose where sandboxes run: your Gitterm account or your own provider account",
           (b) => b,
-          () => runSandboxSetup(),
+          async () => (await loadSandbox()).runSandboxSetup(),
         )
         .command(
           "account",
           "Show the selected mode, account, and who is charged",
           (b) => b.options(sandboxOptions),
-          (argv) => runSandboxAccount(argv),
+          async (argv) => (await loadSandbox()).runSandboxAccount(argv),
         )
         .command(
           "machines",
           "List the machines this account can start",
           (b) => b.options(sandboxOptions),
-          (argv) => runSandboxMachines(argv),
+          async (argv) => (await loadSandbox()).runSandboxMachines(argv),
         )
         .command(
           "limit [amount]",
           "Show or set the dollars a month approved sandboxes may use without asking, or off",
           (b) => b.positional("amount", { type: "string" }).options(sandboxOptions),
-          (argv) => runSandboxLimit(argv),
+          async (argv) => (await loadSandbox()).runSandboxLimit(argv),
         )
         .command(
           "auto [state]",
@@ -508,13 +504,13 @@ if (workspaceEnvironment) {
             b
               .positional("state", { choices: ["on", "off"] as const })
               .options({ ...sandboxOptions, ...yesOption }),
-          (argv) => runSandboxAuto(argv),
+          async (argv) => (await loadAuto()).runSandboxAuto(argv),
         )
         .command(
           "run",
           "The same as `gitterm run`",
           (b) => b.options(runOptions),
-          (argv) => runCommand({ ...argv, command: commandToRun }),
+          async (argv) => (await loadRun()).runCommand({ ...argv, command: commandToRun }),
         )
         .command(
           "create",
@@ -543,13 +539,13 @@ if (workspaceEnvironment) {
               ...yesOption,
               ...alwaysOption,
             }),
-          (argv) => runSandboxCreate(argv),
+          async (argv) => (await loadSandbox()).runSandboxCreate(argv),
         )
         .command(
           "list",
           "List live sandboxes for the account",
           (b) => b.options(sandboxOptions),
-          (argv) => runSandboxList(argv),
+          async (argv) => (await loadSandbox()).runSandboxList(argv),
         )
         .command(
           "sync <sandboxId>",
@@ -558,7 +554,7 @@ if (workspaceEnvironment) {
             b
               .positional("sandboxId", { type: "string", demandOption: true })
               .options({ ...checkoutOption, ...yesOption, ...alwaysOption }),
-          (argv) => runSandboxSync(argv),
+          async (argv) => (await loadSandbox()).runSandboxSync(argv),
         )
         .command(
           "exec <sandboxId> <command>",
@@ -590,7 +586,7 @@ if (workspaceEnvironment) {
                 ...sessionOption,
                 ...yesOption,
               }),
-          (argv) => runSandboxExec(argv),
+          async (argv) => (await loadSandbox()).runSandboxExec(argv),
         )
         .command(
           "job <sandboxId> <jobId>",
@@ -605,7 +601,7 @@ if (workspaceEnvironment) {
                 wait: { type: "number", description: "Seconds to wait for completion" },
                 ...checkoutOption,
               }),
-          (argv) => runSandboxJob(argv),
+          async (argv) => (await loadSandbox()).runSandboxJob(argv),
         )
         .command(
           "cancel <sandboxId> <jobId>",
@@ -615,7 +611,7 @@ if (workspaceEnvironment) {
               .positional("sandboxId", { type: "string", demandOption: true })
               .positional("jobId", { type: "string", demandOption: true })
               .options(checkoutOption),
-          (argv) => runSandboxCancel(argv),
+          async (argv) => (await loadSandbox()).runSandboxCancel(argv),
         )
         .command(
           "preview <sandboxId> <port>",
@@ -644,7 +640,7 @@ if (workspaceEnvironment) {
                 ...checkoutOption,
                 ...yesOption,
               }),
-          (argv) => runSandboxPreview(argv),
+          async (argv) => (await loadSandbox()).runSandboxPreview(argv),
         )
         .command(
           "artifact <sandboxId> <jobId> <path>",
@@ -655,7 +651,7 @@ if (workspaceEnvironment) {
               .positional("jobId", { type: "string", demandOption: true })
               .positional("path", { type: "string", demandOption: true })
               .options(checkoutOption),
-          (argv) => runSandboxArtifact(argv),
+          async (argv) => (await loadSandbox()).runSandboxArtifact(argv),
         )
         .command(
           "apply <sandboxId> <artifact> <target>",
@@ -666,19 +662,19 @@ if (workspaceEnvironment) {
               .positional("artifact", { type: "string", demandOption: true })
               .positional("target", { type: "string", demandOption: true })
               .options({ ...yesOption, ...alwaysOption }),
-          (argv) => runSandboxApply(argv),
+          async (argv) => (await loadSandbox()).runSandboxApply(argv),
         )
         .command(
           "resume [sandboxId]",
           "Resume a paused sandbox",
           (b) => b.positional("sandboxId", pickedId).options(checkoutOption),
-          (argv) => runSandboxResume(argv),
+          async (argv) => (await loadSandbox()).runSandboxResume(argv),
         )
         .command(
           "pause [sandboxId]",
           "Pause a running sandbox; its files are kept",
           (b) => b.positional("sandboxId", pickedId),
-          (argv) => runSandboxPause(argv),
+          async (argv) => (await loadSandbox()).runSandboxPause(argv),
         )
         .command(
           "rename <sandboxId> [activity..]",
@@ -694,8 +690,8 @@ if (workspaceEnvironment) {
               .options({
                 name: { type: "string", description: "Use this name as given" },
               }),
-          (argv) =>
-            runSandboxRename({
+          async (argv) =>
+            (await loadSandbox()).runSandboxRename({
               ...argv,
               activity:
                 Array.isArray(argv.activity) && argv.activity.length > 0
@@ -709,7 +705,7 @@ if (workspaceEnvironment) {
               "list",
               "List the setup snapshots for this checkout",
               (b) => b.options(checkoutOption),
-              (argv) => runSandboxSnapshotList(argv),
+              async (argv) => (await loadSandbox()).runSandboxSnapshotList(argv),
             )
             .command(
               "save <sandboxId>",
@@ -729,13 +725,13 @@ if (workspaceEnvironment) {
                   replace: { type: "string", description: "A snapshot this one replaces" },
                   ...checkoutOption,
                 }),
-              (argv) => runSandboxSnapshotSave(argv),
+              async (argv) => (await loadSandbox()).runSandboxSnapshotSave(argv),
             )
             .command(
               "delete <snapshotId>",
               "Delete a setup snapshot",
               (b) => b.positional("snapshotId", { type: "string", demandOption: true }),
-              (argv) => runSandboxSnapshotDelete(argv),
+              async (argv) => (await loadSandbox()).runSandboxSnapshotDelete(argv),
             )
             .demandCommand(1, "Please specify a snapshot command")
             .strict(),
@@ -744,14 +740,14 @@ if (workspaceEnvironment) {
           "delete [sandboxId]",
           "Delete a sandbox permanently",
           (b) => b.positional("sandboxId", pickedId).options(yesOption),
-          (argv) => runSandboxDelete(argv),
+          async (argv) => (await loadSandbox()).runSandboxDelete(argv),
         )
         .command(
           // The old name, which Pi extensions and skills people already installed still call.
           "destroy [sandboxId]",
           false,
           (b) => b.positional("sandboxId", pickedId).options(yesOption),
-          (argv) => runSandboxDelete(argv),
+          async (argv) => (await loadSandbox()).runSandboxDelete(argv),
         )
         .demandCommand(1, "Please specify a sandbox command")
         .strict(),
@@ -775,7 +771,9 @@ if (workspaceEnvironment) {
               },
             }),
           async (argv) => {
-            await runWorkspaceList({
+            await (
+              await loadWorkspace()
+            ).runWorkspaceList({
               json: argv.json,
               status: argv.status,
               limit: argv.limit,
@@ -787,7 +785,9 @@ if (workspaceEnvironment) {
           "Show details for a workspace",
           (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
           async (argv) => {
-            await runWorkspaceGet({
+            await (
+              await loadWorkspace()
+            ).runWorkspaceGet({
               json: argv.json,
               workspaceId: argv.workspaceId,
             });
@@ -798,7 +798,9 @@ if (workspaceEnvironment) {
           "Pause a running workspace",
           (builder) => builder.positional("workspaceId", pickedId).options(jsonOption),
           async (argv) => {
-            await runWorkspacePause({
+            await (
+              await loadWorkspace()
+            ).runWorkspacePause({
               json: argv.json,
               workspaceId: argv.workspaceId,
             });
@@ -817,7 +819,9 @@ if (workspaceEnvironment) {
               })
               .options(jsonOption),
           async (argv) => {
-            await runWorkspaceRestart({
+            await (
+              await loadWorkspace()
+            ).runWorkspaceRestart({
               json: argv.json,
               workspaceId: argv.workspaceId,
               fromDisk: argv.fromDisk,
@@ -835,7 +839,9 @@ if (workspaceEnvironment) {
               default: false,
             }),
           async (argv) => {
-            await runWorkspaceTerminate({
+            await (
+              await loadWorkspace()
+            ).runWorkspaceTerminate({
               json: argv.json,
               workspaceId: argv.workspaceId,
               yes: argv.yes,

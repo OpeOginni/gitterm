@@ -1,19 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { AGENT_PORT_LABEL } from "./workspace";
-import {
-  AuthenticationError,
-  Boxd,
-  BoxdError,
-  ConflictError,
-  FilesystemError,
-  Machine,
-  MachineFileNotFoundError,
-  NotFoundError,
-  PermissionDeniedError,
-  RateLimitError,
-  RegionNotEnabledError,
-  type Machine as BoxdMachine,
-} from "@boxd-sh/sdk/web";
+import type { Boxd, Machine as BoxdMachine } from "@boxd-sh/sdk/web";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -36,32 +23,40 @@ const MACHINE_TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 /** Standard gRPC status code for DEADLINE_EXCEEDED. */
 const GRPC_DEADLINE_EXCEEDED = 4;
 
+let sdk: typeof import("@boxd-sh/sdk/web") | undefined;
+let sdkPromise: Promise<typeof import("@boxd-sh/sdk/web")> | undefined;
+const loadSdk = () => (sdkPromise ??= import("@boxd-sh/sdk/web").then((m) => (sdk = m)));
+
 function failure(error: unknown, action: string): SandboxProviderError {
-  if (error instanceof RegionNotEnabledError)
+  if (sdk && error instanceof sdk.RegionNotEnabledError)
     return new SandboxProviderError(
       "provider",
       `Boxd region "${error.region}" is not enabled for this organization.`,
     );
-  if (error instanceof AuthenticationError || error instanceof PermissionDeniedError)
+  if (
+    sdk &&
+    (error instanceof sdk.AuthenticationError || error instanceof sdk.PermissionDeniedError)
+  )
     return new SandboxProviderError(
       "auth",
       `Boxd rejected the credential while trying to ${action}.`,
     );
   if (
-    error instanceof NotFoundError ||
-    error instanceof MachineFileNotFoundError ||
-    (error instanceof FilesystemError && error.reason === "not_found")
+    sdk &&
+    (error instanceof sdk.NotFoundError ||
+      error instanceof sdk.MachineFileNotFoundError ||
+      (error instanceof sdk.FilesystemError && error.reason === "not_found"))
   )
     return new SandboxProviderError(
       "not_found",
       `Boxd could not find the resource while trying to ${action}.`,
     );
-  if (error instanceof RateLimitError)
+  if (sdk && error instanceof sdk.RateLimitError)
     return new SandboxProviderError(
       "rate_limited",
       `Boxd rate-limited or reached quota while trying to ${action}.`,
     );
-  if (error instanceof BoxdError && error.grpcCode === GRPC_DEADLINE_EXCEEDED)
+  if (sdk && error instanceof sdk.BoxdError && error.grpcCode === GRPC_DEADLINE_EXCEEDED)
     return new SandboxProviderError("timeout", `Boxd timed out while trying to ${action}.`);
   return classifyFailure("Boxd", error, action);
 }
@@ -128,20 +123,25 @@ export function createBoxdSandboxTransport(
 ): SandboxTransport {
   if (!config.apiKey?.trim()) throw new SandboxProviderError("auth", "Boxd apiKey is empty.");
   const org = config.org?.trim() || undefined;
-  const boxd =
-    clientOverride ??
-    new Boxd({
-      apiKey: config.apiKey.trim(),
-      ...(config.region?.trim() ? { region: config.region.trim() } : {}),
-      ...(config.baseURL?.trim() ? { baseURL: config.baseURL.trim() } : {}),
-    });
+  let boxdPromise: Promise<Boxd> | undefined;
+  // Always load the SDK even with clientOverride so error classes exist for instanceof checks.
+  const getBoxd = () =>
+    (boxdPromise ??= loadSdk().then(
+      ({ Boxd }) =>
+        clientOverride ??
+        new Boxd({
+          apiKey: config.apiKey.trim(),
+          ...(config.region?.trim() ? { region: config.region.trim() } : {}),
+          ...(config.baseURL?.trim() ? { baseURL: config.baseURL.trim() } : {}),
+        }),
+    ));
 
   // Short-lived `bxdm_` machine tokens used to authenticate private subdomain proxies.
   const machineTokens = new Map<string, { token: string; expiresAt: number }>();
 
   const get = async (id: string) => {
     try {
-      return await boxd.machines.get(id);
+      return await (await getBoxd()).machines.get(id);
     } catch (error) {
       throw failure(error, "read the sandbox");
     }
@@ -159,6 +159,7 @@ export function createBoxdSandboxTransport(
   async function privateHeaders(id: string): Promise<Record<string, string>> {
     let cached = machineTokens.get(id);
     if (!cached || cached.expiresAt - Date.now() <= MACHINE_TOKEN_REFRESH_MARGIN_MS) {
+      const boxd = await getBoxd();
       const minted = await boxd.machineTokens.create({
         machines: [id],
         expiresIn: MACHINE_TOKEN_TTL_SECS,
@@ -191,12 +192,14 @@ export function createBoxdSandboxTransport(
       const memory = (input.machine?.memory as string | undefined) ?? config.memory;
       const envEntries = Object.entries(input.env ?? {});
 
+      const boxd = await getBoxd();
       let machine: BoxdMachine;
       try {
         if (snapshot) {
           // Restoring a snapshot keeps the snapshot's captured size; config sizing is omitted.
           // Passing `env` directly with `fromSnapshot` is rejected, so merge it via a spec.
           if (envEntries.length > 0) {
+            const { Machine } = await loadSdk();
             const spec = Machine.spec().isolated().label(labels).env(input.env!);
             machine = await boxd.machines.create({
               name,
@@ -252,6 +255,7 @@ export function createBoxdSandboxTransport(
 
     async info(id) {
       try {
+        const boxd = await getBoxd();
         const current = infoFrom(await boxd.machines.get(id));
         if (current.state !== "running") machines.drop(id);
         return current;
@@ -267,6 +271,7 @@ export function createBoxdSandboxTransport(
 
     async list(labels) {
       try {
+        const boxd = await getBoxd();
         const found = await boxd.machines.list({
           ...(org ? { org } : {}),
           ...(Object.keys(labels).length ? { labels } : {}),
@@ -288,6 +293,7 @@ export function createBoxdSandboxTransport(
     async destroy(id) {
       machineTokens.delete(id);
       try {
+        const boxd = await getBoxd();
         await machines.changing(id, () => boxd.machines.delete(id));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
@@ -296,6 +302,7 @@ export function createBoxdSandboxTransport(
     },
 
     async pause(id) {
+      const boxd = await getBoxd();
       const machine = await get(id);
       if (machine.status === "hibernated" || machine.status === "stopped") return;
       try {
@@ -303,7 +310,8 @@ export function createBoxdSandboxTransport(
           try {
             await boxd.machines.hibernate(id);
           } catch (error) {
-            if (machine.status !== "suspended" || !(error instanceof ConflictError)) throw error;
+            if (machine.status !== "suspended" || !(sdk && error instanceof sdk.ConflictError))
+              throw error;
             await boxd.machines.wake(id);
             await boxd.machines.hibernate(id);
           }
@@ -314,6 +322,7 @@ export function createBoxdSandboxTransport(
     },
 
     async resume(id) {
+      const boxd = await getBoxd();
       const machine = await get(id);
       if (machine.status === "running") return;
       if (machine.status === "failed" || machine.status === "destroyed")
@@ -331,6 +340,7 @@ export function createBoxdSandboxTransport(
     },
 
     async keepAlive(id, timeoutMs) {
+      const boxd = await getBoxd();
       const machine = await get(id);
       // Only extend machines created with a delete-after timer; managed workspaces omit it.
       if (!machine.deleteAt) return;
@@ -343,6 +353,7 @@ export function createBoxdSandboxTransport(
 
     async run(id, command, options = {}) {
       try {
+        const boxd = await getBoxd();
         const result = await machines.use(id, () =>
           boxd.machines.exec(id, {
             command: ["bash", "-c", command],
@@ -363,6 +374,7 @@ export function createBoxdSandboxTransport(
 
     async writeFile(id, path, data) {
       try {
+        const boxd = await getBoxd();
         await machines.use(id, () => boxd.machines.fs.write(id, path, data));
       } catch (error) {
         throw failure(error, "upload a file");
@@ -371,6 +383,7 @@ export function createBoxdSandboxTransport(
 
     async readFile(id, path) {
       try {
+        const boxd = await getBoxd();
         return await machines.use(id, () => boxd.machines.fs.read(id, path));
       } catch (error) {
         throw failure(error, "download a file");
@@ -379,6 +392,7 @@ export function createBoxdSandboxTransport(
 
     async preview(id, port) {
       validatePort(port);
+      const boxd = await getBoxd();
       const proxyName = `p${port}`;
       const listed = async () =>
         (await boxd.machines.proxies.list(id)).find((item) => item.name === proxyName);
@@ -405,7 +419,7 @@ export function createBoxdSandboxTransport(
                 return `https://${domain}`;
               } catch (error) {
                 // Another caller just made it, maybe with other settings: checked below.
-                if (!(error instanceof ConflictError)) throw error;
+                if (!(sdk && error instanceof sdk.ConflictError)) throw error;
                 route = await listed();
                 if (!route) throw error;
               }
@@ -430,6 +444,7 @@ export function createBoxdSandboxTransport(
 
     snapshots: {
       async create(id, name) {
+        const boxd = await getBoxd();
         await running(id);
         try {
           await boxd.snapshots.create(id, name);
@@ -449,6 +464,7 @@ export function createBoxdSandboxTransport(
       },
       async delete(snapshotId) {
         try {
+          const boxd = await getBoxd();
           await boxd.snapshots.delete(snapshotId, org ? { org } : undefined);
         } catch (error) {
           const classified = failure(error, "delete the snapshot");

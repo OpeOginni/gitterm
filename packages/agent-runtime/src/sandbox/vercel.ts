@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { APIError, Sandbox, Snapshot } from "@vercel/sandbox";
+import type { Sandbox } from "@vercel/sandbox";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -14,6 +14,10 @@ import {
 } from "./types";
 import { AGENT_PORT_LABEL } from "./workspace";
 
+let sdk: typeof import("@vercel/sandbox") | undefined;
+let sdkPromise: Promise<typeof import("@vercel/sandbox")> | undefined;
+const loadSdk = () => (sdkPromise ??= import("@vercel/sandbox").then((m) => (sdk = m)));
+
 const profile = SANDBOX_PROVIDER_PROFILES.vercel;
 const failure = (error: unknown, action: string) => classifyFailure("Vercel", error, action);
 type VercelSandbox = Awaited<ReturnType<typeof Sandbox.get>>;
@@ -22,12 +26,15 @@ const exposed = (sandbox: VercelSandbox) => sandbox.routes.map((route) => route.
 
 /** The session refused the request: it has ended, or is stopping or being saved. */
 const sessionEnded = (error: unknown) =>
-  error instanceof APIError &&
-  (error.response.status === 404 ||
-    error.response.status === 410 ||
-    ["sandbox_stopping", "sandbox_snapshotting"].includes(
-      (error.json as { error?: { code?: string } } | undefined)?.error?.code ?? "",
-    ));
+  Boolean(
+    sdk &&
+    error instanceof sdk.APIError &&
+    (error.response.status === 404 ||
+      error.response.status === 410 ||
+      ["sandbox_stopping", "sandbox_snapshotting"].includes(
+        (error.json as { error?: { code?: string } } | undefined)?.error?.code ?? "",
+      )),
+  );
 
 /** Vercel accepts at most five tags; ownership tags are kept first. */
 const TAG_PRIORITY = [
@@ -107,6 +114,7 @@ export function createVercelSandboxTransport(config: {
     });
   const get = async (id: string) => {
     try {
+      const { Sandbox } = await loadSdk();
       return await Sandbox.get({ ...credentials, name: id });
     } catch (error) {
       throw failure(error, "read the sandbox");
@@ -155,6 +163,7 @@ export function createVercelSandboxTransport(config: {
       const agentPort = Number(input.labels[AGENT_PORT_LABEL]);
       let sandbox: VercelSandbox;
       try {
+        const { Sandbox } = await loadSdk();
         sandbox = await Sandbox.create({
           ...credentials,
           name,
@@ -193,6 +202,7 @@ export function createVercelSandboxTransport(config: {
 
     async info(id) {
       try {
+        const { Sandbox } = await loadSdk();
         const current = infoFrom(await Sandbox.get({ ...credentials, name: id }));
         if (current.state !== "running") sandboxes.drop(id);
         return current;
@@ -210,6 +220,7 @@ export function createVercelSandboxTransport(config: {
       // The API filters on a single tag; the rest are checked here.
       const [first] = Object.entries(labels);
       try {
+        const { Sandbox } = await loadSdk();
         const pages = await Sandbox.list({
           ...credentials,
           ...(first ? { tags: { [first[0]]: first[1] } as { gitterm_account: string } } : {}),
@@ -232,6 +243,7 @@ export function createVercelSandboxTransport(config: {
 
     async destroy(id) {
       try {
+        const { Sandbox } = await loadSdk();
         await sandboxes.changing(id, async () =>
           (await Sandbox.get({ ...credentials, name: id })).delete(),
         );
@@ -251,6 +263,7 @@ export function createVercelSandboxTransport(config: {
 
     async resume(id) {
       try {
+        const { Sandbox } = await loadSdk();
         let fromDisk = false;
         await sandboxes.changing(id, () =>
           Sandbox.get({
@@ -265,7 +278,8 @@ export function createVercelSandboxTransport(config: {
         if (fromDisk) return { fromDisk };
       } catch (error) {
         if (
-          error instanceof APIError &&
+          sdk &&
+          error instanceof sdk.APIError &&
           error.response.status === 410 &&
           error.json?.error?.code === "snapshot_not_found"
         ) {
@@ -367,6 +381,7 @@ export function createVercelSandboxTransport(config: {
       },
       async delete(snapshotId) {
         try {
+          const { Snapshot } = await loadSdk();
           await (await Snapshot.get({ ...credentials, snapshotId })).delete();
         } catch (error) {
           const classified = failure(error, "delete the snapshot");

@@ -1,13 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { powershell, windowsPath, windowsScript, WINDOWS_BASH, WINDOWS_SETUP } from "./windows";
-import {
-  ModalClient,
-  NotFoundError,
-  ResourceExhaustedError,
-  SandboxTimeoutError,
-  TimeoutError,
-  type Sandbox,
-} from "modal";
+import type { ModalClient, Sandbox } from "modal";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -28,16 +21,21 @@ const APP_NAME = "gitterm-sandboxes";
 const EXPIRES_LABEL = "gitterm_expires_at";
 const STARTED_LABEL = "gitterm_started_at";
 
+let sdk: typeof import("modal") | undefined;
+let sdkPromise: Promise<typeof import("modal")> | undefined;
+// Load the heavy Modal/gRPC SDK only when a Modal call actually runs.
+const loadSdk = () => (sdkPromise ??= import("modal").then((m) => (sdk = m)));
+
 const failure = (error: unknown, action: string) => {
-  if (error instanceof ResourceExhaustedError)
+  if (sdk && error instanceof sdk.ResourceExhaustedError)
     return new SandboxProviderError(
       "rate_limited",
       `Modal had no capacity or quota left to ${action}.`,
     );
-  if (error instanceof TimeoutError || error instanceof SandboxTimeoutError)
+  if (sdk && (error instanceof sdk.TimeoutError || error instanceof sdk.SandboxTimeoutError))
     return new SandboxProviderError("timeout", `Modal timed out while trying to ${action}.`);
   return classifyFailure("Modal", error, action, {
-    notFound: (e) => e instanceof NotFoundError,
+    notFound: (e) => Boolean(sdk && e instanceof sdk.NotFoundError),
     // Modal reports a bad token as the gRPC status, without an error class of its own.
     auth: (e) => [16, 7].includes((e as { code?: number })?.code ?? -1),
   });
@@ -69,11 +67,16 @@ export function createModalSandboxTransport(config: {
 }): SandboxTransport {
   if (!config.tokenId?.trim() || !config.apiKey?.trim())
     throw new SandboxProviderError("auth", "Modal tokenId and token secret (apiKey) are required.");
-  const client = new ModalClient({
-    tokenId: config.tokenId.trim(),
-    tokenSecret: config.apiKey.trim(),
-    ...(config.environment ? { environment: config.environment } : {}),
-  });
+  let clientPromise: Promise<ModalClient> | undefined;
+  const getClient = () =>
+    (clientPromise ??= loadSdk().then(
+      ({ ModalClient }) =>
+        new ModalClient({
+          tokenId: config.tokenId.trim(),
+          tokenSecret: config.apiKey.trim(),
+          ...(config.environment ? { environment: config.environment } : {}),
+        }),
+    ));
   // One handle per sandbox, so a call does not look the sandbox up again.
   const handles = new Map<string, Sandbox>();
   const windowsIds = new Set<string>();
@@ -81,6 +84,7 @@ export function createModalSandboxTransport(config: {
     const known = handles.get(id);
     if (known) return known;
     try {
+      const client = await getClient();
       const sandbox = await client.sandboxes.fromId(id);
       if ((await sandbox.getTags()).gitterm_windows === "true") windowsIds.add(id);
       handles.set(id, sandbox);
@@ -176,6 +180,7 @@ export function createModalSandboxTransport(config: {
       const now = Date.now();
       let sandbox: Sandbox;
       try {
+        const client = await getClient();
         const app = await client.apps.fromName(APP_NAME, { createIfMissing: true });
         const snapshot = input.snapshot ?? config.snapshot;
         const image = windows
@@ -238,6 +243,7 @@ export function createModalSandboxTransport(config: {
 
     async list(labels) {
       try {
+        const client = await getClient();
         const items: SandboxProviderInfo[] = [];
         const app = await client.apps.fromName(APP_NAME, { createIfMissing: true });
         for await (const sandbox of client.sandboxes.list({ appId: app.appId, tags: labels })) {
@@ -326,7 +332,7 @@ export function createModalSandboxTransport(config: {
       },
       async delete(snapshotId) {
         try {
-          await client.images.delete(snapshotId);
+          await (await getClient()).images.delete(snapshotId);
         } catch (error) {
           const classified = failure(error, "delete the snapshot");
           if (classified.code !== "not_found") throw classified;
