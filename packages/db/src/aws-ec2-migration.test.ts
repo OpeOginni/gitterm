@@ -51,16 +51,14 @@ integration(
     const db = drizzle(pool);
     await migrate(db, { migrationsFolder: before });
     const now = new Date();
-    await db
-      .insert(user)
-      .values({
-        id,
-        name: id,
-        email: `${id}@example.test`,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+    await db.insert(user).values({
+      id,
+      name: id,
+      email: `${id}@example.test`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
     await db.insert(agentType).values({ id, key: id, name: id });
     await db.insert(image).values({ id, name: id, imageId: id, agentTypeId: id });
     await db.insert(cloudProvider).values({ id, name: id, providerKey: "aws" });
