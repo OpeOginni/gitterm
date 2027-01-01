@@ -168,6 +168,8 @@ Pi sessions move with the `gitterm` CLI and the `gitterm-cloud` skill. An OpenCo
 
 In Pi, `gitterm setup` also installs GitTerm's Pi extension: type `/move` to move a session and `/return` to bring it back. Bring a Pi session back with `/return`, not by asking the agent: Pi keeps the open session and would write over the returned one. In the workspace, Pi runs in a tmux session the browser terminal attaches to, so it keeps working while the tab is closed.
 
+The Pi extension doesn't update itself. If Pi still shows `/cloud` and `/cloud-return`, the old names of these commands, run `npx @gitterm/cli@latest setup` again and restart Pi.
+
 `gitterm moves` lists sessions that are in the cloud.
 
 ## T3 Code

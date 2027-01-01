@@ -130,7 +130,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: false,
     workspaces: true,
     publicPreviews: false,
-    note: "One EC2 instance each in your own AWS account, through a self-hosted server. Keeps its disk, hibernates on pause, private previews.",
+    note: "Runs on your Gitterm plan only. Private previews, port 8080 reserved.",
   },
 ];
 
