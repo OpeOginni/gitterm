@@ -74,14 +74,15 @@ It is off by default. Once on, your agent keeps typing `npm test` as usual, and 
 - **this computer is busy**, for example with other agents' tests, or
 - **a sandbox was clearly faster** for the same command before.
 
-Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
+Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, Codex, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
 
 - **GitTerm looks for tests, linters and type checks** in JavaScript and Rust projects. It skips commands with `--fix`, local addresses and scripts it can see build files first. It can't inspect every task in a monorepo. Use `GITTERM_LOCAL=1` if you need files the command writes.
 - **Keep secrets out of commands.** GitTerm skips assignments like `API_TOKEN=… npm test` and flags like `--api-key`, but it can't recognize every secret. It records timings under a hash of the command.
 - **Your approval covers only automatic checks.** `gitterm sandbox auto off` removes that approval. Any separate “Always” approvals stay in place.
 - **It never stops your agent to ask.** When it can't use a sandbox, for example past the monthly limit, the command runs here and says why.
 - The sandbox has no `.env` files or local services. `GITTERM_LOCAL=1` before a command keeps it here, and `gitterm project disable sandbox` keeps a whole project here.
-- For Claude Code it adds hooks to `~/.claude/settings.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.
+- For Claude Code and Codex it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.
+- **Codex ignores new hooks until you trust them.** Run `/hooks` in Codex once. Codex also shows the changed command, `gitterm run …`, and its own sandbox has to allow network access; otherwise the command runs here.
 
 ## Workspaces
 
