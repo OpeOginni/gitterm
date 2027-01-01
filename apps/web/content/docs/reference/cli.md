@@ -74,12 +74,13 @@ It is off by default. Once on, your agent keeps typing `npm test` as usual, and 
 - **this computer is busy**, for example with other agents' tests, or
 - **a sandbox was clearly faster** for the same command before.
 
-Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
+Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, Codex, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
 
 - **Only tests, linters and type checks** in JavaScript and Rust projects are sent. Builds stay here, because the files they write would stay in the sandbox. So does anything that changes files, such as `--fix`, or uses a local address.
 - **It never stops your agent to ask.** When it can't use a sandbox, for example past the monthly limit, the command runs here and says why.
 - The sandbox has no `.env` files or local services. `GITTERM_LOCAL=1` before a command keeps it here, and `gitterm project disable sandbox` keeps a whole project here.
-- For Claude Code it adds hooks to `~/.claude/settings.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.
+- For Claude Code and Codex it adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.
+- **Codex ignores new hooks until you trust them.** Run `/hooks` in Codex once. Codex also shows the changed command, `gitterm run …`, and its own sandbox has to allow network access; otherwise the command runs here.
 
 ## Workspaces
 
