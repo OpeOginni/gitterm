@@ -83,6 +83,8 @@ Whether a preview can be public depends on the provider and the kind of account:
 | Provider     | Direct account                        | Managed account                      | Private previews check  |
 | ------------ | ------------------------------------- | ------------------------------------ | ----------------------- |
 | E2B, Daytona | Private or public, chosen at creation | Private or public, served by Gitterm | An access header        |
+| Gitterm      | Not available                         | Private or public, served by Gitterm | Gitterm sign-in         |
+| Google Cloud | Not available                         | Private or public, served by Gitterm | Gitterm sign-in         |
 | Boat         | Always private                        | Private or public, served by Gitterm | A cookie (`_port_auth`) |
 | exe.dev      | Always private                        | Private or public, served by Gitterm | An access header        |
 | Blaxel       | Always private                        | Private or public, served by Gitterm | An access header        |
@@ -138,6 +140,8 @@ With a managed account on E2B, Daytona, Boat, exe.dev, Blaxel, or boxd, Gitterm 
 - Otherwise the URL opens only for you, signed in to Gitterm in a browser.
 
 This also makes public previews possible on Boat and exe.dev. Managed Vercel and AWS previews work as with a direct account. Direct accounts do not get previews through Gitterm, because Gitterm would need to hold your provider key.
+
+Previews on Gitterm's own machines, Google Cloud and InstaBox are served through Gitterm in the same way.
 
 > [!NOTE]
 > Closing OpenCode closes local proxies only. Sandboxes and their preview servers keep running until destroyed or until their lifetime ends.

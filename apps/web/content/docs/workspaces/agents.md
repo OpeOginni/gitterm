@@ -30,6 +30,8 @@ Every workspace runs OpenCode 2 (the `@opencode/cli` package), including inside 
 | Saved agent config           | OpenCode | OpenCode, Claude Code, Codex | No                                                     |
 | Providers                    | All      | All                          | Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox |
 
+Pi also runs on Gitterm's own machines and on Google Cloud.
+
 Pi keeps running in the workspace when you close the browser tab: the terminal attaches to the same tmux session each time.
 
 T3 Code moves Codex and Claude Code threads to a linked workspace itself. See [Move a session to the cloud](/docs/workspaces/move-a-session#t3-code).

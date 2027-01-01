@@ -3,7 +3,7 @@ title: Introduction
 description: What Gitterm is, who it is for, and where to go next.
 ---
 
-Gitterm gives your coding agents more computers, from the cloud providers you choose: sandboxes for the agent on your laptop, and cloud workspaces for agents that run in the cloud. Gitterm does not run its own machines. Every sandbox and workspace runs on a provider such as E2B, Daytona, Vercel or AWS, and Gitterm sits in between, so you can switch providers without changing how you work. This page explains both and points you to the right page to start.
+Use a sandbox to run a build while your agent stays on your laptop. Use a cloud workspace to keep the agent running after you close the lid. You can start with [Gitterm Cloud](/docs/cloud/overview), bring your own [sandbox provider key](/docs/sandboxes/providers), or [host Gitterm yourself](/docs/self-hosting/overview).
 
 ## Two products
 

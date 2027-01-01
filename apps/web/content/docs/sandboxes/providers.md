@@ -4,7 +4,13 @@ nav: Compare providers
 description: Which providers run Gitterm sandboxes, what each one supports, and the limits that change how you use them.
 ---
 
-This page compares the providers that can run a sandbox for your local agent. Use it to pick a provider, and to know what happens to a sandbox you forget about. Each provider has its own page with setup steps for your own key, the SDK and a self-hosted server: select it in the table below.
+## Choose a provider
+
+- **Use Gitterm Cloud** to run jobs without a provider key. Pick a machine size and pay from [prepaid credits](/docs/cloud/plans-and-billing).
+- **Bring your own key** to pay the provider directly. Select a provider in the table below for its setup steps. Modal needs a token ID and secret, and Blaxel needs a workspace name as well as a key.
+- **Self-host Gitterm** to run in your own infrastructure, including [Google Cloud](/docs/self-hosting/google-cloud) and [AWS](/docs/self-hosting/providers#aws). Your admin decides which providers you can use.
+
+Need a GPU, a Mac, Windows or Arm? See [Machines](#machines). To run the agent itself remotely, choose a [workspace provider](/docs/workspaces/overview#providers).
 
 ## Capabilities
 
@@ -23,20 +29,22 @@ This page compares the providers that can run a sandbox for your local agent. Us
 | [InstaBox](/docs/providers/instabox)     | Managed, direct | InstaBox Debian Firecracker microVM                   | Deleted at the lifetime                                            | Private or public                  |
 | [AWS](/docs/self-hosting/providers#aws)  | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
 
+- **Gitterm** is available only on gitterm.dev, with a managed account. Gitterm stops each sandbox at its lifetime, and previews can be private or public.
+- **Google Cloud** needs a self-hosted server and a managed account. Each sandbox is a private Compute Engine VM that Google never deletes by itself, and previews can be private or public.
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
 - **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours. The provider's own plan can allow less: 45 minutes on Vercel's Hobby plan, 1 hour on E2B's.
 - **Abandoned sandbox** is what the provider does on its own if OpenCode crashes or your machine goes offline.
-- **Previews:** the column shows direct accounts. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Gitterm serves E2B, Daytona, Boat, exe.dev, Blaxel, boxd, and InstaBox previews, so those can be private or public too. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
+- **Previews:** the column shows direct accounts where the provider has them. "Private or public" is chosen when the sandbox is created, with `publicPreviews`. A private preview rejects requests without an access header (a cookie on Boat). On an always-private provider, `publicPreviews` has no effect. With a managed account, Boat, exe.dev and Blaxel previews can be public too, because Gitterm serves them. See [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider).
 
 ## What each provider runs
 
 A cloud workspace sleeps between sessions and wakes with its files, so it needs a provider that can pause a machine. A sandbox is disposable, so any provider can run one.
 
-| Runs                     | Providers                                                        |
-| ------------------------ | ---------------------------------------------------------------- |
-| Workspaces and sandboxes | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, AWS |
-| Sandboxes only           | Modal, Namespace, ComputeSDK                                     |
+| Runs                     | Providers                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| Workspaces and sandboxes | Gitterm, E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, AWS, Google Cloud |
+| Sandboxes only           | Modal, Namespace, ComputeSDK                                                            |
 
 On a self-hosted server, a sandboxes-only provider is marked **Sandboxes only** in the admin panel. It's offered for sandboxes but never in the workspace pickers, and it can't be the default workspace provider. gitterm.dev runs both on Gitterm's own machines.
 
@@ -57,6 +65,7 @@ A managed sandbox pauses after your account's idle timeout. Paused time is not b
 | Provider                                          | On pause                                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Files are kept.                                                                                  |
+| Gitterm, Google Cloud                             | Files are kept. Google Cloud also keeps running processes, unless the VM has to start cold.      |
 | InstaBox                                          | Linux keeps memory and running processes. A Mac stops instead and keeps only its files.          |
 | AWS                                               | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
 | Modal, Namespace, ComputeSDK                      | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
@@ -90,6 +99,10 @@ A name means the same on every provider. Each one has some of these:
 When a specialty machine can't start, the error says why: no reservation or free slot, the feature isn't enabled on the provider account, or no capacity.
 
 ## Provider notes
+
+**Gitterm.** On gitterm.dev, choose a machine size without setting up a separate provider account. Gitterm sends job updates as commands finish.
+
+**Google Cloud.** The server and worker need access to your project. Choose a zone and subnet in [Google Cloud setup](/docs/self-hosting/google-cloud). Suspended VMs still incur storage charges.
 
 **E2B.** E2B deletes the sandbox at its lifetime even while it is busy. Reconnecting cannot extend that deadline.
 

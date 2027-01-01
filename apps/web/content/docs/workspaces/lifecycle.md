@@ -54,6 +54,8 @@ Running processes and terminals don't survive a pause, except on boxd, which hib
 
 The dashboard turns on persistent storage whenever the provider and your account allow it. In the SDK, pass `persistent: true` to `workspaces.create()`.
 
+Gitterm's own machines and Google Cloud keep files too. Google Cloud also suspends the VM, so running processes carry on unless it has to start cold.
+
 On managed Gitterm, a paused workspace is deleted after your account's retention period. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks). Self-hosted deployments keep paused workspaces until you terminate them.
 
 ## Terminate

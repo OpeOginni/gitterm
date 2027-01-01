@@ -68,10 +68,14 @@ Only `repo` is required. Without `agent`, the server uses `opencode`. Without `p
 
 ## Providers
 
-The deployment's admin enables providers, and you can pick only from those. Set your default under **Compute** in the dashboard.
+Select a cloud first. The **Agent** menu lists only enabled agents with a compatible image for that cloud. If the list is empty, try another cloud or ask your admin to check the agent and image settings. Set your default under **Compute** in the dashboard.
+
+Modal, Namespace and ComputeSDK run [sandboxes](/docs/sandboxes/providers) for a local agent. They cannot host a workspace. `gitterm` is available only on gitterm.dev, and [Google Cloud](/docs/self-hosting/google-cloud) needs a self-hosted server.
 
 | Provider       | Key        | Kind    |
 | -------------- | ---------- | ------- |
+| Gitterm Cloud  | `gitterm`  | Sandbox |
+| Google Cloud   | `gcp`      | Sandbox |
 | E2B            | `e2b`      | Sandbox |
 | Daytona        | `daytona`  | Sandbox |
 | Vercel Sandbox | `vercel`   | Sandbox |

@@ -25,6 +25,7 @@ export function GET() {
       "- Move a session to a cloud workspace: type `/cloud` in OpenCode or Pi, or ask another agent to move its session; the first time, it asks you to sign in to Gitterm or create an account. Bring it back with `/cloud-return`.",
       `- Pricing on Gitterm Cloud: prepaid credits with $3 free to start, billed by the second only while a workspace or sandbox runs, no subscription. Hourly rates for each machine size: ${SITE_URL}/pricing. Self-hosted deployments have no credits or limits: ${SITE_URL}/self-host`,
       `- Cloud agents (moving sessions, phones, Slack and Discord, the SDK): ${SITE_URL}/cloud`,
+      `- Choose a provider: compare [sandbox providers](${SITE_URL}/docs/sandboxes/providers.md) for credentials, preview visibility and cleanup, and check [workspace providers](${SITE_URL}/docs/workspaces/overview.md#providers) before moving a session. Modal, Namespace and ComputeSDK run sandboxes only.`,
       `- Every docs page is markdown at its URL plus \`.md\`, or with \`Accept: text/markdown\`. Full docs in one file: ${SITE_URL}/llms-full.txt`,
     ].join("\n"),
     ...sections,

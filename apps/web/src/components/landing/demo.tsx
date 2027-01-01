@@ -327,8 +327,8 @@ export function Demo() {
                     <div className="pa-head">
                       <strong>Run tests and preview checkout</strong>
                       <span className="pa-loc">
-                        <Logo src="/E2B.svg" data-plogo />
-                        <b data-pname>E2B</b>workspace
+                        <Logo src="/E2B.svg" data-workspace-logo />
+                        <b data-workspace-name>E2B</b>workspace
                       </span>
                     </div>
                     <div className="pa-msgs">
