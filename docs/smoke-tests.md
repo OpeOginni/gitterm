@@ -26,7 +26,7 @@ OPENCODE_SMOKE_BINARY=$(which opencode) bun run test:opencode
 ```
 
 Checks OpenCode compatibility with isolated homes and a stand-in model: the runtime, pairing,
-the direct workspace plan and the `/cloud` handoff.
+the direct workspace plan and the `/move` handoff.
 
 ## 2. Plain sandboxes, per provider
 
@@ -89,7 +89,7 @@ terminates it.
 
 ## 4. Server workspaces, per provider
 
-The full path through a Gitterm server: the dashboard's and `/cloud`'s workspaces.
+The full path through a Gitterm server: the dashboard's and `/move`'s workspaces.
 
 ```sh
 bun run test:providers --provider gitterm,e2b,daytona,vercel,boat,exedev,aws
@@ -107,5 +107,5 @@ bun scripts/t3-cloud-smoke.ts   # T3 Code linking and T3's own move; no model ne
 ```
 
 Then by hand, once per agent, against a real server: `npx @gitterm/cli@latest setup` in a scratch HOME,
-`/cloud` from OpenCode and Pi, asking Codex or Claude Code to move, and bringing each back. In
+`/move` from OpenCode and Pi, asking Codex or Claude Code to move, and bringing each back. In
 T3 Code, `gitterm t3 link`, then Continue on another machine.

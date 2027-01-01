@@ -23,7 +23,7 @@ const TOOLS = [
   {
     name: "@gitterm/opencode",
     description:
-      "Let OpenCode run builds, tests and previews in remote sandboxes, and move a session to a cloud workspace with /cloud.",
+      "Let OpenCode run builds, tests and previews in remote sandboxes, and move a session to a cloud workspace with /move.",
     install: INSTALL_OPENCODE,
     icon: <Image src="/opencode.svg" alt="" width={16} height={16} />,
   },

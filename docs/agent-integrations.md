@@ -85,7 +85,7 @@ capability declaration as well. Unknown keys fail closed.
 | GitTerm-managed MCP connections   | Yes               | Not implemented                  | Not implemented (Pi reads `mcp.json`) |
 | Central OAuth refresh integration | Yes               | OpenCode V2 only                 | No: Pi refreshes its own `auth.json`  |
 | Native saved configs              | OpenCode          | OpenCode, Claude Code, Codex     | None                                  |
-| Session moves                     | `/cloud` plugin   | T3's own move; `gitterm t3 link` | Adapter plus `/cloud` extension       |
+| Session moves                     | `/move` plugin    | T3's own move; `gitterm t3 link` | Adapter plus `/move` extension        |
 | Dashboard session count           | Workspace plugin  | Origin bridge polls threads      | Serve command polls session files     |
 
 Pi has no server, so its workspace serves Pi in ttyd inside tmux (`packages/schema/src/pi.ts`).
@@ -120,7 +120,7 @@ doesn't replace local work). It can add steps after a move. Agents run the CLI t
 `gitterm-cloud` skill, which `gitterm setup` installs in `~/.claude/skills` and
 `~/.agents/skills` (Codex, Pi and others read the second; a copy in Pi's own folder too makes
 Pi warn of a collision), with each agent's own extras: the OpenCode plugin and the Pi
-extension. Native plugins are a layer over the same flows. OpenCode's `/cloud` plugin calls them in-process (`@gitterm/move`); Pi's
+extension. Native plugins are a layer over the same flows. OpenCode's `/move` plugin calls them in-process (`@gitterm/move`); Pi's
 extension runs the CLI. Both only ask questions, show status, and report the outcome.
 
 T3 Code has no adapter: it moves threads between linked machines itself. `gitterm t3 link`

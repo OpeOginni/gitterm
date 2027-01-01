@@ -218,7 +218,7 @@ function withSteps(P: SandboxProvider, id: SandboxProviderId): Script {
     empty: {
       sandbox: "Attaches when the agent calls sandbox_create.",
       preview: "Attaches when the agent calls sandbox_preview.",
-      cloud: "Attaches when you type /cloud.",
+      cloud: "Attaches when you type /move.",
     },
     steps: [
       { user: ASK },
@@ -329,7 +329,7 @@ function withSteps(P: SandboxProvider, id: SandboxProviderId): Script {
       },
       { foot: "1m 12s" },
       { user: TRAIN },
-      { user: "/cloud" },
+      { user: "/move" },
       {
         tool: "cloud",
         dur: 2400,
@@ -414,14 +414,14 @@ function scenesFor(P: SandboxProvider, id: SandboxProviderId) {
       ) +
       text("Tests pass and the checkout preview is up. Review the snapshot with `git diff`."),
     user(TRAIN) +
-      user("/cloud") +
+      user("/move") +
       `<div class="t-block"><div class="hd"># Cloud handoff</div><div class="o">Conversation         <span style="color:var(--t-text)">41 messages</span>\nUnpublished commits  <span style="color:var(--t-text)">2 on checkout-coupons</span>\nUncommitted changes  <span style="color:var(--t-text)">3 files, approved</span>\n\n<span class="hl">→ Vercel workspace ready on checkout-coupons</span>\nOpen workspace       <span class="url">gitterm.dev/dashboard</span></div></div>` +
       text("This session now continues in the Vercel workspace. Your laptop copy is unchanged."),
   ];
 }
 
-// Part 2. Truthful to what ships: OpenCode and Pi sessions move with /cloud (and come back with
-// /cloud-return). Here T3 Code starts Codex and Claude Code in new cloud workspaces.
+// Part 2. Truthful to what ships: OpenCode and Pi sessions move with /move (and come back with
+// /return). Here T3 Code starts Codex and Claude Code in new cloud workspaces.
 type Sess = {
   id: string;
   logo: string;
@@ -431,7 +431,7 @@ type Sess = {
   prov?: [string, string];
   work?: string;
   done?: string;
-  /** Shown on the laptop once /cloud-return brought the session home. */
+  /** Shown on the laptop once /return brought the session home. */
   back?: string;
 };
 const SESS: Sess[] = [
@@ -985,7 +985,7 @@ export function startLanding(root: HTMLElement): () => void {
     for (const st of withSteps(P, prov).steps) {
       if (st.user)
         html.push(
-          `<div class="oc-user${st.user === "/cloud" ? " cmd" : ""}"><div>${esc(st.user)}</div></div>`,
+          `<div class="oc-user${st.user === "/move" ? " cmd" : ""}"><div>${esc(st.user)}</div></div>`,
         );
       else if (st.text) html.push(`<p class="oc-text">${md(st.text.replace("{P}", P.name))}</p>`);
       else if (st.tool === "plugin")
@@ -1466,7 +1466,7 @@ export function startLanding(root: HTMLElement): () => void {
     const emptyText =
       mode === "without"
         ? { sandbox: "None", preview: "localhost only", cloud: "Lid stays open" }
-        : { sandbox: "Not yet", preview: "Not yet", cloud: "On /cloud" };
+        : { sandbox: "Not yet", preview: "Not yet", cloud: "On /move" };
     const val = {
       sandbox: `<img src="${P.logo}" alt=""><span>${esc(P.name)}</span>`,
       preview: `<span>:3000, ${P.publicPreviews ? "public" : "private"}</span>`,
@@ -1655,7 +1655,7 @@ export function startLanding(root: HTMLElement): () => void {
 
 /**
  * Part 2: sessions move to the cloud, T3 Code starts new ones there, and the OpenCode sessions
- * come back with /cloud-return. Runs inside `root` (the landing page or /cloud) and returns a
+ * come back with /return. Runs inside `root` (the landing page or /cloud) and returns a
  * cleanup.
  */
 export function startHandoff(root: HTMLElement): () => void {
@@ -1730,15 +1730,15 @@ export function startHandoff(root: HTMLElement): () => void {
     hoSfx.pop(hoCards.children.length);
     hoCards.insertAdjacentHTML(
       "beforeend",
-      `<div class="card${fresh ? " fresh" : ""}" data-c="${s.id}"><div class="c-top">${agIcon(s)}<b>${esc(s.title)}</b><span class="c-tag">${fresh ? "New" : "/cloud"}</span><span class="c-prov"><img src="${pl}" alt="">${pn}</span></div><div class="c-st"><i class="spin2"></i><span>${esc(s.agent)}: ${esc(s.work ?? "")}</span></div></div>`,
+      `<div class="card${fresh ? " fresh" : ""}" data-c="${s.id}"><div class="c-top">${agIcon(s)}<b>${esc(s.title)}</b><span class="c-tag">${fresh ? "New" : "/move"}</span><span class="c-prov"><img src="${pl}" alt="">${pn}</span></div><div class="c-st"><i class="spin2"></i><span>${esc(s.agent)}: ${esc(s.work ?? "")}</span></div></div>`,
     );
   }
-  /** A card on its way home with /cloud-return, then home. */
+  /** A card on its way home with /return, then home. */
   function cardReturn(id: string, home: boolean) {
     const el = need(`[data-c="${id}"]`, hoCards);
     el.classList.remove("done");
     el.classList.add(home ? "returned" : "returning");
-    need(".c-tag", el).textContent = home ? "Returned" : "/cloud-return";
+    need(".c-tag", el).textContent = home ? "Returned" : "/return";
     need(".c-st", el).innerHTML = home
       ? "<span>Back on your laptop</span>"
       : '<i class="spin2"></i><span>Bringing it back to your laptop</span>';
@@ -1762,10 +1762,10 @@ export function startHandoff(root: HTMLElement): () => void {
     hoCpu(92);
     hoClock("18:40", "Tuesday evening");
     if (!(await hoWait(1200, id))) return;
-    // Each session moves with /cloud; the laptop gets lighter every time
+    // Each session moves with /move; the laptop gets lighter every time
     const cpu = [48, 10];
     for (const [i, s] of SESS.entries()) {
-      setRow(s.id, "moving", "/cloud", '<i class="spin2"></i>Moving');
+      setRow(s.id, "moving", "/move", '<i class="spin2"></i>Moving');
       packet("go");
       if (!(await hoWait(900, id))) return;
       setRow(s.id, "moved", `In the cloud on ${s.prov?.[0]}`, "In the cloud");
@@ -1800,12 +1800,12 @@ export function startHandoff(root: HTMLElement): () => void {
     hoClock("19:03");
     cardDone("oc", SESS[0]?.done);
     if (!(await hoWait(1400, id))) return;
-    // This one comes home mid-task with /cloud-return, with its commits, changes and
+    // This one comes home mid-task with /return, with its commits, changes and
     // conversation, and carries on on the laptop.
     const back = SESS[1]!;
     hoClock("19:06");
     cardReturn(back.id, false);
-    setRow(back.id, "moving", "/cloud-return", '<i class="spin2"></i>Returning');
+    setRow(back.id, "moving", "/return", '<i class="spin2"></i>Returning');
     packet("back");
     if (!(await hoWait(1000, id))) return;
     cardReturn(back.id, true);

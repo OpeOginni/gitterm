@@ -96,7 +96,7 @@ export async function askForm(
 
 /**
  * Refuses what cannot move to the cloud: running processes, and messages waiting to be sent.
- * /cloud stops running subagents, but a phone move does not, so it refuses them too, before
+ * /move stops running subagents, but a phone move does not, so it refuses them too, before
  * the user is asked to approve it.
  */
 async function assertMovable(
@@ -105,7 +105,7 @@ async function assertMovable(
   phone: boolean,
   signal: AbortSignal,
 ) {
-  const retry = phone ? "ask to continue on your phone again" : "run /cloud again";
+  const retry = phone ? "ask to continue on your phone again" : "run /move again";
   const jobs = await client.experimental.job.list(
     { sessionID, status: "running", descendants: true },
     { signal },
@@ -166,9 +166,9 @@ export async function setSessionMetadata(
 
 /**
  * Moves a session to a new GitTerm workspace through the shared move flow
- * (`@gitterm/move/flows`), which records the move for /cloud-return, the CLI and the status.
+ * (`@gitterm/move/flows`), which records the move for /return, the CLI and the status.
  * This plugin only asks what to bring and says what failed. If anything fails, the workspace
- * is deleted and a stopped agent continues here, as if /cloud never ran.
+ * is deleted and a stopped agent continues here, as if /move never ran.
  */
 export async function handoffSession(
   sessionID: string,
@@ -298,7 +298,7 @@ export async function handoffSession(
           : "";
     const deleted = workspaceID ? " The cloud workspace was deleted." : "";
     throw new HandoffRefused(
-      `Moving to the cloud failed while ${step}.${reason}${deleted} Local files and sessions are unchanged; run /cloud to try again.`,
+      `Moving to the cloud failed while ${step}.${reason}${deleted} Local files and sessions are unchanged; run /move to try again.`,
     );
   }
 }
@@ -359,7 +359,7 @@ export async function showConnection(
         type: "boolean",
         title: "Done",
         default: true,
-        description: `Open session ${sessionID}. Workspace: ${workspaceID}. Run /cloud for a fresh connection to this same workspace. Later local changes are not synced. Local work is unchanged.`,
+        description: `Open session ${sessionID}. Workspace: ${workspaceID}. Run /move for a fresh connection to this same workspace. Later local changes are not synced. Local work is unchanged.`,
         required: true,
       },
     ],

@@ -32,7 +32,7 @@ export default function DevicePage() {
 function DeviceContent() {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
-  // OpenCode's /cloud links here with the code filled in.
+  // OpenCode's /move links here with the code filled in.
   const linked = useSearchParams().get("code");
   const [code, setCode] = useState(() => formatCode(linked ?? ""));
   const [submitting, setSubmitting] = useState<Result | null>(null);

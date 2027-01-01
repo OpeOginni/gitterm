@@ -111,7 +111,7 @@ export async function returnSession(
 /**
  * Asks what happens to the cloud workspace once its work is here. A workspace left behind
  * costs money, so it is deleted or paused. Where the provider and the plan allow it, a
- * snapshot of it can be kept for this project: the next /cloud for the repository starts
+ * snapshot of it can be kept for this project: the next /move for the repository starts
  * from that instead of from scratch. Dismissing the question cancels the return.
  */
 export async function askWorkspaceEnd(
@@ -155,10 +155,10 @@ export async function askWorkspaceEnd(
   return (await ask(
     snapshot.existing
       ? "Update this project's cloud snapshot?"
-      : "Keep a snapshot for this project's next /cloud?",
+      : "Keep a snapshot for this project's next /move?",
     snapshot.existing
       ? `replaces the one from ${snapshot.existing.createdAt.slice(0, 10)}, then deletes the workspace`
-      : "the next /cloud starts from it, then deletes the workspace",
+      : "the next /move starts from it, then deletes the workspace",
     "deletes the workspace",
   ))
     ? "snapshot"
@@ -200,13 +200,13 @@ export async function confirmLocalPrompt(
         type: "boolean",
         title: "Send this message here anyway?",
         required: true,
-        description: `The conversation moved to cloud workspace ${record.workspaceId}. A message sent here is not seen there, and /cloud-return will ask before replacing it. Run /cloud to open the cloud session, or /cloud-return to bring it back.\n\nYes sends it here. No leaves it unsent.`,
+        description: `The conversation moved to cloud workspace ${record.workspaceId}. A message sent here is not seen there, and /return will ask before replacing it. Run /move to open the cloud session, or /return to bring it back.\n\nYes sends it here. No leaves it unsent.`,
       },
     ],
     signal,
   ).catch(() => ({ send: false }));
   if (answer.send !== true)
     throw new Error(
-      "Not sent: this session continues in the cloud. Run /cloud to open it or /cloud-return to bring it back.",
+      "Not sent: this session continues in the cloud. Run /move to open it or /return to bring it back.",
     );
 }

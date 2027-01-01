@@ -30,7 +30,7 @@ used to detect changes, never checkout snapshots or credentials.
 
 ## Moving to the cloud
 
-1. `src/index.ts` handles `/cloud` and reads any following text as a message for the cloud agent.
+1. `src/index.ts` handles `/move` and reads any following text as a message for the cloud agent.
 2. `src/handoff.ts` asks whether to include uncommitted changes, if there are any.
    It interrupts a working agent and its subagents, waiting until they stay quiet.
 3. It captures the checkout as a Git bundle, patches and untracked files, with secret-file
@@ -62,7 +62,7 @@ requests, without waking a paused workspace or keeping an idle one awake.
 5. It tells the agent it is local again, applies the chosen workspace action, and clears
    the cloud status.
 
-`src/index.ts` offers `/cloud-return` while a session in the project is in the cloud.
+`src/index.ts` offers `/return` while a session in the project is in the cloud.
 Its prompt hook asks before sending a local message to a cloud-linked session.
 Its fork hook clears inherited cloud metadata so a copied session is not treated as remote.
 
@@ -71,7 +71,7 @@ For OpenCode API limitations and the workarounds behind these steps, see
 
 ## How the agent learns it moved
 
-When `/cloud` or `/cloud-return` moves a session, the agent has to know two things:
+When `/move` or `/return` moves a session, the agent has to know two things:
 
 1. **Which machine it is on now.** This is the working directory, what came along and what didn't.
 2. **When the move happened.** Without this, it reads its own earlier answers about the other machine as mistakes.
@@ -114,13 +114,13 @@ Where OpenCode puts an instruction entry depends on the session's history on tha
 
 When each case happens:
 
-| Move                                          | Session imported?                                 | So the agent gets                                                                        |
-| --------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `/cloud`                                      | always, the cloud gets a fresh import             | entry in the system prompt, plus the note                                                |
-| `/cloud-return`, cloud conversation changed   | yes, local is deleted and the cloud's is imported | entry in the system prompt, plus the note                                                |
-| `/cloud-return`, nothing changed in the cloud | no, the local session is kept                     | entry as a `<system-update>` in the conversation, so no note, which would only repeat it |
+| Move                                    | Session imported?                                 | So the agent gets                                                                        |
+| --------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `/move`                                 | always, the cloud gets a fresh import             | entry in the system prompt, plus the note                                                |
+| `/return`, cloud conversation changed   | yes, local is deleted and the cloud's is imported | entry in the system prompt, plus the note                                                |
+| `/return`, nothing changed in the cloud | no, the local session is kept                     | entry as a `<system-update>` in the conversation, so no note, which would only repeat it |
 
-`returnSession()` passes `replaced` (whether it imported) as `imported`, and `/cloud` always passes `true`.
+`returnSession()` passes `replaced` (whether it imported) as `imported`, and `/move` always passes `true`.
 
 ### Why the note is wrapped
 
@@ -131,8 +131,8 @@ OpenCode deals with this for its own notices by wrapping them in a tag that name
 ### Things this relies on (OpenCode 2.3.0)
 
 - **The terminal doesn't show synthetic notes.** The user never sees the note as one of their messages.
-- **A `resume: false` note doesn't start the agent.** It waits in the session inbox and goes to the model with the next prompt, right before it. With `/cloud <message>` or a mid-answer move, it is delivered just before the message or the "continue where you left off" note.
-- **Busy checks ignore our note.** `sessionBusy()` only counts inbox items that wake the agent: messages, compactions and subagent reports. A note with `source: "gitterm"` waiting in the cloud inbox doesn't block `/cloud-return`.
+- **A `resume: false` note doesn't start the agent.** It waits in the session inbox and goes to the model with the next prompt, right before it. With `/move <message>` or a mid-answer move, it is delivered just before the message or the "continue where you left off" note.
+- **Busy checks ignore our note.** `sessionBusy()` only counts inbox items that wake the agent: messages, compactions and subagent reports. A note with `source: "gitterm"` waiting in the cloud inbox doesn't block `/return`.
 - **Session export leaves out instruction entries and undelivered inbox items.** Each side only has the entry it was given, and a note the cloud agent never received doesn't come back.
 
 ### Other notes we send, not wrapped
@@ -148,7 +148,7 @@ Unit tests (`src/handoff.test.ts`) check that the note is sent, what it contains
 
 1. Run two `opencode serve` processes, one as the cloud, with separate `HOME`/`XDG_*` directories and `OPENCODE_SERVER_PASSWORD`.
 2. Configure an OpenAI-compatible fake model that logs each request's `messages`, including the system prompt.
-3. Do a round trip: `/cloud <message>`, then `/cloud-return`, then ask something locally.
+3. Do a round trip: `/move <message>`, then `/return`, then ask something locally.
 4. In the logged request for that question, check that:
    - the system prompt contains `<context key="gitterm-moved">` saying it moved back;
    - the messages contain both `<session-moved>` notes, each at the point of its move.

@@ -1691,7 +1691,7 @@
     color: var(--fg-3);
     background: rgba(255, 255, 255, 0.06);
   }
-  /* On its way home with /cloud-return, then home: the card dims like a moved laptop row */
+  /* On its way home with /return, then home: the card dims like a moved laptop row */
   .lp .card.returning {
     box-shadow: inset 0 0 0 1px rgba(211, 173, 85, 0.25);
   }

@@ -487,7 +487,7 @@ export function Demo() {
           <p className="mt-6 text-center text-fg-3">
             The demo session needs JavaScript. In short: the agent creates an E2B sandbox, syncs
             your files, runs the tests there, fixes a failing test locally, starts a preview, and
-            then <code>/cloud</code> moves the session to a cloud workspace you can open from your
+            then <code>/move</code> moves the session to a cloud workspace you can open from your
             phone.
           </p>
         </noscript>

@@ -39,7 +39,7 @@ test("a user with a model is not asked", async () => {
   expect(f.asked).toEqual([]);
 });
 
-test("adding a model while asked lets the same /cloud carry on", async () => {
+test("adding a model while asked lets the same /move carry on", async () => {
   const f = setup(["check", "check"], [[], [], [{ isActive: true }]]);
   await suggestModels(f.local, f.gitterm, "ses", signal);
   expect(f.asked.map((question) => question.title)).toEqual([

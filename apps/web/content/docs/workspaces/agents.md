@@ -26,7 +26,7 @@ Every workspace runs OpenCode 2 (the `@opencode/cli` package), including inside 
 | SDK runs (`client.runs.*`)   | Yes      | No                           | No                                                     |
 | Slack and Discord bots       | Yes      | No                           | No                                                     |
 | MCP connections from Gitterm | Yes      | No                           | No                                                     |
-| Move a session to the cloud  | `/cloud` | `gitterm move`               | `/cloud`, with `gitterm setup`                         |
+| Move a session to the cloud  | `/move`  | `gitterm move`               | `/move`, with `gitterm setup`                          |
 | Saved agent config           | OpenCode | OpenCode, Claude Code, Codex | No                                                     |
 | Providers                    | All      | All                          | Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox |
 

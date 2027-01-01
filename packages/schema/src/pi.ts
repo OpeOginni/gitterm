@@ -52,7 +52,7 @@ export function piInstallCommand(packages: string[] = []): string {
  * - `sandbox_*` tools, when the gitterm CLI has a sandbox account: its settings file
  *   (`~/.config/gitterm/sandbox.json`, a provider key or GitTerm), or the GitTerm login. A job
  *   left running posts a message to the session when it finishes.
- * - `/cloud` and `/cloud-return`, unless the user set up sandboxes and is not signed in to
+ * - `/move` and `/return`, unless the user set up sandboxes and is not signed in to
  *   GitTerm: moving a session needs a GitTerm account. With them come a footer status while a
  *   session is in the cloud, a question before a message is sent here instead, and delivery of
  *   the notices `gitterm move` and `gitterm return` leave for a session (in
@@ -202,7 +202,7 @@ export default function (pi) {
   // Sandboxes need an account: Pi's settings, the CLI's settings, or the GitTerm login.
   const sandboxesOn = (configured || signed) && project.sandbox && settings.sandbox !== false;
   // Moving a session needs a GitTerm account; a provider key alone is not one. Without
-  // either, /cloud is offered and signs the user in.
+  // either, /move is offered and signs the user in.
   const cloudOn = (signed || !configured) && project.cloud && settings.cloud !== false;
 
   /** A notice GitTerm left for this session: the agent reads it as the next message. */
@@ -233,14 +233,14 @@ export default function (pi) {
   /** Shows in the footer whether this session is in the cloud. */
   const status = (ctx) => {
     const moved = movedTo(ctx.sessionManager.getSessionId());
-    ctx.ui.setStatus("gitterm", moved ? "In a GitTerm cloud workspace: /cloud-return brings it back" : undefined);
+    ctx.ui.setStatus("gitterm", moved ? "In a GitTerm cloud workspace: /return brings it back" : undefined);
     return moved;
   };
   const choose = async (ctx, title, options) => (ctx.hasUI ? ctx.ui.select(title, options) : options[0]);
 
   pi.on("session_start", async (event, ctx) => {
     if (cloudOn) status(ctx);
-    // A session Pi opens at startup (the cloud's tmux, a terminal). After /cloud-return,
+    // A session Pi opens at startup (the cloud's tmux, a terminal). After /return,
     // the replacement session delivers its own notice below.
     if (event.reason === "startup")
       deliver(ctx.sessionManager.getSessionId(), (text) => pi.sendUserMessage(text));
@@ -263,22 +263,22 @@ export default function (pi) {
       if (!moved) return { action: "continue" };
       const send = await ctx.ui.confirm(
         "This session is in the cloud",
-        "It continues in cloud workspace " + moved.workspaceId + ". A message sent here is not seen there, and /cloud-return asks before replacing it. Send it here anyway?",
+        "It continues in cloud workspace " + moved.workspaceId + ". A message sent here is not seen there, and /return asks before replacing it. Send it here anyway?",
       );
       if (send) return { action: "continue" };
       ctx.ui.setEditorText(event.text);
-      ctx.ui.notify("Not sent. Run /cloud-return to bring the session back.", "info");
+      ctx.ui.notify("Not sent. Run /return to bring the session back.", "info");
       return { action: "handled" };
     });
 
-    pi.registerCommand("cloud", {
+    pi.registerCommand("move", {
       description: "Move this session and its checkout to a GitTerm cloud workspace",
       handler: async (args, ctx) => {
         await ctx.waitForIdle();
         const id = ctx.sessionManager.getSessionId();
         const moved = status(ctx);
         if (moved)
-          return show("This session is already in cloud workspace " + moved.workspaceId + ". Run /cloud-return to bring it back.");
+          return show("This session is already in cloud workspace " + moved.workspaceId + ". Run /return to bring it back.");
         let changes = true;
         const git = await pi.exec("git", ["-C", ctx.cwd, "status", "--porcelain"]).catch(() => undefined);
         if (git?.code === 0 && git.stdout.trim()) {
@@ -306,14 +306,14 @@ export default function (pi) {
       },
     });
 
-    pi.registerCommand("cloud-return", {
+    pi.registerCommand("return", {
       description: "Bring this session back from its GitTerm cloud workspace",
       handler: async (args, ctx) => {
         await ctx.waitForIdle();
         const id = ctx.sessionManager.getSessionId();
         const file = ctx.sessionManager.getSessionFile();
         const moved = status(ctx);
-        if (!moved || !file) return show("This session is not in the cloud. Run /cloud to move it there.");
+        if (!moved || !file) return show("This session is not in the cloud. Run /move to move it there.");
         const choice = await choose(ctx, "Once it's back, the cloud workspace is…", [
           "Paused",
           "Deleted (with files Git ignores there, such as .env)",

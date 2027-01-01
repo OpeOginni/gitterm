@@ -1,7 +1,7 @@
 # Agent sandboxes
 
 A local agent can run builds, tests, and preview servers in a remote sandbox while the
-conversation and the checkout stay on your machine. This is separate from `/cloud`, which
+conversation and the checkout stay on your machine. This is separate from `/move`, which
 moves the conversation and checkout into a remote OpenCode workspace.
 
 A sandbox runs no coding agent and receives no model credentials. It only gets the
