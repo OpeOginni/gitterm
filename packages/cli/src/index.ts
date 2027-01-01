@@ -3,6 +3,7 @@ import { DEFAULT_GITTERM_SERVER_URL, getWorkspaceEnvironment } from "@gitterm/sd
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
 import pkg from "../package.json" with { type: "json" };
+import { runAutoHook, runSandboxAuto } from "./cmd/auto.js";
 import { runCommand } from "./cmd/run.js";
 import { splitRunArguments } from "./run-setup.js";
 import { runAuthStatus, runLogin, runLogout } from "./cmd/auth.js";
@@ -108,6 +109,10 @@ const runOptions = {
   },
   account: { type: "string" as const, description: "Sandbox account from the settings file" },
   dir: { type: "string" as const, description: "Where to run it (default: cwd)" },
+  "or-local": {
+    type: "boolean" as const,
+    description: "Never ask, and run it here when it can't be sent",
+  },
   ...sessionOption,
   ...yesOption,
   ...alwaysOption,
@@ -423,6 +428,12 @@ if (workspaceEnvironment) {
         .demandCommand(1, "Please specify a t3 command")
         .strict(),
     )
+    .command(
+      "auto-hook [input]",
+      false,
+      (b) => b.positional("input", { type: "string" }),
+      (argv) => runAutoHook(argv.input),
+    )
     .command("project", "Turn sandboxes or cloud moves on or off for this project", (project) =>
       project
         .command(
@@ -489,6 +500,15 @@ if (workspaceEnvironment) {
           "Show or set the dollars a month approved sandboxes may use without asking, or off",
           (b) => b.positional("amount", { type: "string" }).options(sandboxOptions),
           (argv) => runSandboxLimit(argv),
+        )
+        .command(
+          "auto [state]",
+          "Show or set whether your agents' slow tests and checks run in a sandbox by themselves",
+          (b) =>
+            b
+              .positional("state", { choices: ["on", "off"] as const })
+              .options({ ...sandboxOptions, ...yesOption }),
+          (argv) => runSandboxAuto(argv),
         )
         .command(
           "run",

@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { ACCOUNT_DEFAULT } from "@gitterm/sdk";
@@ -148,6 +150,8 @@ type RunArgs = Common &
     timeout?: number;
     session?: string;
     install?: boolean;
+    /** Sent without the agent choosing to: never ask, and run it here when it can't be sent. */
+    orLocal?: boolean;
   };
 
 /** Sends the checkout and starts the command, and says where it runs. */
@@ -167,7 +171,7 @@ async function startRun(args: RunArgs) {
   const machine = offer && !offer.isDefault ? offer.key : undefined;
   const scope = `${account.name}/${machine ? machineApproval(offers, machine) : ACCOUNT_DEFAULT}`;
   await approve(
-    { ...args, dir: cwd },
+    { ...args, dir: cwd, json: args.json || args.orLocal },
     `Send this project's files to a sandbox${machine ? ` on ${describeScope(scope)}` : ""} and run commands there, charged to ${describeSandboxAccount(account).chargedTo}?`,
     scope,
     account,
@@ -205,13 +209,36 @@ async function startRun(args: RunArgs) {
   return { client, start };
 }
 
+/** Runs the command on this computer, as the agent's shell would have. */
+async function runHere(args: RunArgs, error: unknown) {
+  const reason =
+    (error as { code?: string }).code === "NEEDS_APPROVAL"
+      ? "sending it needs the user's approval, or this month's limit is used up"
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  say(`running it on this computer: ${reason}`);
+  const child = spawn(process.env.SHELL || "/bin/sh", ["-c", shellCommand(args.command)], {
+    stdio: "inherit",
+    cwd: args.dir,
+  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
+  const [code] = (await once(child, "exit")) as [number | null];
+  process.exitCode = code ?? 1;
+}
+
 /** `gitterm run -- npm test`: the command, on another machine, as if it ran here. */
 export async function runCommand(args: RunArgs) {
   try {
     if (!args.command.length)
       throw new Error("Give the command to run, such as `gitterm run -- npm test`.");
     const began = Date.now();
-    const { client, start } = await startRun(args);
+    const prepared = await startRun(args).catch((error: unknown) => {
+      if (!args.orLocal) throw error;
+      return runHere(args, error);
+    });
+    if (!prepared) return;
+    const { client, start } = prepared;
     let active: { id: string; jobId: string } | undefined;
     const stop = () => {
       if (!active) process.exit(130);
@@ -227,16 +254,30 @@ export async function runCommand(args: RunArgs) {
         active = { id, jobId };
       };
       // The one it found may be gone by the time it is used, for example past its lifetime.
-      const run = await start(onJob).catch((error: unknown) => {
-        if (isSandboxProviderError(error) && error.code === "not_found") return start(onJob);
-        throw error;
-      });
+      const run = await start(onJob)
+        .catch((error: unknown) => {
+          if (isSandboxProviderError(error) && error.code === "not_found") return start(onJob);
+          throw error;
+        })
+        .catch((error: unknown) => {
+          if (!args.orLocal) throw error;
+          return runHere(args, error);
+        });
+      if (!run) return;
+      if (args.orLocal)
+        say(
+          "on another machine, because it was slow here last time or this disk is nearly full. GITTERM_LOCAL=1 before the command keeps it here.",
+        );
       const { id, jobId, view } = run;
       active = { id, jobId };
       const code = exitCodeOf(await follow(client, id, jobId, view));
       say(
         `ran in sandbox ${id} in ${Math.round((Date.now() - began) / 1000)}s. Files it wrote stay there.`,
       );
+      if (code && args.orLocal)
+        say(
+          "the sandbox has no .env files or local services. If that is why it failed, run it again with GITTERM_LOCAL=1 before it.",
+        );
       process.exitCode = code;
     } finally {
       process.removeListener("SIGINT", stop);

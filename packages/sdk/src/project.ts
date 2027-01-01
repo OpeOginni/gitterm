@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -37,6 +37,8 @@ type Saved = Record<
     approved?: true | string[];
     /** Only on `EVERYWHERE`. Null is no limit. */
     monthlyLimit?: number | null;
+    /** Only on `EVERYWHERE`. */
+    auto?: boolean;
   }
 >;
 
@@ -90,6 +92,16 @@ function mainCheckout(directory: string): string {
   }
   const common = /^gitdir: (.+)[\\/]worktrees[\\/][^\\/]+\s*$/.exec(pointer)?.[1];
   return common ? real(path.resolve(directory, common).replace(/[\\/]\.git$/, "")) : directory;
+}
+
+/** Where `directory` is in its main checkout, so that every worktree shares what is saved for it. */
+export function sharedCheckout(directory: string): string {
+  const here = real(directory);
+  for (let dir = here; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ".git")))
+      return path.join(mainCheckout(dir), path.relative(dir, here));
+    if (path.dirname(dir) === dir) return here;
+  }
 }
 
 /**
@@ -161,6 +173,8 @@ export type ComputerSettings = {
   approvals: string[];
   /** Dollars a month for what runs without asking; null for no limit, undefined when never set. */
   monthlyLimit: number | null | undefined;
+  /** Agents' slow tests and checks go to a sandbox by themselves. Off unless turned on. */
+  auto: boolean;
 };
 
 export function computerSettings(): ComputerSettings {
@@ -168,6 +182,7 @@ export function computerSettings(): ComputerSettings {
   return {
     approvals: savedApprovals(entry),
     monthlyLimit: entry.monthlyLimit,
+    auto: entry.auto === true,
   };
 }
 
@@ -178,6 +193,13 @@ export const approveEverywhere = (scope: string) => write(EVERYWHERE, addApprova
 export const setMonthlyLimit = (dollars: number | null) =>
   write(EVERYWHERE, (entry) => {
     entry.monthlyLimit = dollars;
+  });
+
+/** Turns sending agents' slow tests and checks to a sandbox by themselves on or off. */
+export const setAuto = (on: boolean) =>
+  write(EVERYWHERE, (entry) => {
+    if (on) entry.auto = true;
+    else delete entry.auto;
   });
 
 /** Forgets everything saved for the project at `root`: all on, and asking again. */

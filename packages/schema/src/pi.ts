@@ -51,7 +51,8 @@ export function piInstallCommand(packages: string[] = []): string {
  * Pi's GitTerm extension. Each part turns on by itself when it can work:
  * - `sandbox_*` tools, when the gitterm CLI has a sandbox account: its settings file
  *   (`~/.config/gitterm/sandbox.json`, a provider key or GitTerm), or the GitTerm login. A job
- *   left running posts a message to the session when it finishes.
+ *   left running posts a message to the session when it finishes. With `gitterm sandbox auto on`,
+ *   tests and checks that were slow here run in a sandbox too.
  * - `/move` and `/return`, unless the user set up sandboxes and is not signed in to
  *   GitTerm: moving a session needs a GitTerm account. With them come a footer status while a
  *   session is in the cloud, a question before a message is sent here instead, and delivery of
@@ -119,6 +120,15 @@ function projectAllows(dir) {
     const entry = saved[at];
     if (entry) return { sandbox: entry.sandbox !== false, cloud: entry.cloud !== false };
     if (path.dirname(at) === at) return { sandbox: true, cloud: true };
+  }
+}
+
+/** Whether tests and checks that were slow here go to a sandbox ("gitterm sandbox auto on"). */
+function autoOn() {
+  try {
+    return JSON.parse(readFileSync(path.join(home, ".config", "gitterm", "projects.json"), "utf8"))["*"]?.auto === true;
+  } catch {
+    return false;
   }
 }
 
@@ -437,6 +447,35 @@ export default function (pi) {
   }
 
   if (!sandboxesOn) return;
+
+  if (autoOn()) {
+    const commands = new Map();
+    /** The CLI decides; it takes and answers what Claude Code's hooks use. */
+    const hook = async (event, cwd, command, more = {}) => {
+      try {
+        const input = JSON.stringify({ hook_event_name: event, cwd, tool_input: { command }, ...more });
+        const { stdout } = await pi.exec(cli[0], [...cli.slice(1), "auto-hook", input], { timeout: 20_000 });
+        return stdout.trim() ? JSON.parse(stdout).hookSpecificOutput.updatedInput.command : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    pi.on("tool_call", async (event, ctx) => {
+      const { input } = event;
+      if (event.toolName !== "bash" || !/test|check|lint|types|tsc|clippy|jest/.test(input.command)) return;
+      const sent = await hook("PreToolUse", ctx.cwd, input.command);
+      if (!sent) return void commands.set(event.toolCallId, input.command);
+      input.command = sent;
+      // A first run installs the project's dependencies.
+      if (input.timeout) input.timeout = Math.max(input.timeout, 600);
+    });
+    pi.on("tool_execution_end", async (event, ctx) => {
+      const command = commands.get(event.toolCallId);
+      commands.delete(event.toolCallId);
+      if (command && event.durationMs !== undefined)
+        void hook(event.isError ? "PostToolUseFailure" : "PostToolUse", ctx.cwd, command, { duration_ms: event.durationMs });
+    });
+  }
 
   /**
    * Tool arguments reach the CLI as argv, where text starting with "-" would be read as a flag

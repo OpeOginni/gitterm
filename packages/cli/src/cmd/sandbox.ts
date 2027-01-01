@@ -59,7 +59,7 @@ export type Common = { json?: boolean; account?: string };
 export const DEFAULT_MONTHLY_LIMIT = 5;
 
 /** With no settings file, sandboxes go through the signed-in GitTerm account. */
-const loadSettings = async (): Promise<SandboxSettings> => loadSandboxSettingsFile() ?? {};
+export const loadSettings = async (): Promise<SandboxSettings> => loadSandboxSettingsFile() ?? {};
 
 /** Refuses when sandboxes are turned off for the project at `dir` on this machine. */
 export const allowed = (dir?: string) => assertProjectAllows(dir ?? process.cwd(), "sandbox");

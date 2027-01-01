@@ -1,0 +1,149 @@
+import { existsSync, readFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import {
+  ACCOUNT_DEFAULT,
+  autoRun,
+  computerSettings,
+  projectApproves,
+  recordRun,
+  setAuto,
+} from "@gitterm/sdk";
+import { describeSandboxAccount, resolveSandboxAccount } from "@gitterm/sdk/sandbox";
+import { confirm, handleError, printJson } from "../ui.js";
+import { onPath } from "./move.js";
+import { allowEverywhere, loadSettings, type Approval, type Common } from "./sandbox.js";
+
+/** What a shell tool may run: Claude Code's default limit cuts a first run short. */
+const RUN_TIMEOUT_MS = 600_000;
+
+/**
+ * Claude Code runs this around every shell command, so the shell looks for a test or check
+ * first: starting Node each time would slow all of them down.
+ */
+const HOOK = `input=$(cat); case "$input" in *test*|*check*|*lint*|*types*|*tsc*|*clippy*|*jest*) printf %s "$input" | gitterm auto-hook;; esac`;
+const IS_HOOK = /\bgitterm auto-hook\b/;
+
+type HookInput = {
+  hook_event_name?: string;
+  cwd?: string;
+  tool_input?: { command?: string; timeout?: number; run_in_background?: boolean };
+  duration_ms?: number;
+};
+
+/**
+ * A shell command an agent is about to run, or ran, in the form Claude Code's hooks use; Pi's
+ * extension passes the same as an argument. Any trouble leaves the command as it was.
+ */
+export function runAutoHook(given?: string) {
+  try {
+    const input = JSON.parse(given ?? readFileSync(0, "utf8")) as HookInput;
+    const { command, run_in_background } = input.tool_input ?? {};
+    const cwd = input.cwd ?? process.cwd();
+    if (!command) return;
+    if (input.hook_event_name !== "PreToolUse") {
+      if (input.duration_ms !== undefined && !run_in_background)
+        recordRun(command, cwd, input.duration_ms, input.hook_event_name === "PostToolUse");
+      return;
+    }
+    const sent = autoRun(command, cwd);
+    if (!sent) return;
+    console.log(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          updatedInput: {
+            ...input.tool_input,
+            command: sent,
+            timeout: Math.max(input.tool_input?.timeout ?? 0, RUN_TIMEOUT_MS),
+          },
+        },
+      }),
+    );
+  } catch {
+    // The agent's command matters more than where it runs.
+  }
+}
+
+type HookGroup = { matcher?: string; hooks?: { command?: string }[] };
+type ClaudeSettings = { hooks?: Record<string, HookGroup[]> };
+
+/** Adds GitTerm's hooks to Claude Code's settings where it is used, or removes them. */
+export async function setClaudeHooks(on: boolean, env: NodeJS.ProcessEnv = process.env) {
+  const directory = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || homedir(), ".claude");
+  if (!existsSync(directory)) return;
+  const file = path.join(directory, "settings.json");
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "{}";
+    throw error;
+  });
+  let settings: ClaudeSettings;
+  try {
+    settings = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file} is not valid JSON, so it was left as it is.`, { cause: error });
+  }
+  const hooks = { ...settings.hooks };
+  for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+    const others = (hooks[event] ?? []).filter(
+      (group) => !group.hooks?.some((hook) => IS_HOOK.test(hook.command ?? "")),
+    );
+    const ours = {
+      matcher: "Bash",
+      hooks: [
+        { type: "command", command: HOOK, ...(event === "PreToolUse" ? {} : { async: true }) },
+      ],
+    };
+    if (on) hooks[event] = [...others, ours];
+    else if (others.length) hooks[event] = others;
+    else delete hooks[event];
+  }
+  const { hooks: _, ...rest } = settings;
+  const next = JSON.stringify(Object.keys(hooks).length ? { ...rest, hooks } : rest, null, 2);
+  await writeFile(file, `${next}\n`);
+}
+
+/** Asks once to send files without asking again. `--yes` is the user's answer from elsewhere. */
+async function allowSending(args: Common & Approval) {
+  const account = await resolveSandboxAccount(await loadSettings(), args.account);
+  const scope = `${account.name}/${ACCOUNT_DEFAULT}`;
+  if (projectApproves(computerSettings(), scope)) return;
+  const question = `Send slow tests and checks to a sandbox by themselves, in every project on this computer? That sends the project's files, charged to ${describeSandboxAccount(account).chargedTo}.`;
+  if (!args.yes) {
+    if (args.json || !process.stdin.isTTY)
+      throw Object.assign(
+        new Error(`Needs the user's approval: ${question} Ask them, then run again with --yes.`),
+        { code: "NEEDS_APPROVAL", details: { question } },
+      );
+    if (!(await confirm(question))) throw new Error("Not approved.");
+  }
+  allowEverywhere(scope);
+}
+
+/** `gitterm sandbox auto on|off`: whether agents' slow tests and checks are sent by themselves. */
+export async function runSandboxAuto(args: Common & Approval & { state?: string }) {
+  try {
+    if (args.state === "on") {
+      if (!onPath())
+        throw new Error(
+          "Your agents need the gitterm command first: npm install -g @gitterm/cli@latest",
+        );
+      await allowSending(args);
+      await setClaudeHooks(true);
+      setAuto(true);
+    } else if (args.state === "off") {
+      await setClaudeHooks(false);
+      setAuto(false);
+    }
+    const { auto } = computerSettings();
+    if (args.json) return printJson({ auto });
+    console.log(
+      auto
+        ? "On: tests and checks that were slow here last time run in a sandbox. Agents that are open need a restart."
+        : "Off: everything runs here unless you or your agent use `gitterm run`.",
+    );
+  } catch (error) {
+    handleError(error, args.json);
+  }
+}

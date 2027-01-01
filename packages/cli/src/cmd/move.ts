@@ -44,7 +44,7 @@ function progressReporter(json?: boolean) {
 const INSTALL_CLI = "npm install -g @gitterm/cli@latest";
 
 /** A `gitterm` on PATH that outlives this run: npx and bunx put their temporary copy there too. */
-function onPath() {
+export function onPath() {
   const names = process.platform === "win32" ? ["gitterm.cmd", "gitterm.exe"] : ["gitterm"];
   return (process.env.PATH ?? "")
     .split(path.delimiter)

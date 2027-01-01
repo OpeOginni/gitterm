@@ -76,6 +76,9 @@ code. The sandbox is kept for the next run. The first time, it asks: once, alway
 (`--always`), or in every project on this computer (`--everywhere`). On a GitTerm account those
 stop at $5 a month; `gitterm sandbox limit` changes that.
 
+`gitterm sandbox auto on` sends tests, linters and type checks that were slow here to a sandbox by
+themselves, while your agent types `npm test` as usual. It is off by default.
+
 ## Remote sandboxes
 
 Run builds, tests, and previews in a sandbox without a remote agent. Accounts live in
@@ -165,6 +168,7 @@ gitterm auth status
 | ------------------------------------------------------------------------------------ | -------------------------------- |
 | `gitterm setup [--yes]`                                                              | Set up your agents and sign in   |
 | `gitterm run [--machine <name>] -- <command>`                                        | Run a command on another machine |
+| `gitterm sandbox auto [on\|off]`                                                     | Send slow tests by themselves    |
 | `gitterm move [message]`                                                             | Move this session to the cloud   |
 | `gitterm return [workspaceId]`                                                       | Bring a moved session back       |
 | `gitterm moves`                                                                      | List sessions in the cloud       |
