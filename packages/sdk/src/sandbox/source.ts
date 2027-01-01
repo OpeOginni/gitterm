@@ -317,6 +317,10 @@ const SYNC_HELPERS = [
   "sha_of() { sha256sum \"$1\" | awk '{print $1}'; }",
   "verify_manifest() {",
   "  _d=$1; _m=$2",
+  // Before hashing, which follows links, ignores modes and would wait forever on a named pipe.
+  '  parents | none_match "! -type d" || return 1',
+  '  paths_of executable | none_match "! -type f -o ! -perm -100" || return 1',
+  '  paths_of file | none_match "! -type f -o -perm -100 -o -perm -010 -o -perm -001" || return 1',
   '  awk \'$1 != "symlink" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print $2 "  " p }\' "$_m" > "$B.sha256"',
   '  [ ! -s "$B.sha256" ] || (cd "$_d" && sha256sum -c --quiet --strict "$B.sha256") || return 1',
   '  awk \'$1 == "symlink" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print $2 " " p }\' "$_m" > "$B.links"',
@@ -326,21 +330,39 @@ const SYNC_HELPERS = [
   '    _got=$(printf %s "$(readlink -- "$_d/$_p")" | sha256sum | awk \'{print $1}\')',
   '    [ "$_got" = "$_want" ] || return 1',
   '  done < "$B.links"',
-  '  awk \'$1 == "executable" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$_m" > "$B.exec"',
-  '  while IFS= read -r _p; do [ -x "$_d/$_p" ] || return 1; done < "$B.exec"',
+  "}",
+  // Whether none of the paths on stdin match a `find` expression. Checks many per process.
+  "none_match() {",
+  '  tr "\\n" "\\0" > "$B.kind"',
+  '  [ -s "$B.kind" ] || return 0',
+  `  _wrong=$(cd "$_d" && xargs -0 sh -c 'find "$@" -maxdepth 0 \\( '"$1"' \\)' sh < "$B.kind") && [ -z "$_wrong" ]`,
+  "}",
+  "paths_of() {",
+  '  awk -v kind="$1" \'$1 == kind { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print "./" p }\' "$_m"',
+  "}",
+  "parents() {",
+  '  awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); while (sub(/\\/[^\\/]*$/, "", p) && !(p in seen)) { seen[p] = 1; print "./" p } }\' "$_m"',
+  "}",
+  // From the top down, so nothing below a linked folder is looked up, removed or written through it.
+  "real_parents() {",
+  "  _at=$P; _rest=$1",
+  '  while case "$_rest" in */*) true ;; *) false ;; esac; do',
+  "    _at=$_at/${_rest%%/*}; _rest=${_rest#*/}",
+  '    if [ -L "$_at" ] || { [ -e "$_at" ] && [ ! -d "$_at" ]; }; then rm -f -- "$_at"; fi',
+  "  done",
+  "}",
+  "remove_files() {",
+  "  while IFS= read -r _f; do",
+  '    real_parents "$_f"',
+  '    if [ -L "$P/$_f" ] || [ ! -d "$P/$_f" ]; then rm -f -- "$P/$_f"; fi',
+  "  done",
   "}",
   "prepare_targets() {",
   "  while IFS= read -r _f; do",
-  "    _parent=$_f",
-  '    while case "$_parent" in */*) true ;; *) false ;; esac; do',
-  "      _parent=${_parent%/*}",
-  '      if [ -L "$P/$_parent" ] || { [ -e "$P/$_parent" ] && [ ! -d "$P/$_parent" ]; }; then',
-  '        rm -f -- "$P/$_parent"',
-  "      fi",
-  "    done",
+  '    real_parents "$_f"',
   '    if [ -d "$P/$_f" ] && [ ! -L "$P/$_f" ]; then',
   '      rm -rf -- "$P/$_f"',
-  '    elif [ -L "$P/$_f" ]; then',
+  '    elif [ -L "$P/$_f" ] || { [ -e "$P/$_f" ] && [ ! -f "$P/$_f" ]; }; then',
   '      rm -f -- "$P/$_f"',
   "    fi",
   '  done < "$1"',
@@ -353,12 +375,15 @@ const SYNC_HELPERS = [
   '    n=$((n + 1)); [ "$n" -lt 900 ] || { echo "another sync is still publishing" >&2; exit 7; }',
   '    if [ "$n" -lt 20 ]; then sleep 0.05; else sleep 0.2; fi',
   "  done",
-  '  trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.exec" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files" "$L"\' EXIT',
+  '  trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.kind" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files" "$L"\' EXIT',
   "}",
 ].join("\n");
 
+const REJECT_LINKED_PROJECT =
+  '[ ! -L "$P" ] || { echo "$P is a symlink, so a sync would change files outside it. Replace it with a folder." >&2; exit 8; }';
+
 const SYNC_TRAP =
-  'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.exec" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files"\' EXIT';
+  'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.kind" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files"\' EXIT';
 
 /**
  * Computes the file delta between `base` and `captured`, or null when a full upload is needed.
@@ -414,6 +439,7 @@ async function uploadFullSource(
       `U=${q(upload)}; B=${q(base)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
       SYNC_TRAP,
       SYNC_HELPERS,
+      REJECT_LINKED_PROJECT,
       'mkdir -p "$S" "$P"; mkdir "$B.stage"',
       // `m`: a file is as new as its upload, so tools that compare dates (cargo, make) rebuild it.
       `head -c ${archive.byteLength} "$U" | tar --no-same-owner -xzmf - -C "$B.stage"`,
@@ -425,7 +451,7 @@ async function uploadFullSource(
       'if [ -f "$S/current.files" ]; then cp "$S/current.files" "$B.old_files"; sort -u "$B.old_files" "$B.files" > "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; else cp "$B.files" "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; fi',
       // Invalidate the verified digest before mutating the project so a killed upload can never count as verified.
       'rm -f "$S/current.digest"',
-      'if [ -f "$B.old_files" ]; then comm -23 "$B.old_files" "$B.files" | while IFS= read -r f; do if [ -L "$P/$f" ] || [ ! -d "$P/$f" ]; then rm -f -- "$P/$f"; fi; done; fi',
+      'if [ -f "$B.old_files" ]; then comm -23 "$B.old_files" "$B.files" | remove_files; fi',
       'prepare_targets "$B.files"',
       'cp -a "$B.stage/." "$P/"',
       'verify_manifest "$P" "$B.manifest" || { echo "project files failed verification" >&2; exit 6; }',
@@ -483,6 +509,7 @@ export async function uploadSource(
         `U=${q(upload)}; B=${q(basePath)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
         SYNC_TRAP,
         SYNC_HELPERS,
+        REJECT_LINKED_PROJECT,
         'mkdir -p "$S" "$P"',
         "acquire_lock",
         `if [ ! -f "$S/current.manifest" ] || [ ! -f "$S/current.digest" ] || [ "$(cat "$S/current.digest")" != ${q(snapshot.digest)} ] || [ "$(sha_of "$S/current.manifest")" != ${q(snapshot.digest)} ]; then echo GITTERM_SYNC_MISMATCH; exit 42; fi`,
@@ -526,6 +553,7 @@ export async function uploadSource(
       `U=${q(upload)}; B=${q(basePath)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
       SYNC_TRAP,
       SYNC_HELPERS,
+      REJECT_LINKED_PROJECT,
       'mkdir -p "$S" "$P"; mkdir "$B.stage"',
       ...(deltaArchive.byteLength
         ? [
@@ -553,7 +581,7 @@ export async function uploadSource(
       '  awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$B.manifest" > "$B.files"',
       '  if [ -f "$S/current.files" ]; then sort -u "$S/current.files" "$B.files" > "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; else cp "$B.files" "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; fi',
       '  rm -f "$S/current.digest"',
-      '  while IFS= read -r f; do if [ -L "$P/$f" ] || [ ! -d "$P/$f" ]; then rm -f -- "$P/$f"; fi; done < "$B.del"',
+      '  remove_files < "$B.del"',
       ...(deltaArchive.byteLength
         ? [
             '  awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$B.add" > "$B.changed_files"',
