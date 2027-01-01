@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { OOM_COUNT_SHELL, oomDetectedShell } from "@gitterm/agent-runtime/sandbox/oom";
 import type { SandboxBackend } from "./backend.js";
 
@@ -61,7 +62,7 @@ const LIVENESS = `group_alive() {
     return
   fi
   for s in /proc/[0-9]*/stat; do
-    read -r line < "$s" 2>/dev/null || continue
+    { read -r line < "$s"; } 2>/dev/null || continue
     set -- \${line##*) }
     [ "$3" = "$g" ] || continue
     [ "$1" = Z ] || return 0
@@ -70,7 +71,7 @@ const LIVENESS = `group_alive() {
 }
 pid_alive() {
   if [ ! -r /proc/self/stat ]; then ps -p "$1" -o stat= | grep -q '^[^Z ]'; return; fi
-  read -r line < "/proc/$1/stat" 2>/dev/null || return 1
+  { read -r line < "/proc/$1/stat"; } 2>/dev/null || return 1
   set -- \${line##*) }
   [ "$1" != Z ]
 }`;
@@ -174,62 +175,275 @@ function envScript(env: Record<string, string> = {}): string {
     .join("\n");
 }
 
+export type JobReadOptions = {
+  offset?: number;
+  limit?: number;
+  tailBytes?: number;
+  waitMs?: number;
+};
+
+export type JobReadResult = {
+  state: JobState;
+  log: { bytes: Buffer; offset: number; totalBytes: number };
+};
+
+const MAX_LOG_READ_BYTES = 1024 * 1024;
+const INLINE_COMMAND_LIMIT = 64 * 1024;
+/** Cap one sandbox-side wait well below provider and API call timeouts. */
+export const MAX_SANDBOX_WAIT_MS = 10_000;
+
+function heredoc(target: string, content: string): string {
+  const tag = `__GITTERM_${randomBytes(6).toString("hex")}__`;
+  const body = content.endsWith("\n") ? content : `${content}\n`;
+  return `cat <<'${tag}' > ${target}\n${body}${tag}`;
+}
+
+export type PreparedJobStart = {
+  dir: string;
+  blaxel: boolean;
+  seconds: number;
+  stagedFiles: string[];
+  launchShell: string;
+  readyShell: string;
+};
+
+/**
+ * Uploads any secret env (and oversized command) as files, and returns the shell script
+ * that prepares the job dir, moves secrets to 0600, and launches the runner.
+ */
+export async function prepareJobStart(
+  backend: SandboxBackend,
+  sandboxId: string,
+  id: string,
+  input: JobStartInput,
+  readAfter?: JobReadOptions,
+): Promise<PreparedJobStart> {
+  const dir = jobDir(backend, id);
+  const seconds = Math.max(1, Math.ceil(input.timeoutMs / 1000));
+  const names = Object.keys(input.env ?? {});
+  const envText = envScript(input.env);
+  const inlineCommand = Buffer.byteLength(input.command) <= INLINE_COMMAND_LIMIT;
+  const stagedFiles: string[] = [];
+  const uploads: Array<Promise<void>> = [];
+  let envFile: string | undefined;
+  let commandFile: string | undefined;
+
+  // Values are written to a file and moved to 0600 inside the sandbox, never on a command line.
+  if (names.length) {
+    envFile = `${backend.home}/.gitterm-env-${id}`;
+    stagedFiles.push(envFile);
+    uploads.push(backend.writeFile(sandboxId, envFile, Buffer.from(envText)));
+  }
+  if (!inlineCommand) {
+    commandFile = `${backend.home}/.gitterm-cmd-${id}`;
+    stagedFiles.push(commandFile);
+    uploads.push(backend.writeFile(sandboxId, commandFile, Buffer.from(input.command)));
+  }
+  if (uploads.length) await Promise.all(uploads);
+
+  const blaxel = backend.identity.provider === "blaxel";
+  const runner = `sh runner.sh ${q(dir)} ${seconds} ${q(input.cwd)}`;
+  const readyShell =
+    'i=0; until [ -s runner.pid ]; do i=$((i+1)); [ $i -le 100 ] || { echo "the job runner did not start" >&2; exit 1; }; if [ $i -le 10 ]; then sleep 0.02; else sleep 0.1; fi; done';
+  const lines = [
+    "set -e",
+    `J=${q(dir)}`,
+    'mkdir -p "$J" && chmod 700 "$J"',
+    '[ ! -e "$J/started" ] || { echo "job already started" >&2; exit 17; }',
+    envFile
+      ? `mv ${q(envFile)} "$J/env.sh" && chmod 600 "$J/env.sh"`
+      : '(umask 077; : > "$J/env.sh")',
+    commandFile
+      ? `mv ${q(commandFile)} "$J/command.sh"`
+      : heredoc('"$J/command.sh"', input.command),
+    heredoc('"$J/runner.sh"', RUNNER),
+    ...(names.length
+      ? [
+          heredoc('"$J/secret-names"', `${names.join("\n")}\n`),
+          heredoc('"$J/redact.awk"', REDACT_AWK),
+        ]
+      : []),
+    'cd "$J"',
+    `${NOW} > started`,
+    ...(blaxel
+      ? [`exec ${runner}`]
+      : [
+          `nohup setsid ${runner} > /dev/null 2>&1 < /dev/null &`,
+          readyShell,
+          ...(readAfter ? [jobReadShell(dir, readAfter)] : ["echo started"]),
+        ]),
+  ];
+  return { dir, blaxel, seconds, stagedFiles, launchShell: lines.join("\n"), readyShell };
+}
+
+export async function cleanupStagedJobFiles(
+  backend: SandboxBackend,
+  sandboxId: string,
+  files: string[],
+): Promise<void> {
+  if (!files.length) return;
+  await backend
+    .run(sandboxId, `rm -f ${files.map(q).join(" ")}`, { timeoutMs: 15_000 })
+    .catch(() => {});
+}
+
 export async function startJob(
   backend: SandboxBackend,
   sandboxId: string,
   id: string,
   input: JobStartInput,
-): Promise<void> {
-  const dir = jobDir(backend, id);
-  const seconds = Math.max(1, Math.ceil(input.timeoutMs / 1000));
-  const prepared = await backend.run(
-    sandboxId,
-    `mkdir -p ${q(dir)} && chmod 700 ${q(dir)} && [ ! -e ${q(`${dir}/started`)} ]`,
-    { timeoutMs: 30_000 },
-  );
-  if (prepared.exitCode !== 0) throw new Error(`Could not prepare job ${id} in the sandbox`);
-  // Values are written to a 0600 file inside the sandbox, not passed on a command line.
-  // The files are independent, so they upload in parallel; on exe.dev each write takes ~2 s.
-  const names = Object.keys(input.env ?? {});
-  const files: Record<string, string> = {
-    "env.sh": envScript(input.env),
-    "command.sh": input.command,
-    "runner.sh": RUNNER,
-  };
-  if (names.length) {
-    files["secret-names"] = `${names.join("\n")}\n`;
-    files["redact.awk"] = REDACT_AWK;
+  readAfter?: JobReadOptions,
+): Promise<JobReadResult | null> {
+  const prepared = await prepareJobStart(backend, sandboxId, id, input, readAfter);
+  try {
+    const launched = await backend.run(
+      sandboxId,
+      prepared.launchShell,
+      prepared.blaxel ? { jobTimeoutSeconds: prepared.seconds + 30 } : { timeoutMs: 45_000 },
+    );
+    if (launched.exitCode !== 0)
+      throw new Error(`Could not start the job in the sandbox (exit ${launched.exitCode})`);
+    if (prepared.blaxel) {
+      const ready = await backend.run(sandboxId, prepared.readyShell, {
+        cwd: prepared.dir,
+        timeoutMs: 30_000,
+      });
+      if (ready.exitCode !== 0) throw new Error("The job runner did not start");
+      return null;
+    }
+    return readAfter ? parseJobRead(id, launched.stdout) : null;
+  } catch (error) {
+    await cleanupStagedJobFiles(backend, sandboxId, prepared.stagedFiles);
+    throw error;
   }
-  await Promise.all(
-    Object.entries(files).map(([name, text]) =>
-      backend.writeFile(sandboxId, `${dir}/${name}`, Buffer.from(text)),
-    ),
+}
+
+function parseJobStateValues(
+  id: string,
+  stdout: string,
+): {
+  values: Record<string, string>;
+  state: JobState | null;
+} {
+  const values = Object.fromEntries(
+    stdout
+      .split("\n")
+      .filter((line) => line.includes("="))
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).trim()]),
   );
-  // Blaxel must own the runner process to keep the VM awake for the job.
-  const blaxel = backend.identity.provider === "blaxel";
-  const runner = `sh runner.sh ${q(dir)} ${seconds} ${q(input.cwd)}`;
-  const ready = `i=0; until [ -s runner.pid ]; do i=$((i+1)); [ $i -le 100 ] || { echo "the job runner did not start" >&2; exit 1; }; sleep 0.1; done`;
-  const launched = await backend.run(
-    sandboxId,
-    [
-      `set -e`,
-      `cd ${q(dir)}`,
-      `chmod 600 env.sh`,
-      `[ ! -e started ] || { echo "job already started" >&2; exit 17; }`,
-      `${NOW} > started`,
-      blaxel
-        ? `exec ${runner}`
-        : `nohup setsid ${runner} > /dev/null 2>&1 < /dev/null &\n${ready}\necho started`,
-    ].join("\n"),
-    blaxel ? { jobTimeoutSeconds: seconds + 30 } : { timeoutMs: 30_000 },
-  );
-  if (launched.exitCode !== 0)
-    throw new Error(`Could not start the job in the sandbox (exit ${launched.exitCode})`);
-  if (
-    blaxel &&
-    (await backend.run(sandboxId, ready, { cwd: dir, timeoutMs: 30_000 })).exitCode !== 0
-  )
-    throw new Error("The job runner did not start");
+  if (values.missing) return { values, state: null };
+  const exitCode = values.exit ? Number(values.exit) : null;
+  const status: JobStatus =
+    exitCode !== null
+      ? values.cancelled
+        ? "cancelled"
+        : values.timed_out
+          ? "timed_out"
+          : exitCode === 0
+            ? "succeeded"
+            : "failed"
+      : values.runner_alive
+        ? "running"
+        : // The runner is gone without recording an exit, e.g. the sandbox restarted.
+          "lost";
+  const oomKilled = status === "failed" && (Boolean(values.oom) || exitCode === 137);
+  return {
+    values,
+    state: {
+      id,
+      status,
+      exitCode,
+      ...(oomKilled ? { oomKilled: true } : {}),
+      startedAt: values.started || null,
+      finishedAt: values.finished || null,
+      processAlive: Boolean(values.group_alive),
+      logBytes: Number(values.log_bytes) || 0,
+    },
+  };
+}
+
+export function jobReadShell(dir: string, options: JobReadOptions = {}): string {
+  const limit = Math.min(options.limit ?? options.tailBytes ?? 8 * 1024, MAX_LOG_READ_BYTES);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LOG_READ_BYTES)
+    throw new Error("Log reads are limited to 1 MiB");
+  if (options.offset !== undefined && (!Number.isSafeInteger(options.offset) || options.offset < 0))
+    throw new Error("Invalid log offset");
+  const waitMs = Math.min(Math.max(0, Math.round(options.waitMs ?? 0)), MAX_SANDBOX_WAIT_MS);
+  const fastTicks = Math.min(10, Math.ceil(waitMs / 50));
+  const slowTicks = waitMs > 500 ? Math.ceil((waitMs - 500) / 100) : 0;
+  const maxTicks = fastTicks + slowTicks;
+  const waitLines =
+    maxTicks > 0
+      ? [
+          `_t=0`,
+          `while [ "$_t" -lt ${maxTicks} ]; do`,
+          `  [ -e "$J/exit" ] && break`,
+          ...(options.offset !== undefined
+            ? [
+                `  _lb=$(wc -c < "$J/output.log" 2>/dev/null || echo 0)`,
+                // Steady output then comes in batches, not in a call for every line.
+                `  [ "$((_lb + 0))" -gt ${options.offset} ] && { ${options.offset ? '[ -e "$J/exit" ] || sleep 0.25; ' : ""}break; }`,
+              ]
+            : []),
+          `  if [ "$((_t % 10))" -eq 0 ]; then _r=$(cat "$J/runner.pid" 2>/dev/null || true); [ -n "$_r" ] && ! pid_alive "$_r" && break; fi`,
+          `  if [ "$_t" -lt ${fastTicks} ]; then sleep 0.05; else sleep 0.1; fi`,
+          `  _t=$((_t + 1))`,
+          `done`,
+        ]
+      : [];
+  const offsetLine =
+    options.offset !== undefined
+      ? `OFF=${options.offset}`
+      : `if [ "$LOG_BYTES" -gt ${limit} ]; then OFF=$((LOG_BYTES - ${limit})); else OFF=0; fi`;
+  return [
+    LIVENESS,
+    `J=${q(dir)}`,
+    `[ -e "$J/started" ] || { echo missing=1; exit 0; }`,
+    ...waitLines,
+    // Check runner liveness before exit, then exit before log size so a finished job never misses trailing bytes.
+    `R=$(cat "$J/runner.pid" 2>/dev/null || true)`,
+    `[ -z "$R" ] || ! pid_alive "$R" || echo runner_alive=1`,
+    `echo "started=$(cat "$J/started")"`,
+    `echo "finished=$(cat "$J/finished" 2>/dev/null)"`,
+    `echo "exit=$(cat "$J/exit" 2>/dev/null)"`,
+    `[ ! -e "$J/cancelled" ] || echo cancelled=1`,
+    `[ ! -e "$J/timed_out" ] || echo timed_out=1`,
+    `[ ! -e "$J/oom" ] || echo oom=1`,
+    `P=$(cat "$J/pgid" 2>/dev/null || true)`,
+    `[ -z "$P" ] || ! group_alive "$P" || echo group_alive=1`,
+    `LOG_BYTES=$(wc -c < "$J/output.log" 2>/dev/null || echo 0)`,
+    `LOG_BYTES=$((LOG_BYTES + 0))`,
+    offsetLine,
+    `echo "offset=$OFF"`,
+    `echo "log_bytes=$LOG_BYTES"`,
+    `if [ "$LOG_BYTES" -gt "$OFF" ]; then printf 'log_gz='; tail -c "+$((OFF + 1))" "$J/output.log" 2>/dev/null | head -c ${limit} | gzip -c | base64 | tr -d '\\n'; echo; fi`,
+  ].join("\n");
+}
+
+export function parseJobRead(id: string, stdout: string): JobReadResult | null {
+  const { values, state } = parseJobStateValues(id, stdout);
+  if (!state) return null;
+  const offset = Number(values.offset) || 0;
+  const bytes = values.log_gz ? gunzipSync(Buffer.from(values.log_gz, "base64")) : Buffer.alloc(0);
+  const totalBytes = Math.max(state.logBytes, offset + bytes.byteLength);
+  state.logBytes = totalBytes;
+  return { state, log: { bytes, offset, totalBytes } };
+}
+
+/** Reads job state and a slice of its output log in one round trip. */
+export async function readJob(
+  backend: SandboxBackend,
+  sandboxId: string,
+  id: string,
+  options: JobReadOptions = {},
+): Promise<JobReadResult | null> {
+  const dir = jobDir(backend, id);
+  const waitMs = Math.min(Math.max(0, Math.round(options.waitMs ?? 0)), MAX_SANDBOX_WAIT_MS);
+  const result = await backend.run(sandboxId, jobReadShell(dir, options), {
+    timeoutMs: Math.max(30_000, waitMs + 20_000),
+  });
+  if (result.exitCode !== 0) throw new Error("Could not read job state from the sandbox");
+  return parseJobRead(id, result.stdout);
 }
 
 export async function readJobState(
@@ -261,58 +475,7 @@ export async function readJobState(
     { timeoutMs: 30_000 },
   );
   if (result.exitCode !== 0) throw new Error("Could not read job state from the sandbox");
-  const values = Object.fromEntries(
-    result.stdout
-      .split("\n")
-      .filter((line) => line.includes("="))
-      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).trim()]),
-  );
-  if (values.missing) return null;
-  const exitCode = values.exit ? Number(values.exit) : null;
-  const status: JobStatus =
-    exitCode !== null
-      ? values.cancelled
-        ? "cancelled"
-        : values.timed_out
-          ? "timed_out"
-          : exitCode === 0
-            ? "succeeded"
-            : "failed"
-      : values.runner_alive
-        ? "running"
-        : // The runner is gone without recording an exit, e.g. the sandbox restarted.
-          "lost";
-  const oomKilled = status === "failed" && (Boolean(values.oom) || exitCode === 137);
-  return {
-    id,
-    status,
-    exitCode,
-    ...(oomKilled ? { oomKilled: true } : {}),
-    startedAt: values.started || null,
-    finishedAt: values.finished || null,
-    processAlive: Boolean(values.group_alive),
-    logBytes: Number(values.log_bytes) || 0,
-  };
-}
-
-/** Reads `limit` bytes of combined stdout/stderr starting at `offset`. */
-export async function readJobLog(
-  backend: SandboxBackend,
-  sandboxId: string,
-  id: string,
-  offset: number,
-  limit: number,
-): Promise<Buffer> {
-  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid log offset");
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1024 * 1024)
-    throw new Error("Log reads are limited to 1 MiB");
-  const result = await backend.run(
-    sandboxId,
-    `tail -c +${offset + 1} ${q(`${jobDir(backend, id)}/output.log`)} 2>/dev/null | head -c ${limit} | base64 | tr -d '\\n'`,
-    { timeoutMs: 30_000 },
-  );
-  if (result.exitCode !== 0) throw new Error("Could not read the job log");
-  return Buffer.from(result.stdout.trim(), "base64");
+  return parseJobStateValues(id, result.stdout).state;
 }
 
 /** Signals the job's process group: TERM, then KILL after `graceSeconds`. */

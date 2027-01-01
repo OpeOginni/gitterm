@@ -105,7 +105,7 @@ for (const [kind, createBackend] of Object.entries(backends))
       expect(result.state.status).toBe("succeeded");
     }, 60_000);
 
-    test("a directory replaced by a file syncs", async () => {
+    test("a directory replaced by a file syncs, and a file replaced by a folder syncs", async () => {
       await mkdir(path.join(repo, "lib"));
       await writeFile(path.join(repo, "lib", "util.js"), "module.exports = 1;\n");
       await client.sync(sandbox, await captureSource(repo));
@@ -114,7 +114,19 @@ for (const [kind, createBackend] of Object.entries(backends))
       await client.sync(sandbox, await captureSource(repo));
       const result = await client.exec(sandbox, { command: "cat lib", waitMs: 30_000 });
       expect(result.log.text).toBe("now a file\n");
+      // Replace the file back with a folder and verify folded sync+exec restores sandbox edits too.
       await rm(path.join(repo, "lib"));
+      await mkdir(path.join(repo, "lib"));
+      await writeFile(path.join(repo, "lib", "index.js"), "module.exports = 2;\n");
+      await client.exec(sandbox, { command: "echo tampered > answer.js", waitMs: 30_000 });
+      const folded = await client.exec(sandbox, {
+        source: await captureSource(repo),
+        command: "cat lib/index.js && cat answer.js",
+        waitMs: 30_000,
+      });
+      expect(folded.state.status).toBe("succeeded");
+      expect(folded.log.text).toBe("module.exports = 2;\nmodule.exports = 42;\n");
+      await rm(path.join(repo, "lib"), { recursive: true });
     }, 60_000);
 
     test("two clients syncing the same checkout at once both succeed", async () => {
@@ -342,7 +354,7 @@ for (const [kind, createBackend] of Object.entries(backends))
       expect(job.state).toMatchObject({ status: "succeeded", processAlive: false });
       const count = await client.exec(sandbox, {
         command:
-          "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -c '^sleep 600' || true",
+          "for p in /proc/[0-9]*; do { tr '\\0' ' ' < $p/cmdline; } 2>/dev/null; echo; done | grep -c '^sleep 600' || true",
         waitMs: 30_000,
       });
       expect(count.log.text.trim()).toBe("0");

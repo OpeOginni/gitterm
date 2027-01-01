@@ -12,10 +12,15 @@ import { applyArtifact, fetchArtifact, type FetchedArtifact } from "./artifacts.
 import {
   redactablePieces,
   cancelJob,
+  cleanupStagedJobFiles,
   newJobId,
-  readJobLog,
+  parseJobRead,
+  prepareJobStart,
+  readJob,
   readJobState,
   startJob,
+  type JobReadOptions,
+  type JobReadResult,
   type JobState,
 } from "./jobs.js";
 import {
@@ -37,7 +42,7 @@ import {
 } from "./store.js";
 
 export type SandboxLimits = {
-  /** Live sandboxes per account. */
+  /** Sandboxes running at once per account. Paused ones don't count: they aren't billed. */
   maxSandboxes: number;
   maxLifetimeMinutes: number;
   defaultLifetimeMinutes: number;
@@ -76,6 +81,14 @@ export type SandboxExecOptions = {
   env?: Record<string, string>;
   /** Wait up to this long for completion before returning a running job. */
   waitMs?: number;
+  /** Log read offset for the initial view (defaults to tail). */
+  offset?: number;
+  /** Log read byte limit for the initial view (max 1 MiB). */
+  limit?: number;
+  /** Sync this checkout snapshot before starting the job, folded into the same round trip. */
+  source?: CapturedSource;
+  /** Called with the job id before remote launch/wait begins, so callers can cancel on Ctrl-C. */
+  onStart?: (jobId: string) => void;
   /** The conversation that started the job; saved so it can be told when the job finishes. */
   sessionId?: string;
 };
@@ -157,6 +170,17 @@ export function createSandboxClient(options: {
   const limits = { ...DEFAULT_SANDBOX_LIMITS, ...options.limits };
   // Values passed in this process, redacted from any output it returns.
   const secrets = new Set<string>();
+  // Sandboxes confirmed running in this client within the last few seconds, avoiding back-to-back get() checks.
+  const RECENT_RUNNING_MS = 10_000;
+  const recentlyRunning = new Map<string, number>();
+  const markRunning = (id: string, state: SandboxInfo["state"]) => {
+    if (state === "running") recentlyRunning.set(id, Date.now());
+    else recentlyRunning.delete(id);
+  };
+  const isRecentlyRunning = (id: string) => {
+    const at = recentlyRunning.get(id);
+    return at !== undefined && Date.now() - at < RECENT_RUNNING_MS;
+  };
 
   /** A reference from another mode or account is an error, never a fallback. */
   function assertRef(ref: SandboxRef) {
@@ -208,6 +232,7 @@ export function createSandboxClient(options: {
   async function load(ref: SandboxRef): Promise<SandboxRecord> {
     assertRef(ref);
     const info = await backend.get(ref.id);
+    markRunning(ref.id, info.state);
     // Never start tracking a sandbox this account cannot see.
     const stored = await store.update(ref, applyInfo(info), () =>
       info.state === "terminated" ? null : recordFrom(info, null),
@@ -263,21 +288,25 @@ export function createSandboxClient(options: {
     return record;
   }
 
-  async function view(
+  /** Uses the stored record when this client confirmed it running seconds ago; otherwise checks. */
+  async function runningFast(
+    ref: SandboxRef,
+    use: "sync" | "other" = "other",
+  ): Promise<{ record: SandboxRecord; cached: boolean }> {
+    assertRef(ref);
+    if (isRecentlyRunning(ref.id)) {
+      const stored = await store.get(ref);
+      if (stored && stored.state === "running") return { record: stored, cached: true };
+    }
+    return { record: await running(ref, use), cached: false };
+  }
+
+  async function buildView(
     record: SandboxRecord,
-    jobId: string,
-    read: { offset?: number; limit?: number; tailBytes?: number },
+    job: JobRecord,
+    result: JobReadResult,
   ): Promise<JobView> {
-    const job = record.jobs[jobId];
-    if (!job) throw new Error(`Unknown job ${jobId} for sandbox ${record.id}`);
-    const state = await readJobState(guest(record), record.id, jobId);
-    if (!state) throw new Error(`Job ${jobId} was not found in the sandbox`);
-    const limit = Math.min(read.limit ?? read.tailBytes ?? DEFAULT_LOG_TAIL_BYTES, 1024 * 1024);
-    const offset = read.offset ?? Math.max(0, state.logBytes - limit);
-    const bytes =
-      state.logBytes > offset
-        ? await readJobLog(guest(record), record.id, jobId, offset, limit)
-        : Buffer.alloc(0);
+    const { state, log } = result;
     const progress = {
       status: state.status,
       exitCode: state.exitCode,
@@ -286,19 +315,32 @@ export function createSandboxClient(options: {
     };
     Object.assign(job, progress);
     await store.update(record, (stored) => {
-      if (stored.jobs[jobId]) Object.assign(stored.jobs[jobId], progress);
+      const target = stored.jobs[job.id];
+      if (target) Object.assign(target, progress);
     });
     return {
       job,
       state,
       log: {
-        text: sanitizeOutput(bytes.toString("utf8"), [...secrets]),
-        offset,
-        nextOffset: offset + bytes.byteLength,
-        totalBytes: state.logBytes,
-        truncated: offset > 0 || offset + bytes.byteLength < state.logBytes,
+        text: sanitizeOutput(log.bytes.toString("utf8"), [...secrets]),
+        offset: log.offset,
+        nextOffset: log.offset + log.bytes.byteLength,
+        totalBytes: log.totalBytes,
+        truncated: log.offset > 0 || log.offset + log.bytes.byteLength < log.totalBytes,
       },
     };
+  }
+
+  async function view(
+    record: SandboxRecord,
+    jobId: string,
+    read: JobReadOptions,
+  ): Promise<JobView> {
+    const job = record.jobs[jobId];
+    if (!job) throw new Error(`Unknown job ${jobId} for sandbox ${record.id}`);
+    const result = await readJob(guest(record), record.id, jobId, read);
+    if (!result) throw new Error(`Job ${jobId} was not found in the sandbox`);
+    return buildView(record, job, result);
   }
 
   /** Starts a job. `maxMinutes` bounds its timeout: the job limit, or a preview's sandbox lifetime. */
@@ -307,20 +349,21 @@ export function createSandboxClient(options: {
     input: SandboxExecOptions,
     maxMinutes: number,
   ): Promise<JobView> {
-    const record = await running(ref);
+    const { record } = await runningFast(ref, input.source ? "sync" : "other");
     const timeoutMinutes = input.timeoutMinutes ?? Math.min(10, maxMinutes);
     if (!(timeoutMinutes > 0) || timeoutMinutes > maxMinutes)
       throw new Error(`Job timeout must be between 0 and ${maxMinutes} minutes`);
     for (const piece of redactablePieces(input.env)) secrets.add(piece);
     const id = newJobId();
     const cwd = resolveCwd(guest(record).home, input.cwd);
+    const snapshot = input.source?.snapshot ?? record.snapshot;
     const job: JobRecord = {
       id,
       command: input.command,
       cwd,
-      snapshotId: record.snapshot?.id ?? null,
-      snapshotDigest: record.snapshot?.digest ?? null,
-      snapshotRoot: record.snapshot?.root ?? null,
+      snapshotId: snapshot?.id ?? null,
+      snapshotDigest: snapshot?.digest ?? null,
+      snapshotRoot: snapshot?.root ?? null,
       status: "running",
       exitCode: null,
       startedAt: null,
@@ -329,17 +372,71 @@ export function createSandboxClient(options: {
       secretNames: Object.keys(input.env ?? {}),
       sessionId: input.sessionId ?? null,
     };
-    // Persist first so a crash after launch still leaves a reattachable record.
-    await store.update(record, (stored) => {
-      stored.jobs[id] = job;
-    });
-    await startJob(guest(record), ref.id, id, {
+    const readOpts: JobReadOptions = {
+      offset: input.offset,
+      limit: input.limit,
+      waitMs: input.waitMs,
+    };
+    const jobInput = {
       command: input.command,
       cwd,
       timeoutMs: job.timeoutMs,
       env: input.env,
+    };
+    const deadline = Date.now() + Math.max(0, input.waitMs ?? 0);
+    // Persist first so a crash after launch still leaves a reattachable record.
+    await store.update(record, (stored) => {
+      stored.jobs[id] = job;
     });
-    return api.wait(ref, id, input.waitMs ?? 0);
+    input.onStart?.(id);
+
+    let initial: JobReadResult | null = null;
+    const target = guest(record);
+    if (input.source && target.identity.provider !== "blaxel") {
+      await store.putSnapshot(input.source.snapshot);
+      const base = record.snapshot?.root
+        ? await store.getSnapshot(record.snapshot.id, record.snapshot.root)
+        : null;
+      const prepared = await prepareJobStart(target, ref.id, id, jobInput, readOpts);
+      try {
+        const synced = await uploadSource(
+          target,
+          ref.id,
+          input.source,
+          base && base.digest === record.snapshot?.digest ? base : undefined,
+          prepared.launchShell,
+        );
+        await store.update(record, (stored) => {
+          stored.snapshot = {
+            id: input.source!.snapshot.id,
+            digest: synced.digest,
+            root: input.source!.snapshot.root,
+            syncedAt: new Date().toISOString(),
+          };
+        });
+        initial = parseJobRead(id, synced.stdout ?? "");
+      } catch (error) {
+        recentlyRunning.delete(ref.id);
+        await cleanupStagedJobFiles(target, ref.id, prepared.stagedFiles);
+        throw error;
+      }
+    } else {
+      if (input.source) await api.sync(ref, input.source);
+      try {
+        initial = await startJob(target, ref.id, id, jobInput, readOpts);
+      } catch (error) {
+        recentlyRunning.delete(ref.id);
+        throw error;
+      }
+    }
+
+    if (initial) {
+      const initialView = await buildView(record, job, initial);
+      const hasNewOutput = input.offset !== undefined && initialView.log.nextOffset > input.offset;
+      if (initialView.state.status !== "running" || hasNewOutput || Date.now() >= deadline)
+        return initialView;
+    }
+    return api.wait(ref, id, Math.max(0, deadline - Date.now()));
   }
 
   const recordedMachine = async (snapshotId: string) =>
@@ -413,6 +510,7 @@ export function createSandboxClient(options: {
         );
         if (prepared.exitCode !== 0)
           throw new Error("Could not prepare the sandbox project directory");
+        markRunning(info.id, info.state);
       } catch (error) {
         // An untracked or unusable sandbox would bill until it expires; remove it instead.
         await backend.destroy(info.id).catch(() => {});
@@ -451,7 +549,15 @@ export function createSandboxClient(options: {
     async sync(ref: SandboxRef, captured: CapturedSource) {
       const record = await running(ref, "sync");
       await store.putSnapshot(captured.snapshot);
-      const result = await uploadSource(guest(record), ref.id, captured);
+      const base = record.snapshot?.root
+        ? await store.getSnapshot(record.snapshot.id, record.snapshot.root)
+        : null;
+      const result = await uploadSource(
+        guest(record),
+        ref.id,
+        captured,
+        base && base.digest === record.snapshot?.digest ? base : undefined,
+      );
       await store.update(record, (stored) => {
         stored.snapshot = {
           id: captured.snapshot.id,
@@ -474,18 +580,25 @@ export function createSandboxClient(options: {
     ): Promise<JobView> {
       const deadline = Date.now() + Math.max(0, waitMs);
       while (true) {
-        const result = await view(await running(ref), jobId, read);
+        const started = Date.now();
+        const remaining = Math.max(0, deadline - started);
+        const result = await api.job(ref, jobId, { ...read, waitMs: remaining });
         if (result.state.status !== "running" || Date.now() >= deadline) return result;
-        await sleep(Math.min(2_000, Math.max(250, deadline - Date.now())));
+        // Guard against tight loops when a mocked backend returns without waiting.
+        if (Date.now() - started < 200)
+          await sleep(Math.min(250, Math.max(1, deadline - Date.now())));
       }
     },
 
-    async job(
-      ref: SandboxRef,
-      jobId: string,
-      read: { offset?: number; limit?: number; tailBytes?: number } = {},
-    ) {
-      return view(await running(ref), jobId, read);
+    async job(ref: SandboxRef, jobId: string, read: JobReadOptions = {}) {
+      const { record, cached } = await runningFast(ref);
+      try {
+        return await view(record, jobId, read);
+      } catch (error) {
+        if (!cached) throw error;
+        recentlyRunning.delete(ref.id);
+        return view(await running(ref), jobId, read);
+      }
     },
 
     async cancel(ref: SandboxRef, jobId: string): Promise<JobView> {
@@ -713,6 +826,7 @@ export function createSandboxClient(options: {
       const record = await settled(ref);
       if (record.state === "paused") return record;
       if (record.state !== "running") throw new Error(`Sandbox ${ref.id} is ${record.state}.`);
+      recentlyRunning.delete(ref.id);
       await backend.pause(ref.id);
       return load(ref);
     },
@@ -804,6 +918,7 @@ export function createSandboxClient(options: {
         ref.id,
         setupSnapshotName(input.label, project),
       );
+      recentlyRunning.delete(ref.id);
       const record: SetupSnapshotRecord = {
         ...identity,
         snapshotId,
@@ -842,6 +957,7 @@ export function createSandboxClient(options: {
     /** Deletes the sandbox and confirms with the provider that it is gone. */
     async destroy(ref: SandboxRef): Promise<SandboxRecord> {
       assertRef(ref);
+      recentlyRunning.delete(ref.id);
       await backend.destroy(ref.id);
       // Some providers accept a deletion and finish it later; wait for it, within a bound.
       let info = await backend.get(ref.id);
