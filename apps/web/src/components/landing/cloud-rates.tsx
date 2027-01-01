@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isBillingEnabled } from "@gitterm/env/web";
 import { authClient } from "@/lib/auth-client";
-import { trpc } from "@/utils/trpc";
+import { queryClient, trpc } from "@/utils/trpc";
 import { Band, SectionHead, Wrap } from "@/components/site/section";
 import { Mark } from "@/components/site/mark";
 import { cn } from "@/lib/utils";
@@ -43,6 +43,7 @@ function useRates(initial: Rate[] = []) {
       enabled: isBillingEnabled(),
       ...(initial.length ? { initialData: initial } : {}),
     }),
+    queryClient,
   );
   return hydrated ? (data ?? initial) : initial;
 }

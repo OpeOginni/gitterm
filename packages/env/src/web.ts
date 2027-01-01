@@ -5,51 +5,63 @@
  *   import env from '@gitterm/env/web';
  */
 
-import {
-  z,
-  parseEnv,
-  optional,
-  nodeEnv,
-  boolWithDefault,
-  routingMode,
-  deploymentMode,
-} from "./index";
+/** One of `values`. The Docker build's `__NAME__` placeholder, filled in at start, counts as unset. */
+function oneOf<const T extends string>(name: string, value: string | undefined, values: T[]): T {
+  if (value === undefined || value === `__${name}__`) return values[0]!;
+  if (!values.includes(value as T))
+    throw new Error(`${name} must be ${values.join(" or ")}, not "${value}"`);
+  return value as T;
+}
 
-const routingModeWithBuildPlaceholder = z.preprocess(
-  (value) => (value === "__NEXT_PUBLIC_ROUTING_MODE__" ? "path" : value),
-  routingMode,
-);
-const deploymentModeWithBuildPlaceholder = z.preprocess(
-  (value) => (value === "__NEXT_PUBLIC_DEPLOYMENT_MODE__" ? "self-hosted" : value),
-  deploymentMode,
-);
+const flag = (value: string | undefined, unset: boolean) =>
+  value === undefined ? unset : value === "true";
 
-const schema = z.object({
-  NODE_ENV: nodeEnv,
+type Raw = Partial<
+  Record<
+    | "NEXT_PUBLIC_DEPLOYMENT_MODE"
+    | "NEXT_PUBLIC_ENABLE_BILLING"
+    | "NEXT_PUBLIC_ENABLE_EMAIL_AUTH"
+    | "NEXT_PUBLIC_ENABLE_GITHUB_AUTH"
+    | "NEXT_PUBLIC_BASE_DOMAIN"
+    | "NEXT_PUBLIC_ROUTING_MODE"
+    | "NEXT_PUBLIC_SERVER_URL"
+    | "NEXT_PUBLIC_AUTH_URL"
+    | "NEXT_PUBLIC_LISTENER_URL"
+    | "NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY"
+    | "NEXT_PUBLIC_POSTHOG_KEY"
+    | "NEXT_PUBLIC_POSTHOG_HOST",
+    string
+  >
+>;
 
-  // Self-hosted auth is fixed to email; managed deployments can use the flags below.
-  NEXT_PUBLIC_DEPLOYMENT_MODE: deploymentModeWithBuildPlaceholder,
-  NEXT_PUBLIC_ENABLE_BILLING: boolWithDefault(false),
-  NEXT_PUBLIC_ENABLE_EMAIL_AUTH: boolWithDefault(false),
-  NEXT_PUBLIC_ENABLE_GITHUB_AUTH: boolWithDefault(true),
-  NEXT_PUBLIC_BASE_DOMAIN: z.string().default("gitterm.dev"),
-  NEXT_PUBLIC_ROUTING_MODE: routingModeWithBuildPlaceholder,
-  NEXT_PUBLIC_SERVER_URL: optional,
-  NEXT_PUBLIC_AUTH_URL: optional,
-  NEXT_PUBLIC_LISTENER_URL: optional,
-  NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: optional,
-  NEXT_PUBLIC_POSTHOG_KEY: optional,
-  NEXT_PUBLIC_POSTHOG_HOST: optional,
-});
+/** By hand rather than with zod, which every page of the site would have to download. */
+export function parseWebEnv(raw: Raw) {
+  return {
+    ...raw,
+    // Self-hosted auth is fixed to email; managed deployments can use the flags below.
+    NEXT_PUBLIC_DEPLOYMENT_MODE: oneOf(
+      "NEXT_PUBLIC_DEPLOYMENT_MODE",
+      raw.NEXT_PUBLIC_DEPLOYMENT_MODE,
+      ["self-hosted", "managed"],
+    ),
+    NEXT_PUBLIC_ROUTING_MODE: oneOf("NEXT_PUBLIC_ROUTING_MODE", raw.NEXT_PUBLIC_ROUTING_MODE, [
+      "path",
+      "subdomain",
+    ]),
+    NEXT_PUBLIC_ENABLE_BILLING: flag(raw.NEXT_PUBLIC_ENABLE_BILLING, false),
+    NEXT_PUBLIC_ENABLE_EMAIL_AUTH: flag(raw.NEXT_PUBLIC_ENABLE_EMAIL_AUTH, false),
+    NEXT_PUBLIC_ENABLE_GITHUB_AUTH: flag(raw.NEXT_PUBLIC_ENABLE_GITHUB_AUTH, true),
+    NEXT_PUBLIC_BASE_DOMAIN: raw.NEXT_PUBLIC_BASE_DOMAIN ?? "gitterm.dev",
+  };
+}
 
-export type WebEnv = z.infer<typeof schema>;
+export type WebEnv = ReturnType<typeof parseWebEnv>;
 
 // IMPORTANT (Next.js):
 // In the browser bundle, Next only inlines env vars when accessed directly via
 // `process.env.NEXT_PUBLIC_*`. Iterating/reading the whole `process.env` object
 // will not include these keys. Build an explicit env object so values are inlined.
-const rawEnv: Record<string, string | undefined> = {
-  NODE_ENV: process.env.NODE_ENV,
+const env = parseWebEnv({
   NEXT_PUBLIC_DEPLOYMENT_MODE: process.env.NEXT_PUBLIC_DEPLOYMENT_MODE,
   NEXT_PUBLIC_ENABLE_BILLING: process.env.NEXT_PUBLIC_ENABLE_BILLING,
   NEXT_PUBLIC_ENABLE_EMAIL_AUTH: process.env.NEXT_PUBLIC_ENABLE_EMAIL_AUTH,
@@ -62,9 +74,7 @@ const rawEnv: Record<string, string | undefined> = {
   NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY,
   NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
   NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
-};
-
-const env = parseEnv(schema, rawEnv);
+});
 export default env;
 
 export const isBillingEnabled = () => env.NEXT_PUBLIC_ENABLE_BILLING;
@@ -74,5 +84,3 @@ export const isEmailAuthEnabled = (config: WebEnv = env) =>
   config.NEXT_PUBLIC_DEPLOYMENT_MODE === "self-hosted" || config.NEXT_PUBLIC_ENABLE_EMAIL_AUTH;
 export const isGitHubAuthEnabled = (config: WebEnv = env) =>
   config.NEXT_PUBLIC_DEPLOYMENT_MODE === "managed" && config.NEXT_PUBLIC_ENABLE_GITHUB_AUTH;
-
-export { schema as webEnvSchema };
