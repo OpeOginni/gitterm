@@ -180,7 +180,7 @@ import {
   resolveWorkspaceSetupCommands,
   withWorkspaceSetupPort,
 } from "../../service/workspace-setup";
-import { resolveCustomWorkspaceImage } from "../../service/workspace-image";
+import { resolveCustomWorkspaceImage, withCustomImage } from "../../service/workspace-image";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { workspaceModelsSchema } from "@gitterm/schema/workspace-models";
 import { getModelProviderDefinition } from "@gitterm/schema/model-providers";
@@ -3555,12 +3555,13 @@ export const workspaceRouter = router({
             providerImageId = resolvedImage.reference;
             customImage = resolvedImage.reference;
           } else {
-            imageProviderMetadata = {
-              ...imageProviderMetadata,
-              e2b: { templateId: resolvedImage.templateId },
-            };
             customImage = resolvedImage.templateId;
           }
+          imageProviderMetadata = withCustomImage(
+            imageProviderMetadata,
+            providerKey,
+            resolvedImage,
+          );
         }
 
         const candidateSnapshot = await snapshotLookup;
@@ -3685,6 +3686,7 @@ export const workspaceRouter = router({
             userId,
             imageId: providerImageId,
             imageProviderMetadata,
+            customImage,
             awsTaskRoleArn,
             subdomain,
             repositoryUrl: input.repo,
