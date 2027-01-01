@@ -136,7 +136,8 @@ function buildSession(id: string, turns: number, assistant: number, bytes: numbe
 function opencode(url: URL): Response | null {
   const path = url.pathname;
   if (path === "/api/session/active") return Response.json({ data: {} });
-  const match = path.match(/^\/api\/session\/([^/]+)(?:\/(message|permission|form))?$/);
+  if (path === "/api/experimental/job") return Response.json({ data: [] });
+  const match = path.match(/^\/api\/session\/([^/]+)(?:\/(message|permission|form|inbox))?$/);
   if (!match) return null;
   const session = sessions.get(match[1]!);
   if (!session) return Response.json({ _tag: "NotFound" }, { status: 404 });
