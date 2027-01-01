@@ -76,7 +76,9 @@ It is off by default. Once on, your agent keeps typing `npm test` as usual, and 
 
 Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
 
-- **Only tests, linters and type checks** in JavaScript and Rust projects are sent. Builds stay here, because the files they write would stay in the sandbox. So does anything that changes files, such as `--fix`, or uses a local address.
+- **Only tests, linters and type checks** in JavaScript and Rust projects are sent. Builds stay here, because the files they write would stay in the sandbox. So does anything that changes files, such as `--fix`, a test script that builds first, or uses a local address.
+- **Commands with secrets stay here**, such as `API_TOKEN=… npm test`. Only common variables like `CI` and `NODE_ENV` are sent.
+- **Your approval covers only these runs.** Other sandbox steps still ask, and `gitterm sandbox auto off` takes it back.
 - **It never stops your agent to ask.** When it can't use a sandbox, for example past the monthly limit, the command runs here and says why.
 - The sandbox has no `.env` files or local services. `GITTERM_LOCAL=1` before a command keeps it here, and `gitterm project disable sandbox` keeps a whole project here.
 - For Claude Code it adds hooks to `~/.claude/settings.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.

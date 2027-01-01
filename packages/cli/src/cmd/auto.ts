@@ -13,7 +13,7 @@ import {
 import { describeSandboxAccount, resolveSandboxAccount } from "@gitterm/sdk/sandbox";
 import { confirm, handleError, printJson } from "../ui.js";
 import { onPath } from "./move.js";
-import { allowEverywhere, loadSettings, type Approval, type Common } from "./sandbox.js";
+import { loadSettings, type Approval, type Common } from "./sandbox.js";
 
 /** What a shell tool may run: Claude Code's default limit cuts a first run short. */
 const RUN_TIMEOUT_MS = 600_000;
@@ -78,6 +78,7 @@ export async function setClaudeHooks(on: boolean, env: NodeJS.ProcessEnv = proce
     if (error.code === "ENOENT") return "{}";
     throw error;
   });
+  if (!on && !IS_HOOK.test(text)) return;
   let settings: ClaudeSettings;
   try {
     settings = JSON.parse(text);
@@ -86,9 +87,11 @@ export async function setClaudeHooks(on: boolean, env: NodeJS.ProcessEnv = proce
   }
   const hooks = { ...settings.hooks };
   for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
-    const others = (hooks[event] ?? []).filter(
-      (group) => !group.hooks?.some((hook) => IS_HOOK.test(hook.command ?? "")),
-    );
+    const others = (hooks[event] ?? []).flatMap((group) => {
+      const kept = group.hooks?.filter(({ command }) => !IS_HOOK.test(command ?? ""));
+      if (kept?.length === group.hooks?.length) return [group];
+      return kept?.length ? [{ ...group, hooks: kept }] : [];
+    });
     const ours = {
       matcher: "Bash",
       hooks: [
@@ -104,11 +107,15 @@ export async function setClaudeHooks(on: boolean, env: NodeJS.ProcessEnv = proce
   await writeFile(file, `${next}\n`);
 }
 
-/** Asks once to send files without asking again. `--yes` is the user's answer from elsewhere. */
-async function allowSending(args: Common & Approval) {
+/**
+ * Asks once to send files without asking again, and returns what was approved. `--yes` is the
+ * user's answer from elsewhere.
+ */
+async function askToSend(args: Common & Approval): Promise<string | undefined> {
   const account = await resolveSandboxAccount(await loadSettings(), args.account);
   const scope = `${account.name}/${ACCOUNT_DEFAULT}`;
-  if (projectApproves(computerSettings(), scope)) return;
+  const computer = computerSettings();
+  if (computer.autoApproved === scope || projectApproves(computer, scope)) return undefined;
   const question = `Send tests and checks to a sandbox by themselves when this computer is busy or its disk is nearly full, in every project here? That sends the project's files, charged to ${describeSandboxAccount(account).chargedTo}.`;
   if (!args.yes) {
     if (args.json || !process.stdin.isTTY)
@@ -118,7 +125,7 @@ async function allowSending(args: Common & Approval) {
       );
     if (!(await confirm(question))) throw new Error("Not approved.");
   }
-  allowEverywhere(scope);
+  return scope;
 }
 
 /** `gitterm sandbox auto on|off`: whether agents' tests and checks are sent when this computer can't take them well. */
@@ -129,12 +136,13 @@ export async function runSandboxAuto(args: Common & Approval & { state?: string 
         throw new Error(
           "Your agents need the gitterm command first: npm install -g @gitterm/cli@latest",
         );
-      await allowSending(args);
+      const approved = await askToSend(args);
       await setClaudeHooks(true);
-      setAuto(true);
+      setAuto(true, approved);
     } else if (args.state === "off") {
-      await setClaudeHooks(false);
+      // First, so a hooks file that can't be changed doesn't keep it on.
       setAuto(false);
+      await setClaudeHooks(false);
     }
     const { auto } = computerSettings();
     if (args.json) return printJson({ auto });

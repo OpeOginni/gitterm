@@ -137,8 +137,10 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
  * Why an "Always" doesn't cover starting compute right now: this month's sandboxes have used up
  * the limit it came with. Null when it does.
  */
-async function overLimit(account: SandboxAccount): Promise<string | null> {
-  const { monthlyLimit } = computerSettings();
+async function overLimit(
+  account: SandboxAccount,
+  monthlyLimit: number | null | undefined,
+): Promise<string | null> {
   // The provider bills an account of the user's own, and GitTerm doesn't see what it costs.
   if (account.ownKey || monthlyLimit == null) return null;
   const { usedCents } = await account.client.sandboxes.spend().catch(() => {
@@ -164,10 +166,11 @@ export function allowEverywhere(scope: string) {
  * within. `--yes` approves once; `--always` and `--everywhere` also save the scope. Without a
  * terminal, a step that needs asking fails with NEEDS_APPROVAL, carrying the question, so an
  * agent or plugin asks the user. A command asks at most one question, so `--yes` answers only
- * what was asked.
+ * what was asked. `auto` is for what `gitterm sandbox auto` sent, which its own approval covers,
+ * always within a limit.
  */
 export async function approve(
-  args: Common & Approval,
+  args: Common & Approval & { auto?: boolean },
   question: string,
   scope?: string,
   account?: SandboxAccount,
@@ -182,9 +185,12 @@ export async function approve(
   else if (args.yes) return;
   if (
     scope &&
-    (projectApproves(projectSettings(root), scope) || projectApproves(computerSettings(), scope))
+    (projectApproves(projectSettings(root), scope) ||
+      projectApproves(computerSettings(), scope) ||
+      (args.auto && computerSettings().autoApproved === scope))
   ) {
-    const over = account && (await overLimit(account));
+    const { monthlyLimit = args.auto ? DEFAULT_MONTHLY_LIMIT : undefined } = computerSettings();
+    const over = account && (await overLimit(account, monthlyLimit));
     if (!over) return;
     question = over;
     scope = undefined;
