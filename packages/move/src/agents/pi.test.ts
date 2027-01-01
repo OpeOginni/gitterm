@@ -147,7 +147,7 @@ test("the session's mark counts bytes, so non-ASCII history doesn't hide a new m
 
 test("returning a Pi session from inside Pi is refused with what to do instead", () => {
   expect(piAgent.currentSession({ PI_SESSION_ID: ID })).toBe(ID);
-  expect(piAgent.insideReturn).toContain("/cloud-return");
+  expect(piAgent.insideReturn).toContain("/return");
 });
 
 /**
@@ -223,7 +223,7 @@ test.skipIf(!withPi)(
  * it is called. Opt in, with `pi` installed: GITTERM_PI_TESTS=1.
  */
 test.skipIf(!withPi)(
-  "Pi's /cloud and /cloud-return ask first, show where the session is, and run gitterm",
+  "Pi's /move and /return ask first, show where the session is, and run gitterm",
   async () => {
     const here = homes("pi-extension");
     const home = path.join(root, "pi-extension", "home");
@@ -314,7 +314,7 @@ esac
       // At startup the session is here: no status.
       expect((await next(ui("setStatus"))).statusText).toBeUndefined();
 
-      send({ type: "prompt", message: "/cloud finish the tests" });
+      send({ type: "prompt", message: "/move finish the tests" });
       const changes = await next(ui("select"));
       expect(changes.title).toBe("Bring your uncommitted changes to the cloud?");
       send({ type: "extension_ui_response", id: changes.id, value: changes.options![1] });
@@ -330,7 +330,7 @@ esac
       send({ type: "extension_ui_response", id: typed.id, confirmed: false });
       expect((await next(ui("set_editor_text"))).text).toBe("hello");
 
-      send({ type: "prompt", message: "/cloud-return" });
+      send({ type: "prompt", message: "/return" });
       const end = await next(ui("select"));
       send({ type: "extension_ui_response", id: end.id, value: end.options![1] });
       const replace = await next(ui("confirm"));

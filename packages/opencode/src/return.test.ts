@@ -173,7 +173,7 @@ function gittermWith(snapshot: { available: boolean; existing?: boolean } | "unk
   };
 }
 const signal = () => AbortSignal.timeout(5_000);
-/** Asks what happens to the workspace, then does it, as /cloud-return does. */
+/** Asks what happens to the workspace, then does it, as /return does. */
 const finish = async (
   gitterm: GittermClient,
   answer: Record<string, string> | undefined,

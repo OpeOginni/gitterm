@@ -4,7 +4,7 @@ nav: Overview
 description: How your local agent (OpenCode, Pi, Codex or Claude Code) runs builds, tests, and previews in a remote sandbox while the conversation and checkout stay on your machine.
 ---
 
-This page explains what a Gitterm sandbox is, how a typical session goes, and when to use one instead of `/cloud`. Read it before [Setup](/docs/sandboxes/setup).
+This page explains what a Gitterm sandbox is, how a typical session goes, and when to use one instead of `/move`. Read it before [Setup](/docs/sandboxes/setup).
 
 ## What a sandbox is
 
@@ -37,16 +37,16 @@ Local commands are unchanged. The agent keeps running shell commands on your mac
 
 Your agent asks before steps that cost money or share more than the job needs, such as creating a sandbox, passing a secret or making a preview public. OpenCode also asks before uploads, commands and changes to your checkout, and you can pre-approve routine steps; see [Approvals](/docs/sandboxes/setup#approvals).
 
-## Sandbox or `/cloud`?
+## Sandbox or `/move`?
 
 | You want to                                                   | Use               |
 | ------------------------------------------------------------- | ----------------- |
 | Keep the agent local and run slow or heavy commands elsewhere | A sandbox         |
 | Show a running app from a branch you have not pushed          | A sandbox preview |
-| Keep the agent running after you close your laptop            | `/cloud`          |
-| Continue the same conversation from another device            | `/cloud`          |
+| Keep the agent running after you close your laptop            | `/move`           |
+| Continue the same conversation from another device            | `/move`           |
 
-`/cloud` moves the conversation and checkout into a cloud workspace that runs your agent. See [Concepts](/docs/concepts#sandbox-cloud-workspace-and-cloud).
+`/move` moves the conversation and checkout into a cloud workspace that runs your agent. See [Concepts](/docs/concepts#sandbox-cloud-workspace-and-move).
 
 ## Where to go next
 

@@ -160,7 +160,7 @@ export const piAgent: AgentAdapter = {
   key: "pi",
   label: "Pi",
   installed: () => runs("pi", ["--version"]),
-  howToMove: "Type /cloud in a session; /cloud-return brings it back.",
+  howToMove: "Type /move in a session; /return brings it back.",
   script: PI_SCRIPT,
   session: (machine) => ({
     ...scriptSession(PI_SCRIPT)(machine),
@@ -174,9 +174,9 @@ export const piAgent: AgentAdapter = {
       mark,
     ),
   insideReturn:
-    "Pi keeps this session open and would write over the returned one. Run /cloud-return in Pi instead (from `gitterm setup`), or quit Pi and run `gitterm return`.",
+    "Pi keeps this session open and would write over the returned one. Run /return in Pi instead (from `gitterm setup`), or quit Pi and run `gitterm return`.",
 
-  /** Installs GitTerm's Pi extension: `/cloud`, `/cloud-return`, and moved-session notices. */
+  /** Installs GitTerm's Pi extension: `/move`, `/return`, and moved-session notices. */
   async setup() {
     const dir =
       process.env.PI_CODING_AGENT_DIR || path.join(process.env.HOME || homedir(), ".pi", "agent");

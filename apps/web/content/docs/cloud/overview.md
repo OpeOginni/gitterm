@@ -14,7 +14,7 @@ Gitterm Cloud is Gitterm run for you at gitterm.dev. It runs the same open sourc
 | Provider accounts                | None, Gitterm holds them                         | One per provider you use         | Yours, enabled on your server     |
 | Who bills you                    | Gitterm, one bill for every provider             | Each provider                    | Each provider                     |
 | Sandboxes                        | Yes                                              | Yes                              | Yes                               |
-| Cloud workspaces and `/cloud`    | Yes                                              | No, they need a Gitterm server   | Yes                               |
+| Cloud workspaces and `/move`     | Yes                                              | No, they need a Gitterm server   | Yes                               |
 | Sandboxes stopped at their limit | Always                                           | Only where the provider does it  | Always                            |
 | Idle sandboxes pause             | Yes                                              | No                               | Yes                               |
 | Private previews behind sign-in  | On E2B, Daytona, Boat and exe.dev                | No, the provider's access header | On E2B, Daytona, Boat and exe.dev |

@@ -5,7 +5,7 @@ import { PASSIVE_REQUEST_HEADER, type WorkspaceRuntimeAccess } from "@gitterm/sd
 
 /**
  * OpenCode's sessions, through its server API: what moving one needs on either machine.
- * Used by the OpenCode adapter and by the `/cloud` plugin.
+ * Used by the OpenCode adapter and by the `/move` plugin.
  */
 
 /**

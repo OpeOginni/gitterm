@@ -292,11 +292,11 @@ export async function runMove(
     for (const warning of result.warnings) console.log(chalk.yellow(`Warning: ${warning}`));
     if (agent.key === "opencode")
       console.log(
-        "Type /cloud in the original OpenCode session to show the QR code. Scan it with the OpenCode app.",
+        "Type /move in the original OpenCode session to show the QR code. Scan it with the OpenCode app.",
       );
     console.log(
       chalk.dim(
-        `Bring it back later with: ${fromSession && agent.insideReturn ? "/cloud-return" : "gitterm return"}`,
+        `Bring it back later with: ${fromSession && agent.insideReturn ? "/return" : "gitterm return"}`,
       ),
     );
   } catch (err) {

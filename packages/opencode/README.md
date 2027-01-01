@@ -4,8 +4,9 @@
 
 - **Sandboxes.** Your agent runs builds, tests and preview servers in remote sandboxes, with
   your own provider key or a GitTerm plan. The conversation and your files stay here.
-- **`/cloud`.** Move the whole session (conversation, commits and, if you choose, uncommitted
-  changes) to a GitTerm cloud workspace, and bring it back with `/cloud-return`.
+- **`/move`.** Move the whole session (conversation, commits and, if you choose, uncommitted
+  changes) to a GitTerm cloud workspace, and bring it back with `/return`.
+  Their old names, `/cloud` and `/cloud-return`, still work.
 
 It replaces `@gitterm/opencode-sandbox` and `@gitterm/opencode-cloud`; see
 [Moving from the old plugins](#moving-from-the-old-plugins).
@@ -29,11 +30,11 @@ opencode plugin add @gitterm/opencode
 
 Each part turns on by itself when it can work:
 
-| You have                                            | Sandbox tools                    | `/cloud` and `/cloud-return`     |
+| You have                                            | Sandbox tools                    | `/move` and `/return`            |
 | --------------------------------------------------- | -------------------------------- | -------------------------------- |
 | A GitTerm login (gitterm.dev or self-hosted)        | Yes, billed to your GitTerm plan | Yes                              |
 | Your own provider key under `sandbox`, and no login | Yes                              | No: moving needs a GitTerm login |
-| Neither                                             | No                               | Yes: `/cloud` signs you in       |
+| Neither                                             | No                               | Yes: `/move` signs you in        |
 
 Restart OpenCode after signing in, so the sandbox tools appear.
 
@@ -246,31 +247,31 @@ the agent then doesn't manage snapshots for that account:
 
 ### Use it
 
-In a Git repository, type `/cloud` in OpenCode. The workspace is billed while it runs.
+In a Git repository, type `/move` in OpenCode. The workspace is billed while it runs.
 
-1. The first time, `/cloud` asks you to sign in to GitTerm. Open the link (or scan the QR
+1. The first time, `/move` asks you to sign in to GitTerm. Open the link (or scan the QR
    code), sign in or create an account, and approve the code. The dialog closes by itself.
    The login is shared with the [GitTerm CLI](https://www.npmjs.com/package/@gitterm/cli),
    so if you already ran `gitterm login`, nothing is asked.
 2. Your local model keys don't move. The cloud agent can use free models, or the models you
-   add in GitTerm (recommended). With none added, `/cloud` suggests it first.
-3. For a private repository, connect GitHub in GitTerm. Without it, `/cloud` uploads the
+   add in GitTerm (recommended). With none added, `/move` suggests it first.
+3. For a private repository, connect GitHub in GitTerm. Without it, `/move` uploads the
    history instead (up to 25 MiB), and the cloud checkout can't push or pull.
 4. If you have uncommitted changes, choose whether to bring them.
 5. A dialog shows each step. Esc cancels and deletes the workspace that was just created.
 6. Scan the QR code with your phone, or open the link on your computer, to continue in the
-   cloud. Pairing links sign you in once and expire after five minutes; `/cloud` makes a new one.
+   cloud. Pairing links sign you in once and expire after five minutes; `/move` makes a new one.
 
-The agent doesn't have to be idle. If it is working, `/cloud` stops it here and it picks up
+The agent doesn't have to be idle. If it is working, `/move` stops it here and it picks up
 where it left off in the cloud. Text after the command is sent to the cloud agent:
-`/cloud finish the migration and run the tests`. Without text, it continues the current task.
+`/move finish the migration and run the tests`. Without text, it continues the current task.
 
 You can also ask the agent: _"Let me continue this on my phone."_ It uses the `gitterm_cloud`
 tool. Approve the move, wait until the cloud session is ready, then scan the terminal's QR
 code inside the OpenCode app. Select the conversation if prompted. The agent's finished reply moves too, and the cloud
 session waits for your next prompt.
 
-Run `/cloud` again later to reconnect to the same workspace, with or without a message.
+Run `/move` again later to reconnect to the same workspace, with or without a message.
 **Pause or delete the workspace in GitTerm when you are done**, or bring the session back.
 
 #### Come back
@@ -283,12 +284,12 @@ Checking this does not keep the workspace awake: an idle workspace still pauses 
 If you send a message in that session locally, OpenCode asks first, because the cloud session
 would not see it.
 
-When the cloud agent has stopped, type `/cloud-return` yourself in the original local session.
+When the cloud agent has stopped, type `/return` yourself in the original local session.
 
 The cloud's new commits, its uncommitted changes and its conversation replace the local ones.
 
 - If your checkout and conversation are as you handed them off, nothing is asked.
-- If you changed them since, `/cloud-return` asks first. Your uncommitted changes are kept in a Git
+- If you changed them since, `/return` asks first. Your uncommitted changes are kept in a Git
   stash, your commits on a `gitterm/before-return-…` branch, and your messages in a copy of
   the session.
 - It first asks whether to delete the workspace or pause it, since its work is now local.
@@ -298,14 +299,14 @@ The cloud's new commits, its uncommitted changes and its conversation replace th
 #### Snapshots: a faster start next time
 
 On E2B, Daytona, Vercel, Boat and GitTerm's own machines, with a plan that includes
-snapshots, `/cloud-return` instead first asks whether to keep a snapshot of the workspace
-for the project. Either way the workspace is then deleted. If you do, the next `/cloud` for that repository starts from it: the agent is
+snapshots, `/return` instead first asks whether to keep a snapshot of the workspace
+for the project. Either way the workspace is then deleted. If you do, the next `/move` for that repository starts from it: the agent is
 already installed and the files Git ignores (installed dependencies, build output) are in
 place, so there is nothing to set up again.
 
 - There is one snapshot per repository. Keeping one again replaces the older one.
 - Before it is saved, the workspace's credentials and its conversations are removed from it.
-- If a snapshot cannot be started any more, `/cloud` starts a fresh workspace instead.
+- If a snapshot cannot be started any more, `/move` starts a fresh workspace instead.
 - Snapshots are listed in the GitTerm dashboard, where you can delete them.
 
 ### Settings
@@ -322,8 +323,8 @@ All optional, next to `sandbox` in the plugin's options:
 
 Self-hosting GitTerm? Set `serverUrl` to your GitTerm API URL, or sign in with
 `gitterm login --server https://gitterm.example.com`.
-`/cloud` talks to the OpenCode server that holds your session. It finds OpenCode's background
-service by itself. `opencode --standalone` uses a private server on a random port that `/cloud`
+`/move` talks to the OpenCode server that holds your session. It finds OpenCode's background
+service by itself. `opencode --standalone` uses a private server on a random port that `/move`
 can't reach; instead run `opencode serve --port 4096`, open it with
 `opencode --server http://127.0.0.1:4096`, and set `localServerUrl` to that address (and
 `localServerPassword` to its password).
@@ -334,13 +335,13 @@ can't reach; instead run `opencode serve --port 4096`, open it with
   and your global OpenCode settings do not. To give the workspace your env variables, list
   the files in `envFiles`. Only send the ones the workspace should have. They are set
   when the workspace is created, so after editing a file, start a new workspace.
-- Nothing syncs while the session is in the cloud: later local edits are not sent. `/cloud-return`
+- Nothing syncs while the session is in the cloud: later local edits are not sent. `/return`
   replaces the local checkout with the cloud's; it does not merge the two.
-- `/cloud-return` brings back at most 25 MiB of new commits and uncommitted changes. For more, push
+- `/return` brings back at most 25 MiB of new commits and uncommitted changes. For more, push
   the branch from the cloud and pull it.
 - The cloud checkout is on a branch with the same name as your local one.
 - If moving fails or you cancel it, the workspace it created is deleted and an agent it
-  stopped carries on here. Run `/cloud` to try again.
+  stopped carries on here. Run `/move` to try again.
 - Background commands (running processes) can't move: let them finish first. A message waiting
   to be sent has to run or be removed first too.
 - The checkout and the conversation are each limited to 25 MiB. Submodules and merge
@@ -354,7 +355,7 @@ can't reach; instead run `opencode serve --port 4096`, open it with
    your config.
 2. Keep the options of `@gitterm/opencode-cloud` as they are. Put the options of
    `@gitterm/opencode-sandbox` under `sandbox`.
-3. Remove the old plugins, so `/cloud` isn't added twice:
+3. Remove the old plugins, so `/move` isn't added twice:
 
    ```sh
    opencode plugin remove @gitterm/opencode-cloud

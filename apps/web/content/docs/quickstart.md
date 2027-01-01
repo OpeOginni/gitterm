@@ -86,4 +86,4 @@ A cloud workspace runs the agent itself in the cloud.
 
 ### Or move a local OpenCode session
 
-To continue a session you already started, run `npx @gitterm/cli@latest setup` and then `/cloud` in OpenCode or Pi. It moves the conversation and checkout into a cloud workspace, and `/cloud-return` brings them back when you're done. See [Move a session](/docs/workspaces/move-a-session) for the steps.
+To continue a session you already started, run `npx @gitterm/cli@latest setup` and then `/move` in OpenCode or Pi. It moves the conversation and checkout into a cloud workspace, and `/return` brings them back when you're done. See [Move a session](/docs/workspaces/move-a-session) for the steps.

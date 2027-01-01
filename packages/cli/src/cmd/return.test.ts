@@ -50,10 +50,10 @@ test.each([
     { OPENCODE_SESSION_ID: "ses_1", PI_SESSION_ID: "pi_2" },
   ],
   ["a Pi session", [], { PI_SESSION_ID: "pi_1" }],
-])("a return from inside the session is left to /cloud-return: %s", (_, args, env) => {
+])("a return from inside the session is left to /return: %s", (_, args, env) => {
   const { status, output } = gittermReturn(args, env as Record<string, string>);
   expect(status).toBe(1);
-  expect(output).toContain("/cloud-return");
+  expect(output).toContain("/return");
   expect(noReturnStarted()).toBe(true);
 });
 
@@ -63,6 +63,6 @@ test.each([
 ])("a return from %s goes ahead", (_, env) => {
   const { output } = gittermReturn(["ws-opencode"], env as Record<string, string>);
   expect(output).toContain("gitterm login");
-  expect(output).not.toContain("/cloud-return");
+  expect(output).not.toContain("/return");
   expect(existsSync(path.join(home, ".config", "gitterm", "return-ws-opencode.log"))).toBe(false);
 });

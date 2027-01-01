@@ -23,8 +23,8 @@ It finds the agents on this machine and asks before setting up each one. If the 
 command isn't installed, it also offers to install it globally. If an older version is
 installed, it offers to update it.
 
-- **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/cloud` and
-  `/cloud-return`.
+- **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/move` and
+  `/return`.
 - **Pi:** installs GitTerm's Pi extension, with the same tools and commands.
 - **T3 Code:** nothing to install. T3 Code moves threads itself; `gitterm t3 link` gives it a
   cloud workspace to move to.

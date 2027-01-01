@@ -180,10 +180,10 @@ const CHAPTERS: { title: string; body: ReactNode; used?: string[]; id?: string }
     title: "Or take the whole session with you",
     body: (
       <>
-        Run <code>{INSTALL_SETUP}</code> once, then type <code>/cloud</code>. The conversation, your
+        Run <code>{INSTALL_SETUP}</code> once, then type <code>/move</code>. The conversation, your
         unpublished commits and, if you choose, uncommitted changes move to a cloud workspace.
-        OpenCode and Pi both support <code>/cloud</code> and <code>/cloud-return</code>. Your laptop
-        copy stays as it was until you bring the session back.
+        OpenCode and Pi both support <code>/move</code> and <code>/return</code>. Your laptop copy
+        stays as it was until you bring the session back.
       </>
     ),
   },
@@ -411,7 +411,7 @@ export function Desktop() {
       <Wrap>
         <SectionHead title="Also in OpenCode desktop">
           Same plugin, same tools. Every sandbox call shows up as a row you can open, and a session
-          you moved with <code>/cloud</code> pairs to the app with a one-time link.
+          you moved with <code>/move</code> pairs to the app with a one-time link.
         </SectionHead>
         <div className="desk framed">
           <div className="oc" aria-label="The same session in OpenCode desktop">
@@ -619,7 +619,7 @@ function HandoffDetails() {
       <div>
         <h3 className={h3}>Move a session</h3>
         <p className={cellText}>
-          Run <code>{INSTALL_SETUP}</code>, then use <code>/cloud</code> in OpenCode or Pi to move
+          Run <code>{INSTALL_SETUP}</code>, then use <code>/move</code> in OpenCode or Pi to move
           your conversation, commits, and uncommitted changes.
         </p>
         <p className="mt-3 text-[15px] leading-[1.6]">
@@ -631,8 +631,8 @@ function HandoffDetails() {
       <div>
         <h3 className={h3}>Bring it back</h3>
         <p className={cellText}>
-          Use <code>/cloud-return</code> to pick up on your laptop without losing local edits. Save
-          a snapshot to reuse the workspace setup next time.
+          Use <code>/return</code> to pick up on your laptop without losing local edits. Save a
+          snapshot to reuse the workspace setup next time.
         </p>
       </div>
       <div>
@@ -831,7 +831,7 @@ export function Features() {
     <Band>
       <Wrap>
         <SectionHead title="Everything a workspace can do">
-          Start one from the dashboard, the CLI or the SDK, or let <code>/cloud</code> make one for
+          Start one from the dashboard, the CLI or the SDK, or let <code>/move</code> make one for
           you.
         </SectionHead>
         <TextCells items={FEATURES.map(([title, body]) => ({ title, body }))} />

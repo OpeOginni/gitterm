@@ -1,7 +1,7 @@
 ---
 title: OpenCode plugin reference
 nav: OpenCode plugin
-description: Install, options, environment variables, tools and commands of @gitterm/opencode, the plugin for sandboxes and /cloud.
+description: Install, options, environment variables, tools and commands of @gitterm/opencode, the plugin for sandboxes and /move.
 ---
 
 This is the reference for `@gitterm/opencode`, Gitterm's OpenCode plugin: every option, account field, limit, environment variable, tool, and command. Use it to look up a field. For step-by-step use, see [Sandbox setup](/docs/sandboxes/setup), [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
@@ -42,12 +42,12 @@ Restart OpenCode after changing the options. When you load the plugin from a loc
 
 Each part of the plugin turns on by itself when it can work. To turn one off, see [Turn a part off](#turn-a-part-off).
 
-| You have                                                   | Sandbox tools                       | `/cloud` and `/cloud-return`     |
+| You have                                                   | Sandbox tools                       | `/move` and `/return`            |
 | ---------------------------------------------------------- | ----------------------------------- | -------------------------------- |
 | A Gitterm login (gitterm.dev or self-hosted), no `sandbox` | Yes, billed to your Gitterm account | Yes                              |
 | A Gitterm login and a `sandbox` account                    | Yes, with that account              | Yes                              |
 | A `sandbox` account with your own provider key, no login   | Yes                                 | No: moving needs a Gitterm login |
-| Neither                                                    | No                                  | Yes: `/cloud` signs you in       |
+| Neither                                                    | No                                  | Yes: `/move` signs you in        |
 
 A `sandbox` account here means the plugin's `sandbox` option or, without it, the `gitterm` CLI's settings file that `gitterm sandbox setup` writes. Restart OpenCode after signing in or changing these, so the tools appear.
 
@@ -68,11 +68,11 @@ To leave the plugin out of a project entirely, add `"-gitterm"` to that project'
 
 Moving a session, and sandboxes on your Gitterm account, need a Gitterm login. Sandboxes with your own provider key do not.
 
-You don't have to sign in first: if you aren't signed in, or your login expired, `/cloud` shows a link, a QR code and a code. Open the link, sign in or create an account, and approve the code. The dialog closes by itself and `/cloud` carries on. Esc cancels.
+You don't have to sign in first: if you aren't signed in, or your login expired, `/move` shows a link, a QR code and a code. Open the link, sign in or create an account, and approve the code. The dialog closes by itself and `/move` carries on. Esc cancels.
 
 The login is saved where the CLI keeps it, so `gitterm login` signs the plugin in too, and the plugin's login signs in the CLI. For a self-hosted deployment, set the `serverUrl` option, or run `gitterm login --server <url>`, where `<url>` is your Gitterm API URL. You can instead set `GITTERM_API_TOKEN` (and `GITTERM_SERVER_URL`) before starting OpenCode; a token set this way or in `token` is never replaced by signing in.
 
-Your model keys stay on your computer. In the cloud, the agent can use free models, or the models you add under **Models** in Gitterm, which we recommend. With none added, `/cloud` suggests it before creating a workspace: continue with the free models, or add one at the link it shows and choose **Check again**; the same `/cloud` carries on.
+Your model keys stay on your computer. In the cloud, the agent can use free models, or the models you add under **Models** in Gitterm, which we recommend. With none added, `/move` suggests it before creating a workspace: continue with the free models, or add one at the link it shows and choose **Check again**; the same `/move` carries on.
 
 ## Options
 
@@ -81,8 +81,8 @@ Every option is optional.
 | Option                | Type              | Required                             | Default                  | What it does                                                                                                                    |
 | --------------------- | ----------------- | ------------------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox`             | object or `false` | No                                   | Your Gitterm login       | The sandbox account and its settings, see [Sandbox options](#sandbox-options). `false` turns the sandbox tools off.             |
-| `cloud`               | boolean           | No                                   | `true`                   | `false` turns `/cloud` and `/cloud-return` off.                                                                                 |
-| `serverUrl`           | string            | No                                   | Saved CLI login          | Gitterm API URL, for `/cloud` and for sandboxes billed to Gitterm.                                                              |
+| `cloud`               | boolean           | No                                   | `true`                   | `false` turns `/move` and `/return` off.                                                                                        |
+| `serverUrl`           | string            | No                                   | Saved CLI login          | Gitterm API URL, for `/move` and for sandboxes billed to Gitterm.                                                               |
 | `token`               | string            | No                                   | Saved CLI login          | Gitterm API token. Prefer `gitterm login` or `GITTERM_API_TOKEN`.                                                               |
 | `provider`            | object            | No                                   | Your Gitterm default     | Provider for the cloud workspace, for example `{ "type": "e2b" }`. Must be enabled on your deployment.                          |
 | `connections`         | string[]          | Only for private repositories        | None                     | Saved Gitterm connections to attach, by id, name, or integration key. `"github"` picks a connection that covers the repository. |
@@ -202,18 +202,20 @@ With a sandbox account, the plugin adds these tools. `sandbox_snapshot` needs `s
 | `sandbox_destroy`  | Deletes a sandbox                                                 |
 | `sandbox_snapshot` | Saves or deletes a setup snapshot (with `snapshots`)              |
 
-With `/cloud` on, the plugin also adds `gitterm_cloud`, with or without a sandbox account. The agent uses it when you ask to continue on your phone or in the cloud. It takes no arguments, and you approve the move. The cloud session waits for your next prompt. See [Ask the agent instead](/docs/workspaces/move-a-session#ask-the-agent-instead).
+With `/move` on, the plugin also adds `gitterm_cloud`, with or without a sandbox account. The agent uses it when you ask to continue on your phone or in the cloud. It takes no arguments, and you approve the move. The cloud session waits for your next prompt. See [Ask the agent instead](/docs/workspaces/move-a-session#ask-the-agent-instead).
 
 Which sandbox tools ask for approval, and how to pre-approve them: [Approvals](/docs/sandboxes/setup#approvals).
 
 ## Commands
 
-| Command         | What it does                                                                                                                                                                                             |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/cloud`        | Moves this session into a cloud workspace, where the agent continues. Run again in the same session to reconnect, or to retry a move that failed. See [Move a session](/docs/workspaces/move-a-session). |
-| `/cloud-return` | Brings the session, and the cloud's commits, changes and conversation, back to this checkout, then ends the workspace. See [Bring a session back](/docs/workspaces/return-a-session).                    |
+| Command   | What it does                                                                                                                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/move`   | Moves this session into a cloud workspace, where the agent continues. Run again in the same session to reconnect, or to retry a move that failed. See [Move a session](/docs/workspaces/move-a-session). |
+| `/return` | Brings the session, and the cloud's commits, changes and conversation, back to this checkout, then ends the workspace. See [Bring a session back](/docs/workspaces/return-a-session).                    |
 
-Run `/cloud-return` yourself in the original local session. It needs a Gitterm server that includes cloud return (managed Gitterm does); against an older self-hosted server, `/cloud` fails until the server is updated.
+Their old names, `/cloud` and `/cloud-return`, still work.
+
+Run `/return` yourself in the original local session. It needs a Gitterm server that includes cloud return (managed Gitterm does); against an older self-hosted server, `/move` fails until the server is updated.
 
 ## In the OpenCode terminal
 
@@ -229,7 +231,7 @@ The desktop app gets the sandbox tools, the check before sending and both comman
 2. Move the options:
    - From `@gitterm/opencode-cloud`: keep them as they are, at the top level.
    - From `@gitterm/opencode-sandbox`: put them under `sandbox`.
-3. Remove the old plugins, so `/cloud` isn't added twice:
+3. Remove the old plugins, so `/move` isn't added twice:
 
    ```sh
    opencode plugin remove @gitterm/opencode-cloud

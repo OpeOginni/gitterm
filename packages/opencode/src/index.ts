@@ -79,7 +79,7 @@ async function localClient(options: HandoffOptions): Promise<OpenCodeClient> {
   });
 }
 
-/** The oldest OpenCode with every API /cloud uses, such as the session fork hook. */
+/** The oldest OpenCode with every API /move uses, such as the session fork hook. */
 const MINIMUM_OPENCODE = "2.3.0";
 
 async function assertSupported(local: OpenCodeClient, signal: AbortSignal) {
@@ -93,7 +93,7 @@ async function assertSupported(local: OpenCodeClient, signal: AbortSignal) {
     );
 }
 
-/** `/cloud` and `/cloud-return`, the session hooks they need, and the cloud status watcher. */
+/** `/move` and `/return`, the session hooks they need, and the cloud status watcher. */
 async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   const controller = new AbortController();
   const busy = new Set<string>();
@@ -213,7 +213,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
         connected.time.created !== source.time.created
       ) {
         throw new Error(
-          "/cloud can't reach the OpenCode server holding this session (opencode --standalone uses a private one). Run `opencode serve --port 4096`, open it with `opencode --server http://127.0.0.1:4096`, and set the plugin's localServerUrl to that address.",
+          "/move can't reach the OpenCode server holding this session (opencode --standalone uses a private one). Run `opencode serve --port 4096`, open it with `opencode --server http://127.0.0.1:4096`, and set the plugin's localServerUrl to that address.",
         );
       }
       const client = await signedIn(local, sessionID, options, controller.signal);
@@ -223,7 +223,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
       if (previous && !(await workspaceGone(client, previous.workspaceId))) {
         if (phone)
           throw new HandoffRefused(
-            "This session already moved. Run /cloud to reconnect to the cloud copy. Later local messages stay here.",
+            "This session already moved. Run /move to reconnect to the cloud copy. Later local messages stay here.",
           );
         const woken = await withProgress(sessionID, TO_CLOUD, (progress, signal) =>
           progress("Starting the cloud workspace").then(async () => {
@@ -287,10 +287,10 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
         if (controller.signal.aborted) return;
         const moved = await moveOf(sessionID);
         const description = moved
-          ? "Your session is in GitTerm. The workspace is billed while running. Run /cloud to reconnect or /cloud-return to bring it back."
+          ? "Your session is in GitTerm. The workspace is billed while running. Run /move to reconnect or /return to bring it back."
           : error instanceof HandoffRefused
             ? error.message
-            : "Run /cloud to retry and see what went wrong.";
+            : "Run /move to retry and see what went wrong.";
         // Before OpenCode 2.5 only the HTTP client exposes forms.
         const form = ctx.session.form ?? (await localClient(options)).session.form;
         await form.create({
@@ -310,7 +310,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
         name: "gitterm_cloud",
         options: { codemode: false },
         description:
-          "When the user explicitly asks to continue this session on their phone or move it to GitTerm, request a billed cloud workspace and a QR code. End your turn immediately afterward. To bring it back, the user runs /cloud-return locally.",
+          "When the user explicitly asks to continue this session on their phone or move it to GitTerm, request a billed cloud workspace and a QR code. End your turn immediately afterward. To bring it back, the user runs /return locally.",
         input: { type: "object", properties: {}, additionalProperties: false },
         async execute(_, { sessionID }) {
           if ((await ctx.session.get({ sessionID })).parentID)
@@ -319,7 +319,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
           if (await moveOf(sessionID))
             return {
               content:
-                "Already moved. Tell the user to type /cloud here to show a fresh QR code and scan it with the OpenCode app.",
+                "Already moved. Tell the user to type /move here to show a fresh QR code and scan it with the OpenCode app.",
             };
           // Waiting inside the tool would block the very reply we want to copy.
           void startPhoneMove(sessionID).catch((error) =>
@@ -327,7 +327,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
           );
           return {
             content:
-              "End your turn now. Tell the user to approve the move after this reply, then scan the QR code with the OpenCode app. If the code doesn't appear or expires, tell them to type /cloud here for a fresh one. The session will wait for their next message. Use /cloud-return here later.",
+              "End your turn now. Tell the user to approve the move after this reply, then scan the QR code with the OpenCode app. If the code doesn't appear or expires, tell them to type /move here for a fresh one. The session will wait for their next message. Use /return here later.",
           };
         },
       });
@@ -335,17 +335,24 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   }
 
   await ctx.command.transform((editor) => {
-    editor.add({
-      name: "cloud",
+    /** The old names, from before these matched `gitterm move` and `gitterm return`, still work. */
+    const add = (
+      name: string,
+      old: string,
+      command: Omit<Parameters<typeof editor.add>[0], "name">,
+    ) => {
+      editor.add({ ...command, name });
+      editor.add({ ...command, name: old, description: `The same as /${name}` });
+    };
+    add("move", "cloud", {
       description:
-        "Continue in a GitTerm cloud workspace (billed while it runs). Text after it is sent there",
+        "Move this session to a GitTerm cloud workspace (billed while it runs). Text after it is sent there",
       async execute({ sessionID, prompt }) {
         await move(sessionID, prompt.text.trim());
       },
     });
     // Commands are listed once per project; a CLI move may happen later.
-    editor.add({
-      name: "cloud-return",
+    add("return", "cloud-return", {
       description: "Bring this session and its changes back from its GitTerm cloud workspace",
       async execute({ sessionID }) {
         begin(sessionID);
@@ -353,7 +360,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
           const previous = await moveOf(sessionID);
           if (!previous)
             throw new Error(
-              "This session is not in a cloud workspace. Run /cloud to move it there.",
+              "This session is not in a cloud workspace. Run /move to move it there.",
             );
           const local = await localClient(options);
           await assertSupported(local, controller.signal);
@@ -391,7 +398,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   });
 
   // While a session lives in the cloud, a message sent here would fork the conversation.
-  // Ask first. /cloud and /cloud-return are commands and do not pass through this hook.
+  // Ask first. /move and /return are commands and do not pass through this hook.
   await ctx.session.hook("prompt", async ({ sessionID }) => {
     requested.delete(sessionID);
     if (busy.has(sessionID)) throw new Error("Wait for the move to finish or cancel it first.");
@@ -405,7 +412,7 @@ async function registerCloud(ctx: Plugin.Context, options: HandoffOptions) {
   });
 
   // A fork copies the session's metadata, but only the original lives in the cloud.
-  // Older OpenCode has no fork hook: still load, so /cloud can say to upgrade.
+  // Older OpenCode has no fork hook: still load, so /move can say to upgrade.
   await ctx.session
     .hook("fork", async ({ sessionID }) => {
       const local = await localClient(options);
@@ -431,13 +438,13 @@ export type GittermPluginOptions = HandoffOptions & {
 };
 
 /**
- * GitTerm for OpenCode: sandbox tools for the local agent, and /cloud to move the session to
+ * GitTerm for OpenCode: sandbox tools for the local agent, and /move to move the session to
  * a cloud workspace. Each turns on by itself when it can work:
  * - Sandboxes, with the account in `sandbox`, else the gitterm CLI's sandbox settings (written
  *   by `gitterm sandbox setup`), else the GitTerm account the user is signed in to.
- * - /cloud, unless the user set up sandboxes and is not signed in to GitTerm: moving a session
+ * - /move, unless the user set up sandboxes and is not signed in to GitTerm: moving a session
  *   needs a GitTerm account (gitterm.dev or self-hosted), which a provider key alone is not.
- *   Without either, /cloud is on and signs the user in.
+ *   Without either, /move is on and signs the user in.
  * The options can turn either off (`sandbox: false`, `cloud: false`), and so can
  * `gitterm project disable` for a project on this machine.
  */

@@ -28,7 +28,7 @@ import {
 /**
  * Remote sandbox tools for a local conversation. The conversation and local files stay
  * here; commands run in a separate sandbox with no coding agent or model credentials.
- * Nothing here replaces local shell execution or calls `/cloud`.
+ * Nothing here replaces local shell execution or calls `/move`.
  */
 
 type SetupContext = Plugin.Context;

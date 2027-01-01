@@ -23,12 +23,12 @@ type Theme = {
 };
 
 const STATES: Record<CloudStatus | "unknown", { label: string; next: string }> = {
-  unknown: { label: "Continues in GitTerm", next: "/cloud-return brings it back" },
-  working: { label: "Working in GitTerm", next: "/cloud opens it" },
-  waiting: { label: "Needs your input in GitTerm", next: "/cloud opens it" },
-  idle: { label: "Idle in GitTerm", next: "/cloud-return brings it back" },
-  paused: { label: "Paused in GitTerm", next: "/cloud-return brings it back" },
-  gone: { label: "Cloud workspace was deleted", next: "/cloud starts a new one" },
+  unknown: { label: "Continues in GitTerm", next: "/return brings it back" },
+  working: { label: "Working in GitTerm", next: "/move opens it" },
+  waiting: { label: "Needs your input in GitTerm", next: "/move opens it" },
+  idle: { label: "Idle in GitTerm", next: "/return brings it back" },
+  paused: { label: "Paused in GitTerm", next: "/return brings it back" },
+  gone: { label: "Cloud workspace was deleted", next: "/move starts a new one" },
 };
 
 const markerOf = (metadata: Record<string, unknown> | undefined) =>
@@ -135,9 +135,9 @@ function CloudConnectDialog(props: { url: string; title: string }) {
         </Show>
         <Show when={roomy()}>
           <Show when={paired}>
-            <text fg={theme().text.muted}>Works once, for 5 minutes. /cloud makes a new one.</text>
+            <text fg={theme().text.muted}>Works once, for 5 minutes. /move makes a new one.</text>
           </Show>
-          <text fg={theme().text.muted}>Billed while it runs. /cloud-return brings it back.</text>
+          <text fg={theme().text.muted}>Billed while it runs. /return brings it back.</text>
         </Show>
       </box>
       <text fg={theme().text.muted}>
@@ -174,7 +174,7 @@ function SignInDialog(props: { url: string }) {
         <b>Sign in to GitTerm</b>
       </text>
       <text fg={theme().text.muted}>
-        /cloud runs your session on a GitTerm cloud computer. Open the link, sign in or create an
+        /move runs your session on a GitTerm cloud computer. Open the link, sign in or create an
         account, and approve this code:
       </text>
       <box alignItems="center">
@@ -188,7 +188,7 @@ function SignInDialog(props: { url: string }) {
           <a href={props.url}>{props.url}</a>
         </text>
         <text fg={theme().text.muted}>
-          This closes by itself once you approve, and /cloud carries on.
+          This closes by itself once you approve, and /move carries on.
         </text>
       </box>
       <text fg={theme().text.muted}>
@@ -252,7 +252,7 @@ export default Plugin.define({
       render: (input) => <CloudBanner sessionID={input.sessionID} />,
     });
 
-    // /cloud-return replaces the conversation by deleting the session and importing the cloud's
+    // /return replaces the conversation by deleting the session and importing the cloud's
     // under the same ID. The host leaves a deleted session, for the home screen or another
     // open tab, so load the imported conversation and go back to it when it reappears.
     // The host may switch away before this hears of the deletion: the session seen just
@@ -374,7 +374,7 @@ export default Plugin.define({
           if (connect !== shown) return;
           connect = undefined;
           const target = { sessionID: shown.sessionID, formID: shown.formID };
-          // Closing the sign-in dialog cancels /cloud.
+          // Closing the sign-in dialog cancels /move.
           void (
             signIn
               ? context.data.session.form.cancel(target)
@@ -407,7 +407,7 @@ export default Plugin.define({
     const formReplied = context.data.on("form.replied", formEnded);
     const formCancelled = context.data.on("form.cancelled", formEnded);
 
-    // /cloud and /cloud-return add or remove /cloud-return with a command reload. OpenCode
+    // /move and /return add or remove /return with a command reload. OpenCode
     // sends that change without a project, so the terminal keeps its old list: fetch it again.
     const commands = context.data.on("command.updated", () => {
       context.data.location.command.invalidate();
@@ -423,9 +423,9 @@ export default Plugin.define({
       last.set(sessionID, status);
       const message =
         status === "waiting" && before !== "waiting"
-          ? "The cloud agent needs your input. /cloud opens it."
+          ? "The cloud agent needs your input. /move opens it."
           : status === "idle" && before === "working"
-            ? "The cloud agent finished. /cloud-return brings it back."
+            ? "The cloud agent finished. /return brings it back."
             : undefined;
       if (!message) return;
       const title = context.data.session.get(sessionID)?.title ?? "Cloud session";

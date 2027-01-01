@@ -1,22 +1,22 @@
 ---
 title: Concepts
-description: Short definitions of sandboxes, cloud workspaces, /cloud handoff, account modes, providers, and cleanup.
+description: Short definitions of sandboxes, cloud workspaces, /move handoff, account modes, providers, and cleanup.
 ---
 
 This page defines the terms the rest of the docs use. Read it once before setting things up, or come back when a word is unclear.
 
-## Sandbox, cloud workspace, and `/cloud`
+## Sandbox, cloud workspace, and `/move`
 
-|                            | Sandbox                                 | Cloud workspace                                | `/cloud` handoff                               |
+|                            | Sandbox                                 | Cloud workspace                                | `/move` handoff                                |
 | -------------------------- | --------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
 | Where the agent runs       | On your machine                         | In the cloud                                   | In the cloud, after the move                   |
 | What runs remotely         | Only the commands your agent sends      | OpenCode, T3 Code, or Pi, with your repository | Your agent, with its conversation and checkout |
 | Model credentials remotely | None                                    | Yours, configured in Gitterm                   | Yours, configured in Gitterm                   |
-| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                       | `/cloud`, or asking your agent                 |
+| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                       | `/move`, or asking your agent                  |
 
 - **Sandbox.** A plain remote machine your local agent uses for builds, tests, and preview servers. It runs no coding agent. See [Sandboxes overview](/docs/sandboxes/overview).
 - **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, T3 Code (which drives Codex and Claude Code), or Pi. You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
-- **`/cloud` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code moves threads itself; `gitterm t3 link` gives it a cloud workspace to move to. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
+- **`/move` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code moves threads itself; `gitterm t3 link` gives it a cloud workspace to move to. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
 
 ## Managed and direct accounts
 
@@ -50,7 +50,7 @@ A provider is the company whose machines run the sandbox or workspace. Sandboxes
 
 With sandboxes, these never leave your machine: the conversation, Git history, your model credentials, and files that look like secrets (such as `.env` files and private keys). See [Security](/docs/sandboxes/security#what-a-sandbox-never-receives).
 
-With `/cloud`, the selected conversation and Git history do move, by design. Your local files and sessions stay unchanged until you run `/cloud-return`.
+With `/move`, the selected conversation and Git history do move, by design. Your local files and sessions stay unchanged until you run `/return`.
 
 ## Lifetimes and cleanup
 

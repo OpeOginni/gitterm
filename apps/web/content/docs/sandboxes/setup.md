@@ -148,7 +148,7 @@ Pi's extension also reads a `gitterm` key from Pi's own settings: `~/.pi/agent/s
 { "gitterm": { "sandbox": { "provider": "e2b", "apiKey": "{env:E2B_API_KEY}" } } }
 ```
 
-`sandbox` takes the same settings as above, or `false` to turn the sandbox tools off. `"cloud": false` turns `/cloud` and `/cloud-return` off. A sandbox account here is used instead of `~/.config/gitterm/sandbox.json`. Restart Pi after changing it.
+`sandbox` takes the same settings as above, or `false` to turn the sandbox tools off. `"cloud": false` turns `/move` and `/return` off. A sandbox account here is used instead of `~/.config/gitterm/sandbox.json`. Restart Pi after changing it.
 
 ## Turn Gitterm off for a project
 
@@ -158,7 +158,7 @@ OpenCode and Pi can do this in their own project settings: see [Turn a part off]
 gitterm project disable sandbox   # or: cloud, all
 ```
 
-It applies to the whole checkout, on this machine only: nothing is written to the repository. It is saved in `~/.config/gitterm/projects.json`. In that project the OpenCode plugin and Pi's extension don't offer the sandbox tools (or `/cloud`), and the `gitterm` commands that create, sync, run or resume a sandbox refuse, so agents using the skills stop too. `list`, `pause` and `destroy` still work there, so you can clean up. Restart your agents after changing it. `gitterm project` shows what the project allows, and `gitterm project enable sandbox` turns it back on.
+It applies to the whole checkout, on this machine only: nothing is written to the repository. It is saved in `~/.config/gitterm/projects.json`. In that project the OpenCode plugin and Pi's extension don't offer the sandbox tools (or `/move`), and the `gitterm` commands that create, sync, run or resume a sandbox refuse, so agents using the skills stop too. `list`, `pause` and `destroy` still work there, so you can clean up. Restart your agents after changing it. `gitterm project` shows what the project allows, and `gitterm project enable sandbox` turns it back on.
 
 ## Several accounts
 

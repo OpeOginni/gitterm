@@ -18,9 +18,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { runs, type AgentAdapter, type ExportedSession, type SessionOps } from "./types.js";
 
-/** GitTerm's OpenCode plugin: `/cloud` and `/cloud-return` in OpenCode itself. */
+/** GitTerm's OpenCode plugin: `/move` and `/return` in OpenCode itself. */
 const PLUGIN = "@gitterm/opencode";
-/** The two plugins @gitterm/opencode replaced: both at once would add /cloud twice. */
+/** The two plugins @gitterm/opencode replaced: both at once would add /move twice. */
 const REPLACED = ["@gitterm/opencode-cloud", "@gitterm/opencode-sandbox"];
 
 /** OpenCode's global config, as text: where `opencode plugin add` puts plugins. */
@@ -266,7 +266,7 @@ export const opencodeAgent: AgentAdapter = {
   label: "OpenCode",
   canWaitForPrompt: true,
   installed: () => runs("opencode", ["--version"]),
-  howToMove: "Type /cloud in a session; /cloud-return brings it back.",
+  howToMove: "Type /move in a session; /return brings it back.",
   /** Installs GitTerm's plugin into OpenCode's global configuration, or updates it if it's there. */
   async setup() {
     const added = await promisify(execFile)("opencode", ["plugin", "add", PLUGIN], {
@@ -300,7 +300,7 @@ export const opencodeAgent: AgentAdapter = {
   // OpenCode gives its shell commands the session they run in.
   currentSession: (env) => env.OPENCODE_SESSION_ID,
   insideReturn:
-    "Only the user can bring this session back: ask them to type /cloud-return here in OpenCode, or to run `gitterm return` in a terminal outside OpenCode.",
+    "Only the user can bring this session back: ask them to type /return here in OpenCode, or to run `gitterm return` in a terminal outside OpenCode.",
   sentSince(exported: ExportedSession, mark: number) {
     const messages = (exported.payload as unknown as Exported).messages as ReadonlyArray<{
       type: string;

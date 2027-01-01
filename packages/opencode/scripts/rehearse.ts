@@ -35,8 +35,8 @@ const SCENARIOS = {
   clean: "the same, with nothing uncommitted",
   stay: 'the user picks "Stay here"',
   interrupted: "the turn is interrupted after the tool call",
-  command: "/cloud instead of the tool",
-  reconnect: "/cloud after a CLI move while the plugin was running",
+  command: "/move instead of the tool",
+  reconnect: "/move after a CLI move while the plugin was running",
 };
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -561,7 +561,7 @@ async function main() {
     `${scenario}: plugin from ${flags.source ? "source" : "packages/opencode/dist"}, OpenCode ${(await client.server.info()).version}`,
   );
   await until("the plugin's commands", async () =>
-    (await client.command.list({ location })).data.some((command) => command.name === "cloud"),
+    (await client.command.list({ location })).data.some((command) => command.name === "move"),
   );
   await until("the scripted model", async () =>
     (await client.model.list({ location })).data.some((item) => item.providerID === "rehearsal"),
@@ -618,7 +618,7 @@ async function main() {
         movedAt: new Date().toISOString(),
       }),
     );
-    void command("cloud");
+    void command("move");
     const form = await question(sessionID, "gittermConnect");
     await answer(sessionID, form, { gittermConnect: true, done: true });
     await until(
@@ -633,7 +633,7 @@ async function main() {
     return;
   }
   if (byTool) await client.session.prompt({ sessionID, text: MOVE });
-  else void command("cloud");
+  else void command("move");
 
   await answer(sessionID, await question(sessionID, "models"), { models: "continue" });
   const consent = await question(sessionID, "changes");
@@ -722,13 +722,13 @@ async function main() {
       (await client.session.form.list({ sessionID })).every((form) => form.id !== connect.id),
     );
   } else await answer(sessionID, connect, { gittermConnect: true, done: true });
-  const returned = command("cloud-return");
+  const returned = command("return");
   // A command that fails asks nothing: report its error instead of waiting for a question.
   const ask = (key: string) =>
     Promise.race([
       question(sessionID, key),
       returned.then(() => {
-        throw commandError ?? new Error(`/cloud-return ended without the "${key}" question`);
+        throw commandError ?? new Error(`/return ended without the "${key}" question`);
       }),
     ]);
   await answer(sessionID, await ask("end"), { end: "yes" });

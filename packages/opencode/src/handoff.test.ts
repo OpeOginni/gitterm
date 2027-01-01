@@ -225,7 +225,7 @@ test("a clean checkout moves without a question and stores no credentials", asyn
   const f = fixture([]);
   expect(await handoffSession("ses_test", f.deps)).toEqual({ workspaceID: "workspace-test" });
   expect(f.forms).toEqual([]);
-  // The move is in GitTerm's records, where the CLI and /cloud-return find it.
+  // The move is in GitTerm's records, where the CLI and /return find it.
   const records = await loadRecords();
   expect(records.map((item) => [item.agent, item.localRef, item.workspaceId])).toEqual([
     ["opencode", "ses_test", "workspace-test"],
@@ -293,7 +293,7 @@ test("a phone move refuses running subagents and waiting work before asking for 
   expect(await waiting(report)).toContain("work waiting to run");
   const message = await waiting({ type: "user", payload: { text: "next" } });
   expect(message).toContain("message waiting");
-  expect(message).not.toContain("/cloud");
+  expect(message).not.toContain("/move");
 });
 
 test("a !shell result waiting for the next prompt does not stop a phone move", async () => {
@@ -371,7 +371,7 @@ test("a running agent and its subagent are stopped here and continue in the clou
   expect(f.notes).toEqual([]);
 });
 
-test("text after /cloud is sent to the cloud agent", async () => {
+test("text after /move is sent to the cloud agent", async () => {
   const cloud = cloudServer();
   const f = fixture([]);
   await handoffSession("ses_test", f.deps, "finish the migration");
@@ -621,11 +621,11 @@ test("import detaches parent/fork, local revert state, and local permission gran
     },
     messages: [{ type: "user", text: "history" }],
   } as unknown as Parameters<typeof importPayload>[0];
-  const output = importPayload(input, "/cloud");
+  const output = importPayload(input, "/move");
   expect(output.info.parentID).toBeUndefined();
   expect(output.info.permissions).toBeUndefined();
   expect(output.info.revert).toBeUndefined();
-  expect(output.location?.directory).toBe("/cloud");
+  expect(output.location?.directory).toBe("/move");
   expect(output.messages).toEqual(input.messages);
 });
 

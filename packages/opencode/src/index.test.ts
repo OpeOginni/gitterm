@@ -94,7 +94,7 @@ async function setup(options: GittermPluginOptions = {}) {
   return { commands, hooks, rpc, handlers, tools, run };
 }
 
-/** A move recorded by @gitterm/move, from /cloud or from the CLI alike. */
+/** A move recorded by @gitterm/move, from /move or from the CLI alike. */
 const moved = (changes: Partial<MoveRecord>) =>
   saveRecord({
     workspaceId: "workspace-test",
@@ -114,7 +114,7 @@ const moved = (changes: Partial<MoveRecord>) =>
 
 test("signed out, no sandbox account: commands and the phone handoff can sign in", async () => {
   expect(await setup()).toMatchObject({
-    commands: ["cloud", "cloud-return"],
+    commands: ["move", "cloud", "return", "cloud-return"],
     hooks: ["prompt", "fork"],
     rpc: ["gitterm.sandboxes: list", "gitterm.cloud: cancel"],
     tools: ["gitterm_cloud"],
@@ -171,7 +171,7 @@ test("the desktop app's Sandboxes panel gets this checkout's sandboxes from the 
 
 const SANDBOX_TOOLS = ["sandbox_create", "sandbox_list", "sandbox_sync", "sandbox_exec"];
 
-test("a provider key and no GitTerm login: sandbox tools, and no /cloud", async () => {
+test("a provider key and no GitTerm login: sandbox tools, and no /move", async () => {
   const result = await setup({
     sandbox: { provider: "e2b", apiKey: "{env:GITTERM_TEST_UNSET_KEY}" },
   });
@@ -180,32 +180,32 @@ test("a provider key and no GitTerm login: sandbox tools, and no /cloud", async 
   expect(result.hooks).toEqual([]);
 });
 
-test("signed in to GitTerm: sandbox tools through that account, and /cloud", async () => {
+test("signed in to GitTerm: sandbox tools through that account, and /move", async () => {
   // A server that refuses at once: nothing here needs it to answer.
   const result = await setup({ serverUrl: "http://127.0.0.1:9", token: "test-token" });
   expect(result.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
-  expect(result.commands).toEqual(["cloud", "cloud-return"]);
+  expect(result.commands).toEqual(["move", "cloud", "return", "cloud-return"]);
 });
 
-test("/cloud-return finds a move made after the plugin started, from the CLI too", async () => {
+test("/return finds a move made after the plugin started, from the CLI too", async () => {
   // Nothing reaches an OpenCode server: this port is closed.
   const { run } = await setup({ localServerUrl: "http://127.0.0.1:9" });
-  await expect(run["cloud-return"]!({ sessionID: "ses_test" })).rejects.toThrow(
+  await expect(run["return"]!({ sessionID: "ses_test" })).rejects.toThrow(
     "not in a cloud workspace",
   );
   // A session that came back, one of another agent: nothing to return.
   await moved({ workspaceId: "w-back", returnedAt: "2026-01-02T00:00:00.000Z" });
   await moved({ workspaceId: "w-pi", agent: "pi" });
-  await expect(run["cloud-return"]!({ sessionID: "ses_test" })).rejects.toThrow(
+  await expect(run["return"]!({ sessionID: "ses_test" })).rejects.toThrow(
     "not in a cloud workspace",
   );
   // Moved now: the return goes on, to the (closed) OpenCode server.
   await moved({ workspaceId: "w-1" });
-  const error = await run["cloud-return"]!({ sessionID: "ses_test" }).catch((e: Error) => e);
+  const error = await run["return"]!({ sessionID: "ses_test" }).catch((e: Error) => e);
   expect(String(error)).not.toContain("not in a cloud workspace");
 });
 
-test("a project turned off on this machine gets no sandbox tools and no /cloud", async () => {
+test("a project turned off on this machine gets no sandbox tools and no /move", async () => {
   await mkdir(path.join(home, ".config", "gitterm"), { recursive: true });
   await writeFile(
     path.join(home, ".config", "gitterm", "projects.json"),
@@ -232,7 +232,7 @@ test("the options can turn each part off, as a project's own opencode.json does"
   const signedIn = { serverUrl: "http://127.0.0.1:9", token: "test-token" };
   const noSandbox = await setup({ ...signedIn, sandbox: false });
   expect(noSandbox.tools).toEqual(["gitterm_cloud"]);
-  expect(noSandbox.commands).toEqual(["cloud", "cloud-return"]);
+  expect(noSandbox.commands).toEqual(["move", "cloud", "return", "cloud-return"]);
   const noCloud = await setup({ ...signedIn, cloud: false });
   expect(noCloud.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
   expect(noCloud.tools).not.toContain("gitterm_cloud");

@@ -1,6 +1,6 @@
 /**
- * Metadata key on a local session that lives in a cloud workspace. /cloud sets it and
- * /cloud-return removes it; the terminal UI reads it to label the session.
+ * Metadata key on a local session that lives in a cloud workspace. /move sets it and
+ * /return removes it; the terminal UI reads it to label the session.
  */
 export const CLOUD_KEY = "gittermCloud";
 
