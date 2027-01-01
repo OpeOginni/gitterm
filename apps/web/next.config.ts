@@ -64,7 +64,13 @@ const nextConfig: NextConfig = {
     ]);
   },
   async headers() {
-    return [{ source: "/docs/:path*", headers: [{ key: "Vary", value: "Accept" }] }];
+    return [
+      { source: "/docs/:path*", headers: [{ key: "Vary", value: "Accept" }] },
+      {
+        source: "/:file(.+\\.(?:svg|png|ico|webp))",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+      },
+    ];
   },
   async rewrites() {
     // Agents that ask for markdown (Accept: text/markdown) get the page's markdown at its normal URL

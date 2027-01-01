@@ -3,7 +3,6 @@ import { HOME_DESCRIPTION, HOME_TITLE, pageMetadata } from "@/lib/site/metadata"
 import localFont from "next/font/local";
 import { Suspense } from "react";
 import "../index.css";
-import Providers from "@/components/providers";
 import { AnalyticsProvider } from "@/components/analytics-provider";
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 
@@ -11,11 +10,13 @@ import { CookieConsentBanner } from "@/components/cookie-consent-banner";
  * Type: Hubot Sans (wide) for headlines, Martian Grotesk for text, Martian Mono for code.
  * Each face carries a fixed width and a size-adjust so the site's px sizes keep the line
  * lengths they had with Geist and JetBrains Mono (Martian runs ~25% wider at the same size).
+ * Next's own fallback fonts ignore that size-adjust, so the page jumped when these arrived.
  */
 const text = localFont({
   src: "../fonts/MartianGrotesk.woff2",
   variable: "--font-sans",
   weight: "100 900",
+  adjustFontFallback: false,
   declarations: [
     { prop: "font-stretch", value: "93%" },
     { prop: "size-adjust", value: "86%" },
@@ -36,6 +37,7 @@ const display = localFont({
   src: "../fonts/HubotSans.woff2",
   variable: "--font-display",
   weight: "200 900",
+  adjustFontFallback: false,
   declarations: [
     { prop: "font-stretch", value: "125%" },
     { prop: "size-adjust", value: "86%" },
@@ -72,9 +74,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="dark" style={{ colorScheme: "dark" }} suppressHydrationWarning>
       <body className={`${text.variable} ${mono.variable} ${display.variable} antialiased`}>
-        <Providers>{children}</Providers>
+        {children}
         <Suspense fallback={null}>
           <AnalyticsProvider />
         </Suspense>
