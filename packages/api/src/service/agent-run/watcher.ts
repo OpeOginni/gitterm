@@ -33,6 +33,9 @@ import { inputReferences } from "./privacy";
 const HEARTBEAT_MS = 30_000;
 const INACTIVITY_PROBE_MS = 60_000;
 const CHANGE_DEBOUNCE_MS = 1_000;
+// Lifecycle transitions and input prompts have dedicated signals; while running,
+// session.changed only needs periodic refreshes for subagent visibility.
+const RUNNING_CHANGE_DEBOUNCE_MS = 5_000;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const SWEEP_MS = 30_000;
@@ -238,10 +241,12 @@ class WorkspaceWatcher implements RunWatcherHandle {
     if (signal.type === "session.error") tracked.sessionError = signal.message;
     if (signal.type === "session.changed") {
       // Message/part updates arrive in bursts; one snapshot per burst is enough.
+      const delayMs =
+        tracked.status === "running" ? RUNNING_CHANGE_DEBOUNCE_MS : CHANGE_DEBOUNCE_MS;
       tracked.debounce ??= setTimeout(() => {
         tracked.debounce = null;
         void this.refresh(tracked);
-      }, CHANGE_DEBOUNCE_MS);
+      }, delayMs);
       return;
     }
     if (tracked.debounce) {

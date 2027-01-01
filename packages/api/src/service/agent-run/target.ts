@@ -1,6 +1,5 @@
 import { and, db, eq } from "@gitterm/db";
 import { agentRun, type AgentRun } from "@gitterm/db/schema/agent-run";
-import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { TRPCError } from "@trpc/server";
 import { getWorkspaceUrl } from "../../utils/routing";
@@ -36,7 +35,10 @@ async function findWorkspace(workspaceId: string, userId?: string) {
     where: userId
       ? and(eq(workspace.id, workspaceId), eq(workspace.userId, userId))
       : eq(workspace.id, workspaceId),
-    with: { image: { with: { agentType: true } } },
+    with: {
+      image: { with: { agentType: true } },
+      cloudProvider: { columns: { providerKey: true } },
+    },
   });
 }
 
@@ -68,16 +70,12 @@ function canServeRuns(record: RunWorkspace): record is RunWorkspace & { subdomai
   return record.status === "running" && !!record.subdomain && supportsRuns(record);
 }
 
-async function buildTarget(record: RunWorkspace & { subdomain: string }): Promise<RuntimeTarget> {
-  const [provider] = await db
-    .select({ providerKey: cloudProvider.providerKey })
-    .from(cloudProvider)
-    .where(eq(cloudProvider.id, record.cloudProviderId));
+function buildTarget(record: RunWorkspace & { subdomain: string }): RuntimeTarget {
   return {
     url: getWorkspaceUrl(record.subdomain),
     directory: resolveProjectDirectory(
       record.repositoryUrl,
-      provider?.providerKey,
+      record.cloudProvider?.providerKey,
       record.externalInstanceId,
     ),
     password: record.serverPassword
@@ -113,5 +111,5 @@ export async function getRuntimeTargetForWorkspace(
   const record = await findWorkspace(workspaceId);
   if (!record) return { kind: "unavailable", status: "missing" };
   if (!canServeRuns(record)) return { kind: "unavailable", status: record.status };
-  return { kind: "ok", target: await buildTarget(record) };
+  return { kind: "ok", target: buildTarget(record) };
 }
