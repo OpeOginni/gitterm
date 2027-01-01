@@ -1,8 +1,15 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
-import { autoRun, recordRun } from "./auto.js";
+import { autoRun, isAutoCheck, recordRun } from "./auto.js";
 import { setAuto, setProjectFeatures } from "./project.js";
 
 const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
@@ -107,12 +114,80 @@ test("anything that writes files here, needs this computer or is unclear stays",
     "DATABASE_URL=postgres://localhost/app npm test",
     "npx vitest run /tmp/other.test.ts",
     "git stash; npm test; git stash pop; npm test",
+    "npm test; echo between; npm run check",
+    "npm test | grep $NAME; npm run check",
     "npm test && node dist/index.js",
     "GITTERM_LOCAL=1 npm test",
     "echo 'npm test'",
     "cat <<'EOF'\nnpm test\nEOF",
   ])
     expect([line, await afterSlowRun(line)]).toEqual([line, undefined]);
+});
+
+test("a command that may hold a secret stays here, and no command is written to disk", async () => {
+  const file = path.join(home, ".config", "gitterm", "run-times.json");
+  for (const line of [
+    "API_TOKEN=secret npm test",
+    "env API_TOKEN=secret npm test",
+    "CI=1 DATABASE_URL=secret npx vitest run",
+    "npm run check && API_TOKEN=secret npm test",
+    "npm test -- --api-key secret",
+    "npm test -- --url=https://me:secret@example.com",
+  ])
+    expect([line, await afterSlowRun(line)]).toEqual([line, undefined]);
+  expect(existsSync(file)).toBe(false);
+
+  expect(await afterSlowRun("npm test -- token.test.ts")).toBe(sent("npm test -- token.test.ts"));
+  expect(readFileSync(file, "utf8")).not.toMatch(/npm|token|app/);
+
+  // Timings from before commands were hashed go with the next write.
+  const old = { [`${app} API_TOKEN=secret npm test`]: { here: { ms: 60_000, at: Date.now() } } };
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...old }));
+  recordRun("npm run check", app, 60_000, true);
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toHaveLength(2);
+  expect(readFileSync(file, "utf8")).not.toContain("secret");
+});
+
+test("a package script that builds or sets a possible secret stays here, however it gets there", async () => {
+  const withScripts = (scripts: Record<string, string | undefined>) => {
+    writeFileSync(path.join(app, "package.json"), JSON.stringify({ scripts }));
+    return afterSlowRun("npm test");
+  };
+  for (const scripts of [
+    { test: "npm run build && jest" },
+    { test: "tsc && node --test dist" },
+    { test: "run-s build unit" },
+    { test: "tsc -p ." },
+    { test: "API_TOKEN=secret jest" },
+    { test: "cross-env API_TOKEN=secret jest" },
+    { test: "npm run test:unit", "test:unit": "API_TOKEN=secret jest" },
+    { test: "turbo run build test" },
+    { test: "jest", pretest: "npm run build" },
+    { test: "npm run test:unit", "test:unit": "npm run build && jest" },
+  ])
+    expect([scripts, await withScripts(scripts)]).toEqual([scripts, undefined]);
+  for (const scripts of [
+    { test: "node --test" },
+    { test: "NODE_ENV=test jest --passWithNoTests build.test.ts && eslint ." },
+    { test: "npm run lint && cd web && npm run check", lint: "eslint ." },
+    { test: "pnpm -r test" },
+  ])
+    expect([scripts, await withScripts(scripts)]).toEqual([scripts, sent("npm test")]);
+});
+
+test("only a whole command made of checks qualifies for automatic sending's approval", () => {
+  for (const command of ["npm test", "npm run check | tail -5; npm test 2>&1"])
+    expect([command, isAutoCheck(command, app)]).toEqual([command, true]);
+  for (const command of [
+    "true",
+    "npm run build",
+    "cd web && npm test",
+    "npm test; echo done",
+    "npm test | tail -5",
+    "npm test && git push",
+    "npm test; echo between; npm test",
+  ])
+    expect([command, isAutoCheck(command, app)]).toEqual([command, false]);
 });
 
 test("a check stays here unless there is a reason to send it", async () => {

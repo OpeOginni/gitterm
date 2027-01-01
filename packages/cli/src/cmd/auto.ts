@@ -13,7 +13,7 @@ import {
 import { describeSandboxAccount, resolveSandboxAccount } from "@gitterm/sdk/sandbox";
 import { confirm, handleError, printJson } from "../ui.js";
 import { onPath } from "./move.js";
-import { allowEverywhere, loadSettings, type Approval, type Common } from "./sandbox.js";
+import { loadSettings, type Approval, type Common } from "./sandbox.js";
 
 /** What a shell tool may run: Claude Code's default limit cuts a first run short. */
 const RUN_TIMEOUT_MS = 600_000;
@@ -143,11 +143,15 @@ async function setHooksIn(file: string, on: boolean, ours: Record<string, object
   await writeFile(file, `${next}\n`);
 }
 
-/** Asks once to send files without asking again. `--yes` is the user's answer from elsewhere. */
-async function allowSending(args: Common & Approval) {
+/**
+ * Asks once to send files without asking again, and returns what was approved. `--yes` is the
+ * user's answer from elsewhere.
+ */
+async function askToSend(args: Common & Approval): Promise<string | undefined> {
   const account = await resolveSandboxAccount(await loadSettings(), args.account);
   const scope = `${account.name}/${ACCOUNT_DEFAULT}`;
-  if (projectApproves(computerSettings(), scope)) return;
+  const computer = computerSettings();
+  if (computer.autoApproved === scope || projectApproves(computer, scope)) return undefined;
   const question = `Send tests and checks to a sandbox by themselves when this computer is busy or its disk is nearly full, in every project here? That sends the project's files, charged to ${describeSandboxAccount(account).chargedTo}.`;
   if (!args.yes) {
     if (args.json || !process.stdin.isTTY)
@@ -157,7 +161,7 @@ async function allowSending(args: Common & Approval) {
       );
     if (!(await confirm(question))) throw new Error("Not approved.");
   }
-  allowEverywhere(scope);
+  return scope;
 }
 
 /** `gitterm sandbox auto on|off`: whether agents' tests and checks are sent when this computer can't take them well. */
@@ -168,9 +172,9 @@ export async function runSandboxAuto(args: Common & Approval & { state?: string 
         throw new Error(
           "Your agents need the gitterm command first: npm install -g @gitterm/cli@latest",
         );
-      await allowSending(args);
+      const approved = await askToSend(args);
       await setHooks(true);
-      setAuto(true);
+      setAuto(true, approved);
     } else if (args.state === "off") {
       // First, so a hooks file that can't be changed doesn't keep it on.
       setAuto(false);
