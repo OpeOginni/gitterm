@@ -117,7 +117,8 @@ jobs:
           bun packages/db/src/seed-cli.ts --prod
       # Every test file that needs one of the databases above; the others run in `checks`.
       - name: Test
-        run: bun test $(git grep -l '_TEST_URL' -- 'packages/*.test.ts')
+        # Isolated, because some files set what the server reads when it loads, and Bun's file order varies.
+        run: bun test --isolate $(git grep -l '_TEST_URL' -- 'packages/*.test.ts')
 
   agents:
     # Pinned: the versions GitTerm ships. Latest: each agent's newest release, to warn early.
