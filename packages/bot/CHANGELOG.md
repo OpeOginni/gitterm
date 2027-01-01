@@ -1,5 +1,18 @@
 # @gitterm/bot
 
+## 0.4.11
+
+### Patch Changes
+
+- Updated dependencies [5af82f5]
+- Updated dependencies [9f60852]
+- Updated dependencies [0a2655e]
+- Updated dependencies [e2cbe1e]
+- Updated dependencies [e2cbe1e]
+- Updated dependencies [64f7b39]
+- Updated dependencies [dfc7c5f]
+  - @gitterm/sdk@0.28.0
+
 ## 0.4.10
 
 ### Patch Changes
