@@ -34,7 +34,7 @@ describe("workspace catalog schemas", () => {
     expect(() =>
       workspaceProviderSelectionSchema.parse({
         type: "aws",
-        taskRoleArn: "arn:aws:iam::123456789012:role/Admin",
+        roleArn: "arn:aws:iam::123456789012:role/Admin",
       }),
     ).toThrow();
   });
@@ -46,10 +46,12 @@ describe("workspace catalog schemas", () => {
   });
 
   test("only accepts regions for region-selectable provider shapes", () => {
-    expect(workspaceProviderSelectionSchema.parse({ type: "aws", region: "us-east-1" })).toEqual({
-      type: "aws",
-      region: "us-east-1",
-    });
+    expect(workspaceProviderSelectionSchema.parse({ type: "railway", region: "us-west2" })).toEqual(
+      {
+        type: "railway",
+        region: "us-west2",
+      },
+    );
     expect(() =>
       workspaceProviderSelectionSchema.parse({ type: "e2b", region: "us-east-1" }),
     ).toThrow();

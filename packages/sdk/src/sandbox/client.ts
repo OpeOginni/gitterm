@@ -669,7 +669,7 @@ export function createSandboxClient(options: {
       let ready = false;
       while (!ready && Date.now() < deadline) {
         const status =
-          ref.provider === "gcp" && gittermUrl
+          (ref.provider === "gcp" || ref.provider === "aws") && gittermUrl
             ? await backend
                 .run(
                   ref.id,

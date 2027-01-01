@@ -50,6 +50,8 @@ export class SandboxProviderError extends Error {
   readonly providerCode?: string;
   /** A sandbox the failed call created but could not delete. The caller must delete it. */
   leftoverId?: string;
+  /** A failed resume may have left the sandbox running. The caller must not record it as paused. */
+  mayBeRunning?: boolean;
   constructor(
     code: SandboxFailureCode,
     message: string,
@@ -118,16 +120,35 @@ export async function discardFailedCreate(
     () => false,
   );
   if (deleted) throw error;
-  const failed =
-    error instanceof SandboxProviderError
-      ? error
-      : new SandboxProviderError(
-          "provider",
-          error instanceof Error ? error.message : String(error),
-        );
+  const failed = asProviderError(error);
   failed.leftoverId = id;
   throw failed;
 }
+
+/**
+ * Stops a sandbox whose resume failed, then throws `error`. If the stop fails too, the thrown
+ * error's `mayBeRunning` tells the caller to keep treating the sandbox as running.
+ */
+export async function stopFailedResume(
+  stop: () => Promise<unknown>,
+  error: unknown,
+): Promise<never> {
+  try {
+    await stop();
+  } catch (cause) {
+    if (cause instanceof SandboxProviderError && cause.code === "not_found") throw error;
+    console.error("Could not stop a sandbox after its resume failed:", cause);
+    const failed = asProviderError(error);
+    failed.mayBeRunning = true;
+    throw failed;
+  }
+  throw error;
+}
+
+const asProviderError = (error: unknown) =>
+  error instanceof SandboxProviderError
+    ? error
+    : new SandboxProviderError("provider", error instanceof Error ? error.message : String(error));
 
 export type SandboxProviderState = "pending" | "running" | "paused" | "terminated";
 
@@ -206,7 +227,7 @@ export type SandboxCreateInput = {
    */
   machine?: Record<string, unknown>;
   /**
-   * Environment for every process in the sandbox, set at creation. Railway and AWS ignore it,
+   * Environment for every process in the sandbox, set at creation. Railway ignores it,
    * so pass per-command env there.
    */
   env?: Record<string, string>;
@@ -286,6 +307,7 @@ export const GITTERM_PREVIEW_PROVIDERS: readonly SandboxProviderKey[] = [
   "blaxel",
   "boxd",
   "instabox",
+  "aws",
   "gcp",
   "gitterm",
 ];
@@ -454,17 +476,17 @@ export const SANDBOX_PROVIDER_PROFILES: Record<SandboxProviderKey, SandboxProvid
     workspaceRoot: "/workspace",
   },
   aws: {
-    home: "/root",
+    home: "/home/node",
+    workspaceRoot: "/home/node/workspace",
     capabilities: {
       expiry: "none",
       previews: "private",
-      pause: "state-losing",
+      pause: "stateful",
       maxLifetimeMs: DAY,
       snapshots: "none",
     },
     resumeCommand: false,
     resumeChangesPreviewUrls: false,
-    workspaceRoot: "/workspace",
   },
   gcp: {
     home: "/home/node",

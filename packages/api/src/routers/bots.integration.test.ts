@@ -27,7 +27,6 @@ import { TransportWorkspaceProvider } from "../providers/transport-workspace";
 
 /** Bot workspaces here use an E2B provider row, whose provider is the generic one. */
 const e2bProvider = TransportWorkspaceProvider.prototype;
-import { AwsProvider } from "../providers/aws";
 import * as proxyCache from "../service/proxy-cache";
 import * as coordination from "../service/coordination";
 import * as billing from "../billing";
@@ -675,39 +674,6 @@ integration(
       expect(teardown).toHaveBeenLastCalledWith("late-handle", undefined);
     } finally {
       teardown.mockRestore();
-    }
-  },
-);
-
-integration(
-  "bot deletion awaits AWS cleanup rather than reporting background success",
-  async () => {
-    const { identity } = await savedIdentity();
-    const values = await sandboxValues(identity.id, {
-      externalInstanceId: "aws-handle",
-      status: "running",
-    });
-    await db
-      .update(cloudProvider)
-      .set({ providerKey: "aws" })
-      .where(eq(cloudProvider.id, values.cloudProviderId));
-    await db.insert(workspace).values(values);
-    const teardown = spyOn(AwsProvider.prototype, "terminateWorkspace").mockRejectedValue(
-      new Error("AWS cleanup failed"),
-    );
-    const logs = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      expect(await caller(userId).delete({ id: identity.id })).toEqual({
-        success: true,
-        terminated: 0,
-        failed: 1,
-      });
-      teardown.mockResolvedValue();
-      expect(await retryWorkspaceTerminations()).toEqual({ terminated: 1, failed: 0 });
-      expect(teardown).toHaveBeenCalledWith("aws-handle", undefined);
-    } finally {
-      teardown.mockRestore();
-      logs.mockRestore();
     }
   },
 );

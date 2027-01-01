@@ -63,8 +63,13 @@ export function providerStatus(provider: ProviderLike): {
   tone: Tone;
   label: string;
 } {
-  if (!provider.isEnabled) return { state: "off", tone: "muted", label: "Off" };
   const config = provider.providerConfig;
+  // AWS settings from before it ran on EC2 have no subnet, and are kept so an admin can add one.
+  const incomplete = provider.providerKey === "aws" && config !== null && !config.config?.subnetId;
+  if (!provider.isEnabled)
+    return incomplete
+      ? { state: "off", tone: "warn", label: "Needs setup" }
+      : { state: "off", tone: "muted", label: "Off" };
   if (!config) return { state: "setup", tone: "warn", label: "No credentials" };
   // Boat and InstaBox run on the deployment's API key or on users' own accounts (OAuth).
   if (provider.providerKey === "boat" || provider.providerKey === "instabox") {
@@ -73,6 +78,7 @@ export function providerStatus(provider: ProviderLike): {
     if (hasOAuth) return { state: "ready", tone: "ok", label: "User accounts only" };
     if (!hasApiKey) return { state: "setup", tone: "warn", label: "Needs setup" };
   }
+  if (incomplete) return { state: "setup", tone: "warn", label: "Needs setup" };
   return { state: "ready", tone: "ok", label: "Ready" };
 }
 

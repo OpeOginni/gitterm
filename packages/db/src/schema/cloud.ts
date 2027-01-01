@@ -274,17 +274,6 @@ export interface DaytonaImageProviderMetadata extends PrebuiltSnapshot {
   editorResources?: { cpu?: number; memory?: number; disk?: number };
 }
 
-export interface AwsImageProviderMetadata {
-  /** Overrides the image's default command (plain sandboxes start a command server). */
-  command?: string[];
-  cpu?: number;
-  memory?: number;
-  containerPort?: number;
-  healthCheckPath?: string;
-  ephemeralStorageGiB?: number;
-  architecture?: "X86_64" | "ARM64";
-}
-
 export interface VercelImageProviderMetadata extends PrebuiltSnapshot {
   /** Vercel Container Registry image that includes the selected coding agent. */
   image?: string;
@@ -354,7 +343,7 @@ export interface ImageProviderMetadata {
     templateSuffix?: string;
   };
   daytona?: DaytonaImageProviderMetadata;
-  aws?: AwsImageProviderMetadata;
+  aws?: { image?: string; setupCommands?: string[] };
   vercel?: VercelImageProviderMetadata;
   boat?: BoatImageProviderMetadata;
   exedev?: ExeDevImageProviderMetadata;

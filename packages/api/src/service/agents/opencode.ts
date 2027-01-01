@@ -125,18 +125,12 @@ export function buildGittermInstructions(additional?: string): string {
   return trimmed ? `${GITTERM_INSTRUCTIONS}\n${trimmed}\n` : GITTERM_INSTRUCTIONS;
 }
 
-export function buildAwsRuntimeInstructions(input: {
-  region: string;
-  location?: string;
-  taskRoleArn?: string;
-}): string {
-  const location = input.location?.trim();
-  const role = input.taskRoleArn?.trim();
-  const roleName = role?.split("/").at(-1);
+export function buildAwsRuntimeInstructions(input: { region: string; roleArn: string }): string {
+  const roleName = input.roleArn.split("/").at(-1);
   return `AWS runtime:
-- Compute: AWS ECS in \`${input.region}\`${location ? ` (${location})` : ""}. AWS commands default to this region.
-- Identity: temporary ECS task-role credentials${role ? ` for \`${role}\`` : ""}; never print, copy, or replace them with static keys.
-- Permission discovery:${roleName ? ` inspect attached and inline policies for role \`${roleName}\` with the AWS IAM CLI before making AWS changes;` : " inspect the current task role's attached and inline policies before making AWS changes;"} read only policy documents relevant to the task. Do not assume administrator access.
+- Compute: an EC2 instance in \`${input.region}\`. AWS commands default to this region.
+- Identity: temporary credentials for \`${input.roleArn}\` from instance metadata, found by the AWS CLI and SDKs on their own; never print, copy, or replace them with static keys.
+- Permission discovery: inspect attached and inline policies for role \`${roleName}\` with the AWS IAM CLI before making AWS changes; read only policy documents relevant to the task. Do not assume administrator access.
 - Resource planning: treat policy resource ARNs, conditions, and referenced permissions boundaries as authoritative constraints. Derive concrete names from their allowed patterns when the user has not supplied a name, and choose resources and service roles that satisfy those patterns. Inspect a referenced boundary before defining a role's permissions. A permitted action is not a requirement to use that service or grant it to a workload.
 - Capability reporting: use aws sts get-caller-identity to confirm identity (no explicit IAM Allow is needed). Use iam get-role, list-role-policies/get-role-policy, and list-attached-role-policies/get-policy/get-policy-version to inspect relevant permissions, including any permissions boundary. Summarize allowed actions, resource scopes, conditions, and known limits in plain language when asked what you can do.
 - Policy documents show potential access, not guaranteed effective permissions: SCPs, resource policies, explicit denies, permissions boundaries, and runtime context can further restrict it. If discovery is denied, say capabilities could not be fully determined; do not claim the underlying service operation is necessarily forbidden.

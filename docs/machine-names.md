@@ -13,7 +13,7 @@ It covers three things:
 ## The common ground
 
 - **Size is the vCPU count, with at least 2 GB of memory per vCPU.** Boat, Vercel, Namespace,
-  exe.dev, InstaBox, ComputeSDK and Daytona sell exactly that ratio. boxd and Google Cloud give
+  exe.dev, InstaBox, ComputeSDK and Daytona sell exactly that ratio. boxd, Google Cloud and AWS give
   4 GB per vCPU, which still keeps the promise.
 - **`medium` (4 vCPU, 8 GB or more) exists on every provider**, and on almost every plan. It
   becomes the default.
@@ -120,7 +120,7 @@ vCPU / GB. A dash means the provider has no machine that keeps the name's promis
 | InstaBox     | -     | 2/4 paid plans | 4/8    | 8/16 Pro          | 16/32 Builder      | 32/64 Team       | `windows-medium` to `-xlarge`, `mac`, seven GPU models, `android`, `omarchy` |
 | ComputeSDK   | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | 32/64            | Depends on the provider it routes to                                         |
 | Google Cloud | -     | 2/8            | 4/16   | 8/32              | 16/64              | -                | None                                                                         |
-| AWS          | 1/2   | 2/4            | 4/8    | 8/16              | 16/32              | -                | `arm-*`                                                                      |
+| AWS          | -     | 2/8            | 4/16   | 8/32              | 16/64              | 32/128           | None                                                                         |
 
 Railway is deprecated and gets no names. exe.dev gets its larger sizes once we create sandboxes
 with `new --sandbox`, which aren't limited by the user's plan.
@@ -150,7 +150,7 @@ with `new --sandbox`, which aren't limited by the user's plan.
 | InstaBox        | Asks: `/v1/orgs` lists allowed sizes, `/v1/templates` lists systems, GPUs, prices     | `vcpus` and `memMiB`; `gpu` alone for GPUs, so InstaBox picks the template                                                               | Pause. A Mac stops, and its 24-hour minimum stands |
 | ComputeSDK      | Asks: a dry run of the create says whether it can be placed                           | Raw CPU and memory. Its own `small` is 1 vCPU, one step below ours                                                                       | Delete: it can't pause                             |
 | Google Cloud    | Asks: `machineTypes.list` for the zone                                                | `e2-standard-2`, `-4`, `-8`, `-16`                                                                                                       | Suspend                                            |
-| AWS             | Fixed: Fargate has a set list of sizes                                                | Fargate `cpu` and `memory`                                                                                                               | Delete: a pause loses the files                    |
+| AWS             | Asks: `DescribeInstanceTypes`, for memory, architecture and hibernation               | `m7i.large`, `.xlarge`, `.2xlarge`, `.4xlarge`, `.8xlarge`                                                                               | Hibernate, or stop where the type can't            |
 
 ### Asking a provider
 
@@ -213,7 +213,7 @@ change, so gitterm.dev's prices and billing history don't either.
 | Daytona                                                 | `windows-small`, `-medium` and `-large` to `windows-micro`, `-small` and `-medium`; Macs and GPUs respelled                                                           |
 | Namespace                                               | `arm64-2`, `-4` and `-8` to `arm-small`, `arm-medium` and `arm-large`                                                                                                 |
 | boxd                                                    | `small` to `micro`, `standard` to `small`, `large` to `medium`, `xlarge` to `large`                                                                                   |
-| Google Cloud, AWS                                       | Google Cloud: `standard` to `small`, `large` to `medium`. AWS: `standard` to `micro`                                                                                  |
+| Google Cloud, AWS                                       | Google Cloud: `standard` to `small`, `large` to `medium`. AWS: replaced in 0061                                                                                       |
 
 - `standard` keeps working and means the provider's default. Old names that aren't reused also
   keep working.
@@ -273,6 +273,6 @@ These need real provider keys and cost a little:
   [limits](https://namespace.so/docs/architecture/compute/resource-limits),
   [exe.dev sandboxes](https://exe.dev/docs/standalone-vms),
   [Blaxel sandboxes](https://docs.blaxel.ai/Sandboxes/Overview)
-- [AWS Fargate sizes](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html).
+- [AWS M7i sizes](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html).
   ComputeSDK's size names come from its blog posts; its
   [API spec](https://platform.computesdk.com/api/v1/openapi.json) has the dry run.

@@ -306,10 +306,10 @@ try {
     command: `node -e 'require("http").createServer((q,r)=>r.end("preview ${runId}")).listen(8000)'`,
     readyTimeoutMs: 60_000,
   });
-  // Direct provider access: a private Gitterm URL needs a browser session instead. A Google
-  // Cloud VM's address is only reachable inside its VPC, so ask from inside the sandbox.
+  // Direct provider access: a private Gitterm URL needs a browser session instead. An AWS
+  // or Google Cloud VM is only reachable inside its VPC, so ask from inside the sandbox.
   const authed =
-    summary.provider === "gcp"
+    summary.provider === "gcp" || summary.provider === "aws"
       ? await client
           .exec(sandbox, {
             command: `curl -s -w '\\n%{http_code}' http://127.0.0.1:8000`,

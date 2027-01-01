@@ -11,7 +11,7 @@ import {
 } from "./schema/cloud";
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
-import { GCP_CLOUD_PROVIDER, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { OWN_CLOUD_PROVIDER, PROVIDER_DEFINITIONS } from "@gitterm/schema";
 import { DEFAULT_MACHINE, E2B_SANDBOX_TEMPLATE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
@@ -75,13 +75,6 @@ const seedCloudProviders: Array<{
     restartSettlement: "webhook" as ProviderSettlement,
     terminationSettlement: "webhook" as ProviderSettlement,
   },
-  // AWS is intentionally NOT seeded. Each AWS region is its own cloud_provider
-  // row, created by admins via `aws.createRegionProvider` (Add AWS Region in
-  // the providers admin UI). Seeding a generic "AWS" row with multiple regions
-  // attached produced ambiguous state - region resolution at deploy time falls
-  // back to a shared default config and silently lands every workspace in the
-  // first seeded region (typically us-east-1) regardless of which AWS provider
-  // was picked. Admins must explicitly add the regions they want to use.
   {
     name: "E2B",
     providerKey: "e2b",
@@ -167,7 +160,8 @@ const seedCloudProviders: Array<{
     restartSettlement: "immediate" as ProviderSettlement,
     terminationSettlement: "immediate" as ProviderSettlement,
   },
-  { name: "Google Cloud", providerKey: "gcp", isEnabled: false, ...GCP_CLOUD_PROVIDER },
+  { name: "Google Cloud", providerKey: "gcp", isEnabled: false, ...OWN_CLOUD_PROVIDER },
+  { name: "AWS", providerKey: "aws", isEnabled: false, ...OWN_CLOUD_PROVIDER },
   {
     name: "Blaxel",
     providerKey: "blaxel",
@@ -416,12 +410,6 @@ export const seedImages = [
         resources: { cpu: 2, memory: 4 },
         editorResources: { cpu: 4, memory: 8 },
       },
-      aws: {
-        cpu: 4096,
-        memory: 16384,
-        containerPort: 7681,
-        healthCheckPath: "/",
-      },
     },
   },
   {
@@ -440,12 +428,6 @@ export const seedImages = [
         resources: { cpu: 2, memory: 4 },
         editorResources: { cpu: 4, memory: 8 },
       },
-      aws: {
-        cpu: 4096,
-        memory: 16384,
-        containerPort: 7681,
-        healthCheckPath: "/",
-      },
       vercel: {
         runtime: "node22" as const,
         setupCommands: [INSTALL_OPENCODE],
@@ -458,6 +440,7 @@ export const seedImages = [
       boxd: { setupCommands: [INSTALL_OPENCODE] },
       instabox: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
+      aws: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
   {
@@ -475,12 +458,6 @@ export const seedImages = [
         resources: { cpu: 2, memory: 4 },
         editorResources: { cpu: 4, memory: 8 },
       },
-      aws: {
-        cpu: 4096,
-        memory: 16384,
-        containerPort: 7681,
-        healthCheckPath: "/",
-      },
       vercel: {
         runtime: "node22" as const,
         setupCommands: [INSTALL_T3CODE],
@@ -496,6 +473,7 @@ export const seedImages = [
       boxd: { setupCommands: [INSTALL_T3CODE] },
       instabox: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
+      aws: { setupCommands: [INSTALL_T3CODE] },
     },
   },
   // Pi installs on a Node 24 image, or on providers' own runtimes. No E2B template yet.
@@ -518,6 +496,10 @@ export const seedImages = [
       instabox: { setupCommands: [INSTALL_PI] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
+        image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
+        setupCommands: [INSTALL_PI],
+      },
+      aws: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
         setupCommands: [INSTALL_PI],
       },
@@ -553,9 +535,6 @@ const seedRegions = [
     externalRegionIdentifier: "asia-southeast1-eqsg3a",
     providerName: "Railway",
   },
-  // AWS regions are NOT seeded. Each AWS region is its own cloud_provider row,
-  // created by admins via `aws.createRegionProvider` which attaches the
-  // matching region row at creation time.
   // Daytona Regions
   {
     name: "Europe",

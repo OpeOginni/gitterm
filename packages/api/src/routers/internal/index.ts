@@ -39,7 +39,6 @@ import {
   updateWorkspaceStatusAndInvalidate,
 } from "../../service/workspace-mutations";
 import { filterIdleWorkspacesByRedisActivityWith } from "../../service/workspace-activity";
-import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { settleProviderLifecycleEvent } from "../../service/workspace-lifecycle";
 import {
@@ -737,13 +736,6 @@ export const internalRouter = router({
     refreshStaleComputeAccountConnections(),
   ),
 
-  sweepAwsResourcesInternal: internalProcedure.mutation(async () => {
-    const sweepResult = await runAwsCleanupSweep();
-    return {
-      success: true,
-      ...sweepResult,
-    };
-  }),
   /** Workspaces whose caller-set autoTerminateAt has passed and are not yet terminated. */
   getAutoTerminateDueWorkspaces: internalProcedure.query(async () => {
     return db

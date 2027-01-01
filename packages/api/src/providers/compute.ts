@@ -1,6 +1,6 @@
 /**
  * Cloud-agnostic compute provider interface.
- * Implementations exist for Railway, AWS, Azure, etc.
+ * Every provider runs through `TransportWorkspaceProvider`.
  */
 
 import type {
@@ -42,9 +42,6 @@ export interface SystemWorkspaceEnv {
   GOOGLE_CLOUD_PROJECT?: string;
   CLOUDSDK_CORE_PROJECT?: string;
   /** Inline repository credential consumed by container entrypoints. */
-  GITTERM_REPOSITORY_USERNAME?: string;
-  GITTERM_REPOSITORY_TOKEN?: string;
-  WORKSPACE_TOOLING_MANIFEST_BASE64: string;
   REPO_OWNER?: string;
   REPO_NAME?: string;
   WORKSPACE_ID: string;
@@ -89,9 +86,6 @@ export const SYSTEM_WORKSPACE_ENV_KEYS = [
   "GITHUB_APP_TOKEN",
   "GITHUB_APP_TOKEN_EXPIRY",
   ...GOOGLE_CONNECTION_ENV_KEYS,
-  "GITTERM_REPOSITORY_USERNAME",
-  "GITTERM_REPOSITORY_TOKEN",
-  "WORKSPACE_TOOLING_MANIFEST_BASE64",
   "REPO_OWNER",
   "REPO_NAME",
   "WORKSPACE_ID",
@@ -244,12 +238,8 @@ export interface AgentProvisioning {
  * Paradigm-agnostic description of how to provision a workspace's filesystem:
  * what to clone and which agent files to write.
  *
- * This is the single source of truth for provisioning. Container providers
- * (Railway, AWS) serialize it to env for their Docker entrypoint via
- * `buildWorkspaceEnv`; SDK providers (E2B, Daytona) apply it directly through
- * their native clone + file APIs. The duplicated
- * "decode base64 → write agent files + clone" logic now lives in exactly one
- * place per consumer.
+ * This is the single source of truth for provisioning: `TransportWorkspaceProvider` applies
+ * it on every provider.
  */
 export interface WorkspaceProvisioningSpec {
   /** Agent-specific files/env/launch, produced by the agent's provisioner. */
@@ -274,7 +264,7 @@ export interface WorkspaceConfig {
   /** Persist provider handles before readiness so failed attempts remain recoverable. */
   onProvisioned?: (info: Pick<WorkspaceInfo, "externalServiceId">) => Promise<void>;
   /** Server-resolved role from the selected provider's approved access profiles. */
-  awsTaskRoleArn?: string;
+  awsRoleArn?: string;
   workspaceId: string;
   userId: string;
   imageId: string;
@@ -359,7 +349,7 @@ export interface WorkspaceStatusResult {
 
 export interface ComputeProvider {
   /**
-   * Provider name identifier (e.g., "railway", "aws", "azure")
+   * Provider name identifier (e.g., "e2b", "aws", "gcp")
    */
   readonly name: string;
 

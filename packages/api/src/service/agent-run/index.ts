@@ -282,7 +282,7 @@ export async function createAgentRun(input: RunCreateInput, userId: string) {
   const target = await runtimeTargetFor(workspaceRecord);
   // Provider authentication is intentionally delegated to OpenCode. Besides
   // saved/API-key credentials, providers may use ambient runtime identities
-  // such as AWS ECS task roles or other workload credential chains.
+  // such as an AWS instance role or other workload credential chains.
   validateModelReference(input.model);
   if (input.waitForSetup) {
     await waitForSetup(input.workspaceId, userId, input.setupTimeoutMs ?? 10 * 60_000);

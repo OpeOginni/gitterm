@@ -224,15 +224,7 @@ export async function managedSandboxTransport(
     const account = { url: env.COMPUTE_URL!, serviceToken: env.COMPUTE_SERVICE_TOKEN! };
     return cachedTransport([provider, account], () => createGittermComputeTransport(account));
   }
-  if (provider === "aws") {
-    if (!cloudProviderId)
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "AWS sandboxes need a configured AWS provider.",
-      });
-    return createAwsSandboxTransport(cloudProviderId);
-  }
-  if (provider === "gcp") {
+  if (provider === "aws" || provider === "gcp") {
     const service = getProviderConfigService();
     const row = cloudProviderId
       ? await db.query.cloudProvider.findFirst({
@@ -244,12 +236,20 @@ export async function managedSandboxTransport(
       ? await service.getProviderConfigById(row.providerConfigId)
       : cloudProviderId
         ? null
-        : await service.getProviderConfigByName("gcp");
-    const parsed = validateProviderConfig("gcp", config?.config ?? {});
-    if (!config || config.providerType.name !== "gcp" || !parsed.success || !env.INTERNAL_API_KEY)
+        : await service.getProviderConfigByName(provider);
+    const parsed = validateProviderConfig(provider, config?.config ?? {});
+    if (
+      !config ||
+      config.providerType.name !== provider ||
+      !parsed.success ||
+      !env.INTERNAL_API_KEY
+    )
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "Configure a Google Cloud project, zone and subnet in the provider settings.",
+        message:
+          provider === "aws"
+            ? "Configure an AWS region, subnet and security group in the provider settings."
+            : "Configure a Google Cloud project, zone and subnet in the provider settings.",
       });
     const account = {
       ...parsed.data,
@@ -257,14 +257,16 @@ export async function managedSandboxTransport(
       secret: env.INTERNAL_API_KEY,
     };
     return cachedTransport([provider, account], () =>
-      createGcpSandboxTransport({
-        ...account,
-        accessToken: async () => {
-          const token = await googleAuth.getAccessToken();
-          if (!token) throw new Error("No Google Cloud access token.");
-          return token;
-        },
-      }),
+      provider === "aws"
+        ? createAwsSandboxTransport(account)
+        : createGcpSandboxTransport({
+            ...account,
+            accessToken: async () => {
+              const token = await googleAuth.getAccessToken();
+              if (!token) throw new Error("No Google Cloud access token.");
+              return token;
+            },
+          }),
     );
   }
   const config = (await getProviderConfigService().getProviderConfigForUse(provider)) as Record<

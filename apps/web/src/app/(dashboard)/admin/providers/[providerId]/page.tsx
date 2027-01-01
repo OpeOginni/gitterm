@@ -1,17 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { DashboardHeader, DashboardShell } from "@/components/dashboard/shell";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -25,17 +17,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Seg } from "@/components/site/seg";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  ChevronLeft,
-  Loader2,
-  Lock,
-  MapPin,
-  Plus,
-  RefreshCw,
-  ScrollText,
-  Trash2,
-  Wand2,
-} from "lucide-react";
+import { ChevronLeft, Loader2, Lock, MapPin, Plus, ScrollText, Trash2 } from "lucide-react";
 import { trpcClient } from "@/utils/trpc";
 import { getIcon } from "@/components/dashboard/create-instance/types";
 import type { Route } from "next";
@@ -44,21 +26,11 @@ import { toast } from "sonner";
 import Link from "next/link";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
-import {
-  awsRoleSelectionSchema,
-  awsAccessProfileSchema,
-  isOAuthSandboxProvider,
-} from "@gitterm/schema";
-import { AwsSetupGuide } from "../_components/aws-setup-guide";
+import { awsAccessProfileSchema, isOAuthSandboxProvider } from "@gitterm/schema";
 import { ProviderWebhookGuide } from "../_components/provider-webhook-guide";
 import { ProviderOAuthGuide } from "../_components/provider-oauth-guide";
 import { formatMachineSize } from "@/components/dashboard/create-instance/types";
-import {
-  AwsAccessProfiles,
-  AwsRoleInput,
-  AwsRoleCheckResult,
-  type AwsRoleSelection,
-} from "../_components/aws-access-profiles";
+import { AwsAccessProfiles } from "../_components/aws-access-profiles";
 import { Panel, PanelRow, SectionHeading, StatusDot } from "@/components/dashboard/kit";
 import { formPanel, providerStatus, useAdminGuard } from "../../_components/admin";
 
@@ -73,10 +45,6 @@ interface ProviderConfigField {
   sortOrder: number;
 }
 
-interface AwsSetupSummary {
-  stackName: string;
-}
-
 type MachineField = {
   path: string;
   label: string;
@@ -87,10 +55,8 @@ type MachineField = {
 
 const MACHINE_FIELDS: Record<string, MachineField[]> = {
   aws: [
-    { path: "cpu", label: "CPU units", type: "number", placeholder: "4096" },
-    { path: "memory", label: "Memory (MiB)", type: "number", placeholder: "16384" },
-    { path: "ephemeralStorageGiB", label: "Disk (GiB)", type: "number", placeholder: "20" },
-    { path: "architecture", label: "Architecture", type: "select", options: ["X86_64", "ARM64"] },
+    { path: "instanceType", label: "EC2 instance type", placeholder: "m7i.xlarge" },
+    { path: "diskGb", label: "Disk (GiB)", type: "number", placeholder: "40" },
   ],
   e2b: [
     { path: "templateId", label: "Template ID", placeholder: "gitterm-opencode" },
@@ -163,24 +129,19 @@ function setNestedOption(options: Record<string, any>, path: string, value: stri
   return { ...options, [parent]: { ...options[parent], [child]: parsedValue } };
 }
 
-function mergePreservedEncryptedFields(
-  providerKey: string | undefined,
-  nextConfig: Record<string, any>,
-  currentConfig: Record<string, any>,
-) {
-  if (providerKey !== "aws") return nextConfig;
-
-  const merged = { ...nextConfig };
-  for (const fieldName of ["accessKeyId", "secretAccessKey"]) {
-    const nextValue = String(nextConfig[fieldName] ?? "").trim();
-    const currentValue = String(currentConfig[fieldName] ?? "").trim();
-    if (!nextValue && currentValue) {
-      merged[fieldName] = currentConfig[fieldName];
-    }
-  }
-
-  return merged;
-}
+/** What a provider on the deployment's own cloud needs before its settings work. */
+const CLOUD_GUIDES: Record<string, { title: string; text: string; href: string }> = {
+  aws: {
+    title: "Connect a private AWS subnet",
+    text: "GitTerm starts one EC2 instance per sandbox and must reach it on TCP 39087. Leave the access keys empty to use the GitTerm server's own IAM role.",
+    href: "https://gitterm.dev/docs/self-hosting/aws",
+  },
+  gcp: {
+    title: "Connect a private Google Cloud subnet",
+    text: "Set up Application Default Credentials for the GitTerm server and worker, and allow the GitTerm server, worker and proxy to reach the sandbox subnet on TCP 39087. No service account key is needed in this form.",
+    href: "https://gitterm.dev/docs/self-hosting/google-cloud",
+  },
+};
 
 /** Boat and InstaBox run on the deployment's API key or on users' own accounts, never both. */
 type AccessMode = "apiKey" | "oauth";
@@ -210,7 +171,6 @@ function getMachineProfileKey(name: string) {
 }
 
 export default function ProviderSettingsPage() {
-  const router = useRouter();
   const params = useParams();
   const providerId = useMemo(() => {
     const param = params?.providerId;
@@ -233,13 +193,6 @@ export default function ProviderSettingsPage() {
   const markSettingsDirty = () => {
     settingsDirtyRef.current = true;
   };
-  const [awsSetupSummary, setAwsSetupSummary] = useState<AwsSetupSummary | null>(null);
-  const [awsRoleOverride, setAwsRoleOverride] = useState<AwsRoleSelection | null>(null);
-  const [awsRoleCheck, setAwsRoleCheck] = useState<Awaited<
-    ReturnType<typeof trpcClient.admin.aws.checkAccessRole.mutate>
-  > | null>(null);
-  const [awsActionDialog, setAwsActionDialog] = useState<"delete" | "reset" | null>(null);
-  const [isResettingAwsInfrastructure, setIsResettingAwsInfrastructure] = useState(false);
   const [newRegion, setNewRegion] = useState({
     name: "",
     location: "",
@@ -261,17 +214,6 @@ export default function ProviderSettingsPage() {
     queryClient.invalidateQueries({
       queryKey: ["admin", "provider", providerId],
     });
-  };
-
-  const applyAwsBootstrapState = (data: {
-    config: Record<string, any>;
-    summary: AwsSetupSummary;
-  }) => {
-    refreshProviderQueries();
-    settingsDirtyRef.current = false;
-    setConfigForm(data.config);
-    setAllowUserRegionSelection(false);
-    setAwsSetupSummary({ stackName: data.summary.stackName });
   };
 
   const { data: provider, isLoading: isLoadingProvider } = useQuery({
@@ -417,46 +359,6 @@ export default function ProviderSettingsPage() {
     onError: (error) => toast.error(error.message),
   });
 
-  const bootstrapAwsProvider = useMutation({
-    mutationFn: (params: {
-      providerId: string;
-      accessKeyId: string;
-      secretAccessKey: string;
-      defaultRegion: string;
-      publicSshEnabled?: boolean;
-      taskRoleName?: string;
-      taskRole?: AwsRoleSelection;
-    }) => trpcClient.admin.aws.bootstrap.mutate(params),
-    onSuccess: (data) => {
-      applyAwsBootstrapState(data);
-      setAwsRoleOverride(null);
-      setAwsRoleCheck(data.roleCheck ?? null);
-      toast.success("AWS infrastructure provisioned and saved");
-    },
-    onError: (error) => toast.error(error.message),
-  });
-
-  const deleteAwsInfrastructure = useMutation({
-    mutationFn: (params: { providerId: string }) =>
-      trpcClient.admin.aws.deleteInfrastructure.mutate(params),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["admin", "providers"] });
-      queryClient.cancelQueries({
-        queryKey: ["admin", "provider", providerId],
-      });
-      queryClient.removeQueries({
-        queryKey: ["admin", "provider", providerId],
-      });
-      toast.success(
-        data.deleted
-          ? `AWS infrastructure and provider deleted (${data.stackName})`
-          : `AWS provider deleted (${data.stackName})`,
-      );
-      router.push("/admin/providers" as Route);
-    },
-    onError: (error) => toast.error(error.message),
-  });
-
   const createRegion = useMutation({
     mutationFn: (params: {
       cloudProviderId: string;
@@ -494,9 +396,7 @@ export default function ProviderSettingsPage() {
     )?.id ?? "";
 
   // Find a provider type by key (the canonical implementation identifier on
-  // the cloud_provider row, e.g. "aws" for any AWS region-scoped provider).
-  // Display names like "AWS EU (Frankfurt)" don't match a registered provider
-  // type by name, so for region-scoped providers we must resolve via providerKey.
+  // the cloud_provider row). Display names are the admin's, like "AWS Frankfurt".
   const findProviderTypeIdByKey = (providerKeyValue: string | undefined | null) => {
     if (!providerKeyValue) return "";
     return (
@@ -515,10 +415,6 @@ export default function ProviderSettingsPage() {
     findProviderTypeId(provider?.name ?? "");
 
   const selectedProviderType = providerTypes?.find((type) => type.id === resolvedProviderTypeId);
-  // Resolve AWS-ness from providerKey (data source of truth) rather than the
-  // display name, which is user-defined per region (e.g. "AWS EU (Frankfurt)").
-  const isAwsProvider =
-    providerKey.toLowerCase() === "aws" || selectedProviderType?.name?.toLowerCase() === "aws";
   const hasAccessModes = isOAuthSandboxProvider(providerKey);
   const accessProviderName = selectedProviderType?.displayName ?? provider?.name ?? "";
 
@@ -546,8 +442,6 @@ export default function ProviderSettingsPage() {
     updateProviderConfig.isPending ||
     updateProvider.isPending ||
     toggleProvider.isPending;
-  const isBootstrappingAws = bootstrapAwsProvider.isPending;
-  const isDeletingAwsInfrastructure = deleteAwsInfrastructure.isPending;
 
   const machineFields = MACHINE_FIELDS[provider?.providerKey ?? ""] ?? [];
 
@@ -559,14 +453,7 @@ export default function ProviderSettingsPage() {
     setSetupScript(selectedDefault?.commands.join("\n") ?? "");
   }, [setupAgentTypeId, setupDefaults]);
 
-  const pinnedAwsRegionIdentifier =
-    provider?.providerKey === "aws"
-      ? ((provider.regions?.find((region) => region.isEnabled) ?? provider.regions?.[0])
-          ?.externalRegionIdentifier ?? "")
-      : "";
-
-  // Region rows are excluded (only the pinned AWS region feeds the form). Toggling
-  // or adding one refetches the provider, but that is not a new saved configuration.
+  // Region rows are excluded. Toggling or adding one refetches the provider, but that is not a new saved configuration.
   const savedSettingsKey = JSON.stringify({
     id: provider?.id ?? null,
     updatedAt: provider?.updatedAt ?? null,
@@ -576,7 +463,6 @@ export default function ProviderSettingsPage() {
     configId: provider?.providerConfig?.id ?? null,
     configUpdatedAt: provider?.providerConfig?.updatedAt ?? null,
     config: provider?.providerConfig?.config ?? null,
-    pinnedAwsRegionIdentifier,
   });
 
   useEffect(() => {
@@ -602,17 +488,8 @@ export default function ProviderSettingsPage() {
     setProviderName(provider.name ?? "");
     setAllowUserRegionSelection(provider.allowUserRegionSelection ?? true);
     setAccessMode(savedAccessMode(provider.providerConfig?.config));
-    setConfigForm((current) =>
-      mergePreservedEncryptedFields(
-        provider.providerKey,
-        {
-          ...provider.providerConfig?.config,
-          ...(pinnedAwsRegionIdentifier ? { defaultRegion: pinnedAwsRegionIdentifier } : {}),
-        },
-        current,
-      ),
-    );
-  }, [provider, savedSettingsKey, pinnedAwsRegionIdentifier]);
+    setConfigForm({ ...provider.providerConfig?.config });
+  }, [provider, savedSettingsKey]);
 
   useEffect(() => {
     if (!provider || selectedProviderTypeId) {
@@ -621,8 +498,7 @@ export default function ProviderSettingsPage() {
 
     // Resolution order:
     //  1. The providerConfig's explicit providerTypeId (most reliable - set at bootstrap).
-    //  2. The cloud_provider's providerKey (e.g. "aws") - maps any region-scoped
-    //     AWS row like "AWS EU (Frankfurt)" to the registered AWS provider type.
+    //  2. The cloud_provider's providerKey (e.g. "aws").
     //  3. Display-name match (covers legacy providers whose name equals the type
     //     name like "Railway", "E2B", etc.).
     const providerTypeId =
@@ -651,12 +527,6 @@ export default function ProviderSettingsPage() {
     });
   }, [selectedProviderFields]);
 
-  useEffect(() => {
-    if (!isAwsProvider) {
-      setAwsSetupSummary(null);
-    }
-  }, [isAwsProvider]);
-
   const handleToggleProvider = async () => {
     if (!provider) {
       return;
@@ -683,15 +553,12 @@ export default function ProviderSettingsPage() {
       return;
     }
 
-    if (isAwsProvider) {
-      toast.error("Use the Simple Setup button to provision AWS infrastructure.");
-      return;
-    }
-
     const nextProviderName = providerName.trim() || provider.name;
     const existingConfigId = provider.providerConfig?.id as string | undefined;
     // Drop the mode not chosen; on a saved config, null also clears its stored values.
     const config = { ...configForm };
+    // Saved on their own, so an open form must not write back an older list.
+    delete config.accessProfiles;
     if (hasAccessModes)
       for (const field of selectedProviderFields ?? []) {
         const mode = fieldAccessMode(field.fieldName);
@@ -742,13 +609,6 @@ export default function ProviderSettingsPage() {
       toast.error(error instanceof Error ? error.message : "Failed to save provider settings");
     }
   };
-
-  const AWS_EDITABLE_FIELDS = [
-    "accessKeyId",
-    "secretAccessKey",
-    "defaultRegion",
-    "publicSshEnabled",
-  ];
 
   const renderField = (field: ProviderConfigField, readOnly = false) => {
     const value = configForm[field.fieldName] ?? field.defaultValue ?? "";
@@ -893,38 +753,6 @@ export default function ProviderSettingsPage() {
       );
     }
 
-    if (
-      isAwsProvider &&
-      field.fieldName === "defaultRegion" &&
-      provider?.regions &&
-      provider.regions.length > 0
-    ) {
-      const pinnedRegion =
-        provider.regions.find((region: any) => region.isEnabled) ?? provider.regions[0];
-
-      return (
-        <div key={field.fieldName} className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Label htmlFor={field.fieldName}>
-              {field.fieldLabel}
-              {field.isRequired && <span className="text-destructive">*</span>}
-            </Label>
-          </div>
-          <Input
-            id={field.fieldName}
-            value={pinnedRegion?.externalRegionIdentifier ?? value}
-            disabled
-            className="disabled:cursor-not-allowed disabled:opacity-60"
-          />
-          {pinnedRegion && (
-            <p className="text-[13px] text-fg-3">
-              Pinned to {pinnedRegion.name} for this AWS provider.
-            </p>
-          )}
-        </div>
-      );
-    }
-
     return (
       <div key={field.fieldName} className={cn("space-y-2", readOnly && "opacity-60")}>
         <div className="flex items-center gap-2">
@@ -956,113 +784,10 @@ export default function ProviderSettingsPage() {
     );
   };
 
-  const awsAccessKeyId = String(configForm.accessKeyId ?? "").trim();
-  const awsSecretAccessKey = String(configForm.secretAccessKey ?? "").trim();
-  const awsDefaultRegion = String(configForm.defaultRegion ?? "").trim();
-  const awsAccountId = /^arn:aws:iam::(\d{12}):/.exec(
-    String(provider?.providerConfig?.config.taskRoleArn ?? ""),
-  )?.[1];
-  const awsRoleSelection: AwsRoleSelection =
-    awsRoleOverride ??
-    (configForm.taskRoleArn
-      ? { mode: "existing", arn: String(configForm.taskRoleArn) }
-      : { mode: "create", name: `gitterm-task-${awsDefaultRegion}` });
-  const isAwsTaskRoleNameValid = awsRoleSelectionSchema.safeParse(awsRoleSelection).success;
-  const awsPublicSshEnabled = configForm.publicSshEnabled !== false;
-  const hasSavedAwsCredentials = isAwsProvider && !!provider?.providerConfig;
-  const hasEnteredAwsCredentials = awsAccessKeyId.length > 0 && awsSecretAccessKey.length > 0;
-  const canRunAwsSimpleSetup =
-    !!provider?.id &&
-    awsDefaultRegion.length > 0 &&
-    isAwsTaskRoleNameValid &&
-    (hasEnteredAwsCredentials || hasSavedAwsCredentials);
-
-  const hasExistingAwsSetup = isAwsProvider && !!configForm.clusterArn;
-  const canDeleteAwsInfrastructure =
-    !!provider?.id && awsDefaultRegion.length > 0 && hasSavedAwsCredentials;
-  const canResetAwsInfrastructure = hasExistingAwsSetup && canRunAwsSimpleSetup;
-  const isAwsActionPending = isDeletingAwsInfrastructure || isResettingAwsInfrastructure;
   const newMachineProfileKey = getMachineProfileKey(newMachineProfile.name);
   const duplicateMachineProfile = machineProfiles?.find(
     (profile) => getMachineProfileKey(profile.name) === newMachineProfileKey,
   );
-
-  const handleAwsSimpleSetup = async () => {
-    if (!provider?.id) {
-      toast.error("Provider not found.");
-      return;
-    }
-
-    await bootstrapAwsProvider.mutateAsync({
-      providerId: provider.id,
-      accessKeyId: awsAccessKeyId,
-      secretAccessKey: awsSecretAccessKey,
-      defaultRegion: awsDefaultRegion,
-      publicSshEnabled: awsPublicSshEnabled,
-      taskRole: awsRoleSelection,
-    });
-  };
-
-  const handleDeleteAwsInfrastructure = async () => {
-    if (!provider?.id) {
-      toast.error("Provider not found.");
-      return;
-    }
-
-    setAwsActionDialog("delete");
-  };
-
-  const confirmDeleteAwsInfrastructure = async () => {
-    if (!provider?.id) {
-      toast.error("Provider not found.");
-      return;
-    }
-
-    try {
-      toast("Deleting AWS infrastructure. This can take a few minutes.");
-      await deleteAwsInfrastructure.mutateAsync({ providerId: provider.id });
-      setAwsActionDialog(null);
-    } catch {
-      return;
-    }
-  };
-
-  const handleResetAwsInfrastructure = async () => {
-    if (!provider?.id) {
-      toast.error("Provider not found.");
-      return;
-    }
-
-    setIsResettingAwsInfrastructure(true);
-    try {
-      await trpcClient.admin.aws.deleteInfrastructure.mutate({
-        providerId: provider.id,
-        preserveProvider: true,
-      });
-      const bootstrapResult = await trpcClient.admin.aws.bootstrap.mutate({
-        providerId: provider.id,
-        accessKeyId: awsAccessKeyId,
-        secretAccessKey: awsSecretAccessKey,
-        defaultRegion: awsDefaultRegion,
-        publicSshEnabled: awsPublicSshEnabled,
-        taskRole: awsRoleSelection,
-      });
-
-      // Reset hides the provider until setup succeeds; show it again if it was on.
-      if (provider.isEnabled)
-        await toggleProvider.mutateAsync({ id: provider.id, isEnabled: true });
-      applyAwsBootstrapState(bootstrapResult);
-      setAwsRoleOverride(null);
-      setAwsRoleCheck(bootstrapResult.roleCheck ?? null);
-      toast.success(`AWS infrastructure reset (${bootstrapResult.summary.stackName})`);
-      setAwsActionDialog(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to reset AWS infrastructure");
-    } finally {
-      setIsResettingAwsInfrastructure(false);
-      queryClient.invalidateQueries({ queryKey: ["admin", "provider", providerId] });
-    }
-  };
 
   if (!ready) {
     return (
@@ -1084,8 +809,10 @@ export default function ProviderSettingsPage() {
       : status?.state === "setup"
         ? !provider.providerConfig
           ? "Save working credentials below so workspaces can start."
-          : "Add an API key or an OAuth client below and save."
-        : provider.providerConfig
+          : hasAccessModes
+            ? "Add an API key or an OAuth client below and save."
+            : "Fill in the missing settings below and save."
+        : provider.providerConfig && status?.label !== "Needs setup"
           ? "Hidden from users. Turn it on when you're ready."
           : "Hidden from users. Save working credentials before turning it on.";
   const savedSetupScripts = setupDefaults?.filter((entry) => entry.commands.length > 0).length ?? 0;
@@ -1185,15 +912,12 @@ export default function ProviderSettingsPage() {
                       Users pick a region
                     </Label>
                     <p className="text-[13px] text-fg-3">
-                      {isAwsProvider
-                        ? "AWS always uses the region set in its credentials."
-                        : "Off means every workspace runs in the default region."}
+                      Off means every workspace runs in the default region.
                     </p>
                   </div>
                   <Switch
                     id="region-selection"
-                    checked={isAwsProvider ? false : allowUserRegionSelection}
-                    disabled={isAwsProvider}
+                    checked={allowUserRegionSelection}
                     onCheckedChange={(checked) => {
                       markSettingsDirty();
                       setAllowUserRegionSelection(checked);
@@ -1214,172 +938,20 @@ export default function ProviderSettingsPage() {
               }
             />
 
-            {isAwsProvider && (
-              <Panel>
-                <PanelRow className="flex-wrap gap-y-3">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5 text-[13px]">
-                    <span className="text-fg-3">Stack</span>
-                    {hasExistingAwsSetup ? (
-                      <StatusDot tone="ok" className="font-mono">
-                        {awsSetupSummary?.stackName ?? "Provisioned"}
-                      </StatusDot>
-                    ) : (
-                      <StatusDot tone="muted">Not provisioned</StatusDot>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={handleAwsSimpleSetup}
-                      disabled={!canRunAwsSimpleSetup || isBootstrappingAws || isAwsActionPending}
-                    >
-                      {isBootstrappingAws ? <Loader2 className="animate-spin" /> : <Wand2 />}
-                      {hasExistingAwsSetup ? "Apply" : "Provision"}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setAwsActionDialog("reset")}
-                      disabled={
-                        !canResetAwsInfrastructure || isBootstrappingAws || isAwsActionPending
-                      }
-                    >
-                      {isResettingAwsInfrastructure ? (
-                        <Loader2 className="animate-spin" />
-                      ) : (
-                        <RefreshCw />
-                      )}
-                      Reset
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      onClick={handleDeleteAwsInfrastructure}
-                      disabled={
-                        !canDeleteAwsInfrastructure || isBootstrappingAws || isAwsActionPending
-                      }
-                    >
-                      {isDeletingAwsInfrastructure ? (
-                        <Loader2 className="animate-spin" />
-                      ) : (
-                        <Trash2 />
-                      )}
-                      Delete
-                    </Button>
-                  </div>
-                </PanelRow>
-              </Panel>
-            )}
-
-            {isAwsProvider && <AwsSetupGuide region={awsDefaultRegion} role={awsRoleSelection} />}
-            {providerKey === "gcp" && (
+            {providerKey in CLOUD_GUIDES && (
               <div className="space-y-2 rounded-lg border border-line bg-fill p-4 text-sm">
-                <p className="font-medium text-fg">Connect a private Google Cloud subnet</p>
-                <p className="text-fg-3">
-                  Set up Application Default Credentials for the GitTerm server and worker, and
-                  allow the GitTerm server, worker and proxy to reach the sandbox subnet on TCP
-                  39087. No service account key is needed in this form.
-                </p>
+                <p className="font-medium text-fg">{CLOUD_GUIDES[providerKey].title}</p>
+                <p className="text-fg-3">{CLOUD_GUIDES[providerKey].text}</p>
                 <a
-                  href="https://gitterm.dev/docs/self-hosting/google-cloud"
+                  href={CLOUD_GUIDES[providerKey].href}
                   target="_blank"
                   rel="noreferrer"
                   className="font-medium text-primary underline underline-offset-4"
                 >
-                  Google Cloud setup guide
+                  Setup guide
                 </a>
               </div>
             )}
-
-            <Dialog
-              open={awsActionDialog !== null}
-              onOpenChange={(open) => !open && setAwsActionDialog(null)}
-            >
-              <DialogContent className="sm:max-w-xl">
-                <DialogHeader>
-                  <DialogTitle>
-                    {awsActionDialog === "reset"
-                      ? "Reset AWS infrastructure"
-                      : "Delete AWS infrastructure"}
-                  </DialogTitle>
-                  <DialogDescription>
-                    {awsActionDialog === "reset"
-                      ? "GitTerm will delete the shared stack, then provision it again using the saved region and encrypted credentials."
-                      : "The shared AWS stack, provider record, and saved credentials will be removed. The task role is retained in IAM."}
-                  </DialogDescription>
-                </DialogHeader>
-
-                <ol className="divide-y divide-line">
-                  {[
-                    "All AWS workspaces for this provider must already be deleted.",
-                    "Shared EFS data and CloudWatch logs will be deleted. The IAM task role is retained.",
-                    awsActionDialog === "reset"
-                      ? "Saved access keys remain encrypted and will be reused for the rebuild."
-                      : "Saved credentials are removed from GitTerm; the IAM access keys themselves are not revoked.",
-                    awsActionDialog === "reset"
-                      ? "Provider returns to service as soon as the new stack finishes provisioning."
-                      : "Add the AWS region again if you want to rebuild this provider.",
-                  ].map((line, index) => (
-                    <li
-                      key={index}
-                      className="flex items-start gap-3 py-2.5 text-[13.5px] leading-relaxed text-fg-2"
-                    >
-                      <span className="w-4 shrink-0 text-fg-4 tabular-nums">{index + 1}.</span>
-                      <span>{line}</span>
-                    </li>
-                  ))}
-                </ol>
-
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setAwsActionDialog(null)}
-                    disabled={isAwsActionPending || isBootstrappingAws}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={awsActionDialog === "reset" ? "default" : "destructive"}
-                    onClick={
-                      awsActionDialog === "reset"
-                        ? handleResetAwsInfrastructure
-                        : confirmDeleteAwsInfrastructure
-                    }
-                    disabled={isAwsActionPending || isBootstrappingAws}
-                  >
-                    {awsActionDialog === "reset" ? (
-                      isResettingAwsInfrastructure ? (
-                        <>
-                          <Loader2 className="animate-spin" />
-                          Resetting
-                        </>
-                      ) : (
-                        <>
-                          <RefreshCw />
-                          Confirm reset
-                        </>
-                      )
-                    ) : isDeletingAwsInfrastructure ? (
-                      <>
-                        <Loader2 className="animate-spin" />
-                        Deleting
-                      </>
-                    ) : (
-                      <>
-                        <Trash2 />
-                        Confirm delete
-                      </>
-                    )}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
 
             <div className={formPanel}>
               {!resolvedProviderTypeId && (
@@ -1393,29 +965,6 @@ export default function ProviderSettingsPage() {
                 <div className="mt-4 space-y-4">
                   <Skeleton className="h-12 w-full bg-fill" />
                   <Skeleton className="h-12 w-full bg-fill" />
-                </div>
-              )}
-
-              {isAwsProvider && (
-                <div className="mt-4 max-w-xl space-y-2">
-                  <AwsRoleInput
-                    id="aws-default-role"
-                    value={awsRoleSelection}
-                    onChange={setAwsRoleOverride}
-                    disabled={isBootstrappingAws || isAwsActionPending}
-                    accountId={awsAccountId}
-                  />
-                  <p className="text-[13px] leading-relaxed text-fg-3">
-                    Applied on provision or apply, to new workspaces only. Existing roles stay
-                    unchanged.
-                  </p>
-                  {!isAwsTaskRoleNameValid && (
-                    <p className="text-[13px] text-destructive">
-                      Enter a valid IAM role ARN or a new role name (up to 64 letters, numbers, or
-                      _+=,.@- characters).
-                    </p>
-                  )}
-                  {awsRoleCheck && <AwsRoleCheckResult check={awsRoleCheck} />}
                 </div>
               )}
 
@@ -1466,17 +1015,12 @@ export default function ProviderSettingsPage() {
                       ) : null}
                     </>
                   ) : (
-                    visibleFields.map((field) =>
-                      renderField(
-                        field,
-                        isAwsProvider && !AWS_EDITABLE_FIELDS.includes(field.fieldName),
-                      ),
-                    )
+                    visibleFields.map((field) => renderField(field))
                   )}
                 </div>
               )}
 
-              {!isAwsProvider && resolvedProviderTypeId ? (
+              {resolvedProviderTypeId ? (
                 <div className="mt-5 flex justify-end border-t border-line pt-4">{saveButton}</div>
               ) : null}
             </div>
@@ -1489,15 +1033,14 @@ export default function ProviderSettingsPage() {
             />
           )}
 
-          {isAwsProvider && provider?.providerConfig && providerId && (
+          {providerKey === "aws" && provider?.providerConfig && (
             <AwsAccessProfiles
-              key={providerId}
-              providerId={providerId}
+              configId={provider.providerConfig.id}
               profiles={awsAccessProfileSchema
                 .array()
                 .parse(provider.providerConfig.config.accessProfiles ?? [])}
-              defaultRoleArn={String(provider.providerConfig.config.taskRoleArn ?? "")}
-              disabled={isBootstrappingAws || isAwsActionPending}
+              disabled={!provider.providerConfig.config.subnetId}
+              onSaved={refreshProviderQueries}
             />
           )}
 
@@ -1834,7 +1377,7 @@ export default function ProviderSettingsPage() {
             )}
           </section>
 
-          {provider?.supportsRegions && !isAwsProvider && (
+          {provider?.supportsRegions && (
             <section className="space-y-4">
               <SectionHeading
                 title="Regions"

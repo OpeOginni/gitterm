@@ -15,7 +15,7 @@ test("sanitizeStopReasonDetail strips control chars/ANSI, redacts infra/secrets,
 
   // Redacts ARNs, IPv4 addresses, URLs with query/credentials, and bearer/token values.
   const leaked =
-    "Failed on 10.0.42.9 arn:aws:ecs:us-east-1:123456789012:task/abc https://user:pass@internal.host/v1?key=secret Bearer tok_abcdef1234567890";
+    "Failed on 10.0.42.9 arn:aws:ec2:us-east-1:123456789012:instance/i-0abc https://user:pass@internal.host/v1?key=secret Bearer tok_abcdef1234567890";
   const cleaned = sanitizeStopReasonDetail(leaked)!;
   expect(cleaned).not.toContain("10.0.42.9");
   expect(cleaned).not.toContain("123456789012");

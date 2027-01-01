@@ -133,7 +133,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 		forward_auth {$SERVER_URL} {
 			uri /api/internal/proxy-resolve
 
-			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
+			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
 
 			header_up Host {host}
 			header_up X-Internal-Key {$INTERNAL_API_KEY}
@@ -172,7 +172,6 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 				reverse_proxy {header.X-Container-Host}:{header.X-Container-Port} {
 					header_up Host {header.X-Container-Host}
 					header_up X-Forwarded-Proto https
-					header_up X-GitTerm-Aws-Routing-Key {header.X-GitTerm-Aws-Routing-Key}
 					header_up e2b-traffic-access-token {header.e2b-traffic-access-token}
 					header_up x-daytona-preview-token {header.x-daytona-preview-token}
 				    header_up X-Daytona-Skip-Preview-Warning {header.X-Daytona-Skip-Preview-Warning}
@@ -202,7 +201,6 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 				reverse_proxy {header.X-Container-Host}:{header.X-Container-Port} {
 					header_up Host {header.X-Container-Host}
 					header_up X-Forwarded-Proto https
-					header_up X-GitTerm-Aws-Routing-Key {header.X-GitTerm-Aws-Routing-Key}
 					header_up e2b-traffic-access-token {header.e2b-traffic-access-token}
 					header_up X-Real-IP {remote_host}
 					header_up User-Agent {header.User-Agent}
@@ -241,7 +239,7 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 		forward_auth {$SERVER_URL} {
 			uri /api/internal/proxy-resolve
 
-			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Aws-Routing-Key X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
+			copy_headers X-Hosting-Type X-Workspace-ID X-User-ID X-Subdomain X-Upstream-URL X-Container-Host X-Container-Port X-Container-Protocol X-GitTerm-Boat-Token X-GitTerm-Boxd-Auth X-GitTerm-Pi-Auth X-GitTerm-Token X-GitTerm-Port X-Exedev-Authorization X-Blaxel-Preview-Token e2b-traffic-access-token x-daytona-preview-token X-Daytona-Skip-Preview-Warning
 
 			header_up Host {host}
 			header_up X-Internal-Key {$INTERNAL_API_KEY}
@@ -278,7 +276,6 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 				reverse_proxy {header.X-Container-Host}:{header.X-Container-Port} {
 					header_up Host {header.X-Container-Host}
 					header_up X-Forwarded-Proto https
-					header_up X-GitTerm-Aws-Routing-Key {header.X-GitTerm-Aws-Routing-Key}
 					header_up e2b-traffic-access-token {header.e2b-traffic-access-token}
 					header_up X-Real-IP {remote_host}
 					header_up User-Agent {header.User-Agent}
@@ -306,7 +303,6 @@ http://compute.{$BASE_DOMAIN:gitterm.dev} {
 				reverse_proxy {header.X-Container-Host}:{header.X-Container-Port} {
 					header_up Host {header.X-Container-Host}
 					header_up X-Forwarded-Proto https
-					header_up X-GitTerm-Aws-Routing-Key {header.X-GitTerm-Aws-Routing-Key}
 					header_up e2b-traffic-access-token {header.e2b-traffic-access-token}
 					header_up X-Real-IP {remote_host}
 					header_up User-Agent {header.User-Agent}

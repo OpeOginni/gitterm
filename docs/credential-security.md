@@ -46,8 +46,9 @@ claiming secrets are inaccessible to an authorized workspace.
   Use narrowly scoped credentials and verify the gateway's actual policy and approval behavior.
 - **Caller secret files:** encrypted in transit/provider storage and materialized under
   `/run/gitterm/secrets/<workspace>`. A repository path is a git-excluded symlink only.
-- **AWS:** values remain in a per-workspace AWS Secrets Manager secret and are injected by the ECS
-  execution role. Secret bytes written as files still live under `/run` rather than EFS.
+- **AWS:** values go straight to the instance's command server over the private network, never into
+  user data or tags. They are kept under `/run/gitterm` on the instance's encrypted disk, so a
+  normal stop doesn't lose them, and are deleted with it.
 - **SDK sandbox providers:** values cross the provider's authenticated sandbox API. The provider
   security registry records this explicitly so adding a provider requires a reviewed classification.
 
@@ -55,8 +56,9 @@ claiming secrets are inaccessible to an authorized workspace.
   plugin or CLI, taken from OpenCode `{env:...}`/`{file:...}` substitution or a named
   environment variable, and is sent only to that provider. It is never stored by Gitterm or written to
   sandbox records, snapshots, logs, or tool results. Managed sandboxes use the deployment's
-  encrypted provider config on the server. Railway and AWS sandboxes accept commands only
-  with a token derived from the provider credential (AWS: the deployment encryption key); it is never stored. See [Agent sandboxes](agent-sandboxes.md).
+  encrypted provider config on the server. Railway, AWS and Google Cloud sandboxes accept commands only
+  with a token derived from the provider credential (AWS and Google Cloud: the deployment's internal API
+  key); it is stored only on the machine itself. See [Agent sandboxes](agent-sandboxes.md).
 
 Credential issuance metadata is stored in `workspace_credential_audit`; tokens, authorization
 headers, and secret contents are never audit fields.

@@ -29,7 +29,7 @@ describe("imageSupportsProvider", () => {
   test("reports provider support using the same rules as image selection", () => {
     expect(
       getSupportedImageProviders({
-        aws: { cpu: 1 },
+        aws: { setupCommands: ["true"] },
         daytona: {},
         e2b: { templateId: "" },
         boat: {},
@@ -41,12 +41,16 @@ describe("imageSupportsProvider", () => {
 describe("pickImageForProvider", () => {
   const general = {
     name: "server",
-    providerMetadata: { aws: { cpu: 1 }, daytona: {}, e2b: { templateId: "t" } } as any,
+    providerMetadata: {
+      aws: { setupCommands: ["true"] },
+      daytona: {},
+      e2b: { templateId: "t" },
+    } as any,
     updatedAt: new Date("2026-09-06T00:00:00Z"),
   };
   const awsOnly = {
     name: "server-aws",
-    providerMetadata: { aws: { cpu: 1 } } as any,
+    providerMetadata: { aws: { setupCommands: ["true"] } } as any,
     updatedAt: new Date("2026-01-01T00:00:00Z"),
   };
 

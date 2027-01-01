@@ -6,7 +6,7 @@ import {
 } from "./types";
 
 /**
- * For container providers without a command API (Railway, AWS ECS), a stock Node image
+ * For machines without a command API (AWS, Google Cloud, Railway), a stock Node image
  * runs this server as its start command. It is not a coding agent: it runs `sh -c`,
  * writes files, reads files, and forwards preview requests to a local port, only for
  * requests carrying the `x-gitterm-token` header.
@@ -130,20 +130,14 @@ export function execServerToken(credential: string, sandboxName: string): string
   return createHmac("sha256", credential).update(`gitterm-exec:${sandboxName}`).digest("hex");
 }
 
-/** `routing` headers reach the sandbox through a shared load balancer (AWS). */
-export function createExecServerClient(
-  baseUrl: string,
-  token: string,
-  provider: string,
-  routing: Record<string, string> = {},
-) {
+export function createExecServerClient(baseUrl: string, token: string, provider: string) {
   const base = baseUrl.replace(/\/$/, "");
   const request = async (path: string, init: RequestInit & { timeoutMs?: number }) => {
     let response: Response;
     try {
       response = await fetch(`${base}${path}`, {
         ...init,
-        headers: { ...init.headers, ...routing, "x-gitterm-token": token },
+        headers: { ...init.headers, "x-gitterm-token": token },
         redirect: "error",
         signal: AbortSignal.timeout(init.timeoutMs ?? 120_000),
       });
@@ -169,7 +163,7 @@ export function createExecServerClient(
   };
   return {
     async ready(): Promise<boolean> {
-      return fetch(`${base}/healthz`, { headers: routing, signal: AbortSignal.timeout(5_000) })
+      return fetch(`${base}/healthz`, { signal: AbortSignal.timeout(5_000) })
         .then((response) => response.ok)
         .catch(() => false);
     },
@@ -202,7 +196,7 @@ export function createExecServerClient(
     preview(port: number): SandboxPreviewAccess {
       return {
         url: `${base}/`,
-        headers: { ...routing, "x-gitterm-token": token, "x-gitterm-port": String(port) },
+        headers: { "x-gitterm-token": token, "x-gitterm-port": String(port) },
       };
     },
   };

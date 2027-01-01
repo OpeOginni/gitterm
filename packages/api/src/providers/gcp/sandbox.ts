@@ -15,7 +15,7 @@ import {
 } from "@gitterm/agent-runtime/sandbox/types";
 import { providerMachineOptionsSchemas } from "@gitterm/schema";
 import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
-import { GCP_EXEC_ENV_FILE, GCP_EXEC_PORT, GCP_FIREWALL_TAG, gcpStartup } from "./startup";
+import { VM_EXEC_ENV_FILE, VM_EXEC_PORT, VM_IMAGE, vmStartup } from "../vm-startup";
 
 /** `projectId`, `zone` and `subnet` are checked by the provider config schema. */
 type Config = {
@@ -45,8 +45,9 @@ const DEFAULT_MACHINE = providerMachineOptionsSchemas.gcp.parse(
 const SOURCE_IMAGE = "projects/cos-cloud/global/images/family/cos-133-lts";
 const DEFAULT_IMAGE = "node:24-bookworm";
 const INSTANCE_NAME = /^gt-[a-f0-9]{32}$/;
-/** Also keeps the image safe to quote in the startup script. */
-const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
+const FIREWALL_TAG = "gitterm-sandbox";
+/** COS supplies Docker and keeps this directory. */
+const ROOT = "/mnt/stateful_partition/gitterm";
 /** Compute Engine states that end on their own. */
 const SETTLING = ["PROVISIONING", "STAGING", "STOPPING", "SUSPENDING", "REPAIRING"];
 const TIMEOUT_MS = 180_000;
@@ -176,7 +177,7 @@ export function createGcpSandboxTransport(
     const ip = vm.networkInterfaces?.[0]?.networkIP;
     if (!ip || !isIPv4(ip))
       throw new SandboxProviderError("provider", "Sandbox has no internal IPv4 address.");
-    const base = `http://${ip}:${GCP_EXEC_PORT}`;
+    const base = `http://${ip}:${VM_EXEC_PORT}`;
     addresses.set(key(vm.name), base);
     return base;
   }
@@ -209,7 +210,7 @@ export function createGcpSandboxTransport(
         );
       const image = input.template ?? DEFAULT_IMAGE;
       const machine = providerMachineOptionsSchemas.gcp.safeParse(input.machine ?? {});
-      if (!IMAGE.test(image) || !machine.success)
+      if (!VM_IMAGE.test(image) || !machine.success)
         throw new SandboxProviderError(
           "provider",
           "Invalid Google Cloud runtime image or machine options.",
@@ -220,7 +221,7 @@ export function createGcpSandboxTransport(
         await operate(instances, "POST", {
           name: id,
           labels: { gitterm_deployment: owner },
-          tags: { items: [GCP_FIREWALL_TAG] },
+          tags: { items: [FIREWALL_TAG] },
           machineType: `${zone}/machineTypes/${machineType}`,
           disks: [
             {
@@ -246,14 +247,22 @@ export function createGcpSandboxTransport(
               { key: "block-project-ssh-keys", value: "TRUE" },
               { key: "serial-port-enable", value: "FALSE" },
               { key: "gitterm-labels", value: JSON.stringify(input.labels) },
-              { key: "startup-script", value: gcpStartup(image, execToken(id), previewToken(id)) },
+              {
+                key: "startup-script",
+                value: vmStartup({
+                  image,
+                  execToken: execToken(id),
+                  previewToken: previewToken(id),
+                  root: ROOT,
+                }),
+              },
             ],
           },
         });
         const vm = await instance(id);
         const exec = await ready(vm, CREATE_READY_MS);
         if (input.env && Object.keys(input.env).length)
-          await exec.writeFile(GCP_EXEC_ENV_FILE, Buffer.from(JSON.stringify(input.env)));
+          await exec.writeFile(VM_EXEC_ENV_FILE, Buffer.from(JSON.stringify(input.env)));
         return info(vm);
       } catch (error) {
         return discardFailedCreate(transport.destroy, id, error);
@@ -300,7 +309,7 @@ export function createGcpSandboxTransport(
       await (await guest(id)).writeFile(path, data);
     },
     async preview(id, port) {
-      if (!Number.isInteger(port) || port < 1 || port > 65535 || port === GCP_EXEC_PORT)
+      if (!Number.isInteger(port) || port < 1 || port > 65535 || port === VM_EXEC_PORT)
         throw new SandboxProviderError("provider", "Invalid Google Cloud sandbox preview port.");
       return {
         url: `${await base(id)}/`,

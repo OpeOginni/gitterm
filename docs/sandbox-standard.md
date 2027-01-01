@@ -26,7 +26,7 @@ A transport has two parts:
 | Connection                          | Providers                                                                        |
 | ----------------------------------- | -------------------------------------------------------------------------------- |
 | The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, InstaBox, Gitterm |
-| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                                        |
+| GitTerm's command server, over HTTP | AWS, Google Cloud, Railway (deprecated)                                          |
 | SSH                                 | None yet; the Mac hosts and Lambda need it                                       |
 
 With only a transport and its profile, a provider supports:
@@ -141,10 +141,6 @@ can't see from inside.
 macOS and Windows machines on any of these (InstaBox and Daytona Macs, Windows guests) get
 the same lifecycle signal but only the best-effort Tier 0 checks.
 
-AWS ECS crash reporting is deferred. ECS restarts a crashed task and the service shows as
-`pending` meanwhile, where a `stopped` reason is ignored, so the AWS provider doesn't report
-one yet.
-
 ### Adding a provider
 
 1. Write `packages/agent-runtime/src/sandbox/<provider>.ts` implementing `SandboxTransport`,
@@ -165,8 +161,8 @@ one yet.
    [Lifecycle, OOM, and crash detection](#lifecycle-oom-and-crash-detection)).
 
 A provider without a command API runs the GitTerm command server
-(`packages/agent-runtime/src/sandbox/exec-server.ts`) as its start command, as Railway and
-AWS plain sandboxes do. A provider that only offers SSH needs an SSH connection (see
+(`packages/agent-runtime/src/sandbox/exec-server.ts`) as its start command, as AWS and
+Google Cloud do (`packages/api/src/providers/vm-startup.ts`). A provider that only offers SSH needs an SSH connection (see
 [Next steps](#next-steps)).
 
 ### Prebuilt snapshots
@@ -190,14 +186,14 @@ agent and machine size, and self-hosted admins can use theirs.
 | Provider                                                             | Workspaces                   | Notes                                                                                                                                                            |
 | -------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
-| AWS                                                                  | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
+| AWS, Google Cloud                                                    | `TransportWorkspaceProvider` | One private VM each on the deployment's own account. AWS: [setup guide](../apps/web/content/docs/self-hosting/aws.md).                                           |
 | Railway                                                              | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
 
-For AWS, Lambda MicroVMs (launched June 2026) is the closest AWS service to a transport:
+Lambda MicroVMs (launched June 2026) is the closest AWS service to a transport:
 Firecracker VMs from an image, a per-VM IAM role, an authenticated URL per port, and a
 suspend that keeps memory and disk. It has no command or file API, so it would run the
 command server, and a VM lives at most 8 hours including time suspended. It fits as a
-separate short-lived provider, not as a replacement for ECS.
+separate short-lived provider, not as a replacement for EC2.
 
 ## How providers differ
 

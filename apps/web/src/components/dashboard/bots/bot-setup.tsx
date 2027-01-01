@@ -160,7 +160,7 @@ export function BotSetup({
     setToolIds(on ? [...current, id] : current.filter((entry) => entry !== id));
   };
 
-  // Compute: one entry per provider type (AWS has a row per region).
+  // Compute: one entry per provider type (AWS can have several rows).
   const { data: providersList } = useQuery(
     trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
   );

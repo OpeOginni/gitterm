@@ -1,10 +1,8 @@
 import type { ComputeProvider } from "./compute";
-import { awsProvider, AwsProvider } from "./aws";
 import { gittermProvider, TransportWorkspaceProvider } from "./transport-workspace";
 import { withSandboxHandles } from "./sandbox-handles";
 
 export * from "./compute";
-export { awsProvider } from "./aws";
 export { gittermProvider } from "./transport-workspace";
 
 /**
@@ -14,7 +12,6 @@ export { gittermProvider } from "./transport-workspace";
  *
  */
 const availableProviders: Record<string, ComputeProvider> = {
-  // Every provider below except AWS is only a sandbox transport.
   e2b: new TransportWorkspaceProvider("e2b", { label: "E2B" }),
   daytona: new TransportWorkspaceProvider("daytona", { label: "Daytona" }),
   vercel: new TransportWorkspaceProvider("vercel", { label: "Vercel" }),
@@ -30,7 +27,7 @@ const availableProviders: Record<string, ComputeProvider> = {
   gcp: new TransportWorkspaceProvider("gcp", { label: "Google Cloud" }),
   // gitterm.dev only: there is no cloud provider row for it elsewhere, so nothing offers it.
   gitterm: gittermProvider,
-  aws: awsProvider,
+  aws: new TransportWorkspaceProvider("aws", { label: "AWS" }),
 };
 
 /**
@@ -70,18 +67,18 @@ export function isProviderImplemented(name: string): boolean {
  *
  * Cloud providers are stored in the DB with both a display `name` and a
  * `providerKey`. The `providerKey` is what maps to a concrete implementation
- * (e.g. multiple cloud_provider rows can share `providerKey = "aws"` for
- * region-scoped AWS providers).
+ * (e.g. two `aws` rows for two regions, each with its own configuration).
  */
 export async function getProviderByCloudProviderId(
   cloudProviderKey: string,
   providerId?: string,
 ): Promise<ComputeProvider> {
-  if (cloudProviderKey === "aws" && providerId)
-    return withSandboxHandles(new AwsProvider(providerId), providerId);
-  if (cloudProviderKey === "gcp")
+  if (cloudProviderKey === "aws" || cloudProviderKey === "gcp")
     return withSandboxHandles(
-      new TransportWorkspaceProvider("gcp", { label: "Google Cloud", cloudProviderId: providerId }),
+      new TransportWorkspaceProvider(cloudProviderKey, {
+        label: cloudProviderKey === "aws" ? "AWS" : "Google Cloud",
+        cloudProviderId: providerId,
+      }),
       providerId,
     );
   // Railway hosts only managed sandboxes, whose `sandbox:` handles `withSandboxHandles` serves.

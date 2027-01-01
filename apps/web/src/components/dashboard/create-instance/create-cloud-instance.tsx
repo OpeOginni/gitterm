@@ -240,27 +240,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
       ),
   );
 
-  // AWS providers are region-scoped: multiple cloud_provider rows share
-  // providerKey === "aws" and each is pinned to one region. For the UI we
-  // group them under a single "AWS" cloud entry so users pick AWS + region,
-  // and the selected region resolves back to a specific provider row.
   const cloudProviders = cloudProvidersData?.cloudProviders ?? EMPTY_CLOUD_PROVIDERS;
-
-  const awsProviders = useMemo(
-    () => cloudProviders.filter((p) => p.providerKey === "aws"),
-    [cloudProviders],
-  );
-
-  const nonAwsProviders = useMemo(
-    () => cloudProviders.filter((p) => p.providerKey !== "aws"),
-    [cloudProviders],
-  );
-
-  // "Group key" identifies a top-level cloud entry: either an individual
-  // provider id (non-AWS) or the synthetic "aws" group.
-  type CloudGroupKey = string; // "aws" | <providerId>
-
-  const hasAwsGroup = awsProviders.length > 0;
   const hasNoProviders = !isLoadingCloudProviders && cloudProviders.length === 0;
 
   const { data: session } = authClient.useSession();
@@ -268,45 +248,10 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const [alwaysOn, setAlwaysOn] = useState(false);
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
 
-  const defaultGroupKey: CloudGroupKey | "" = useMemo(() => {
-    if (defaultCloudProviderId) {
-      if (awsProviders.some((p) => p.id === defaultCloudProviderId)) return "aws";
-      if (nonAwsProviders.some((p) => p.id === defaultCloudProviderId)) {
-        return defaultCloudProviderId;
-      }
-    }
-    return hasAwsGroup ? "aws" : (nonAwsProviders[0]?.id ?? "");
-  }, [defaultCloudProviderId, awsProviders, nonAwsProviders, hasAwsGroup]);
-
-  const [userCloudGroupKey, setUserCloudGroupKey] = useState<CloudGroupKey | null>(null);
-  const selectedCloudGroupKey = userCloudGroupKey ?? defaultGroupKey;
-  const isAwsGroup = selectedCloudGroupKey === "aws";
-
-  // If the saved default is a specific AWS region-provider, pin it so the right
-  // region is pre-selected.
-  useEffect(() => {
-    if (
-      defaultCloudProviderId &&
-      userCloudProviderId === null &&
-      awsProviders.some((p) => p.id === defaultCloudProviderId)
-    ) {
-      setUserCloudProviderId(defaultCloudProviderId);
-    }
-  }, [defaultCloudProviderId, userCloudProviderId, awsProviders]);
-
-  // Resolve the actual provider row for the currently selected group + region.
-  const selectedCloudProvider = useMemo((): CloudProvider | null => {
-    if (isAwsGroup) {
-      // Prefer the explicitly chosen AWS region-provider, otherwise default to
-      // the first AWS provider available.
-      const matched = awsProviders.find((p) => p.id === userCloudProviderId);
-      return ((matched ?? awsProviders[0]) as CloudProvider | undefined) ?? null;
-    }
-    return (
-      (nonAwsProviders.find((p) => p.id === selectedCloudGroupKey) as CloudProvider | undefined) ??
-      null
-    );
-  }, [isAwsGroup, awsProviders, nonAwsProviders, selectedCloudGroupKey, userCloudProviderId]);
+  const selectedCloudProvider = (cloudProviders.find(({ id }) => id === userCloudProviderId) ??
+    cloudProviders.find(({ id }) => id === defaultCloudProviderId) ??
+    cloudProviders[0] ??
+    null) as CloudProvider | null;
 
   const selectedCloudProviderId = selectedCloudProvider?.id ?? "";
   const awsAccessProfiles = selectedCloudProvider?.awsAccessProfiles ?? [];
@@ -353,26 +298,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const canOptInPersistence = billingAccount?.entitlements.persistence ?? !isBillingEnabled();
   const effectivePersistent = persistenceSupported && (isAutoPersistent || canOptInPersistence);
 
-  const availableRegions = useMemo((): Region[] => {
-    if (isAwsGroup) {
-      // Each AWS provider is pinned to one region. Surface every AWS provider's
-      // region as a selectable region; selecting one switches the provider row.
-      return awsProviders.flatMap(
-        (provider) =>
-          provider.regions?.map((r) => ({
-            id: `${provider.id}::${r.id}`,
-            name: r.name,
-          })) ?? [],
-      );
-    }
-    return (selectedCloudProvider?.regions ?? []) as Region[];
-  }, [isAwsGroup, awsProviders, selectedCloudProvider]);
-
-  const shouldShowRegionSelector = isAwsGroup
-    ? awsProviders.length > 0
-    : !!selectedCloudProvider?.supportsRegions &&
-      !!selectedCloudProvider?.allowUserRegionSelection &&
-      availableRegions.length > 0;
+  const availableRegions = (selectedCloudProvider?.regions ?? []) as Region[];
+  const shouldShowRegionSelector =
+    !!selectedCloudProvider?.supportsRegions &&
+    !!selectedCloudProvider?.allowUserRegionSelection &&
+    availableRegions.length > 0;
 
   // Agent and Cloud fill the first row; the optional fields pair up after them, and an odd one
   // out takes the whole row.
@@ -389,54 +319,25 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     availableAgents.find(({ id }) => id === userAgentTypeId) ?? availableAgents[0];
   const selectedAgentTypeId = selectedAgent?.id ?? "";
 
-  const selectedRegion = useMemo(() => {
-    if (isAwsGroup) {
-      // For AWS, the composite "providerId::regionId" doubles as the picker
-      // value; we resolve the provider row separately.
-      const fallback = awsProviders[0]?.regions?.[0];
-      const fallbackComposite = fallback ? `${awsProviders[0].id}::${fallback.id}` : "";
-      if (userRegionId && availableRegions.some((r) => r.id === userRegionId)) {
-        return userRegionId;
-      }
-      return fallbackComposite;
-    }
-
-    if (userRegionId && availableRegions.some((r) => r.id === userRegionId)) {
-      return userRegionId;
-    }
-    return availableRegions[0]?.id ?? "";
-  }, [isAwsGroup, awsProviders, userRegionId, availableRegions]);
+  const selectedRegion =
+    (availableRegions.find(({ id }) => id === userRegionId) ?? availableRegions[0])?.id ?? "";
 
   const supportsMcp =
     getAgentCapabilities(selectedAgent?.provisionerKey ?? "")?.mcpConnections === true;
   const selectedIntegrations =
     (googleCloudIntegrationId !== "none" ? 1 : 0) + (supportsMcp ? mcpConnectionIds.length : 0);
 
-  const handleCloudGroupChange = (groupKey: CloudGroupKey) => {
+  const handleCloudChange = (cloudProviderId: string) => {
     setAccountError(null);
-    setUserCloudGroupKey(groupKey);
+    setUserCloudProviderId(cloudProviderId);
     setUserRegionId(null);
     setUserMachineProfileId(null);
-    if (groupKey === "aws") {
-      // Default to first AWS provider; region picker will refine selection.
-      setUserCloudProviderId(awsProviders[0]?.id ?? null);
-    } else {
-      setUserCloudProviderId(groupKey);
-    }
   };
 
-  const handleRegionChange = (regionValue: string) => {
+  const handleRegionChange = (regionId: string) => {
     setAccountError(null);
-    setUserRegionId(regionValue);
+    setUserRegionId(regionId);
     setUserMachineProfileId(null);
-    if (isAwsGroup) {
-      // AWS region values are "<providerId>::<regionId>" so we can route the
-      // selection back to the right region-provider row.
-      const [providerId] = regionValue.split("::");
-      if (providerId) {
-        setUserCloudProviderId(providerId);
-      }
-    }
   };
 
   // Mutation
@@ -501,19 +402,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     const normalizedRepoUrl = normalizeGitHubRepositoryUrl(repoUrl);
     const trimmedBranch = branch.trim();
 
-    // Resolve effective providerId + regionId. For AWS the composite value
-    // "<providerId>::<regionId>" splits into the right region-provider row.
-    let resolvedCloudProviderId = selectedCloudProviderId;
-    let resolvedRegionId: string | undefined = undefined;
-
-    if (isAwsGroup && selectedRegion) {
-      const [providerId, regionId] = selectedRegion.split("::");
-      if (providerId) resolvedCloudProviderId = providerId;
-      if (regionId) resolvedRegionId = regionId;
-    } else if (shouldShowRegionSelector) {
-      resolvedRegionId = selectedRegion;
-    }
-
     const workspaceConnections = [
       githubAvailability?.enabled && selectedGitIntegrationId.startsWith("app:")
         ? selectedGitIntegrationId.slice(4)
@@ -547,10 +435,10 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
         repo: normalizedRepoUrl,
         branch: trimmedBranch || undefined,
         agentTypeId: selectedAgentTypeId,
-        cloudProviderId: resolvedCloudProviderId,
-        regionId: resolvedRegionId,
+        cloudProviderId: selectedCloudProviderId,
+        regionId: shouldShowRegionSelector ? selectedRegion : undefined,
         machineProfileId: selectedMachineProfileId,
-        awsAccessProfileId: isAwsGroup ? selectedAwsProfileId : undefined,
+        awsAccessProfileId: selectedAwsProfileId,
         connections: workspaceConnections,
         // Defaults were ticked above, so the selection already says what to attach.
         defaultConnections: false,
@@ -704,8 +592,8 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
             <Label className="text-[13px] font-medium text-fg-2">Cloud</Label>
             <div className="flex gap-2 min-w-0">
               <Select
-                value={selectedCloudGroupKey}
-                onValueChange={handleCloudGroupChange}
+                value={selectedCloudProviderId}
+                onValueChange={handleCloudChange}
                 disabled={hasNoProviders}
               >
                 <SelectTrigger className="h-9 w-full min-w-0">
@@ -719,25 +607,8 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                   </SelectContent>
                 ) : (
                   <SelectContent>
-                    {hasAwsGroup && (
-                      <SelectItem value="aws">
-                        <div className="flex items-center">
-                          <Image
-                            src="/aws.svg"
-                            alt="AWS"
-                            width={16}
-                            height={16}
-                            className="mr-2 h-4 w-4"
-                          />
-                          AWS
-                          <span className="ml-1.5 font-mono text-[12.5px] text-fg-4">
-                            ×{awsProviders.length}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    )}
-                    {nonAwsProviders.length > 0
-                      ? nonAwsProviders.map((cloud) => (
+                    {cloudProviders.length > 0
+                      ? cloudProviders.map((cloud) => (
                           <SelectItem key={cloud.id} value={cloud.id}>
                             <div className="flex items-center">
                               <Image
@@ -985,16 +856,16 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
             </div>
           ) : null}
 
-          {isAwsGroup && (
+          {awsAccessProfiles.length > 0 && (
             <div className="grid gap-1.5 sm:col-span-2">
               <Label htmlFor="aws-access-profile" className="text-[13px] font-medium text-fg-2">
                 AWS access
               </Label>
               <Select
-                value={selectedAwsProfileId ?? "default"}
+                value={selectedAwsProfileId ?? "none"}
                 onValueChange={(id) =>
                   setAwsProfileSelection(
-                    id === "default" ? null : { providerId: selectedCloudProviderId, id },
+                    id === "none" ? null : { providerId: selectedCloudProviderId, id },
                   )
                 }
               >
@@ -1002,7 +873,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="default">Provider default role</SelectItem>
+                  <SelectItem value="none">No AWS access</SelectItem>
                   {awsAccessProfiles.map((profile) => (
                     <SelectItem key={profile.id} value={profile.id}>
                       {profile.name}
@@ -1011,10 +882,8 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                 </SelectContent>
               </Select>
               <p className="text-[12.5px] leading-relaxed text-fg-3">
-                {awsAccessProfiles.find((profile) => profile.id === selectedAwsProfileId)
-                  ?.description ||
-                  "Use an administrator-added task role with temporary AWS credentials. All listed roles are available to all users."}{" "}
-                The selected role stays with this workspace after pause/resume.
+                {awsAccessProfiles.find(({ id }) => id === selectedAwsProfileId)?.description ||
+                  "Gives the agent temporary credentials for a role in the AWS account."}
               </p>
             </div>
           )}

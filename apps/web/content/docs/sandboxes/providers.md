@@ -8,20 +8,20 @@ This page compares the providers that can run a sandbox for your local agent. Us
 
 ## Capabilities
 
-| Provider                                 | Accounts        | Image                                                 | Abandoned sandbox                                                  | Previews                           |
-| ---------------------------------------- | --------------- | ----------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------- |
-| [E2B](/docs/providers/e2b)               | Managed, direct | `base` template                                       | Deleted at the lifetime                                            | Private or public                  |
-| [Daytona](/docs/providers/daytona)       | Managed, direct | `node:22-bookworm-slim`                               | Deleted at the lifetime                                            | Private or public                  |
-| [Vercel](/docs/providers/vercel)         | Managed, direct | `node24` runtime                                      | Stopped at the lifetime; files discarded                           | Always public                      |
-| [Boat](/docs/providers/boat)             | Managed, direct | Boat base image                                       | Stopped and archived at the lifetime; storage kept until destroyed | Always private                     |
-| [exe.dev](/docs/providers/exedev)        | Managed, direct | `node:22-bookworm`                                    | Never deleted by the provider                                      | Always private, ports 3000 to 9999 |
-| [Modal](/docs/providers/modal)           | Managed, direct | `node:22-bookworm`                                    | Deleted at the lifetime                                            | Always private                     |
-| [Blaxel](/docs/providers/blaxel)         | Managed, direct | `blaxel/ts-app`                                       | Deleted at the lifetime                                            | Always private                     |
-| [Namespace](/docs/providers/namespace)   | Managed, direct | `node:22-bookworm`                                    | Destroyed at the lifetime                                          | Always public                      |
-| [ComputeSDK](/docs/providers/computesdk) | Managed, direct | The chosen provider's default                         | Ended at the lifetime                                              | Always public                      |
-| [boxd](/docs/providers/boxd)             | Managed, direct | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
-| [InstaBox](/docs/providers/instabox)     | Managed, direct | InstaBox Debian Firecracker microVM                   | Deleted at the lifetime                                            | Private or public                  |
-| [AWS](/docs/self-hosting/providers#aws)  | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
+| Provider                                 | Accounts        | Image                                            | Abandoned sandbox                                                  | Previews                               |
+| ---------------------------------------- | --------------- | ------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------- |
+| [E2B](/docs/providers/e2b)               | Managed, direct | `base` template                                  | Deleted at the lifetime                                            | Private or public                      |
+| [Daytona](/docs/providers/daytona)       | Managed, direct | `node:22-bookworm-slim`                          | Deleted at the lifetime                                            | Private or public                      |
+| [Vercel](/docs/providers/vercel)         | Managed, direct | `node24` runtime                                 | Stopped at the lifetime; files discarded                           | Always public                          |
+| [Boat](/docs/providers/boat)             | Managed, direct | Boat base image                                  | Stopped and archived at the lifetime; storage kept until destroyed | Always private                         |
+| [exe.dev](/docs/providers/exedev)        | Managed, direct | `node:22-bookworm`                               | Never deleted by the provider                                      | Always private, ports 3000 to 9999     |
+| [Modal](/docs/providers/modal)           | Managed, direct | `node:22-bookworm`                               | Deleted at the lifetime                                            | Always private                         |
+| [Blaxel](/docs/providers/blaxel)         | Managed, direct | `blaxel/ts-app`                                  | Deleted at the lifetime                                            | Always private                         |
+| [Namespace](/docs/providers/namespace)   | Managed, direct | `node:22-bookworm`                               | Destroyed at the lifetime                                          | Always public                          |
+| [ComputeSDK](/docs/providers/computesdk) | Managed, direct | The chosen provider's default                    | Ended at the lifetime                                              | Always public                          |
+| [boxd](/docs/providers/boxd)             | Managed, direct | boxd Ubuntu 24.04 VM                             | Deleted at the lifetime                                            | Private or public                      |
+| [InstaBox](/docs/providers/instabox)     | Managed, direct | InstaBox Debian Firecracker microVM              | Deleted at the lifetime                                            | Private or public                      |
+| [AWS](/docs/self-hosting/aws)            | Managed only    | `node:24-bookworm` with Gitterm's command server | Never deleted by the provider                                      | Public or private, port 39087 reserved |
 
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
 - **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
@@ -58,7 +58,7 @@ A managed sandbox pauses after your account's idle timeout. Paused time is not b
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd | Files are kept.                                                                                  |
 | InstaBox                                          | Linux keeps memory and running processes. A Mac stops instead and keeps only its files.          |
-| AWS                                               | Files and processes are discarded. Sync again after it resumes. Earlier jobs are gone.           |
+| AWS                                               | Keeps files, and processes too where the instance type can hibernate. Otherwise jobs stop.       |
 | Modal, Namespace, ComputeSDK                      | Deleted instead of paused, because these providers can't pause. The agent creates a new sandbox. |
 
 Direct sandboxes are never paused or resumed.
@@ -113,4 +113,4 @@ Each exe.dev request is limited to 30 seconds and 64 KB and takes about 2 second
 
 **InstaBox.** Linux sandboxes are Firecracker microVMs running InstaBox's Debian image (4 vCPU, 8 GiB memory, 20 GiB `/data`), with the home in `/data/home`. Pausing suspends the VM, keeping memory and running processes. Private previews need an InstaBox port token in `Authorization: Bearer`, which Gitterm's local proxy adds. Set `vcpus` and `memMiB` for a larger machine on a paid InstaBox plan, `gpu` (such as `l4`) for a GPU, or `template` or `snapshot` to start from another image. Set `macOS: true` with `acceptMinimumLease: true` for a dedicated Apple Silicon Mac on the Pro plan or higher. InstaBox leases each Mac for at least 24 hours and bills that whole lease, even if the sandbox is deleted sooner. A Mac can't suspend, so pausing stops it and keeps its files. Set `orgId` to bill another organization, or `baseURL` for another API endpoint.
 
-**AWS.** Managed only, because it runs on the Gitterm deployment's ECS cluster and load balancer. AWS has no command API, so the sandbox runs a small Gitterm command server. It is not an agent, port 8080 is reserved for it, and it accepts requests only with a token derived from the server's `ENCRYPTION_MASTER_KEY` (or `BETTER_AUTH_SECRET` when that isn't set).
+**AWS.** Managed only, because Gitterm starts one private EC2 instance per sandbox in the deployment's own AWS account. EC2 has no command API, so the sandbox runs a small Gitterm command server. It is not an agent, port 39087 is reserved for it, and it accepts requests only with a token derived from the server's `INTERNAL_API_KEY`. Setup: [AWS sandboxes](/docs/self-hosting/aws).

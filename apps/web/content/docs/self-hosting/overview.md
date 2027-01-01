@@ -133,6 +133,8 @@ Continue with [First sign-in](#first-sign-in).
 
 ### Upgrade
 
+If you run workspaces on AWS, read [Upgrade from ECS](/docs/self-hosting/aws#upgrade-from-ecs) first.
+
 Back up the database first:
 
 ```sh
@@ -175,7 +177,7 @@ The Railway template deploys the same services. Its configuration lives on Railw
 
 ## Enable a provider
 
-Every provider except AWS is listed under **Admin → Cloud providers** after the first start, disabled.
+Every provider is listed under **Admin → Cloud providers** after the first start, disabled.
 
 1. Open **Admin → Cloud providers** and select the provider.
 2. Fill in **Credentials and config** using the provider's setup guide in the table below.
@@ -184,8 +186,6 @@ Every provider except AWS is listed under **Admin → Cloud providers** after th
 5. If the table says the provider uses a webhook, add it in the provider's dashboard. The provider page shows the exact URL and events under **Status webhook**.
 
 You should see the provider listed as **Configured**, without a **Disabled** label.
-
-For AWS, use **Add region** in the AWS section of **Admin → Cloud providers**. Each region is its own provider.
 
 | Provider                                              | Webhook  | Setup guide                                                                                                                                                  |
 | ----------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -199,7 +199,7 @@ For AWS, use **Add region** in the AWS section of **Admin → Cloud providers**.
 | [Namespace](/docs/self-hosting/providers#namespace)   | No       | An API token from the Namespace dashboard. Sandboxes only                                                                                                    |
 | [boxd](/docs/self-hosting/providers#boxd)             | No       | An API key from https://app.boxd.sh/keys (plus optional region, organization, or self-hosted base URL)                                                       |
 | [InstaBox](/docs/self-hosting/providers#instabox)     | No       | An API key (`ibk_...`) from https://dashboard.instabox.sh/api-keys. Turn on **Allow macOS boxes** only to offer Macs, which are leased for at least 24 hours |
-| [AWS](/docs/self-hosting/providers#aws)               | No       | [AWS](https://github.com/OpeOginni/gitterm/blob/main/packages/api/src/providers/aws/README.md)                                                               |
+| [AWS](/docs/self-hosting/providers#aws)               | No       | [AWS sandboxes](/docs/self-hosting/aws): a subnet, a security group and an IAM role or access key                                                            |
 
 Webhooks go to the listener through the proxy: `<PUBLIC_URL>/listener/trpc/<provider>.handleWebhook`.
 

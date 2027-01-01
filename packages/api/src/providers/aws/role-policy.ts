@@ -1,9 +1,4 @@
-/**
- * Pure policy builders for workspace task roles.
- *
- * No AWS SDK imports: the admin UI imports this file directly so the JSON it
- * shows is exactly what the provider attaches to roles it creates.
- */
+/** The policy an admin attaches to an access profile's role. Imported by the admin UI. */
 
 interface PolicyStatement {
   Sid?: string;
@@ -46,9 +41,9 @@ export function buildRoleDiscoveryPolicy(roleArn: string) {
 
 /**
  * Optional application permissions an admin can copy onto a workspace role.
- * GitTerm never attaches these itself; they are offered so the JSON is ready to paste.
+ * GitTerm never attaches these itself.
  */
-export const TASK_ROLE_ADDONS = {
+export const ROLE_ADDONS = {
   bedrock: {
     label: "Amazon Bedrock",
     description:
@@ -85,16 +80,16 @@ export const TASK_ROLE_ADDONS = {
   },
 } as const;
 
-export type TaskRoleAddon = keyof typeof TASK_ROLE_ADDONS;
+export type RoleAddon = keyof typeof ROLE_ADDONS;
 
-export function buildTaskRolePolicy(roleArn: string, addons: readonly TaskRoleAddon[] = []) {
+export function buildRolePolicy(roleArn: string, addons: readonly RoleAddon[] = []) {
   const base = buildRoleDiscoveryPolicy(roleArn);
   const context = parseRoleArn(roleArn);
   return {
     Version: base.Version,
     Statement: [
       ...base.Statement,
-      ...addons.flatMap((addon) => TASK_ROLE_ADDONS[addon].statements(context)),
+      ...addons.flatMap((addon) => ROLE_ADDONS[addon].statements(context)),
     ],
   };
 }

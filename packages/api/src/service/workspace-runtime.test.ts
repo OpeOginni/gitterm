@@ -33,7 +33,7 @@ describe("workspace runtime helpers", () => {
     expect(resolveProjectDirectory("https://github.com/acme/demo", "exedev")).toBe(
       "/home/exedev/demo",
     );
-    expect(resolveProjectDirectory(null, "aws")).toBe("/workspace/workspace");
+    expect(resolveProjectDirectory(null, "aws")).toBe("/home/node/workspace/workspace");
     expect(resolveProjectDirectory(null, "e2b")).toBe("/home/user/workspace/workspace");
     expect(resolveProjectDirectory(null, "gitterm")).toBe("/home/user/workspace/workspace");
     expect(resolveProjectDirectory(null, "boat")).toBe("/home/user/workspace");

@@ -74,14 +74,18 @@ describe("resolveCustomWorkspaceImage", () => {
   }) as unknown as typeof fetch;
 
   test("pins floating tags to the verified digest", async () => {
-    const resolved = await resolveCustomWorkspaceImage("acme/tool:latest", "aws", publicRegistry);
+    const resolved = await resolveCustomWorkspaceImage(
+      "acme/tool:latest",
+      "daytona",
+      publicRegistry,
+    );
     expect(resolved).toEqual({ kind: "registry", reference: `docker.io/acme/tool@${digest}` });
   });
 
   test("keeps explicit version tags", async () => {
     const resolved = await resolveCustomWorkspaceImage(
       "ghcr.io/acme/tool:1.4.0",
-      "aws",
+      "daytona",
       publicRegistry,
     );
     expect(resolved).toEqual({ kind: "registry", reference: "ghcr.io/acme/tool:1.4.0" });
@@ -91,7 +95,7 @@ describe("resolveCustomWorkspaceImage", () => {
     const missingDigest = (async () =>
       new Response(null, { status: 200 })) as unknown as typeof fetch;
     await expect(
-      resolveCustomWorkspaceImage("ghcr.io/acme/tool:latest", "aws", missingDigest),
+      resolveCustomWorkspaceImage("ghcr.io/acme/tool:latest", "daytona", missingDigest),
     ).rejects.toThrow(/did not return a valid digest/);
   });
 

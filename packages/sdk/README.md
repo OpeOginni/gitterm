@@ -372,7 +372,7 @@ await client.workspaces.create({
 });
 ```
 
-Supported on AWS, Daytona, exe.dev, and E2B. Vercel runs fixed runtimes and rejects
+Supported on Daytona, exe.dev, and E2B. Vercel runs fixed runtimes and rejects
 `image`. Floating tags such as `latest` are pinned to the digest verified
 at create time, so a restart months later runs the same image; `workspace.customImage` shows
 what was pinned.

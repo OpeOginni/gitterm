@@ -27,8 +27,8 @@ function supportedProviderCount(metadata: ImageProviderMetadata | null | undefin
 
 /**
  * Choose the catalog image to run on a provider. Several images may exist per
- * agent type; the one built for the fewest providers wins (e.g. an AWS-only
- * image beats the general server image on AWS), then the most recently updated.
+ * agent type; the one built for the fewest providers wins (e.g. a Daytona-only
+ * image beats the general server image on Daytona), then the most recently updated.
  */
 export function pickImageForProvider<
   T extends { providerMetadata?: ImageProviderMetadata | null; updatedAt: Date },
@@ -60,7 +60,7 @@ export function imageSupportsProvider(
     case "e2b":
       return Boolean(metadata?.e2b?.templateId);
     case "aws":
-      return Boolean(metadata?.aws);
+      return Boolean(metadata?.aws?.image || metadata?.aws?.setupCommands?.length);
     case "daytona":
       return Boolean(metadata?.daytona);
     case "vercel":

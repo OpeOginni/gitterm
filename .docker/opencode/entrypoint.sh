@@ -104,14 +104,14 @@ gitterm_stage_done() {
 }
 
 ########################################
-# REPOSITORY TRUST (also needed when resuming on EFS)
+# REPOSITORY TRUST (also needed when resuming)
 ########################################
 REPO_DIR_NAME="${REPO_NAME:-$(basename "${REPO_URL:-workspace}" .git)}"
 if [ -f .repo_name ]; then REPO_DIR_NAME="$(cat .repo_name)"; fi
 case "$REPO_DIR_NAME" in
     ''|.|..|*/*) echo "Invalid workspace repository directory" >&2; exit 1 ;;
 esac
-# EFS access points enforce UID 1000, which can differ from the container user.
+# A mounted volume can belong to another user than the container's.
 # Trust only this workspace's repository, never all repositories.
 git config --global --get-all safe.directory | grep -Fxq "/workspace/$REPO_DIR_NAME" ||
     git config --global --add safe.directory "/workspace/$REPO_DIR_NAME"

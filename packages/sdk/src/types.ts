@@ -123,7 +123,7 @@ type ProviderSelectionBase = {
 
 export type WorkspaceProviderSelection =
   | { type: "railway"; providerId?: string; region?: string }
-  | ({ type: "aws"; region?: string; accessProfile?: string } & ProviderSelectionBase)
+  | ({ type: "aws"; accessProfile?: string } & ProviderSelectionBase)
   | ({
       type:
         | "daytona"
@@ -167,7 +167,7 @@ export type WorkspaceCreateInput = {
   autoTerminateAfterMs?: number;
   /**
    * Run your own image instead of the catalog image. Registry-backed providers
-   * (railway, aws, daytona, exedev) take an OCI reference such as
+   * (daytona, exedev) take an OCI reference such as
    * `ghcr.io/acme/agent-runner:1.4.0`; E2B takes a public template id or
    * alias. The managed service only runs images that can be pulled without
    * credentials, and pins floating tags to a digest at create time. Build on
