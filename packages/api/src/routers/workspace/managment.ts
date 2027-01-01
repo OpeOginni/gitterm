@@ -3686,6 +3686,7 @@ export const workspaceRouter = router({
             userId,
             imageId: providerImageId,
             imageProviderMetadata,
+            customImage,
             awsTaskRoleArn,
             subdomain,
             repositoryUrl: input.repo,

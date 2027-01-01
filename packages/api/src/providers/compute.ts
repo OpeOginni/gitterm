@@ -279,6 +279,8 @@ export interface WorkspaceConfig {
   userId: string;
   imageId: string;
   imageProviderMetadata?: ImageProviderMetadata;
+  /** The caller's own image or E2B template, already set in `imageProviderMetadata`. */
+  customImage?: string | null;
   subdomain: string;
   repositoryUrl?: string;
   repositoryBranch?: string;
