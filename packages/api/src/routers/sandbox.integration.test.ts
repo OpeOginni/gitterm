@@ -91,6 +91,8 @@ const mocks: { mockRestore(): void }[] = [];
 let duringResume: ((id: string) => Promise<void>) | undefined;
 /** The fake provider rejects pauses, as for a sandbox it no longer has. */
 let failPauses = false;
+/** The script that restarts services after a resume fails. */
+let failResumeScripts = false;
 /** Runs inside the fake provider's status read. */
 let duringInfo: (() => Promise<void>) | undefined;
 /** The fake provider creates this sandbox, fails to set it up, and can't delete it. */
@@ -146,6 +148,7 @@ beforeAll(async () => {
     },
     async run(id: string, command: string) {
       commands.push(`${id}:${command}`);
+      if (failResumeScripts) return { exitCode: 1, stdout: "", stderr: "resume failed" };
       return { exitCode: command === "exit 4" ? 4 : 0, stdout: `ran ${command}`, stderr: "" };
     },
     async writeFile() {},
@@ -1517,6 +1520,55 @@ integration(
     } finally {
       duringResume = undefined;
     }
+  },
+);
+
+integration.each(["resume", "resume script"] as const)(
+  "a failed %s that may have left the machine running keeps the sandbox tracked until it stops",
+  async (failure) => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "failed-resume", lifetimeMinutes: 5 });
+    const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+    await e2bWebhook(row!.externalInstanceId.split(":").at(-1)!, "paused");
+    await db
+      .update(workspace)
+      .set({ lastActiveAt: new Date(Date.now() - 24 * 60 * 60_000) })
+      .where(eq(workspace.id, sandbox.id));
+    if (failure === "resume")
+      duringResume = async () => {
+        const error = new SandboxProviderError("provider", "The start got no answer.");
+        error.mayBeRunning = true;
+        throw error;
+      };
+    else failResumeScripts = failPauses = true;
+    const openSessions = async () =>
+      (await db.select().from(usageSession).where(eq(usageSession.workspaceId, sandbox.id))).filter(
+        (session) => !session.stoppedAt,
+      );
+    try {
+      await expect(
+        workspaceRouter
+          .createCaller({ session: { user: { id: userId } } } as unknown as Context)
+          .restartWorkspace({ workspaceId: sandbox.id }),
+      ).rejects.toThrow();
+    } finally {
+      duringResume = undefined;
+      failResumeScripts = failPauses = false;
+    }
+    const current = async () =>
+      (await db.select().from(workspace).where(eq(workspace.id, sandbox.id)))[0];
+    expect(await current()).toMatchObject({
+      status: "running",
+      pausedAt: null,
+      operationLeaseUntil: null,
+    });
+    expect(await openSessions()).toHaveLength(1);
+
+    // The worker's next idle pass stops it.
+    expect((await internal().getIdleWorkspaces()).map(({ id }) => id)).toContain(sandbox.id);
+    await internal().pauseWorkspaceInternal({ workspaceId: sandbox.id, stopSource: "idle" });
+    expect((await current())!.status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
   },
 );
 

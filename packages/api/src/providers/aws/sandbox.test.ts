@@ -53,6 +53,8 @@ function fakeEc2(
     lostAnswers?: number;
     /** Terminations refused because EC2 doesn't know the new instance yet. */
     unknownFor?: number;
+    /** Starts that work but whose answer never arrives, while EC2 still reports "stopped". */
+    lostStarts?: boolean;
     refuse?: Record<string, { status: number; code: string }>;
   } = {},
 ) {
@@ -96,7 +98,11 @@ function fakeEc2(
       }
       case "DescribeInstances": {
         const byToken = vms.find(({ token }) => token === params.get("Filter.1.Value.1"));
-        const found = vm ?? byToken;
+        const actual = vm ?? byToken;
+        const found =
+          actual && options.lostStarts && params.has("InstanceId.1")
+            ? { ...actual, state: "stopped" }
+            : actual;
         if (!found && params.has("InstanceId.1"))
           return { status: 400, code: "InvalidInstanceID.NotFound" };
         return `<reservationSet>${found ? `<item><instancesSet>${item(found, ip)}</instancesSet></item>` : ""}</reservationSet>`;
@@ -106,6 +112,7 @@ function fakeEc2(
         return "";
       case "StartInstances":
         vm!.state = "running";
+        if (options.lostStarts) throw Object.assign(new Error("lost"), { code: "ECONNRESET" });
         return "";
       case "TerminateInstances":
         if (!vm || unknownFor-- > 0) return { status: 400, code: "InvalidInstanceID.NotFound" };
@@ -252,6 +259,45 @@ test.each([
   expect((await transport.info(id)).state).toBe("running");
   expect(await transport.preview(id, 3000)).toEqual(preview);
   expect(vms).toHaveLength(1);
+});
+
+const stoppedVm = (): Vm => ({
+  id: "i-0a",
+  token: "ours",
+  state: "stopped",
+  tags: [["gitterm_deployment", owner]],
+  hibernates: "false",
+});
+const refused = { status: 403, code: "UnauthorizedOperation" };
+
+test.each([
+  ["a start that never answers", { lostStarts: true }, "EC2 request failed"],
+  ["an instance that can't be reached", { noAddress: true }, "no private IPv4 address"],
+])("a resume failed by %s stops the instance, or says it may be running", async (...args) => {
+  const [, options, message] = args;
+  const stops = fakeEc2(options);
+  stops.vms.push(stoppedVm());
+  const error = await stops.transport.resume("i-0a").catch((cause) => cause);
+  expect(error.message).toContain(message);
+  expect(error.mayBeRunning).toBeUndefined();
+  expect(stops.vms[0]!.state).toBe("stopped");
+
+  const stuck = fakeEc2({ ...options, refuse: { StopInstances: refused } });
+  stuck.vms.push(stoppedVm());
+  await expect(stuck.transport.resume("i-0a")).rejects.toMatchObject({
+    message: expect.stringContaining(message),
+    mayBeRunning: true,
+  });
+  expect(stuck.vms[0]!.state).toBe("running");
+});
+
+test("a refused start leaves nothing to stop", async () => {
+  const { transport, vms, of } = fakeEc2({ refuse: { StartInstances: refused } });
+  vms.push(stoppedVm());
+  const error = await transport.resume("i-0a").catch((cause) => cause);
+  expect(error).toMatchObject({ code: "auth" });
+  expect(error.mayBeRunning).toBeUndefined();
+  expect(of("StopInstances")).toHaveLength(0);
 });
 
 test("deleting twice succeeds and reports the sandbox gone", async () => {

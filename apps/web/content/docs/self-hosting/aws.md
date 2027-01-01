@@ -150,10 +150,29 @@ Don't change the region or subnet, or rotate GitTerm's internal API key, while s
 
 ## Upgrade from ECS
 
-Older versions ran AWS workspaces on ECS Fargate. The new version can't reach or delete those.
+Older versions ran AWS workspaces on ECS Fargate. The new version can't reach or delete those, so the upgrade stops before changing the database while any are left.
 
-1. Before you upgrade, delete every AWS workspace and sandbox in GitTerm.
+1. Before you upgrade, delete every AWS workspace and sandbox in GitTerm, for all users. Keep the worker running until their cleanup finishes.
 2. Open each AWS provider and choose **Delete** to remove its load balancer, EFS and other resources. If you already upgraded, delete the `gitterm-<region>` stack in CloudFormation instead.
 3. Upgrade, then follow this page. Replace the old IAM policy.
 
-An AWS provider you kept shows **Needs setup** and stays off until you add a subnet and security group. Its region, keys and access profiles are kept, but each profile's role has to trust EC2 now. Workspaces you didn't delete are marked as deleted in GitTerm, while their ECS services keep running and billing until you remove them.
+An AWS provider you kept shows **Needs setup** and stays off until you add a subnet and security group. Its region, keys and access profiles are kept, but each profile's role has to trust EC2 now.
+
+### If the upgrade stops
+
+The `server` log says `AWS workspaces still have ECS resources or a pending deletion` and lists their IDs. Nothing in the database has changed. Start the version you ran before (set `GITTERM_IMAGE_TAG`), finish step 1, then upgrade again.
+
+If GitTerm can't delete one, for example because its AWS account is closed, first check in AWS that its ECS service, load balancer rules and EFS access point are gone. Back up the database, then clear that workspace by its ID:
+
+```sql
+BEGIN;
+UPDATE usage_session SET stopped_at = now(), stop_source = 'error'
+  WHERE workspace_id = '<workspace id>' AND stopped_at IS NULL;
+DELETE FROM workspace_termination WHERE workspace_id = '<workspace id>';
+UPDATE workspace SET status = 'terminated', terminated_at = coalesce(terminated_at, now()),
+  auth_version = auth_version + 1, external_instance_id = '', upstream_url = NULL, updated_at = now()
+  WHERE id = '<workspace id>';
+COMMIT;
+```
+
+GitTerm forgets the workspace after this. Anything left in AWS keeps billing until you remove it there.
