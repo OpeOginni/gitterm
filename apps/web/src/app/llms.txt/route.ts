@@ -15,7 +15,7 @@ export function GET() {
   );
   const body = [
     "# Gitterm",
-    `> Gitterm gives coding agents remote sandboxes and cloud workspaces on the provider you choose. Sandbox tools let a local agent (OpenCode, Pi, Codex or Claude Code) run commands, jobs, previews and artifacts remotely. Use Gitterm Cloud on prepaid credits, your own provider key or a self-hosted server. Compare [sandbox providers](${SITE_URL}/docs/sandboxes/providers.md) for credentials, preview visibility and cleanup. Modal, Namespace and ComputeSDK support sandboxes only. Cloud workspaces run OpenCode, Pi, or T3 Code (which drives Codex and Claude Code). Check [workspace providers](${SITE_URL}/docs/workspaces/overview.md#providers) before moving a local session to one. Slack and Discord bots, an SDK and a CLI build on the same workspaces. Gitterm is open source and self-hostable.`,
+    "> Gitterm gives coding agents more room to work: sandboxes and cloud workspaces on the provider you choose. It sits between your agent and providers such as E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, InstaBox, ComputeSDK and AWS, so switching providers is a config change. Use your own provider keys, or Gitterm Cloud, which runs the provider side for you on prepaid credits. Sandbox tools let a local agent (OpenCode, Pi, Codex or Claude Code) run commands, jobs, previews and artifacts in remote sandboxes. Cloud workspaces run OpenCode, Pi, or T3 Code (which drives Codex and Claude Code), in the cloud, and `/cloud` moves a local session there. Slack and Discord bots, an SDK and a CLI build on the same workspaces. Gitterm is open source and self-hostable.",
     [
       "Start here:",
       "",
@@ -25,6 +25,7 @@ export function GET() {
       "- Move a session to a cloud workspace: type `/cloud` in OpenCode or Pi, or ask another agent to move its session; the first time, it asks you to sign in to Gitterm or create an account. Bring it back with `/cloud-return`.",
       `- Pricing on Gitterm Cloud: prepaid credits with $3 free to start, billed by the second only while a workspace or sandbox runs, no subscription. Hourly rates for each machine size: ${SITE_URL}/pricing. Self-hosted deployments have no credits or limits: ${SITE_URL}/self-host`,
       `- Cloud agents (moving sessions, phones, Slack and Discord, the SDK): ${SITE_URL}/cloud`,
+      `- Choose a provider: compare [sandbox providers](${SITE_URL}/docs/sandboxes/providers.md) for credentials, preview visibility and cleanup, and check [workspace providers](${SITE_URL}/docs/workspaces/overview.md#providers) before moving a session. Modal, Namespace and ComputeSDK run sandboxes only.`,
       `- Every docs page is markdown at its URL plus \`.md\`, or with \`Accept: text/markdown\`. Full docs in one file: ${SITE_URL}/llms-full.txt`,
     ].join("\n"),
     ...sections,

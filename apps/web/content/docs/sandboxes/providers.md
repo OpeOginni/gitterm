@@ -28,10 +28,9 @@ Need a GPU, a Mac, Windows or Arm? See [Machines](#machines). To run the agent i
 | [boxd](/docs/providers/boxd)             | Managed, direct | boxd Ubuntu 24.04 VM                                  | Deleted at the lifetime                                            | Private or public                  |
 | [InstaBox](/docs/providers/instabox)     | Managed, direct | InstaBox Debian Firecracker microVM                   | Deleted at the lifetime                                            | Private or public                  |
 | [AWS](/docs/self-hosting/providers#aws)  | Managed only    | `node:22-bookworm-slim` with Gitterm's command server | Never deleted by the provider                                      | Always private, port 8080 reserved |
-| Google Cloud                             | Managed only    | Private Compute Engine VM                             | Never deleted by the provider                                      | Private or public                  |
-| Gitterm                                  | Managed only    | Gitterm sandbox                                       | Gitterm stops it at the lifetime                                   | Private or public                  |
 
-- **Gitterm** is available only on gitterm.dev. **Google Cloud** and **AWS** need a self-hosted server.
+- **Gitterm** is available only on gitterm.dev, with a managed account. Gitterm stops each sandbox at its lifetime, and previews can be private or public.
+- **Google Cloud** needs a self-hosted server and a managed account. Each sandbox is a private Compute Engine VM that Google never deletes by itself, and previews can be private or public.
 - **Modal**, **Namespace** and **ComputeSDK** run sandboxes only. See [What each provider runs](#what-each-provider-runs).
 - **ComputeSDK** places each sandbox on one of many providers, by your saved routing in ComputeSDK Settings. Setting `providerOrder` bypasses that routing and uses your connected provider keys; see [ComputeSDK](/docs/providers/computesdk#pick-your-providers).
 - **Lifetime** is the time you set with `lifetimeMinutes` when creating the sandbox. The maximum is 24 hours. The provider's own plan can allow less: 45 minutes on Vercel's Hobby plan, 1 hour on E2B's.

@@ -134,12 +134,14 @@ The Gitterm CLI reads the same `publicPreviews` setting from its accounts file. 
 
 ### Previews through Gitterm
 
-With a managed account on a provider marked **served by Gitterm** in the [table above](#previews-by-provider), your preview is at `https://<port>-<subdomain>.<your Gitterm domain>`, for example `https://3000-<subdomain>.gitterm.dev`. Gitterm handles access to the provider, so its URL stays private.
+With a managed account on E2B, Daytona, Boat, exe.dev, Blaxel, or boxd, Gitterm serves each preview at `https://<port>-<subdomain>.<your Gitterm domain>`, for example `https://3000-<subdomain>.gitterm.dev`. Gitterm adds the provider's access header itself, so the provider URL stays private.
 
 - A sandbox created with public previews gets URLs anyone can open.
 - Otherwise the URL opens only for you, signed in to Gitterm in a browser.
 
 This also makes public previews possible on Boat and exe.dev. Managed Vercel and AWS previews work as with a direct account. Direct accounts do not get previews through Gitterm, because Gitterm would need to hold your provider key.
+
+Previews on Gitterm's own machines, Google Cloud and InstaBox are served through Gitterm in the same way.
 
 > [!NOTE]
 > Closing OpenCode closes local proxies only. Sandboxes and their preview servers keep running until destroyed or until their lifetime ends.
