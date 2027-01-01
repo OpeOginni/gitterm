@@ -25,7 +25,9 @@ installed, it offers to update it.
 
 - **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/move` and
   `/return`.
-- **Pi:** installs GitTerm's Pi extension, with the same tools and commands.
+- **Pi:** installs GitTerm's Pi extension, with the same tools and commands. The extension doesn't
+  update itself: if Pi still shows `/cloud` and `/cloud-return`, run
+  `npx @gitterm/cli@latest setup` again, then restart Pi.
 - **T3 Code:** nothing to install. T3 Code moves threads itself; `gitterm t3 link` gives it a
   cloud workspace to move to.
 - **Every agent that reads skills** (Claude Code, Codex, ...): the `gitterm-cloud` skill, so you
