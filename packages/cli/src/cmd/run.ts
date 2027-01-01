@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
-import { ACCOUNT_DEFAULT, recordRun } from "@gitterm/sdk";
+import { ACCOUNT_DEFAULT, isAutoCheck, recordRun } from "@gitterm/sdk";
 import {
   captureSource,
   defaultStoreDirectory,
@@ -158,6 +158,7 @@ type RunArgs = Common &
 async function startRun(args: RunArgs) {
   const cwd = await realpath(args.dir ?? process.cwd());
   allowed(cwd);
+  const text = shellCommand(args.command);
   const project = await realpath(await projectRoot(cwd));
   const { client, settings, account } = await clientFor(args, {
     maxLifetimeMinutes: DAY_MINUTES,
@@ -171,7 +172,13 @@ async function startRun(args: RunArgs) {
   const machine = offer && !offer.isDefault ? offer.key : undefined;
   const scope = `${account.name}/${machine ? machineApproval(offers, machine) : ACCOUNT_DEFAULT}`;
   await approve(
-    { ...args, dir: cwd, json: args.json || Boolean(args.orLocal) },
+    {
+      ...args,
+      dir: cwd,
+      json: args.json || Boolean(args.orLocal),
+      // An agent can add --or-local itself, so what it runs has to qualify too.
+      auto: Boolean(args.orLocal) && isAutoCheck(text, cwd),
+    },
     `Send this project's files to a sandbox${machine ? ` on ${describeScope(scope)}` : ""} and run commands there, charged to ${describeSandboxAccount(account).chargedTo}?`,
     scope,
     account,
@@ -186,7 +193,6 @@ async function startRun(args: RunArgs) {
     envFileVars(settings, project),
   ]).finally(() => spin?.stop());
   const directory = path.relative(project, cwd).split(path.sep).join("/");
-  const text = shellCommand(args.command);
   const command =
     args.install === false ? text : withSetup(text, captured.snapshot.files, directory);
   const start = async (onJob: (id: string, jobId: string) => void) => {

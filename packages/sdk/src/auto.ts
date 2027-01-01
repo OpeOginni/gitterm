@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -105,18 +106,59 @@ const STAYS =
 const TAKES_VALUE = /^(--cwd|--prefix|--dir|-C|--filter|-F|--workspace)$/;
 const IN_DIRECTORY = /^(--cwd|--prefix|--dir|-C)$/;
 
-/** What a package script runs, or undefined when its package can't be told from here. */
+/** Variables that never hold a secret. A command that sets any other one stays here. */
+const PLAIN_VARIABLE =
+  /^(CI|NODE_ENV|NODE_OPTIONS|FORCE_COLOR|NO_COLOR|TZ|RUST_BACKTRACE|RUST_LOG|RUSTFLAGS)=/;
+const SECRET_FLAG = /^--?[\w-]*(token|secret|password|passwd|passphrase|key|credential|auth)/i;
+
+const mayHoldSecret = (words: string[]) =>
+  words.some(
+    (word) =>
+      (/^\w+=/.test(word) && !PLAIN_VARIABLE.test(word)) ||
+      SECRET_FLAG.test(word) ||
+      /:\/\/[^/\s]*@/.test(word),
+  );
+
+/**
+ * What a package script runs, with the ones npm runs before and after it, or undefined when its
+ * package can't be told from here.
+ */
 function scriptText(directory: string, name: string): string | null | undefined {
   try {
     const { scripts } = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8"));
-    return scripts?.[name] ?? null;
+    if (!scripts?.[name]) return null;
+    return [scripts[`pre${name}`], scripts[name], scripts[`post${name}`]]
+      .filter(Boolean)
+      .join(" && ");
   } catch {
     return undefined;
   }
 }
 
+/** Compiles to files, unless told not to. */
+const EMITS = /\btsc\b(?!.*--noEmit\b)/;
+const BUILDS = /\b(build|compile|bundle|generate|codegen)\b/i;
+const RUNS_SCRIPTS = /\b(npm|pnpm|yarn|bun|turbo)\b/;
+
+/**
+ * Whether a package script only checks. Several commands must each be a known check, since one of
+ * them may build what the next one tests; a single one may be a test runner not known here.
+ */
+function isCheckScript(script: string, directory: string, seen: Set<string>): boolean {
+  if (STAYS.test(script) || mayHoldSecret(script.split(/[\s"']+/))) return false;
+  const parts = parse(script);
+  const single = parts ? parts.length === 1 : !/[;&|\n]/.test(script);
+  if (single && ![RUNS_SCRIPTS, BUILDS, EMITS].some((known) => known.test(script))) return true;
+  if (!parts) return false;
+  let at = directory;
+  return parts.every(({ words }) => {
+    if (words[0] === "cd" && words.length === 2) at = path.resolve(at, words[1]!);
+    return HARMLESS.test(words[0]!) || isCheck(words, at, seen);
+  });
+}
+
 /** A test, lint or type check whose only result is its output, for tools `gitterm run` installs. */
-function isCheck(all: string[], directory: string): boolean {
+function isCheck(all: string[], directory: string, seen = new Set<string>()): boolean {
   const text = all.join(" ");
   if (STAYS.test(text) || all.some((word) => /^\/|=\/|\$/.test(word))) return false;
   let words = [...all];
@@ -156,13 +198,18 @@ function isCheck(all: string[], directory: string): boolean {
   const name = args[i] ?? "";
   if (!CHECK_NAME.test(name)) return false;
   const script = known ? scriptText(at, name) : undefined;
-  return script === undefined ? !known : script !== null && !STAYS.test(script);
+  if (script === undefined) return !known;
+  if (script === null) return false;
+  // A script such as "pnpm -r test" names itself; the other packages' scripts aren't known here.
+  const id = `${at}\0${name}`;
+  if (seen.has(id)) return true;
+  return isCheckScript(script, at, seen.add(id));
 }
 
 /** Commands that neither change what a check sees nor need the files it wrote. */
 const HARMLESS = /^(cd|echo|true|set|tail|head|grep|egrep|wc|sort|uniq|cut|git|exit)$/;
-/** Of those, what only works here, so it can't sit between two checks sent together. */
-const ONLY_HERE = /^(cd|set|git|exit)$/;
+/** Of those, what may sit between two checks sent together, when a check is piped into it. */
+const FILTER = /^(tail|head|grep|egrep|wc|sort|uniq|cut)$/;
 
 type Check = { text: string; start: number; end: number; directory: string };
 
@@ -178,11 +225,13 @@ function findCheck(command: string, cwd: string): Check | undefined {
   for (const part of parts) {
     const name = part.words[0]!;
     if (!part.expands && part.operator !== "|" && isCheck(part.words, directory)) {
-      if (split) return undefined;
+      if (split || mayHoldSecret(part.words)) return undefined;
       first ??= part;
       last = part;
     } else if (!HARMLESS.test(name)) return undefined;
-    else if (first) split ||= ONLY_HERE.test(name);
+    else if (first)
+      split ||=
+        part.operator !== "|" || !FILTER.test(name) || part.expands || mayHoldSecret(part.words);
     else if (name === "cd") {
       if (part.expands || part.words.length !== 2) return undefined;
       directory = path.resolve(directory, part.words[1]!);
@@ -197,6 +246,11 @@ function findCheck(command: string, cwd: string): Check | undefined {
   };
 }
 
+/** Whether the whole command is something `autoRun` could send, with nothing else around it. */
+export function isAutoCheck(command: string, cwd: string): boolean {
+  return findCheck(command, cwd)?.text === command;
+}
+
 type Place = "here" | "sandbox";
 type Timing = { ms: number; at: number };
 type Timings = Record<string, Partial<Record<Place, Timing>>>;
@@ -204,14 +258,21 @@ const timingsPath = () => path.join(path.dirname(projectsFilePath()), "run-times
 
 function timings(): Timings {
   try {
-    return JSON.parse(readFileSync(timingsPath(), "utf8")) as Timings;
+    const saved = JSON.parse(readFileSync(timingsPath(), "utf8")) as Timings;
+    // Earlier versions saved the command itself; the next write drops those.
+    return Object.fromEntries(Object.entries(saved).filter(([key]) => /^[\da-f]{64}$/.test(key)));
   } catch {
     return {};
   }
 }
 
+/** Hashed, so that no command is ever written to disk. */
 const timingKey = (check: Check) =>
-  `${sharedCheckout(check.directory)} ${check.text.replace(/\s*2>&1/g, "").replace(/\s+/g, " ")}`;
+  createHash("sha256")
+    .update(
+      `${sharedCheckout(check.directory)} ${check.text.replace(/\s*2>&1/g, "").replace(/\s+/g, " ")}`,
+    )
+    .digest("hex");
 
 function lowDisk(directory: string): boolean {
   const { bavail, bsize } = fs.statfsSync(directory);

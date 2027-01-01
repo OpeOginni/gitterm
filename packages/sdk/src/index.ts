@@ -26,7 +26,7 @@ export {
   type ProjectFeature,
   type ProjectSettings,
 } from "./project.js";
-export { autoRun, recordRun } from "./auto.js";
+export { autoRun, isAutoCheck, recordRun } from "./auto.js";
 export type { DeviceCodeInfo, LoginWithDeviceCodeOptions } from "./device-login.js";
 export {
   AgentRunError,
