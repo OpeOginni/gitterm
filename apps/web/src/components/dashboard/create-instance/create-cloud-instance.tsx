@@ -499,6 +499,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
       label: match.git_integration.providerAccountLogin,
     };
   }, [integrations, selectedGitIntegrationId]);
+  const gitIdentity =
+    selectedGitIntegration?.label ??
+    (selectedGitIntegrationId === "global-pat"
+      ? `Shared GitHub PAT (@${githubAvailability?.accountLogin})`
+      : "None (public repos only)");
 
   return (
     <>
@@ -547,6 +552,12 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
           <span className="shrink-0 font-medium">Options</span>
           {!optionsOpen && <span className="truncate text-fg-4">{optionsSummary}</span>}
         </button>
+        {/* Its own line, as the summary above is cut short on phones. */}
+        {!optionsOpen && githubAvailability?.enabled && hasIntegrations ? (
+          <p className="-mt-2 min-w-0 text-[13px] text-fg-3 wrap-anywhere">
+            GitHub account: <span className="font-medium text-fg">{gitIdentity}</span>
+          </p>
+        ) : null}
         {!optionsOpen && hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
           <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
         ) : null}
