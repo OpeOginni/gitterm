@@ -120,6 +120,7 @@ export async function setHooks(on: boolean, env: NodeJS.ProcessEnv = process.env
 async function setHooksIn(file: string, on: boolean, ours: Record<string, object>) {
   if (!existsSync(on ? path.dirname(file) : file)) return;
   const text = existsSync(file) ? await readFile(file, "utf8") : "{}";
+  if (!on && !IS_HOOK.test(text)) return;
   let settings: HooksFile;
   try {
     settings = JSON.parse(text);
@@ -128,9 +129,11 @@ async function setHooksIn(file: string, on: boolean, ours: Record<string, object
   }
   const hooks = { ...settings.hooks };
   for (const [event, hook] of Object.entries(ours)) {
-    const others = (hooks[event] ?? []).filter(
-      (group) => !group.hooks?.some(({ command }) => IS_HOOK.test(command ?? "")),
-    );
+    const others = (hooks[event] ?? []).flatMap((group) => {
+      const kept = group.hooks?.filter(({ command }) => !IS_HOOK.test(command ?? ""));
+      if (kept?.length === group.hooks?.length) return [group];
+      return kept?.length ? [{ ...group, hooks: kept }] : [];
+    });
     if (on) hooks[event] = [...others, { matcher: "Bash", hooks: [hook] }];
     else if (others.length) hooks[event] = others;
     else delete hooks[event];
@@ -169,8 +172,9 @@ export async function runSandboxAuto(args: Common & Approval & { state?: string 
       await setHooks(true);
       setAuto(true);
     } else if (args.state === "off") {
-      await setHooks(false);
+      // First, so a hooks file that can't be changed doesn't keep it on.
       setAuto(false);
+      await setHooks(false);
     }
     const { auto } = computerSettings();
     if (args.json) return printJson({ auto });

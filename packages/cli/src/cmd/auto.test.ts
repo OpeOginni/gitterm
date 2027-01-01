@@ -2,10 +2,11 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setAuto } from "@gitterm/sdk";
-import { runAutoHook, setHooks } from "./auto.js";
+import { computerSettings, setAuto } from "@gitterm/sdk";
+import { runAutoHook, runSandboxAuto, setHooks } from "./auto.js";
 
 const saved = { HOME: process.env.HOME };
+const homes = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
 let home: string;
 let app: string;
 const read = (...file: string[]) => JSON.parse(readFileSync(path.join(home, ...file), "utf8"));
@@ -16,10 +17,14 @@ beforeEach(() => {
   mkdirSync(path.join(app, ".git"), { recursive: true });
   writeFileSync(path.join(app, "package.json"), '{"scripts":{"test":"vitest run"}}');
   process.env.HOME = home;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CODEX_HOME;
   setAuto(true);
 });
 afterEach(() => {
   Object.assign(process.env, saved);
+  if (homes.claude !== undefined) process.env.CLAUDE_CONFIG_DIR = homes.claude;
+  if (homes.codex !== undefined) process.env.CODEX_HOME = homes.codex;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -39,6 +44,46 @@ test("hooks are added next to the user's own in Claude Code and Codex, and remov
   expect(Object.keys(read(".codex", "hooks.json").hooks)).toEqual(["PreToolUse", "PostToolUse"]);
   await setHooks(false, { HOME: home });
   for (const file of files) expect(read(...file)).toEqual(mine);
+});
+
+test("only GitTerm's hook leaves a group it shares, and other settings stay", async () => {
+  const gitterm = { type: "command", command: "gitterm auto-hook" };
+  const mine = { type: "command", command: "mine", timeout: 5 };
+  const settings = (hooks: object[]) => ({
+    model: "opus",
+    hooks: {
+      PreToolUse: [{ matcher: "Bash", note: "kept", hooks }],
+      Stop: [{ hooks: [mine] }],
+    },
+  });
+  mkdirSync(path.join(home, ".claude"));
+  const file = path.join(home, ".claude", "settings.json");
+  writeFileSync(file, JSON.stringify(settings([mine, gitterm])));
+  await setHooks(true, { HOME: home });
+  expect(read(".claude", "settings.json").hooks.PreToolUse[0]).toEqual(
+    settings([mine]).hooks.PreToolUse[0],
+  );
+  await setHooks(false, { HOME: home });
+  expect(read(".claude", "settings.json")).toEqual(settings([mine]));
+});
+
+test("off turns automatic sending off even when a hooks file is not valid JSON", async () => {
+  mkdirSync(path.join(home, ".claude"));
+  const file = path.join(home, ".claude", "settings.json");
+  const broken = '{ "hooks": "gitterm auto-hook", ';
+  writeFileSync(file, broken);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  const exit = spyOn(process, "exit").mockImplementation((() => {}) as never);
+  try {
+    await runSandboxAuto({ state: "off" });
+    expect(error.mock.calls[0]![0]).toContain("is not valid JSON");
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(computerSettings().auto).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(broken);
+  } finally {
+    error.mockRestore();
+    exit.mockRestore();
+  }
 });
 
 test("a Codex command is timed from hook to hook, and changed in the form Codex takes", async () => {
