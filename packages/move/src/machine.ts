@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { RESULT_MARKER } from "./script.js";
 
 /** Where an agent runs: this computer, or a cloud workspace reached through GitTerm. */
@@ -94,11 +95,48 @@ const EXIT_MARKER = "__GITTERM_EXIT__";
 // exe.dev limits the whole command to 64 KB, including the shell wrapper.
 const UPLOAD_CHUNK = 60_000;
 const DOWNLOAD_CHUNK = 3 << 20;
+const UPLOAD_CONCURRENCY = 16;
+const DOWNLOAD_CONCURRENCY = 4;
+
+async function mapConcurrent<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const failures: unknown[] = [];
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (!failures.length && next < items.length) {
+        const index = next++;
+        try {
+          results[index] = await fn(items[index]!, index);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    }),
+  );
+  // Thrown only once every worker has stopped, so a caller's cleanup can't race one.
+  if (failures.length) throw failures[0];
+  return results;
+}
+
+/** Compresses `data` with gzip when it shrinks the payload enough to beat the wrapper. */
+function packForUpload(data: Buffer): { encoded: string; decode: string } {
+  if (data.length >= 256) {
+    const gz = gzipSync(data, { level: 4 });
+    if (gz.length + 32 < data.length)
+      return { encoded: gz.toString("base64"), decode: "base64 -d | gzip -dc" };
+  }
+  return { encoded: data.toString("base64"), decode: "base64 -d" };
+}
 
 /**
  * A workspace, through a command runner. Some providers throw on a non-zero exit, so every
- * command reports its own exit code. Files travel as base64, in one command when small.
- * Agent scripts are uploaded once per content and reused.
+ * command reports its own exit code. Files travel as base64 (gzipped when smaller), in one
+ * command when small. Agent scripts are uploaded once per content and reused.
  */
 export function remoteMachine(exec: Exec): Machine {
   const shell = async (command: string) => {
@@ -107,30 +145,40 @@ export function remoteMachine(exec: Exec): Machine {
     if (!match) throw new Error(`The workspace command did not finish: ${stdout.slice(-300)}`);
     return { exit: Number(match[1]), stdout: stdout.slice(0, match.index) };
   };
-  const writeRemote = async (file: string, data: Buffer) => {
-    const encoded = data.toString("base64");
+  const writeRemote = async (
+    file: string,
+    data: Buffer | { encoded: string; decode: string },
+    runAfter?: (target: string) => string | Promise<string>,
+  ) => {
+    const { encoded, decode } = Buffer.isBuffer(data) ? packForUpload(data) : data;
     const target = quote(file);
     const parent = `mkdir -p ${quote(path.posix.dirname(file))}`;
     if (encoded.length <= UPLOAD_CHUNK) {
-      const written = await shell(
-        `${parent} && printf '%s' '${encoded}' | base64 -d > ${target} && chmod 600 ${target}`,
-      );
-      if (written.exit !== 0) throw new Error(`Could not write ${file} in the workspace`);
-      return;
+      const cmd = `${parent} && printf '%s' '${encoded}' | ${decode} > ${target} && chmod 600 ${target}`;
+      const written = await shell(runAfter ? `(${cmd} && ${await runAfter(target)})` : cmd);
+      if (!runAfter && written.exit !== 0)
+        throw new Error(`Could not write ${file} in the workspace`);
+      return written;
     }
-    const staging = quote(`${file}.b64`);
-    const prepared = await shell(`${parent} && : > ${staging}`);
-    if (prepared.exit !== 0) throw new Error(`Could not write ${file} in the workspace`);
-    for (let offset = 0; offset < encoded.length; offset += UPLOAD_CHUNK) {
-      const part = await shell(
-        `printf '%s' '${encoded.slice(offset, offset + UPLOAD_CHUNK)}' >> ${staging}`,
-      );
-      if (part.exit !== 0) throw new Error(`Could not upload ${file} to the workspace`);
+    const chunks: string[] = [];
+    for (let offset = 0; offset < encoded.length; offset += UPLOAD_CHUNK)
+      chunks.push(encoded.slice(offset, offset + UPLOAD_CHUNK));
+    const qdir = quote(`${file}.parts-${randomUUID().slice(0, 8)}`);
+    try {
+      await mapConcurrent(chunks, UPLOAD_CONCURRENCY, async (chunk, index) => {
+        const name = String(index).padStart(6, "0");
+        const part = await shell(`mkdir -p ${qdir} && printf '%s' '${chunk}' > ${qdir}/${name}`);
+        if (part.exit !== 0) throw new Error(`Could not upload ${file} to the workspace`);
+      });
+      const assemble = `${parent} && cat ${qdir}/* | ${decode} > ${target} && chmod 600 ${target} && rm -rf ${qdir}`;
+      const done = await shell(runAfter ? `(${assemble} && ${await runAfter(target)})` : assemble);
+      if (!runAfter && done.exit !== 0)
+        throw new Error(`Could not assemble ${file} in the workspace`);
+      return done;
+    } catch (error) {
+      await shell(`rm -rf ${qdir}`).catch(() => {});
+      throw error;
     }
-    const done = await shell(
-      `base64 -d < ${staging} > ${target} && chmod 600 ${target} && rm -f ${staging}`,
-    );
-    if (done.exit !== 0) throw new Error(`Could not assemble ${file} in the workspace`);
   };
   const uploaded = new Map<string, Promise<string>>();
   const installed = (content: string) => {
@@ -138,26 +186,41 @@ export function remoteMachine(exec: Exec): Machine {
     if (!uploaded.has(file))
       uploaded.set(
         file,
-        writeRemote(file, Buffer.from(content)).then(() => file),
+        writeRemote(file, Buffer.from(content)).then(
+          () => file,
+          (error) => {
+            uploaded.delete(file);
+            throw error;
+          },
+        ),
       );
     return uploaded.get(file)!;
   };
   return {
     agent: async (agentScript, op, input = {}) => {
-      const script = quote(await installed(agentScript));
-      const encoded = Buffer.from(JSON.stringify({ ...input, op })).toString("base64");
-      if (encoded.length <= UPLOAD_CHUNK) {
+      const payload = Buffer.from(JSON.stringify({ ...input, op }));
+      const packed = packForUpload(payload);
+      if (packed.encoded.length <= UPLOAD_CHUNK) {
+        const script = quote(await installed(agentScript));
         const result = await shell(
-          `(d=$(mktemp -d) && printf '%s' '${encoded}' | base64 -d > "$d/input.json" && node ${script} "$d/input.json"; s=$?; rm -rf "$d"; exit $s)`,
+          `(d=$(mktemp -d) && printf '%s' '${packed.encoded}' | ${packed.decode} > "$d/input.json" && node ${script} "$d/input.json"; s=$?; rm -rf "$d"; exit $s)`,
         );
         return parseResult(result.stdout);
       }
       const file = `/tmp/gitterm-agent-input-${randomUUID()}.json`;
+      const scriptFilePromise = installed(agentScript);
+      scriptFilePromise.catch(() => {});
       try {
-        await writeRemote(file, Buffer.from(encoded, "base64"));
-        return parseResult((await shell(`node ${script} ${quote(file)}`)).stdout);
-      } finally {
+        const result = await writeRemote(
+          file,
+          packed,
+          async (target) =>
+            `node ${quote(await scriptFilePromise)} ${target}; s=$?; rm -f ${target}; exit $s`,
+        );
+        return parseResult(result.stdout);
+      } catch (error) {
         await shell(`rm -f ${quote(file)}`).catch(() => {});
+        throw error;
       }
     },
     script: async (directory, script, args) => {
@@ -167,20 +230,30 @@ export function remoteMachine(exec: Exec): Machine {
       if (Buffer.byteLength(inline) <= UPLOAD_CHUNK) return shell(inline);
       return shell(`${start} ${quote(await installed(asFile(script)))} ${argv}`);
     },
-    writeFile: writeRemote,
+    writeFile: async (file, data) => {
+      await writeRemote(file, data);
+    },
     readFile: async (file) => {
-      const size = await shell(`wc -c < ${quote(file)}`);
-      if (size.exit !== 0) throw new Error(`Could not read ${file} in the workspace`);
-      const total = Number(size.stdout.trim().split("\n").pop());
-      const parts: Buffer[] = [];
-      for (let offset = 0; offset < total; offset += DOWNLOAD_CHUNK) {
+      const qfile = quote(file);
+      const first = await shell(
+        `n=$(wc -c < ${qfile}) && printf '%s:' "$n" && head -c ${DOWNLOAD_CHUNK} ${qfile} | base64 | tr -d '\\n'`,
+      );
+      if (first.exit !== 0) throw new Error(`Could not read ${file} in the workspace`);
+      // The last line: a login shell can print its own first.
+      const [size = "", content = ""] = first.stdout.trim().split("\n").pop()!.split(":");
+      const total = Number(size);
+      const firstPart = Buffer.from(content, "base64");
+      const offsets: number[] = [];
+      for (let offset = DOWNLOAD_CHUNK; offset < total; offset += DOWNLOAD_CHUNK)
+        offsets.push(offset);
+      const rest = await mapConcurrent(offsets, DOWNLOAD_CONCURRENCY, async (offset) => {
         const part = await shell(
-          `tail -c +${offset + 1} ${quote(file)} | head -c ${DOWNLOAD_CHUNK} | base64 | tr -d '\\n'`,
+          `tail -c +${offset + 1} ${qfile} | head -c ${DOWNLOAD_CHUNK} | base64 | tr -d '\\n'`,
         );
         if (part.exit !== 0) throw new Error(`Could not download ${file} from the workspace`);
-        parts.push(Buffer.from(part.stdout.trim().split("\n").pop() ?? "", "base64"));
-      }
-      const data = Buffer.concat(parts);
+        return Buffer.from(part.stdout.trim().split("\n").pop() ?? "", "base64");
+      });
+      const data = Buffer.concat([firstPart, ...rest]);
       if (data.length !== total) throw new Error(`Downloading ${file} was incomplete`);
       return data;
     },

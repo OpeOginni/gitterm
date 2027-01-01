@@ -91,8 +91,8 @@ async function createWorkspace(
   base: Omit<Parameters<Cloud["create"]>[0], "repo" | "idempotencyKey">,
   attempt: string,
 ) {
-  const repo = await repositoryUrl(root);
-  let snapshot = await captureSnapshot(root, changes);
+  const [repo, initial] = await Promise.all([repositoryUrl(root), captureSnapshot(root, changes)]);
+  let snapshot = initial;
   try {
     const id = await cloud.create({ ...base, repo, idempotencyKey: `move:${attempt}` });
     return { id, snapshot, bundled: !repo };
@@ -251,10 +251,13 @@ async function move(
 ) {
   const { cloud, local, agent, progress, signal } = deps;
   await progress("Reading the session");
-  const exported = await agent.session(local).export({
-    ref: options.ref,
-    allowBusy: options.fromSession || stopped,
-  });
+  const [exported, here] = await Promise.all([
+    agent.session(local).export({
+      ref: options.ref,
+      allowBusy: options.fromSession || stopped,
+    }),
+    agent.session(local).info(),
+  ]);
   const root = await checkoutRoot(exported.cwd);
   const subpath = path.relative(root, exported.cwd).split(path.sep).join("/");
   const attempt = randomUUID();
@@ -281,6 +284,8 @@ async function move(
     const runtime = await cloud.ready(workspaceId, signal);
     const { url, directory } = runtime;
     const remote = workspaceMachine(cloud, agent, workspaceId, runtime);
+    const remoteInfo = agent.session(remote).info();
+    remoteInfo.catch(() => {});
 
     signal?.throwIfAborted();
     await progress("Copying your code");
@@ -305,10 +310,7 @@ async function move(
       cwd: cloudCwd,
     });
     const warnings: string[] = [];
-    const [here, there] = await Promise.all([
-      agent.session(local).info(),
-      agent.session(remote).info(),
-    ]);
+    const there = await remoteInfo;
     if (here.version !== there.version)
       warnings.push(
         `${agent.label} is ${here.version} here and ${there.version} in the workspace.`,

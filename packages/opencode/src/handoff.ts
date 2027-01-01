@@ -78,12 +78,14 @@ export async function askForm(
 ): Promise<Record<string, string | number | boolean | readonly string[]>> {
   const form = await client.session.form.create({ sessionID, title, fields }, { signal });
   const deadline = Date.now() + timeout;
+  let wait = 100;
   try {
     while (Date.now() < deadline) {
       const detail = await client.session.form.get({ sessionID, formID: form.id }, { signal });
       if (detail.state.status === "cancelled") throw new HandoffCancelled();
       if (detail.state.status === "answered") return detail.state.answer;
-      await delay(400, undefined, { signal });
+      await delay(wait, undefined, { signal });
+      wait = Math.min(400, wait * 2);
     }
     throw new HandoffCancelled();
   } finally {
@@ -106,10 +108,10 @@ async function assertMovable(
   signal: AbortSignal,
 ) {
   const retry = phone ? "ask to continue on your phone again" : "run /move again";
-  const jobs = await client.experimental.job.list(
-    { sessionID, status: "running", descendants: true },
-    { signal },
-  );
+  const [jobs, inbox] = await Promise.all([
+    client.experimental.job.list({ sessionID, status: "running", descendants: true }, { signal }),
+    client.session.inbox.list({ sessionID }, { signal }),
+  ]);
   if (jobs.some((job) => job.kind !== "subagent"))
     throw new HandoffRefused(
       "This session has background commands running. Let them finish or stop them first; running processes cannot move to the cloud.",
@@ -118,7 +120,6 @@ async function assertMovable(
     throw new HandoffRefused(
       `This session has subagents running. Let them finish or stop them, then ${retry}.`,
     );
-  const inbox = await client.session.inbox.list({ sessionID }, { signal });
   if (inbox.some((item) => item.type === "user"))
     throw new HandoffRefused(
       `This session has a message waiting to be sent. Let it run or remove it, then ${retry}.`,
@@ -176,15 +177,18 @@ export async function handoffSession(
   message = "",
 ): Promise<{ workspaceID: string }> {
   const { local, gitterm, options, signal, phone } = deps;
-  await assertMovable(local, sessionID, Boolean(phone), signal);
-  const sourceDirectory = await realpath(
-    (await local.session.get({ sessionID }, { signal })).location.directory,
-  );
+  const [, session] = await Promise.all([
+    assertMovable(local, sessionID, Boolean(phone), signal),
+    local.session.get({ sessionID }, { signal }),
+  ]);
+  const sourceDirectory = await realpath(session.location.directory);
   const root = await checkoutRoot(sourceDirectory);
-  const environmentVariables = await readEnvFiles(root, options.envFiles);
+  const [environmentVariables, dirty] = await Promise.all([
+    readEnvFiles(root, options.envFiles),
+    hasChanges(root),
+  ]);
 
   let includeChanges = false;
-  const dirty = await hasChanges(root);
   let warning: string | undefined;
   if (dirty) {
     const active = await local.session.active({ signal });

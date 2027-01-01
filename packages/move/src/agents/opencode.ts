@@ -80,8 +80,10 @@ export function opencodeExec(client: OpenCodeClient, directory: string): Exec {
     const location = { directory };
     let shell = (await client.shell.create({ location, cwd: directory, command, timeout: 300_000 }))
       .data;
+    let wait = 25;
     while (shell.status === "running") {
-      await delay(200);
+      await delay(wait);
+      wait = Math.min(200, wait * 2);
       shell = (await client.shell.get({ id: shell.id, location })).data;
     }
     let stdout = "";
@@ -91,7 +93,7 @@ export function opencodeExec(client: OpenCodeClient, directory: string): Exec {
       if (page.cursor <= cursor || page.cursor >= page.size) break;
       cursor = page.cursor;
     }
-    await client.shell.remove({ id: shell.id, location }).catch(() => {});
+    void client.shell.remove({ id: shell.id, location }).catch(() => {});
     return { exitCode: shell.exit ?? 1, stdout };
   };
 }
@@ -118,8 +120,10 @@ function sessionOps(machine: OpenCodeMachine): SessionOps {
       const opencode = await client();
       if (!allowBusy && (await sessionBusy(opencode, ref, signal())))
         throw new Error("The session is still working. Let it finish or stop it, then try again.");
-      const session = await opencode.session.get({ sessionID: ref }, { signal: signal() });
-      const exported = await opencode.session.export({ sessionID: ref }, { signal: signal() });
+      const [session, exported] = await Promise.all([
+        opencode.session.get({ sessionID: ref }, { signal: signal() }),
+        opencode.session.export({ sessionID: ref }, { signal: signal() }),
+      ]);
       return {
         ref,
         cwd: session.location.directory,
