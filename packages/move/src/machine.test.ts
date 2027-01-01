@@ -43,6 +43,29 @@ test("files go up and come back intact under the exe.dev command limit", async (
   }
 });
 
+test("a failed chunk stops the upload, and cleanup waits for the chunks in flight", async () => {
+  let started = 0;
+  let running = 0;
+  let runningAtCleanup: number | undefined;
+  const machine = remoteMachine(async (command) => {
+    if (command.startsWith("{ rm -rf")) {
+      runningAtCleanup = running;
+      return { exitCode: 0, stdout: "\n__GITTERM_EXIT__0\n" };
+    }
+    const first = started++ === 0;
+    running++;
+    await Bun.sleep(first ? 1 : 20);
+    running--;
+    if (first) throw new Error("connection lost");
+    return { exitCode: 0, stdout: "\n__GITTERM_EXIT__0\n" };
+  });
+  await expect(machine.writeFile("/tmp/big", randomBytes(3 << 20))).rejects.toThrow(
+    "connection lost",
+  );
+  expect(started).toBe(16);
+  expect(runningAtCleanup).toBe(0);
+});
+
 test("a failing script reports its exit code instead of throwing", async () => {
   const machine = remoteMachine(shell().exec);
   const result = await machine.script(
