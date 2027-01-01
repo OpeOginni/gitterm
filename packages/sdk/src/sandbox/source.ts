@@ -53,7 +53,12 @@ export type SourceSnapshot = {
   bytes: number;
 };
 
-export type CapturedSource = { snapshot: SourceSnapshot; archive: Buffer };
+export type CapturedSource = {
+  snapshot: SourceSnapshot;
+  archive: Buffer;
+  /** Captured tar entries, used to build delta archives without compressing the full tree. */
+  entries?: TarEntry[];
+};
 
 function git(cwd: string, args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -281,6 +286,7 @@ export async function captureSource(
 
   const digest = createHash("sha256").update(manifestText(files)).digest("hex");
   const included = new Set(files.map((file) => file.path));
+  let cachedArchive: Buffer | undefined;
   return {
     snapshot: {
       id: `snap_${digest.slice(0, 16)}`,
@@ -294,7 +300,10 @@ export async function captureSource(
       excluded,
       bytes,
     },
-    archive: createTarGz(entries),
+    entries,
+    get archive() {
+      return (cachedArchive ??= createTarGz(entries));
+    },
   };
 }
 
@@ -304,20 +313,87 @@ function manifestText(files: SnapshotFile[]): string {
 
 const q = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
+const SYNC_HELPERS = [
+  "sha_of() { sha256sum \"$1\" | awk '{print $1}'; }",
+  "verify_manifest() {",
+  "  _d=$1; _m=$2",
+  '  awk \'$1 != "symlink" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print $2 "  " p }\' "$_m" > "$B.sha256"',
+  '  [ ! -s "$B.sha256" ] || (cd "$_d" && sha256sum -c --quiet --strict "$B.sha256") || return 1',
+  '  awk \'$1 == "symlink" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print $2 " " p }\' "$_m" > "$B.links"',
+  "  while IFS= read -r _line; do",
+  "    _want=${_line%% *}; _p=${_line#* }",
+  '    [ -L "$_d/$_p" ] || return 1',
+  '    _got=$(printf %s "$(readlink -- "$_d/$_p")" | sha256sum | awk \'{print $1}\')',
+  '    [ "$_got" = "$_want" ] || return 1',
+  '  done < "$B.links"',
+  '  awk \'$1 == "executable" { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$_m" > "$B.exec"',
+  '  while IFS= read -r _p; do [ -x "$_d/$_p" ] || return 1; done < "$B.exec"',
+  "}",
+  "prepare_targets() {",
+  "  while IFS= read -r _f; do",
+  "    _parent=$_f",
+  '    while case "$_parent" in */*) true ;; *) false ;; esac; do',
+  "      _parent=${_parent%/*}",
+  '      if [ -L "$P/$_parent" ] || { [ -e "$P/$_parent" ] && [ ! -d "$P/$_parent" ]; }; then',
+  '        rm -f -- "$P/$_parent"',
+  "      fi",
+  "    done",
+  '    if [ -d "$P/$_f" ] && [ ! -L "$P/$_f" ]; then',
+  '      rm -rf -- "$P/$_f"',
+  '    elif [ -L "$P/$_f" ]; then',
+  '      rm -f -- "$P/$_f"',
+  "    fi",
+  '  done < "$1"',
+  "}",
+  "acquire_lock() {",
+  '  L="$S/publish.lock"; n=0',
+  '  until mkdir "$L" 2>/dev/null; do',
+  '    if [ -n "$(find "$L" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then rm -rf "$L"; continue; fi',
+  '    n=$((n + 1)); [ "$n" -lt 900 ] || { echo "another sync is still publishing" >&2; exit 7; }',
+  '    if [ "$n" -lt 20 ]; then sleep 0.05; else sleep 0.2; fi',
+  "  done",
+  '  trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.exec" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files" "$L"\' EXIT',
+  "}",
+].join("\n");
+
+const SYNC_TRAP =
+  'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.links" "$B.exec" "$B.files" "$B.old_files" "$B.manifest" "$B.manifest.tmp" "$B.del" "$B.remove" "$B.add" "$B.changed_files"\' EXIT';
+
 /**
- * Makes the sandbox project directory match the snapshot: files from the previous
- * snapshot that are absent now are deleted, every snapshot file is written, and each
- * regular file is checked against its sha256 before success is reported. Ignored build
- * output (e.g. node_modules) that was never part of a snapshot is left in place.
- *
- * One write and one command, since each is a provider round trip. Both checks stay: the first
- * keeps a damaged upload out of the project, the second covers the copy into it.
+ * Computes the file delta between `base` and `captured`, or null when a full upload is needed.
  */
-export async function uploadSource(
+function planDelta(
+  captured: CapturedSource,
+  base: SourceSnapshot | undefined,
+):
+  | { kind: "verify" }
+  | { kind: "delta"; deleted: string[]; changedFiles: SnapshotFile[]; changedEntries: TarEntry[] }
+  | null {
+  if (!base) return null;
+  if (base.digest === captured.snapshot.digest) return { kind: "verify" };
+  if (!captured.entries) return null;
+  const baseByPath = new Map(base.files.map((file) => [file.path, file]));
+  const nextPaths = new Set(captured.snapshot.files.map((file) => file.path));
+  const deleted = base.files.filter((file) => !nextPaths.has(file.path)).map((file) => file.path);
+  const changedFiles = captured.snapshot.files.filter((file) => {
+    const prev = baseByPath.get(file.path);
+    return !prev || prev.kind !== file.kind || prev.sha256 !== file.sha256;
+  });
+  if (changedFiles.length >= captured.snapshot.files.length && captured.snapshot.files.length > 0)
+    return null;
+  const changedSet = new Set(changedFiles.map((file) => file.path));
+  const changedEntries = captured.entries.filter((entry) => changedSet.has(entry.path));
+  return { kind: "delta", deleted, changedFiles, changedEntries };
+}
+
+const RELEASE_LOCK = ['rm -rf "$L"', SYNC_TRAP].join("\n");
+
+async function uploadFullSource(
   backend: SandboxBackend,
   sandboxId: string,
   captured: CapturedSource,
-): Promise<{ verified: true; digest: string }> {
+  afterVerified?: string,
+): Promise<{ verified: true; digest: string; stdout?: string }> {
   const { snapshot, archive } = captured;
   const STATE_DIR = stateDir(backend.home);
   const PROJECT_DIR = projectDir(backend.home);
@@ -327,50 +403,37 @@ export async function uploadSource(
   // In the home directory, which exists before any command ran: not every provider creates a
   // written file's missing parents.
   const upload = `${backend.home}/.gitterm-${name}.tgz`;
-  const list = snapshot.files.map((file) => `${file.path}\n`).join("");
-  const sums = snapshot.files
-    .filter((file) => file.kind !== "symlink")
-    .map((file) => `${file.sha256}  ${file.path}\n`)
-    .join("");
-  // The lists follow the archive and are cut off by length, so they are never extracted.
-  const listGz = gzipSync(list);
-  const sumsGz = gzipSync(sums);
-  await backend.writeFile(sandboxId, upload, Buffer.concat([archive, listGz, sumsGz]));
+  const manifestGz = gzipSync(manifestText(snapshot.files));
+  await backend.writeFile(sandboxId, upload, Buffer.concat([archive, manifestGz]));
   const result = await backend.run(
     sandboxId,
     [
       "set -eu",
       "export LC_ALL=C",
       `U=${q(upload)}; B=${q(base)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
-      // Staging files are removed whether the upload succeeds or fails.
-      'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.files"\' EXIT',
+      SYNC_TRAP,
+      SYNC_HELPERS,
       'mkdir -p "$S" "$P"; mkdir "$B.stage"',
       // `m`: a file is as new as its upload, so tools that compare dates (cargo, make) rebuild it.
       `head -c ${archive.byteLength} "$U" | tar --no-same-owner -xzmf - -C "$B.stage"`,
-      `tail -c ${listGz.byteLength + sumsGz.byteLength} "$U" | head -c ${listGz.byteLength} | gzip -dc > "$B.files"`,
-      `tail -c ${sumsGz.byteLength} "$U" | gzip -dc > "$B.sha256"`,
+      `tail -c ${manifestGz.byteLength} "$U" | gzip -dc > "$B.manifest"`,
       'for f in "$B.stage"/gitterm-pax/*; do [ -e "$f" ] || break; echo "unexpected pax placeholder" >&2; exit 4; done',
-      // sha256sum rejects an empty list, which an empty checkout produces.
-      'verify() { [ ! -s "$B.sha256" ] || (cd "$1" && sha256sum -c --quiet --strict "$B.sha256"); }',
-      'verify "$B.stage" || { echo "staged files failed verification" >&2; exit 5; }',
-      // One upload publishes at a time, so concurrent syncs never mix two snapshots.
-      // mkdir is atomic everywhere; a lock left by a killed upload expires after 5 minutes.
-      'L="$S/publish.lock"; n=0',
-      'until mkdir "$L" 2>/dev/null; do',
-      '  if [ -n "$(find "$L" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then rm -rf "$L"; continue; fi',
-      '  n=$((n + 1)); [ "$n" -lt 450 ] || { echo "another sync is still publishing" >&2; exit 7; }',
-      "  sleep 0.2",
-      "done",
-      'trap \'rm -rf "$U" "$B.stage" "$B.sha256" "$B.files" "$L"\' EXIT',
-      'sort -o "$B.files" "$B.files"',
-      'if [ -f "$S/current.files" ]; then comm -23 "$S/current.files" "$B.files" | while IFS= read -r f; do rm -f -- "$P/$f"; done; fi',
-      // A directory that is now a file (or symlink) cannot be copied over.
-      'while IFS= read -r f; do if [ -d "$P/$f" ] && [ ! -L "$P/$f" ]; then rm -rf -- "$P/$f"; fi; done < "$B.files"',
+      'verify_manifest "$B.stage" "$B.manifest" || { echo "staged files failed verification" >&2; exit 5; }',
+      "acquire_lock",
+      'awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$B.manifest" > "$B.files"',
+      'if [ -f "$S/current.files" ]; then cp "$S/current.files" "$B.old_files"; sort -u "$B.old_files" "$B.files" > "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; else cp "$B.files" "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; fi',
+      // Invalidate the verified digest before mutating the project so a killed upload can never count as verified.
+      'rm -f "$S/current.digest"',
+      'if [ -f "$B.old_files" ]; then comm -23 "$B.old_files" "$B.files" | while IFS= read -r f; do if [ -L "$P/$f" ] || [ ! -d "$P/$f" ]; then rm -f -- "$P/$f"; fi; done; fi',
+      'prepare_targets "$B.files"',
       'cp -a "$B.stage/." "$P/"',
-      'verify "$P" || { echo "project files failed verification" >&2; exit 6; }',
+      'verify_manifest "$P" "$B.manifest" || { echo "project files failed verification" >&2; exit 6; }',
       'mv "$B.files" "$S/current.files"',
-      `printf %s ${q(snapshot.digest)} > "$S/current.digest"`,
+      'mv "$B.manifest" "$S/current.manifest"',
+      `printf %s ${q(snapshot.digest)} > "$S/current.digest.tmp" && mv "$S/current.digest.tmp" "$S/current.digest"`,
+      RELEASE_LOCK,
       "echo GITTERM_SOURCE_VERIFIED",
+      ...(afterVerified ? [afterVerified] : []),
     ].join("\n"),
     { timeoutMs: 120_000 },
   );
@@ -378,5 +441,146 @@ export async function uploadSource(
     throw new Error(
       `Source upload failed verification in the sandbox (exit ${result.exitCode}). ${result.stderr.trim().slice(-300)}`,
     );
-  return { verified: true, digest: snapshot.digest };
+  return afterVerified
+    ? { verified: true, digest: snapshot.digest, stdout: result.stdout }
+    : { verified: true, digest: snapshot.digest };
+}
+
+/**
+ * Makes the sandbox project directory match the snapshot: files from the previous
+ * snapshot that are absent now are deleted, every snapshot file is written, and each
+ * regular file is checked against its sha256 before success is reported. Ignored build
+ * output (e.g. node_modules) that was never part of a snapshot is left in place.
+ *
+ * When `base` is given (the last snapshot synced to this sandbox), sends only the changed
+ * files and deletes, verifies the whole project against the resulting manifest, and falls
+ * back to a full upload on any mismatch.
+ */
+export async function uploadSource(
+  backend: SandboxBackend,
+  sandboxId: string,
+  captured: CapturedSource,
+  base?: SourceSnapshot,
+  afterVerified?: string,
+): Promise<{ verified: true; digest: string; stdout?: string }> {
+  const plan = planDelta(captured, base);
+  if (!plan) return uploadFullSource(backend, sandboxId, captured, afterVerified);
+
+  const { snapshot } = captured;
+  const STATE_DIR = stateDir(backend.home);
+  const PROJECT_DIR = projectDir(backend.home);
+  const name = `${snapshot.id}-${randomBytes(4).toString("hex")}`;
+  const basePath = `${STATE_DIR}/${name}`;
+  const upload = `${backend.home}/.gitterm-${name}.tgz`;
+
+  if (plan.kind === "verify") {
+    const result = await backend.run(
+      sandboxId,
+      [
+        "set -eu",
+        "export LC_ALL=C",
+        `U=${q(upload)}; B=${q(basePath)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
+        SYNC_TRAP,
+        SYNC_HELPERS,
+        'mkdir -p "$S" "$P"',
+        "acquire_lock",
+        `if [ ! -f "$S/current.manifest" ] || [ ! -f "$S/current.digest" ] || [ "$(cat "$S/current.digest")" != ${q(snapshot.digest)} ] || [ "$(sha_of "$S/current.manifest")" != ${q(snapshot.digest)} ]; then echo GITTERM_SYNC_MISMATCH; exit 42; fi`,
+        'verify_manifest "$P" "$S/current.manifest" || { echo GITTERM_SYNC_MISMATCH; exit 42; }',
+        RELEASE_LOCK,
+        "echo GITTERM_SOURCE_VERIFIED",
+        ...(afterVerified ? [afterVerified] : []),
+      ].join("\n"),
+      { timeoutMs: 120_000 },
+    );
+    if (result.exitCode === 0 && result.stdout.includes("GITTERM_SOURCE_VERIFIED"))
+      return afterVerified
+        ? { verified: true, digest: snapshot.digest, stdout: result.stdout }
+        : { verified: true, digest: snapshot.digest };
+    if (
+      !result.stdout.includes("GITTERM_SOURCE_VERIFIED") &&
+      (result.exitCode === 42 || result.stdout.includes("GITTERM_SYNC_MISMATCH"))
+    )
+      return uploadFullSource(backend, sandboxId, captured, afterVerified);
+    throw new Error(
+      `Source verification failed in the sandbox (exit ${result.exitCode}). ${result.stderr.trim().slice(-300)}`,
+    );
+  }
+
+  const deltaArchive = plan.changedEntries.length
+    ? createTarGz(plan.changedEntries)
+    : Buffer.alloc(0);
+  const delGz = gzipSync(plan.deleted.map((p) => `${p}\n`).join(""));
+  const removeGz = gzipSync(
+    [...plan.deleted, ...plan.changedFiles.map((f) => f.path)].map((p) => `${p}\n`).join(""),
+  );
+  const addGz = gzipSync(manifestText(plan.changedFiles));
+  await backend.writeFile(sandboxId, upload, Buffer.concat([deltaArchive, delGz, removeGz, addGz]));
+  const tail1 = delGz.byteLength + removeGz.byteLength + addGz.byteLength;
+  const tail2 = removeGz.byteLength + addGz.byteLength;
+  const result = await backend.run(
+    sandboxId,
+    [
+      "set -eu",
+      "export LC_ALL=C",
+      `U=${q(upload)}; B=${q(basePath)}; P=${q(PROJECT_DIR)}; S=${q(STATE_DIR)}`,
+      SYNC_TRAP,
+      SYNC_HELPERS,
+      'mkdir -p "$S" "$P"; mkdir "$B.stage"',
+      ...(deltaArchive.byteLength
+        ? [
+            `head -c ${deltaArchive.byteLength} "$U" | tar --no-same-owner -xzmf - -C "$B.stage"`,
+            'for f in "$B.stage"/gitterm-pax/*; do [ -e "$f" ] || break; echo "unexpected pax placeholder" >&2; exit 4; done',
+          ]
+        : []),
+      `tail -c ${tail1} "$U" | head -c ${delGz.byteLength} | gzip -dc > "$B.del"`,
+      `tail -c ${tail2} "$U" | head -c ${removeGz.byteLength} | gzip -dc > "$B.remove"`,
+      `tail -c ${addGz.byteLength} "$U" | gzip -dc > "$B.add"`,
+      'verify_manifest "$B.stage" "$B.add" || { echo "staged files failed verification" >&2; exit 5; }',
+      "acquire_lock",
+      // Without the digest an earlier sync was cut short, and may have left files of its own.
+      'if [ ! -f "$S/current.manifest" ] || [ ! -f "$S/current.digest" ]; then echo GITTERM_SYNC_MISMATCH; exit 42; fi',
+      'CUR=$(sha_of "$S/current.manifest")',
+      `if [ "$CUR" = ${q(snapshot.digest)} ]; then`,
+      '  verify_manifest "$P" "$S/current.manifest" || { echo GITTERM_SYNC_MISMATCH; exit 42; }',
+      `  printf %s ${q(snapshot.digest)} > "$S/current.digest.tmp" && mv "$S/current.digest.tmp" "$S/current.digest"`,
+      "else",
+      `  if [ "$CUR" != ${q(base!.digest)} ]; then echo GITTERM_SYNC_MISMATCH; exit 42; fi`,
+      '  awk \'NR == FNR { rm[$0] = 1; next } { p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); if (!(p in rm)) print }\' "$B.remove" "$S/current.manifest" > "$B.manifest.tmp"',
+      '  cat "$B.add" >> "$B.manifest.tmp"',
+      '  LC_ALL=C sort -t\' \' -k3 "$B.manifest.tmp" > "$B.manifest"',
+      `  [ "$(sha_of "$B.manifest")" = ${q(snapshot.digest)} ] || { echo GITTERM_SYNC_MISMATCH; exit 42; }`,
+      '  awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$B.manifest" > "$B.files"',
+      '  if [ -f "$S/current.files" ]; then sort -u "$S/current.files" "$B.files" > "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; else cp "$B.files" "$S/current.files.tmp" && mv "$S/current.files.tmp" "$S/current.files"; fi',
+      '  rm -f "$S/current.digest"',
+      '  while IFS= read -r f; do if [ -L "$P/$f" ] || [ ! -d "$P/$f" ]; then rm -f -- "$P/$f"; fi; done < "$B.del"',
+      ...(deltaArchive.byteLength
+        ? [
+            '  awk \'{ p = $0; sub(/^[^ ]+ [^ ]+ /, "", p); print p }\' "$B.add" > "$B.changed_files"',
+            '  prepare_targets "$B.changed_files"',
+            '  cp -a "$B.stage/." "$P/"',
+          ]
+        : []),
+      '  verify_manifest "$P" "$B.manifest" || { echo GITTERM_SYNC_MISMATCH; exit 42; }',
+      '  mv "$B.files" "$S/current.files"',
+      '  mv "$B.manifest" "$S/current.manifest"',
+      `  printf %s ${q(snapshot.digest)} > "$S/current.digest.tmp" && mv "$S/current.digest.tmp" "$S/current.digest"`,
+      "fi",
+      RELEASE_LOCK,
+      "echo GITTERM_SOURCE_VERIFIED",
+      ...(afterVerified ? [afterVerified] : []),
+    ].join("\n"),
+    { timeoutMs: 120_000 },
+  );
+  if (result.exitCode === 0 && result.stdout.includes("GITTERM_SOURCE_VERIFIED"))
+    return afterVerified
+      ? { verified: true, digest: snapshot.digest, stdout: result.stdout }
+      : { verified: true, digest: snapshot.digest };
+  if (
+    !result.stdout.includes("GITTERM_SOURCE_VERIFIED") &&
+    (result.exitCode === 42 || result.stdout.includes("GITTERM_SYNC_MISMATCH"))
+  )
+    return uploadFullSource(backend, sandboxId, captured, afterVerified);
+  throw new Error(
+    `Source upload failed verification in the sandbox (exit ${result.exitCode}). ${result.stderr.trim().slice(-300)}`,
+  );
 }

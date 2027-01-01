@@ -303,6 +303,15 @@ describe("sandbox account isolation", () => {
             await resolveSandboxAccount({ provider: "namespace", apiKey: "k", ...config }),
           ).create(request),
         ).rejects.toThrow();
+      // A machine named for one sandbox replaces the account's size.
+      const namespace = createSandboxBackend(
+        await resolveSandboxAccount({ provider: "namespace", apiKey: "k", vcpus: 2 }),
+      );
+      await expect(namespace.create({ ...request, machine: "large" })).rejects.toThrow();
+      expect(sent.pop()?.shape).toMatchObject({ virtualCpu: 8, memoryMegabytes: 16384 });
+      await expect(namespace.create({ ...request, machine: "gpu-h100" })).rejects.toThrow(
+        'Namespace has no machine "gpu-h100"',
+      );
       // Boat starts a snapshot at its own size when none is sent, so only a chosen size is sent.
       for (const [config, snapshot] of [
         [{}, undefined],

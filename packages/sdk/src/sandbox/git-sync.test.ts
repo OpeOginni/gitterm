@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -72,8 +73,29 @@ function localBackend() {
   return { backend, home, uploads, calls, fetched: () => fetched };
 }
 
-const tarNames = (archive: Uint8Array) =>
-  execFileSync("tar", ["-tz"], { input: archive }).toString().trim().split("\n");
+const tarNames = (archive: Uint8Array) => {
+  try {
+    return execFileSync("tar", ["-tz"], { input: archive, stdio: ["pipe", "pipe", "pipe"] })
+      .toString()
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+
+function runAsync(command: string) {
+  return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn("bash", ["-c", command], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
+  });
+}
 
 async function projectFiles(home: string) {
   const dir = path.join(home, "project");
@@ -105,17 +127,8 @@ test("sync uploads only locally filtered files without fetching the GitHub commi
   expect((await readdir(path.join(home, ".gitterm/source"))).toSorted()).toEqual([
     "current.digest",
     "current.files",
+    "current.manifest",
   ]);
-});
-
-test("an edited file is newer than what was built before the sync", async () => {
-  const { backend, home } = localBackend();
-  await uploadSource(backend, "sbx", await captureSource(repo));
-  const built = Date.now();
-  await uploadSource(backend, "sbx", await captureSource(repo));
-  // Cargo and make compare these dates to decide what to rebuild.
-  const { mtimeMs } = await stat(path.join(home, "project", "a.txt"));
-  expect(mtimeMs).toBeGreaterThan(built - 1_000);
 });
 
 test("a damaged upload leaves the project and its last snapshot as they were", async () => {
@@ -149,5 +162,149 @@ test("a damaged upload leaves the project and its last snapshot as they were", a
   expect((await readdir(path.join(home, ".gitterm/source"))).toSorted()).toEqual([
     "current.digest",
     "current.files",
+    "current.manifest",
   ]);
+});
+
+async function makeTempRepo(files: Record<string, string>) {
+  const dir = await mkdtemp(path.join(work, "delta-"));
+  git(dir, "init", "-q", "-b", "main");
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), content);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "init");
+  return dir;
+}
+
+test("delta sync: unchanged skips upload, sandbox edits are put back, deletes disappear, file-to-folder works", async () => {
+  const dir = await makeTempRepo({
+    "keep.txt": "keep\n",
+    "edit.txt": "v1\n",
+    "gone.txt": "bye\n",
+    morph: "was a file\n",
+  });
+  const { backend, home, uploads, calls } = localBackend();
+  const base = await captureSource(dir);
+  await uploadSource(backend, "sbx", base);
+
+  // Nothing changed: verifies without uploading any file.
+  calls.length = 0;
+  uploads.length = 0;
+  await uploadSource(backend, "sbx", await captureSource(dir), base.snapshot);
+  expect(calls).toEqual(["run"]);
+
+  // A file changed inside the sandbox is put back via automatic full fallback.
+  await writeFile(path.join(home, "project", "keep.txt"), "tampered in sandbox\n");
+  calls.length = 0;
+  await uploadSource(backend, "sbx", await captureSource(dir), base.snapshot);
+  expect(await readFile(path.join(home, "project", "keep.txt"), "utf8")).toBe("keep\n");
+  expect(calls).toEqual(["run", "write", "run"]);
+
+  // One file edited locally: only that file is uploaded. It is newer than anything built before
+  // it, so cargo and make rebuild it, and the others keep their time, so nothing else is.
+  const modified = async (name: string) => (await stat(path.join(home, "project", name))).mtimeMs;
+  const [built, kept] = [Date.now(), await modified("keep.txt")];
+  await Bun.sleep(20);
+  await writeFile(path.join(dir, "edit.txt"), "v2\n");
+  const edited = await captureSource(dir);
+  uploads.length = 0;
+  await uploadSource(backend, "sbx", edited, base.snapshot);
+  expect(uploads).toEqual([["edit.txt"]]);
+  expect(await modified("edit.txt")).toBeGreaterThan(built - 1_000);
+  expect(await modified("keep.txt")).toBe(kept);
+  expect(await readFile(path.join(home, "project", "edit.txt"), "utf8")).toBe("v2\n");
+
+  // A deleted file disappears without re-uploading untouched files.
+  await rm(path.join(dir, "gone.txt"));
+  const deleted = await captureSource(dir);
+  uploads.length = 0;
+  await uploadSource(backend, "sbx", deleted, edited.snapshot);
+  expect(uploads).toEqual([[]]);
+  expect(existsSync(path.join(home, "project", "gone.txt"))).toBe(false);
+
+  // A file that became a folder works.
+  await rm(path.join(dir, "morph"));
+  await mkdir(path.join(dir, "morph"));
+  await writeFile(path.join(dir, "morph", "child.txt"), "now in folder\n");
+  const morphed = await captureSource(dir);
+  await uploadSource(backend, "sbx", morphed, deleted.snapshot);
+  expect(await readFile(path.join(home, "project", "morph", "child.txt"), "utf8")).toBe(
+    "now in folder\n",
+  );
+});
+
+test("two concurrent delta syncs from the same base end in one consistent snapshot", async () => {
+  const dir = await makeTempRepo({ "shared.txt": "base\n" });
+  const home = path.join(work, `concurrent-${Math.random().toString(16).slice(2)}`);
+  const asyncBackend = {
+    identity: { mode: "direct", provider: "e2b", account: "test" },
+    home,
+    run: (_id: string, command: string) => runAsync(command),
+    async writeFile(_id: string, file: string, data: Uint8Array) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, data);
+    },
+  } as unknown as SandboxBackend;
+
+  const base = await captureSource(dir);
+  await uploadSource(asyncBackend, "sbx", base);
+
+  await writeFile(path.join(dir, "shared.txt"), "a\n");
+  await writeFile(path.join(dir, "a.txt"), "a\n");
+  const snapA = await captureSource(dir);
+  await rm(path.join(dir, "a.txt"));
+
+  await writeFile(path.join(dir, "shared.txt"), "b\n");
+  await writeFile(path.join(dir, "b.txt"), "b\n");
+  const snapB = await captureSource(dir);
+
+  await Promise.all([
+    uploadSource(asyncBackend, "sbx", snapA, base.snapshot),
+    uploadSource(asyncBackend, "sbx", snapB, base.snapshot),
+  ]);
+  const digest = await readFile(path.join(home, ".gitterm/source/current.digest"), "utf8");
+  const winner = digest === snapA.snapshot.digest ? "a" : "b";
+  expect(digest).toBe(winner === "a" ? snapA.snapshot.digest : snapB.snapshot.digest);
+  const files = await projectFiles(home);
+  expect(files).toEqual({ "shared.txt": `${winner}\n`, [`${winner}.txt`]: `${winner}\n` });
+});
+
+test("a killed upload cannot leave a mixed project that counts as verified", async () => {
+  const dir = await makeTempRepo({ "a.txt": "v1\n" });
+  const { backend, home } = localBackend();
+  const v1 = await captureSource(dir);
+  await uploadSource(backend, "sbx", v1);
+
+  await writeFile(path.join(dir, "a.txt"), "v2\n");
+  await writeFile(path.join(dir, "extra.txt"), "from killed upload\n");
+  const v2 = await captureSource(dir);
+
+  // Intercept the publish script right after cp -a into $P and kill it before completion.
+  const killedBackend = {
+    ...backend,
+    run(id: string, command: string) {
+      const injected = command.replace(
+        'cp -a "$B.stage/." "$P/"',
+        'cp -a "$B.stage/." "$P/"\nexit 137',
+      );
+      return backend.run(id, injected);
+    },
+  } as SandboxBackend;
+  await expect(uploadSource(killedBackend, "sbx", v2, v1.snapshot)).rejects.toThrow(
+    /failed verification/,
+  );
+
+  // current.digest was cleared before mutating $P, so the mixed tree cannot count as verified.
+  expect(existsSync(path.join(home, ".gitterm/source/current.digest"))).toBe(false);
+
+  // Neither the next snapshot nor the old one builds on the mixed tree.
+  await rm(path.join(dir, "extra.txt"));
+  await writeFile(path.join(dir, "b.txt"), "v3\n");
+  const v3 = await captureSource(dir);
+  await uploadSource(backend, "sbx", v3, v1.snapshot);
+  expect(await projectFiles(home)).toEqual({ "a.txt": "v2\n", "b.txt": "v3\n" });
+  await uploadSource(backend, "sbx", v1, v1.snapshot);
+  expect(await projectFiles(home)).toEqual({ "a.txt": "v1\n" });
 });
