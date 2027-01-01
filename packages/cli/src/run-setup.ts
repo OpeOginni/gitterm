@@ -100,7 +100,21 @@ export const shellCommand = (words: readonly string[]) =>
     ? words[0]!
     : words.map((word) => (/^[\w./:=@%+,-]+$/.test(word) ? word : q(word))).join(" ");
 
-const RUN_VALUE_OPTIONS = ["--machine", "--timeout", "--dir", "--account", "--session"];
+/** Why `gitterm sandbox auto` sent a command, for the line that says so. */
+export const SENT_BECAUSE = {
+  disk: "this disk is nearly full",
+  busy: "this computer is busy",
+  faster: "it was faster there last time",
+};
+
+const RUN_VALUE_OPTIONS = [
+  "--machine",
+  "--timeout",
+  "--dir",
+  "--account",
+  "--session",
+  "--or-local",
+];
 
 /**
  * Splits `gitterm run`'s own options from the command it runs, which starts at `--` or at the

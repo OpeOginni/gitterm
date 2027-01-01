@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
-import { ACCOUNT_DEFAULT } from "@gitterm/sdk";
+import { ACCOUNT_DEFAULT, recordRun } from "@gitterm/sdk";
 import {
   captureSource,
   defaultStoreDirectory,
@@ -19,7 +19,7 @@ import {
   type SandboxRecord,
 } from "@gitterm/sdk/sandbox";
 import chalk from "chalk";
-import { shellCommand, withSetup } from "../run-setup.js";
+import { SENT_BECAUSE, shellCommand, withSetup } from "../run-setup.js";
 import { handleError, startSpinner } from "../ui.js";
 import { describeScope, projectRoot } from "./project.js";
 import {
@@ -151,7 +151,7 @@ type RunArgs = Common &
     session?: string;
     install?: boolean;
     /** Sent without the agent choosing to: never ask, and run it here when it can't be sent. */
-    orLocal?: boolean;
+    orLocal?: keyof typeof SENT_BECAUSE;
   };
 
 /** Sends the checkout and starts the command, and says where it runs. */
@@ -171,7 +171,7 @@ async function startRun(args: RunArgs) {
   const machine = offer && !offer.isDefault ? offer.key : undefined;
   const scope = `${account.name}/${machine ? machineApproval(offers, machine) : ACCOUNT_DEFAULT}`;
   await approve(
-    { ...args, dir: cwd, json: args.json || args.orLocal },
+    { ...args, dir: cwd, json: args.json || Boolean(args.orLocal) },
     `Send this project's files to a sandbox${machine ? ` on ${describeScope(scope)}` : ""} and run commands there, charged to ${describeSandboxAccount(account).chargedTo}?`,
     scope,
     account,
@@ -264,15 +264,14 @@ export async function runCommand(args: RunArgs) {
           return runHere(args, error);
         });
       if (!run) return;
-      if (args.orLocal)
-        say(
-          "on another machine, because it was slow here last time or this disk is nearly full. GITTERM_LOCAL=1 before the command keeps it here.",
-        );
+      if (args.orLocal) say(`on another machine, because ${SENT_BECAUSE[args.orLocal]}.`);
       const { id, jobId, view } = run;
       active = { id, jobId };
       const code = exitCodeOf(await follow(client, id, jobId, view));
+      const ms = Date.now() - began;
+      recordRun(shellCommand(args.command), args.dir ?? process.cwd(), ms, code === 0, "sandbox");
       say(
-        `ran in sandbox ${id} in ${Math.round((Date.now() - began) / 1000)}s. Files it wrote stay there.`,
+        `ran in sandbox ${id} in ${Math.round(ms / 1000)}s. Files it wrote stay there.${args.orLocal ? " GITTERM_LOCAL=1 before a command keeps it here." : ""}`,
       );
       if (code && args.orLocal)
         say(

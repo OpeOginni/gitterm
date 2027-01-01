@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { autoRun, recordRun } from "./auto.js";
 import { setAuto, setProjectFeatures } from "./project.js";
@@ -8,8 +8,26 @@ import { setAuto, setProjectFeatures } from "./project.js";
 const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
 let home: string;
 let app: string;
+/** This computer, as the rule sees it. */
+let busy: boolean;
+let freeGiB: number;
+let clock = 0;
+const spies = [
+  spyOn(os, "cpus").mockImplementation(() => {
+    clock += 100;
+    const times = { user: busy ? clock : 0, nice: 0, sys: 0, idle: busy ? 0 : clock, irq: 0 };
+    return [{ model: "", speed: 0, times }];
+  }),
+  spyOn(fs, "statfsSync").mockImplementation((() => ({
+    bavail: freeGiB * 1024 ** 3,
+    bsize: 1,
+  })) as unknown as typeof fs.statfsSync),
+];
+afterAll(() => spies.forEach((spy) => spy.mockRestore()));
 
 beforeEach(() => {
+  busy = true;
+  freeGiB = 50;
   home = mkdtempSync(path.join(tmpdir(), "gitterm-auto-"));
   app = path.join(home, "app");
   mkdirSync(path.join(app, "web"), { recursive: true });
@@ -34,14 +52,14 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** What a command becomes once it has been slow here. */
+/** What a command becomes on a busy computer, once it has been slow there. */
 function afterSlowRun(command: string) {
   recordRun(command, app, 60_000, true);
   return autoRun(command, app);
 }
-const sent = (check: string) => `gitterm run --or-local -- '${check}'`;
+const sent = (check: string, reason = "busy") => `gitterm run --or-local ${reason} -- '${check}'`;
 
-test("only the checks in a shell line are sent, and the rest stays as it was", () => {
+test("only the checks in a shell line are sent, and the rest stays as it was", async () => {
   const lines: [string, string][] = [
     ["npm test", sent("npm test")],
     ["bun test ./src 2>&1 | tail -20", `${sent("bun test ./src 2>&1")} | tail -20`],
@@ -67,10 +85,12 @@ test("only the checks in a shell line are sent, and the rest stays as it was", (
       sent("bunx turbo run check-types test --filter=web"),
     ],
   ];
-  for (const [line, expected] of lines) expect(afterSlowRun(line)).toBe(expected);
+  await Promise.all(
+    lines.map(async ([line, expected]) => expect(await afterSlowRun(line)).toBe(expected)),
+  );
 });
 
-test("anything that writes files here, needs this computer or is unclear stays", () => {
+test("anything that writes files here, needs this computer or is unclear stays", async () => {
   for (const line of [
     "npm run build",
     "npm run build && npm test",
@@ -92,18 +112,39 @@ test("anything that writes files here, needs this computer or is unclear stays",
     "echo 'npm test'",
     "cat <<'EOF'\nnpm test\nEOF",
   ])
-    expect([line, afterSlowRun(line)]).toEqual([line, undefined]);
+    expect([line, await afterSlowRun(line)]).toEqual([line, undefined]);
 });
 
-test("a check is sent only after it was slow here, in projects that allow it, while switched on", () => {
-  recordRun("npm test", app, 4_000, true);
-  expect(autoRun("npm test", app)).toBeUndefined();
-  recordRun("npm test | tail -5", app, 45_000, false);
-  expect(autoRun("npm test", app)).toBe(sent("npm test"));
+test("a check stays here unless there is a reason to send it", async () => {
+  const run = () => autoRun("npm test", app);
+  busy = false;
+  expect(await run()).toBeUndefined();
+  recordRun("npm test", app, 60_000, true);
+  expect(await run()).toBeUndefined();
 
+  busy = true;
+  expect(await run()).toBe(sent("npm test"));
+  busy = false;
+  recordRun("npm test", app, 50_000, true, "sandbox");
+  expect(await run()).toBeUndefined();
+  recordRun("npm test 2>&1", app, 40_000, true, "sandbox");
+  expect(await run()).toBe(sent("npm test", "faster"));
+  freeGiB = 1;
+  expect(await run()).toBe(sent("npm test", "disk"));
+
+  // Once it ran quickly here, a slower run later was this computer being busy.
+  recordRun("npm test", app, 4_000, true);
+  recordRun("npm test", app, 90_000, true);
+  busy = true;
+  expect(await run()).toBeUndefined();
+});
+
+test("nothing is sent in a project that is turned off, or while automatic sending is off", async () => {
+  freeGiB = 1;
+  expect(await autoRun("npm test", app)).toBe(sent("npm test", "disk"));
   setProjectFeatures(app, ["sandbox"], false);
-  expect(autoRun("npm test", app)).toBeUndefined();
+  expect(await autoRun("npm test", app)).toBeUndefined();
   setProjectFeatures(app, ["sandbox"], true);
   setAuto(false);
-  expect(autoRun("npm test", app)).toBeUndefined();
+  expect(await autoRun("npm test", app)).toBeUndefined();
 });

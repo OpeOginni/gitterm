@@ -7,7 +7,7 @@ type Shell = { command: string; workdir?: string; timeout?: number; background?:
 /** A first run installs the project's dependencies, which the shell tool's default can cut short. */
 const RUN_TIMEOUT_MS = 600_000;
 
-/** Runs tests and checks that were slow here in a sandbox, while `gitterm sandbox auto` is on. */
+/** Sends tests and checks this computer can't take well to a sandbox, while `gitterm sandbox auto` is on. */
 export async function sendSlowChecks(ctx: Plugin.Context) {
   const running = new Map<string, number>();
   const shell = (event: { tool: string; input: unknown }) => {
@@ -16,18 +16,18 @@ export async function sendSlowChecks(ctx: Plugin.Context) {
     return { input, cwd: path.resolve(ctx.location.directory, input.workdir ?? ".") };
   };
   // The command runs as written whenever this can't tell.
-  const quietly = (work: () => void) => {
+  const quietly = async (work: () => void | Promise<void>) => {
     try {
-      work();
+      await work();
     } catch (error) {
       console.error("GitTerm could not check where this command should run", error);
     }
   };
-  await ctx.tool.hook("execute.before", async (event) => {
-    quietly(() => {
+  await ctx.tool.hook("execute.before", (event) =>
+    quietly(async () => {
       const call = shell(event);
       if (!call) return;
-      const command = autoRun(call.input.command, call.cwd);
+      const command = await autoRun(call.input.command, call.cwd);
       if (command)
         event.input = {
           ...call.input,
@@ -35,15 +35,15 @@ export async function sendSlowChecks(ctx: Plugin.Context) {
           timeout: Math.max(call.input.timeout ?? 0, RUN_TIMEOUT_MS),
         };
       else if (!call.input.background) running.set(event.id, Date.now());
-    });
-  });
-  await ctx.tool.hook("execute.after", async (event) => {
+    }),
+  );
+  await ctx.tool.hook("execute.after", (event) =>
     quietly(() => {
       const began = running.get(event.id);
       running.delete(event.id);
       const call = shell(event);
       if (!call || began === undefined) return;
       recordRun(call.input.command, call.cwd, Date.now() - began, event.status === "completed");
-    });
-  });
+    }),
+  );
 }

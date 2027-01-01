@@ -5,7 +5,7 @@ import { hideBin } from "yargs/helpers";
 import pkg from "../package.json" with { type: "json" };
 import { runAutoHook, runSandboxAuto } from "./cmd/auto.js";
 import { runCommand } from "./cmd/run.js";
-import { splitRunArguments } from "./run-setup.js";
+import { SENT_BECAUSE, splitRunArguments } from "./run-setup.js";
 import { runAuthStatus, runLogin, runLogout } from "./cmd/auth.js";
 import {
   runWorkspaceGet,
@@ -110,8 +110,8 @@ const runOptions = {
   account: { type: "string" as const, description: "Sandbox account from the settings file" },
   dir: { type: "string" as const, description: "Where to run it (default: cwd)" },
   "or-local": {
-    type: "boolean" as const,
-    description: "Never ask, and run it here when it can't be sent",
+    choices: Object.keys(SENT_BECAUSE) as (keyof typeof SENT_BECAUSE)[],
+    description: "Why it was sent by itself. Never asks, and runs it here when it can't be sent",
   },
   ...sessionOption,
   ...yesOption,
@@ -503,7 +503,7 @@ if (workspaceEnvironment) {
         )
         .command(
           "auto [state]",
-          "Show or set whether your agents' slow tests and checks run in a sandbox by themselves",
+          "Show or set whether your agents' tests and checks go to a sandbox when this computer is busy or its disk is nearly full",
           (b) =>
             b
               .positional("state", { choices: ["on", "off"] as const })

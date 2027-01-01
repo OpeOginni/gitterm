@@ -12,7 +12,8 @@ import path from "node:path";
  *
  * `approved` is what the user chose "Always" for; see `projectApproves`. The entry `"*"` is for
  * every project on this computer, and holds the `monthlyLimit` in dollars for what runs without
- * asking, and `auto`, which sends agents' slow tests and checks without them choosing to. A Git worktree shares its main checkout's entry.
+ * asking, and `auto`, which sends agents' tests and checks when this computer can't take them well.
+ * A Git worktree shares its main checkout's entry.
  *
  * Every GitTerm integration honours it: the CLI, the OpenCode plugin, Pi's extension and the
  * skills. `gitterm project disable|enable` changes it.
@@ -173,7 +174,7 @@ export type ComputerSettings = {
   approvals: string[];
   /** Dollars a month for what runs without asking; null for no limit, undefined when never set. */
   monthlyLimit: number | null | undefined;
-  /** Agents' slow tests and checks go to a sandbox by themselves. Off unless turned on. */
+  /** Agents' tests and checks go to a sandbox when this computer can't take them well. Off unless turned on. */
   auto: boolean;
 };
 
@@ -195,7 +196,7 @@ export const setMonthlyLimit = (dollars: number | null) =>
     entry.monthlyLimit = dollars;
   });
 
-/** Turns sending agents' slow tests and checks to a sandbox by themselves on or off. */
+/** Turns sending agents' tests and checks when this computer can't take them well on or off. */
 export const setAuto = (on: boolean) =>
   write(EVERYWHERE, (entry) => {
     if (on) entry.auto = true;

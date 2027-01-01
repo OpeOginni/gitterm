@@ -62,13 +62,19 @@ gitterm run -- "cargo build && cargo test"
 - **Files the command writes stay there.** Run formatters and code generators on your own machine.
 - Ctrl-C stops the command in the sandbox too.
 
-### Send slow tests by themselves
+### Send tests when this computer is busy
 
 ```sh
 gitterm sandbox auto on
 ```
 
-It is off by default. Once on, your agent keeps typing `npm test` as usual, and GitTerm runs it in a sandbox when it took 30 seconds or more here last time, or when this disk is nearly full and the command was never timed. It works in Claude Code, OpenCode and Pi.
+It is off by default. Once on, your agent keeps typing `npm test` as usual, and it keeps running on this computer. GitTerm moves a run to a sandbox only when:
+
+- **this disk is nearly full** (less than 5 GB free), or
+- **this computer is busy**, for example with other agents' tests, or
+- **a sandbox was clearly faster** for the same command before.
+
+Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
 
 - **Only tests, linters and type checks** in JavaScript and Rust projects are sent. Builds stay here, because the files they write would stay in the sandbox. So does anything that changes files, such as `--fix`, or uses a local address.
 - **It never stops your agent to ask.** When it can't use a sandbox, for example past the monthly limit, the command runs here and says why.

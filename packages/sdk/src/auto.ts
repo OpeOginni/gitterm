@@ -1,19 +1,25 @@
-import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { computerSettings, projectSettings, projectsFilePath, sharedCheckout } from "./project.js";
 
 /**
- * Sends a slow test, lint or type check to `gitterm run` without the agent asking for it, when the
- * user switched that on (`gitterm sandbox auto on`). Agents' hooks call `autoRun` before a shell
- * command and `recordRun` after it, so what counts as slow is what was slow here last time.
+ * Sends a test, lint or type check to `gitterm run` without the agent asking for it, when the user
+ * switched that on (`gitterm sandbox auto on`) and this computer can't take it well: its disk is
+ * nearly full, or the check is slow here and the computer is busy or a sandbox was faster. Agents'
+ * hooks call `autoRun` before a shell command and `recordRun` after it.
  *
  * Only commands whose result is their output are sent. A build's files would stay in the sandbox,
  * where a later local step could silently use an older copy.
  */
 
 const SLOW_MS = 30_000;
-/** Below this, a check that was never timed here is sent rather than tried. */
 const LOW_DISK_BYTES = 5 * 1024 ** 3;
+/** The share of the processor in use. At 80% of 12 cores, one more test run was only 10% slower. */
+const BUSY = 0.9;
+/** A sandbox costs money, so being slightly faster isn't a reason to use one. */
+const CLEARLY_FASTER = 0.75;
 /** A project can get faster, so an old timing is measured again. */
 const TIMING_MS = 30 * 24 * 60 * 60_000;
 const MAX_TIMINGS = 200;
@@ -191,7 +197,9 @@ function findCheck(command: string, cwd: string): Check | undefined {
   };
 }
 
-type Timings = Record<string, { ms: number; at: number }>;
+type Place = "here" | "sandbox";
+type Timing = { ms: number; at: number };
+type Timings = Record<string, Partial<Record<Place, Timing>>>;
 const timingsPath = () => path.join(path.dirname(projectsFilePath()), "run-times.json");
 
 function timings(): Timings {
@@ -206,8 +214,40 @@ const timingKey = (check: Check) =>
   `${sharedCheckout(check.directory)} ${check.text.replace(/\s*2>&1/g, "").replace(/\s+/g, " ")}`;
 
 function lowDisk(directory: string): boolean {
-  const { bavail, bsize } = statfsSync(directory);
+  const { bavail, bsize } = fs.statfsSync(directory);
   return bavail * bsize < LOW_DISK_BYTES;
+}
+
+/** The share of the processor in use right now. The load average would lag by a minute. */
+async function processorUse(): Promise<number> {
+  const read = () => {
+    let idle = 0;
+    let all = 0;
+    for (const { times } of os.cpus()) {
+      idle += times.idle;
+      for (const ms of Object.values(times)) all += ms;
+    }
+    return { idle, all };
+  };
+  const before = read();
+  await sleep(250);
+  const after = read();
+  return 1 - (after.idle - before.idle) / (after.all - before.all || 1);
+}
+
+const fresh = (timing?: Timing) =>
+  timing && Date.now() - timing.at < TIMING_MS ? timing.ms : undefined;
+
+/** Why a check shouldn't run here, if there is a reason. */
+async function reasonToSend(check: Check): Promise<"disk" | "faster" | "busy" | undefined> {
+  const timed = timings()[timingKey(check)];
+  const here = fresh(timed?.here);
+  if (here !== undefined && here < SLOW_MS) return undefined;
+  if (lowDisk(check.directory)) return "disk";
+  if (here === undefined) return undefined;
+  const sandbox = fresh(timed?.sandbox);
+  if (sandbox !== undefined && sandbox < here * CLEARLY_FASTER) return "faster";
+  return (await processorUse()) >= BUSY ? "busy" : undefined;
 }
 
 const quote = (text: string) => `'${text.replaceAll("'", `'"'"'`)}'`;
@@ -221,31 +261,41 @@ function cliCommand(): string {
 
 /**
  * The same shell line with its checks going through `gitterm run`, when automatic sending is on and
- * they were slow here last time, or were never timed and the disk is nearly full.
+ * there is a reason not to run them here.
  */
-export function autoRun(command: string, cwd: string): string | undefined {
+export async function autoRun(command: string, cwd: string): Promise<string | undefined> {
   if (!computerSettings().auto) return undefined;
   const check = findCheck(command, cwd);
   if (!check || !existsSync(check.directory) || !projectSettings(check.directory).sandbox)
     return undefined;
-  const last = timings()[timingKey(check)];
-  const slow =
-    last && Date.now() - last.at < TIMING_MS ? last.ms >= SLOW_MS : lowDisk(check.directory);
-  if (!slow) return undefined;
-  return `${command.slice(0, check.start)}${cliCommand()} run --or-local -- ${quote(check.text)}${command.slice(check.end)}`;
+  const reason = await reasonToSend(check);
+  if (!reason) return undefined;
+  return `${command.slice(0, check.start)}${cliCommand()} run --or-local ${reason} -- ${quote(check.text)}${command.slice(check.end)}`;
 }
 
-/** Remembers how long a shell line took here, when it is one `autoRun` could send. */
-export function recordRun(command: string, cwd: string, ms: number, succeeded: boolean) {
+/**
+ * Remembers how long a shell line took, when it is one `autoRun` could send. The fastest run counts,
+ * because anything else running at the time makes one slower.
+ */
+export function recordRun(
+  command: string,
+  cwd: string,
+  ms: number,
+  succeeded: boolean,
+  place: Place = "here",
+) {
   if (!computerSettings().auto) return;
   // A quick failure, such as a full disk, says nothing about how long the work takes.
   if (!succeeded && ms < SLOW_MS) return;
   const check = findCheck(command, cwd);
   if (!check) return;
-  const saved = { ...timings(), [timingKey(check)]: { ms: Math.round(ms), at: Date.now() } };
-  const kept = Object.entries(saved)
-    .sort(([, a], [, b]) => b.at - a.at)
-    .slice(0, MAX_TIMINGS);
+  const { [timingKey(check)]: timed, ...others } = timings();
+  if (ms >= (fresh(timed?.[place]) ?? Infinity)) return;
+  const saved = {
+    [timingKey(check)]: { ...timed, [place]: { ms: Math.round(ms), at: Date.now() } },
+    ...others,
+  };
   mkdirSync(path.dirname(timingsPath()), { recursive: true });
-  writeFileSync(timingsPath(), `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`);
+  const kept = Object.fromEntries(Object.entries(saved).slice(0, MAX_TIMINGS));
+  writeFileSync(timingsPath(), `${JSON.stringify(kept, null, 2)}\n`);
 }

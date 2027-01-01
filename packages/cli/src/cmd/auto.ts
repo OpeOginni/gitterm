@@ -36,7 +36,7 @@ type HookInput = {
  * A shell command an agent is about to run, or ran, in the form Claude Code's hooks use; Pi's
  * extension passes the same as an argument. Any trouble leaves the command as it was.
  */
-export function runAutoHook(given?: string) {
+export async function runAutoHook(given?: string) {
   try {
     const input = JSON.parse(given ?? readFileSync(0, "utf8")) as HookInput;
     const { command, run_in_background } = input.tool_input ?? {};
@@ -47,7 +47,7 @@ export function runAutoHook(given?: string) {
         recordRun(command, cwd, input.duration_ms, input.hook_event_name === "PostToolUse");
       return;
     }
-    const sent = autoRun(command, cwd);
+    const sent = await autoRun(command, cwd);
     if (!sent) return;
     console.log(
       JSON.stringify({
@@ -109,7 +109,7 @@ async function allowSending(args: Common & Approval) {
   const account = await resolveSandboxAccount(await loadSettings(), args.account);
   const scope = `${account.name}/${ACCOUNT_DEFAULT}`;
   if (projectApproves(computerSettings(), scope)) return;
-  const question = `Send slow tests and checks to a sandbox by themselves, in every project on this computer? That sends the project's files, charged to ${describeSandboxAccount(account).chargedTo}.`;
+  const question = `Send tests and checks to a sandbox by themselves when this computer is busy or its disk is nearly full, in every project here? That sends the project's files, charged to ${describeSandboxAccount(account).chargedTo}.`;
   if (!args.yes) {
     if (args.json || !process.stdin.isTTY)
       throw Object.assign(
@@ -121,7 +121,7 @@ async function allowSending(args: Common & Approval) {
   allowEverywhere(scope);
 }
 
-/** `gitterm sandbox auto on|off`: whether agents' slow tests and checks are sent by themselves. */
+/** `gitterm sandbox auto on|off`: whether agents' tests and checks are sent when this computer can't take them well. */
 export async function runSandboxAuto(args: Common & Approval & { state?: string }) {
   try {
     if (args.state === "on") {
@@ -140,7 +140,7 @@ export async function runSandboxAuto(args: Common & Approval & { state?: string 
     if (args.json) return printJson({ auto });
     console.log(
       auto
-        ? "On: tests and checks that were slow here last time run in a sandbox. Agents that are open need a restart."
+        ? "On: slow tests and checks run in a sandbox when this computer is busy, its disk is nearly full, or a sandbox was faster. Otherwise they run here. Agents that are open need a restart."
         : "Off: everything runs here unless you or your agent use `gitterm run`.",
     );
   } catch (error) {

@@ -81,15 +81,15 @@ user agrees (their local work is kept in a Git stash, a branch and a copy of the
 `;
 
 /**
- * How agents run heavy commands elsewhere. The description is what makes them do it: agents given
- * several steps, or told only that sandboxes exist, kept running builds here on a full disk.
+ * How to run commands on another machine. It leaves out when to: that is the user's choice, made by
+ * asking, in their own instructions, or with `gitterm sandbox auto on`.
  */
 export const SANDBOX_SKILL = `---
 name: gitterm-sandbox
-description: Run test suites, builds and installs on another machine with one command, \`gitterm run -- <command>\`. Use it for every full test run or build, and whenever this computer is short of disk or memory ("No space left on device", ENOSPC, out of memory) instead of freeing space. Also for a preview URL of a dev server.
+description: How to run a command on GitTerm, such as a test suite, build or install. \`gitterm run -- <command>\` runs it on another machine (a sandbox). Also how to get a preview URL for a dev server there. The user decides when to use it.
 ---
 
-# Run heavy commands on another machine
+# Run a command on another machine
 
 Put \`gitterm run --\` in front of the command:
 
@@ -102,8 +102,7 @@ It sends this checkout, uncommitted changes included, installs the project's dep
 changed, prints the output as the command runs, and exits with its exit code. The first run in a
 project takes longer; the machine is then kept for the next ones.
 
-- Use it for full test runs, builds and installs. Run a single quick check here.
-- Keep here what needs this computer: Mac-only builds, a local database, device or browser, and
+- It can't run what needs this computer: Mac-only builds, a local database, device or browser, and
   deploys with the user's credentials.
 - Files the command writes stay there, so run formatters and code generators here.
 - \`--machine large\` gives more CPU and memory; \`gitterm sandbox machines\` lists them.
