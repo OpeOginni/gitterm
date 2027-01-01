@@ -13,8 +13,8 @@ import { githubRepositoryAppConfig } from "./config";
 import { decodePrivateKey } from "./private-key";
 import { githubCommitIdentity, type GitIdentity } from "../git-commit-identity";
 
-/** Enough to tell an organization's owner from a member who administers a few repositories. */
-const MAX_CHECKED_REPOS = 50;
+/** Repository roles read from GitHub at once while checking an installation. */
+const ROLE_CHECK_CONCURRENCY = 10;
 
 // The app's bot account never changes; only its public name and noreply address are kept.
 let commitIdentity: { appId: string; identity: Promise<GitIdentity> } | undefined;
@@ -573,29 +573,38 @@ export class GitHubAppService {
     // Self-hosted users are added by their admin and may have no GitHub sign-in to check against.
     if (!github) return !isManaged();
     if (installation.account.type !== "Organization")
-      return String(installation.account.id) === github.id;
+      return installation.account.type === "User" && String(installation.account.id) === github.id;
 
     // Whoever installs the app for an organization administers the repositories they gave it.
-    const installationId = String(installation.id);
-    const repos = (await this.listAccessibleRepos(installationId))
-      .toSorted((a, b) => Number(b.private) - Number(a.private))
-      .slice(0, MAX_CHECKED_REPOS);
-    if (!repos.length) return false;
-    const { token } = await this.getUserToServerToken(installationId);
+    // Every one is checked: a skipped repository could be one they can't reach.
+    const { token } = await this.getUserToServerToken(String(installation.id));
     const octokit = new Octokit({ auth: token });
     const { data: user } = await octokit.request("GET /user/{account_id}", {
       account_id: Number(github.id),
     });
-    const permissions = await Promise.all(
-      repos.map((repo) =>
-        octokit.repos.getCollaboratorPermissionLevel({
-          owner: repo.owner,
-          repo: repo.name,
-          username: user.login,
-        }),
-      ),
-    );
-    return permissions.every(({ data }) => data.permission === "admin");
+    const checked = new Set<number>();
+    for (let page = 1; ; page++) {
+      const { data } = await octokit.apps.listReposAccessibleToInstallation({
+        per_page: 100,
+        page,
+      });
+      if (!data.repositories.length) return false;
+      for (let i = 0; i < data.repositories.length; i += ROLE_CHECK_CONCURRENCY) {
+        const permissions = await Promise.all(
+          data.repositories.slice(i, i + ROLE_CHECK_CONCURRENCY).map((repo) =>
+            octokit.repos.getCollaboratorPermissionLevel({
+              owner: repo.owner.login,
+              repo: repo.name,
+              username: user.login,
+            }),
+          ),
+        );
+        if (!permissions.every((role) => role.data.permission === "admin")) return false;
+      }
+      for (const repo of data.repositories) checked.add(repo.id);
+      if (page * 100 >= data.total_count || data.repositories.length < 100)
+        return checked.size === data.total_count;
+    }
   }
 
   /**
