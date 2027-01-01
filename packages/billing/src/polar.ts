@@ -1,4 +1,5 @@
 import { createPolarCore } from "@polar-sh/sdk/2026-10";
+import { createCheckouts } from "@polar-sh/sdk/2026-10/services/checkouts";
 import { deleteExternalCustomers } from "@polar-sh/sdk/2026-10/services/customers";
 import { ingestEvents } from "@polar-sh/sdk/2026-10/services/events";
 import { iterListOrders } from "@polar-sh/sdk/2026-10/services/orders";
@@ -20,17 +21,36 @@ export const polarClient = isBillingEnabled()
     })
   : null;
 
-/** Subscription products. Starter is a legacy plan: recognized, but not offered at checkout. */
+/** Legacy subscription products: recognized for existing subscribers, not offered at checkout. */
 const products: Array<{ productId: string | undefined; slug: Exclude<PlanId, "free"> }> = [
   { productId: env.POLAR_PRO_PRODUCT_ID, slug: "pro" },
   { productId: env.POLAR_GROWTH_PRODUCT_ID, slug: "growth" },
   { productId: env.POLAR_STARTER_PRODUCT_ID, slug: "starter" },
 ];
 
-/** Products offered at checkout, with the slug the web app passes. */
-export const polarCheckoutProducts = products.flatMap(({ productId, slug }) =>
-  productId && slug !== "starter" ? [{ productId, slug }] : [],
-);
+const getCreditsProductId = () => env.POLAR_CREDITS_PRODUCT_ID || env.POLAR_CREDITS_25_PRODUCT_ID;
+
+export const isCreditsProduct = (productId: string | null | undefined) =>
+  !!productId &&
+  [env.POLAR_CREDITS_PRODUCT_ID, env.POLAR_CREDITS_25_PRODUCT_ID].includes(productId);
+
+export async function checkoutCredits(userId: string, cents: number) {
+  const id = getCreditsProductId();
+  if (!polarClient || !id) throw new Error("Credit checkout is unavailable");
+  const origin = env.CORS_ORIGIN || `https://${env.BASE_DOMAIN}`;
+  const checkout = await createCheckouts(polarClient)({
+    external_customer_id: userId,
+    products: [id],
+    prices: { [id]: [{ amount_type: "fixed", price_currency: "usd", price_amount: cents }] },
+    allow_discount_codes: false,
+    success_url: new URL("/checkout/success?checkout_id={CHECKOUT_ID}", origin).href,
+    return_url: new URL("/dashboard/settings/account#billing", origin).href,
+  });
+  if (checkout.amount !== cents || checkout.currency.toLowerCase() !== "usd") {
+    throw new Error("Checkout price does not match the requested credit amount");
+  }
+  return checkout.url;
+}
 
 export const getPlanForProduct = (productId: string): PlanId =>
   products.find((product) => product.productId === productId)?.slug ?? "free";

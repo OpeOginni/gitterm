@@ -1,6 +1,6 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,13 +8,19 @@ import {
   terminated,
   type SandboxCreateInput,
 } from "@gitterm/agent-runtime/sandbox/types";
+import * as sandboxWorkspace from "@gitterm/agent-runtime/sandbox/workspace";
+import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import * as transportModule from "../service/sandbox-transport";
 import * as timeouts from "../service/workspace-timeouts";
 import type { WorkspaceConfig } from "./compute";
 import { getProviderByCloudProviderId } from ".";
 import { imageSupportsProvider } from "./image-compat";
-import { withSandboxHandles } from "./sandbox-handles";
-import { gittermProvider, TransportWorkspaceProvider } from "./transport-workspace";
+import { inspectWorkspaceAgentExit, withSandboxHandles } from "./sandbox-handles";
+import {
+  gittermProvider,
+  TransportWorkspaceProvider,
+  userAccountMetadata,
+} from "./transport-workspace";
 
 const created: SandboxCreateInput[] = [];
 const commands: { command: string; cwd?: string; env?: Record<string, string> }[] = [];
@@ -110,12 +116,16 @@ test("a Gitterm workspace is set up through sandbox calls and keeps a sandbox ha
 
   const ran = commands.map((entry) => entry.command);
   expect(ran.some((command) => command.includes("credential.helper"))).toBe(true);
-  expect(commands.find((entry) => entry.command.includes("git clone"))?.cwd).toBe(
-    "/home/user/workspace/app",
-  );
-  const batch = commands.find(({ command }) => command.includes("sudo -n mkdir -p '/run/gitterm'"));
-  expect(batch?.command).toContain("'/home/user/.config/agent.json'");
-  expect(batch?.env).toMatchObject({ GITTERM_FILE_0: "e30=", GITTERM_FILE_1: "cw==" });
+  // One exec makes the directory, signs git in and clones.
+  const clone = ran.find((command) => command.includes("git clone"));
+  expect(clone).toStartWith("mkdir -p '/home/user/workspace/app' || exit\n");
+  expect(clone).toContain("cd '/home/user/workspace/app' || exit\n");
+  expect(clone).toContain("credential.helper");
+  // Contents travel in the env, in one batch or, when some wait for the clone, two.
+  const contentsWith = (part: string) =>
+    Object.values(commands.find(({ command }) => command.includes(part))?.env ?? {});
+  expect(contentsWith("sudo -n mkdir -p '/run/gitterm'")).toContain("cw==");
+  expect(contentsWith(`"$HOME"'/.config/agent.json'`)).toContain("e30=");
   expect(ran.some((command) => command.includes("nohup setsid bash -lc"))).toBe(true);
 
   expect(info).toMatchObject({
@@ -139,14 +149,14 @@ test("a workspace started from a project snapshot refreshes its clone instead of
   await gittermProvider.createWorkspace({ ...config(), snapshot: "snap1" });
   expect(created[0]).toMatchObject({ snapshot: "snap1", template: "gitterm-opencode-server" });
   const checkout = commands.find((entry) => entry.command.includes("git fetch --prune origin"));
-  expect(checkout?.cwd).toBe("/home/user/workspace/app");
+  expect(checkout?.command).toContain("cd '/home/user/workspace/app' || exit\n");
   // Still a clone when the snapshot turns out to hold no checkout.
   expect(checkout?.command).toContain(
     "git clone --branch 'main' 'https://github.com/acme/app.git' .",
   );
   // Credentials and agent files are written afresh, and the agent is started as usual.
   expect(commands.some((entry) => entry.command.includes("credential.helper"))).toBe(true);
-  expect(commands.some(({ command }) => command.includes("'/home/user/.config/agent.json'"))).toBe(
+  expect(commands.some(({ command }) => command.includes(`"$HOME"'/.config/agent.json'`))).toBe(
     true,
   );
   expect(commands.some((entry) => entry.command.includes("opencode serve --port 4096"))).toBe(true);
@@ -169,7 +179,9 @@ test("one managed exec writes agent files in order with their requested modes", 
     async run(id: string, command: string, options?: { env?: Record<string, string> }) {
       if (options?.env) {
         batches.push(command);
-        execFileSync("sh", ["-c", command], { env: { ...process.env, ...options.env } });
+        execFileSync("sh", ["-c", command], {
+          env: { ...process.env, ...options.env, HOME: home },
+        });
       }
       return fake.run(id, command);
     },
@@ -207,6 +219,23 @@ test("a large agent file uses the file API while the rest stay batched", async (
   ]);
 });
 
+test("a fresh clone takes the pinned commit, and is partial only with a token that is renewed", async () => {
+  const clone = async (repo: { inlineAuth?: boolean; authToken?: string }) => {
+    const input = config();
+    Object.assign(input.provisioningSpec!.repo!, { baseCommit: "a".repeat(40), ...repo });
+    const start = commands.length;
+    await gittermProvider.createWorkspace(input);
+    return commands.slice(start).find(({ command }) => command.includes("git clone"))!.command;
+  };
+  const partial = "git clone --filter=blob:none --branch 'main'";
+  expect(await clone({ inlineAuth: false })).toContain(partial);
+  expect(await clone({ authToken: undefined })).toContain(partial);
+  const inline = await clone({ inlineAuth: true });
+  expect(inline).toContain("git clone --branch 'main'");
+  expect(inline).not.toContain("--filter");
+  expect(inline).toEndWith(`git checkout --detach '${"a".repeat(40)}'`);
+});
+
 test("a failed clone says why and removes the sandbox", async () => {
   failOn = "git clone";
   try {
@@ -220,6 +249,190 @@ test("a failed clone says why and removes the sandbox", async () => {
     expect(destroyed).toEqual(["sbx1"]);
   } finally {
     failOn = undefined;
+  }
+});
+
+/** Runs `check` with git commands run for real, in a directory standing in for the checkout. */
+async function withRealGit(
+  check: (machine: {
+    git: (...args: string[]) => string;
+    checkout: string;
+    origin: string;
+    /** Creates a workspace from the origin, on what `checkout` holds. */
+    create: (input: { snapshot?: string; branch?: string }) => Promise<unknown>;
+  }) => Promise<void>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "gitterm-checkout-"));
+  const origin = join(root, "app.git");
+  const checkout = join(root, "machine");
+  const env = { ...process.env, HOME: root, GIT_CONFIG_GLOBAL: join(root, ".gitconfig") };
+  const gitIn = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    async run(id: string, command: string) {
+      if (!command.startsWith("mkdir -p '/home/user/workspace/app'")) return fake.run(id, command);
+      try {
+        const script = command.replaceAll("/home/user/workspace/app", checkout);
+        const stdout = execFileSync("bash", ["-c", script], {
+          env,
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+        return { exitCode: 0, stdout, stderr: "" };
+      } catch (error) {
+        const { status, stdout, stderr } = error as Record<"stdout" | "stderr", string> & {
+          status: number;
+        };
+        return { exitCode: status, stdout, stderr };
+      }
+    },
+  } as never);
+  try {
+    await mkdir(origin);
+    gitIn(origin, "init", "-q", "-b", "main");
+    await writeFile(join(origin, "app.txt"), "one\n");
+    gitIn(origin, "add", ".");
+    gitIn(origin, "commit", "-qm", "one");
+    gitIn(origin, "branch", "release");
+    await check({
+      git: (...args) => gitIn(checkout, ...args),
+      checkout,
+      origin,
+      create: ({ snapshot, branch = "main" }) => {
+        const input = config();
+        Object.assign(input.provisioningSpec!.repo!, {
+          url: origin,
+          branch,
+          authToken: undefined,
+        });
+        return gittermProvider.createWorkspace({ ...input, snapshot });
+      },
+    });
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test(
+  "a snapshot whose checkout is damaged isn't blamed on the repository",
+  () =>
+    withRealGit(async ({ git, checkout, create }) => {
+      // The saved checkout, on `main`: `release` exists only as origin's.
+      await create({});
+      await create({ snapshot: "snap1", branch: "main" });
+      const damaged = { name: "WorkspaceProvisionError", code: "INTERNAL_SERVER_ERROR" };
+      const lock = join(checkout, ".git/index.lock");
+      await writeFile(lock, "");
+      for (const branch of ["main", "release"])
+        await expect(create({ snapshot: "snap1", branch })).rejects.toMatchObject({
+          ...damaged,
+          message: expect.stringContaining("Couldn't refresh the project snapshot's checkout"),
+        });
+      await rm(lock);
+
+      await writeFile(join(checkout, ".git/index"), "not an index");
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(damaged);
+      await rm(join(checkout, ".git/index"));
+
+      await writeFile(join(checkout, ".git/HEAD"), "not a ref\n");
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(damaged);
+      await writeFile(join(checkout, ".git/HEAD"), "ref: refs/heads/main\n");
+
+      // Repaired, it starts again.
+      await create({ snapshot: "snap1", branch: "release" });
+      expect(git("symbolic-ref", "--short", "HEAD").trim()).toBe("release");
+    }),
+  30_000,
+);
+
+test(
+  "a missing branch or repository is the caller's to fix, on a snapshot or a fresh machine",
+  () =>
+    withRealGit(async ({ checkout, origin, create }) => {
+      const theirs = {
+        name: "WorkspaceProvisionError",
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Check the URL and branch"),
+      };
+      await expect(create({ branch: "gone" })).rejects.toMatchObject(theirs);
+      await rm(checkout, { recursive: true, force: true });
+      await create({});
+      await expect(create({ snapshot: "snap1", branch: "gone" })).rejects.toMatchObject(theirs);
+
+      await rm(origin, { recursive: true });
+      await expect(create({ snapshot: "snap1" })).rejects.toMatchObject(theirs);
+      await rm(checkout, { recursive: true });
+      await expect(create({})).rejects.toMatchObject(theirs);
+    }),
+  30_000,
+);
+
+test("a snapshot's refresh tells a refused repository from a failure of its own", async () => {
+  const outcome = async (stderr: string, snapshot: string | undefined = "snap1") => {
+    mocks[0]!.mockResolvedValue({
+      ...fake,
+      run: async (id: string, command: string) =>
+        command.includes("git clone")
+          ? { exitCode: 128, stdout: "", stderr }
+          : fake.run(id, command),
+    } as never);
+    const failure = await gittermProvider
+      .createWorkspace({ ...config(), snapshot })
+      .catch((error: unknown) => error);
+    return (failure as { code?: string }).code;
+  };
+  try {
+    for (const refused of [
+      "remote: Repository not found.\nfatal: repository 'https://github.com/acme/app.git/' not found",
+      "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/acme/app.git/'",
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      "remote: Permission to acme/app.git denied to dev.\nfatal: unable to access 'https://github.com/acme/app.git/': The requested URL returned error: 403",
+      "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      "fatal: couldn't find remote ref gone",
+      // `git checkout` on a ref that isn't there, as different versions of git say it.
+      "error: pathspec 'main' did not match any file(s) known to git",
+      "fatal: invalid reference: main",
+    ])
+      expect([refused, await outcome(refused)]).toEqual([refused, "BAD_REQUEST"]);
+    for (const own of [
+      "fatal: Unable to create '/w/app/.git/index.lock': File exists.",
+      "error: unable to create file app.txt: Permission denied",
+      "error: object file .git/objects/ab/cd is empty\nfatal: loose object abcd is corrupt",
+      "fatal: could not reset index file to revision 'HEAD'.",
+      "fatal: unable to access 'https://github.com/acme/app.git/': Could not resolve host: github.com",
+    ]) {
+      expect([own, await outcome(own)]).toEqual([own, "INTERNAL_SERVER_ERROR"]);
+      expect([own, await outcome(own, "")]).toEqual([own, "BAD_REQUEST"]);
+    }
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("agent files are written during the clone only on a machine without a snapshot", async () => {
+  const provision = spyOn(sandboxWorkspace, "provisionWorkspace");
+  const duringClone = async (snapshots: { project?: string; admin?: string }) => {
+    await gittermProvider.createWorkspace({
+      ...config(),
+      snapshot: snapshots.project,
+      imageProviderMetadata: { gitterm: { image: "agent", snapshot: snapshots.admin } } as never,
+    });
+    return provision.mock.lastCall![1].checkout!.filesDuringClone;
+  };
+  try {
+    expect(await duringClone({})).toBe(true);
+    expect(await duringClone({ project: "snap1" })).toBe(false);
+    expect(await duringClone({ admin: "agent-snap" })).toBe(false);
+    expect(await duringClone({ project: "snap1", admin: "agent-snap" })).toBe(false);
+  } finally {
+    provision.mockRestore();
   }
 });
 
@@ -267,11 +480,12 @@ test("an image the sandbox service doesn't offer is refused before anything is c
 
 /** A transport for `provider` that records what the generic provider asks of it. */
 function recorder(
-  provider: "daytona" | "e2b" | "vercel" | "boat",
+  provider: "daytona" | "e2b" | "vercel" | "boat" | "instabox",
   home: string,
   sandboxHome = home,
 ) {
   const ran: string[] = [];
+  /** Files by the shell target they were written to, or by their path in the file API. */
   const written = new Map<string, string>();
   const inputs: SandboxCreateInput[] = [];
   const transport = {
@@ -282,8 +496,12 @@ function recorder(
       inputs.push(input);
       return { id: "s1", state: "running" as const, labels: {}, startedAt: null, expiresAt: null };
     },
-    async run(_id: string, command: string) {
+    async run(_id: string, command: string, options: { env?: Record<string, string> } = {}) {
       ran.push(command);
+      for (const [, key, target] of command.matchAll(
+        /"\$(GITTERM_FILE_\d+)" \| base64 -d > ([^ )]+)/g,
+      ))
+        written.set(target!, Buffer.from(options.env![key!]!, "base64").toString());
       const stdout = command.endsWith("mint-token")
         ? "pairing-token\n"
         : command.includes('"$HOME"')
@@ -313,15 +531,8 @@ function recorder(
   return { transport, ran, written, inputs };
 }
 
-/** The resume script the workspace wrote with a command, decoded. */
-const resumeScriptOf = (ran: string[]) => {
-  const write = ran.find((command) => command.includes('> "$HOME/.gitterm/resume.sh"'));
-  const encoded = write?.match(/printf %s '([A-Za-z0-9+/=]+)'/)?.[1];
-  return encoded ? Buffer.from(encoded, "base64").toString() : undefined;
-};
-
 test("any provider's transport hosts workspaces, and a resume starts the agent again", async () => {
-  const { ran, inputs } = recorder("daytona", "/home/daytona");
+  const { ran, written, inputs } = recorder("daytona", "/home/daytona");
   try {
     const provider = new TransportWorkspaceProvider("daytona", {
       label: "Daytona",
@@ -342,7 +553,7 @@ test("any provider's transport hosts workspaces, and a resume starts the agent a
     expect(Object.keys(inputs[0]!.env!).sort()).toEqual(["AGENT_VAR", "USER_VAR"]);
     // Daytona doesn't run a resume command, so the workspace keeps one on disk instead.
     expect(inputs[0]!.resumeCommand).toBeUndefined();
-    const script = resumeScriptOf(ran);
+    const script = written.get(`"$HOME"'/.gitterm/resume.sh'`);
     expect(script).toContain("cd '/workspace/app'");
     expect(script).toContain("/dev/tcp/127.0.0.1/4096");
     expect(info.externalServiceId).toBe("sandbox:daytona:s1");
@@ -357,13 +568,41 @@ test("any provider's transport hosts workspaces, and a resume starts the agent a
   }
 });
 
+test("an InstaBox Windows machine is refused for workspaces before anything is created", async () => {
+  const { inputs } = recorder("instabox", "/data/home");
+  try {
+    const provider = new TransportWorkspaceProvider("instabox", { label: "InstaBox" });
+    for (const machine of [{ windows: true }, { template: "windows" }])
+      await expect(
+        provider.createWorkspace({
+          ...config(),
+          imageProviderMetadata: { instabox: { setupCommands: ["true"], ...machine } } as never,
+        }),
+      ).rejects.toThrow(/InstaBox Windows is supported for sandboxes only/);
+    expect(inputs).toHaveLength(0);
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
 test("agent files go to the image's own home, which can differ from the provider's", async () => {
   const { written } = recorder("daytona", "/home/daytona", "/workspace");
+  const large = "x".repeat(64 * 1024);
+  const input = config();
+  input.provisioningSpec!.agent.files.push({
+    path: "~/.config/large.json",
+    contentBase64: Buffer.from(large).toString("base64"),
+  });
   try {
     await new TransportWorkspaceProvider("daytona", {
       label: "Daytona",
-    }).createWorkspace({ ...config(), imageProviderMetadata: { daytona: { image: "img" } } });
-    expect(written.get("/workspace/.config/agent.json")).toBe("{}");
+    }).createWorkspace({
+      ...input,
+      imageProviderMetadata: { daytona: { image: "img" } },
+    });
+    // The shell expands the home in a batch; the file API needs the path the sandbox reports.
+    expect(written.get(`"$HOME"'/.config/agent.json'`)).toBe("{}");
+    expect(written.get("/workspace/.config/large.json")).toBe(large);
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }
@@ -549,4 +788,126 @@ test("an admin's E2B template already has the agent", async () => {
   } finally {
     mocks[0]!.mockResolvedValue(fake as never);
   }
+});
+
+test("a sandbox status carries why the provider stopped it", async () => {
+  const stopped = { reason: "oom" as const, detail: "OOMKilled", exitCode: 137 };
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    info: async (id: string) => ({
+      id,
+      state: "terminated" as const,
+      labels: {},
+      startedAt: null,
+      expiresAt: null,
+      stopped,
+    }),
+  } as never);
+  try {
+    expect(await withSandboxHandles(gittermProvider).getStatus("sandbox:gitterm:sbx1")).toEqual({
+      status: "terminated",
+      stopped,
+    });
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("an agent that died inside a running sandbox is reported with its exit", async () => {
+  let stdout = "exit=137\noom=1\n";
+  mocks[0]!.mockResolvedValue({
+    ...fake,
+    run: async () => ({ exitCode: 0, stdout, stderr: "" }),
+  } as never);
+  try {
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toEqual({
+      reason: "oom",
+      detail: "The agent ran out of memory (exit 137). Use a larger machine size.",
+      exitCode: 137,
+    });
+    stdout = "exit=1\n";
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toMatchObject({
+      reason: "error",
+      exitCode: 1,
+    });
+    // Still running: no exit recorded.
+    stdout = "";
+    expect(await inspectWorkspaceAgentExit("sandbox:gitterm:sbx1")).toBeNull();
+    // Not a sandbox handle (an ECS service, say): nothing to read.
+    expect(await inspectWorkspaceAgentExit('{"serviceArn":"x"}')).toBeNull();
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("on the user's own account, the admin's prebuilt images give way to the install", async () => {
+  const { ran, inputs } = recorder("instabox", "/home/user");
+  try {
+    const provider = new TransportWorkspaceProvider("instabox", { label: "InstaBox" });
+    const metadata = {
+      instabox: {
+        setupCommands: ["install-agent"],
+        snapshot: "admin-snap",
+        templateId: "admin-template",
+        image: "admin-image",
+        template: "gpu",
+        gpu: "t4",
+      },
+    };
+    await provider.createWorkspace({
+      ...config(),
+      providerConnectionId: "conn-1",
+      imageProviderMetadata: metadata as never,
+    });
+    expect(mocks[0]!).toHaveBeenLastCalledWith("instabox", undefined, "conn-1");
+    // InstaBox's public GPU template and the machine stay; the admin's snapshot does not.
+    expect(inputs[0]).toMatchObject({ template: "gpu", machine: { gpu: "t4" } });
+    expect(inputs[0]!.snapshot).toBeUndefined();
+    expect(ran).toContain('export PATH="$HOME/.local/bin:$PATH"; install-agent');
+
+    // A custom template lives in the admin's account only; the user's project snapshot stays.
+    await provider.createWorkspace({
+      ...config(),
+      providerConnectionId: "conn-1",
+      snapshot: "user-snap",
+      imageProviderMetadata: { instabox: { ...metadata.instabox, template: "admin-custom" } },
+    });
+    expect(inputs[1]!.template).toBeUndefined();
+    expect(inputs[1]!.snapshot).toBe("user-snap");
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("on the user's own account, a billing refusal reaches the router as the provider said", async () => {
+  const billing = new SandboxProviderError("billing", "Boat needs a plan.");
+  const { transport } = recorder("boat", "/home/user");
+  transport.create = async () => {
+    throw billing;
+  };
+  try {
+    const provider = new TransportWorkspaceProvider("boat", { label: "Boat" });
+    const metadata = { boat: { setupCommands: ["install-agent"] } } as never;
+    await expect(
+      provider.createWorkspace({
+        ...config(),
+        providerConnectionId: "conn-1",
+        imageProviderMetadata: metadata,
+      }),
+    ).rejects.toBe(billing);
+    // On GitTerm's account it stays a provisioning failure.
+    await expect(
+      provider.createWorkspace({ ...config(), imageProviderMetadata: metadata }),
+    ).rejects.toThrow("Boat couldn't start a machine. Boat needs a plan.");
+  } finally {
+    mocks[0]!.mockResolvedValue(fake as never);
+  }
+});
+
+test("every machine starts as itself on the user's own Boat or InstaBox account", () => {
+  for (const { providerOptions } of [...PROVIDER_MACHINES.boat!, ...PROVIDER_MACHINES.instabox!])
+    expect(userAccountMetadata(providerOptions)).toEqual(providerOptions);
+  // An admin's own template is in the deployment's account, so it is left out.
+  const custom: Record<string, unknown> = { template: "our-image", vcpus: 8 };
+  expect(userAccountMetadata(custom)).toEqual({ vcpus: 8 });
 });

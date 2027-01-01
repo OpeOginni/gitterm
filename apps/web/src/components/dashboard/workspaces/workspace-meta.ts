@@ -14,6 +14,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   boat: "/boat.svg",
   blaxel: "/blaxel.svg",
   boxd: "/boxd.svg",
+  instabox: "/instabox.svg",
   modal: "/modal.svg",
   namespace: "/namespace.svg",
   exedev: "/exe.png",
@@ -29,6 +30,10 @@ export const isSandbox = (workspace: Workspace) => workspace.image.agentType.key
 /** Pending workspaces are on their way to running, so filters and costs count them as running. */
 export const isLive = (workspace: Workspace) =>
   workspace.status === "running" || workspace.status === "pending";
+
+/** Why a stopped workspace stopped; null while it runs or after a manual pause or terminate. */
+export const stopReasonOf = (workspace: Workspace) =>
+  workspace.status === "paused" || workspace.status === "terminated" ? workspace.stopReason : null;
 
 export const STATUS: Record<string, { label: string; tone: Tone }> = {
   running: { label: "Running", tone: "ok" },
@@ -63,6 +68,7 @@ export function searchText(workspace: Workspace): string {
     workspace.name,
     workspace.subdomain,
     workspace.repositoryUrl,
+    workspace.metadata.gitterm_repo,
     workspace.repositoryBranch,
     workspace.image.agentType.name,
     workspace.cloudProvider?.name,

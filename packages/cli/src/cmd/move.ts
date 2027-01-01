@@ -5,9 +5,9 @@ import path from "node:path";
 import { assertProjectAllows, createGittermClient, DEFAULT_GITTERM_SERVER_URL } from "@gitterm/sdk";
 import { loadSandboxSettingsFile } from "@gitterm/sdk/sandbox";
 import chalk from "chalk";
-import { checkoutRoot, repositoryUrl } from "@gitterm/move/checkout/snapshot";
+import { checkoutRoot, git, repositoryUrl } from "@gitterm/move/checkout/snapshot";
 import { AGENTS, agentByKey, currentSession } from "@gitterm/move/agents/index";
-import { pairEnvironment, unpairEnvironment } from "@gitterm/move/agents/t3";
+import { openReturn, pairEnvironment, t3Binary, unpairEnvironment } from "@gitterm/move/agents/t3";
 import { moveToCloud, returnFromCloud } from "@gitterm/move/flows";
 import { gittermCloud } from "@gitterm/move/gitterm";
 import { localMachine } from "@gitterm/move/machine";
@@ -208,8 +208,8 @@ export async function runSetup(args: JsonArgs & { yes?: boolean }) {
       !sandboxSettings &&
       (await confirm(
         signedIn
-          ? "Run sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd) instead of your GitTerm plan?"
-          : "Set up sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd)?",
+          ? "Run sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, InstaBox) instead of your GitTerm plan?"
+          : "Set up sandboxes on your own provider account (E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, InstaBox)?",
       ))
     )
       await setUpOwnProvider();
@@ -243,6 +243,11 @@ function sessionToMove(args: { agent?: string; session?: string }) {
     const agent = agentByKey(args.agent ?? current?.agent.key ?? "");
     return { agent, ref: args.session, fromSession: current?.ref === args.session };
   }
+  // T3 Code also runs Pi and OpenCode, whose own session ids are then set too.
+  if (process.env.T3CODE_THREAD_ID)
+    throw new Error(
+      "T3 Code moves threads itself. Run `gitterm t3 link` for a cloud workspace, then choose Continue on another machine.",
+    );
   if (!current)
     throw new Error(
       "Run this from a supported agent's session, or pass --agent and --session. Supported: " +
@@ -259,6 +264,7 @@ export async function runMove(
     changes: boolean;
     provider?: string;
     connection?: string[];
+    defaultConnections?: boolean;
   },
 ) {
   const reporter = progressReporter(args.json);
@@ -270,6 +276,7 @@ export async function runMove(
         cloud: gittermCloud(createGittermClient(), {
           provider: args.provider,
           connections: args.connection,
+          defaultConnections: args.defaultConnections,
         }),
         local: localMachine(),
         agent,
@@ -283,7 +290,15 @@ export async function runMove(
     for (const [label, link] of Object.entries(result.links)) console.log(`${label}: ${link}`);
     console.log(`Workspace: ${result.workspaceId}`);
     for (const warning of result.warnings) console.log(chalk.yellow(`Warning: ${warning}`));
-    console.log(chalk.dim("Bring it back later with: gitterm return"));
+    if (agent.key === "opencode")
+      console.log(
+        "Type /cloud in the original OpenCode session to show the QR code. Scan it with the OpenCode app.",
+      );
+    console.log(
+      chalk.dim(
+        `Bring it back later with: ${fromSession && agent.insideReturn ? "/cloud-return" : "gitterm return"}`,
+      ),
+    );
   } catch (err) {
     reporter.stop();
     handleError(err, args.json);
@@ -333,7 +348,8 @@ export async function runReturn(
     reporter = progressReporter(args.json || args.detached);
     const agent = agentByKey(record.agent);
     const local = localMachine();
-    const inside = record.localRef === currentSession()?.ref;
+    // Asked of the record's own agent: one agent started from another has both their session ids.
+    const inside = record.localRef === agent.currentSession(process.env);
     if (inside && agent.insideReturn) throw new Error(agent.insideReturn);
 
     // Run from the session it returns to, it waits for the session's reply to end: a session
@@ -418,53 +434,150 @@ export async function runMoves(args: JsonArgs) {
   }
 }
 
-/** A T3 Code workspace linked to this machine's T3 Code, for `delegate_task`. */
+/**
+ * What `gitterm t3 link` links, checked before anything is created: T3 Code only moves a thread
+ * from a Git repository with a commit. `repo` false (`--no-repo`) is a workspace with no
+ * checkout; an explicit `--repo` is taken as given, since the thread may live in another folder
+ * than this one.
+ */
+export async function t3LinkSource(cwd: string, repo?: string | false) {
+  if (repo === false) return { repo: undefined, project: undefined };
+  if (repo)
+    return {
+      repo,
+      project: repo
+        .replace(/\/+$/, "")
+        .split(/[/:]/)
+        .pop()
+        ?.replace(/\.git$/, ""),
+    };
+  const root = await checkoutRoot(cwd).catch(() => undefined);
+  if (!root)
+    throw new Error(
+      `${cwd} is not a Git repository, so T3 Code can't move a thread from it. Nothing was created.\n  Run this in the folder of the thread you want to move, pass --repo <url>, or add --no-repo for a workspace with no checkout.`,
+    );
+  const committed = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]).then(
+    () => true,
+    () => false,
+  );
+  if (!committed)
+    throw new Error(
+      `${root} has no commits yet, so T3 Code can't move a thread from it. Nothing was created.\n  Commit once, then run this again: git commit --allow-empty -m "Initial commit"`,
+    );
+  // The main checkout's folder: T3 runs threads in worktrees named after the thread.
+  const common = (await git(root, ["rev-parse", "--git-common-dir"])).toString().trim();
+  return {
+    repo: await repositoryUrl(root),
+    project: path.basename(path.dirname(path.resolve(root, common))),
+  };
+}
+
+/** T3 Code's longest environment name. */
+const T3_NAME_LIMIT = 64;
+const T3_METADATA = { "t3.environment": "linked" };
+
+/**
+ * One name for the workspace, in the dashboard and in T3 Code's machine picker, numbered
+ * past the names already `taken`: "shop · GitTerm", then "shop · GitTerm · 2".
+ */
+export function t3EnvironmentName(project?: string, taken: string[] = []) {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? " · GitTerm" : ` · GitTerm · ${n}`;
+    const name = `${(project || "T3 Code").slice(0, T3_NAME_LIMIT - suffix.length)}${suffix}`;
+    if (!taken.includes(name)) return name;
+  }
+}
+
+/** Your running and paused T3 Code workspaces. */
+async function t3Workspaces(client: ReturnType<typeof createGittermClient>) {
+  const listed = await client.workspaces.list({
+    status: "active",
+    metadata: T3_METADATA,
+    limit: 100,
+  });
+  return listed.workspaces;
+}
+
+/**
+ * Rejects `gitterm t3 link` flags that would link the wrong thing. yargs takes `--repo` with
+ * no value as "" and a repeated flag as an array.
+ */
+function checkT3LinkFlags(args: { repo?: unknown; name?: unknown }) {
+  if (Array.isArray(args.repo)) throw new Error("Pass --repo <url> or --no-repo, once.");
+  if (args.repo === "") throw new Error("--repo needs a repository URL.");
+  if (Array.isArray(args.name)) throw new Error("Pass --name once.");
+  const name = typeof args.name === "string" ? args.name.trim() : undefined;
+  if (name === "") throw new Error("--name needs a name.");
+  if (name && name.length > T3_NAME_LIMIT)
+    throw new Error(`--name can be at most ${T3_NAME_LIMIT} characters for T3 Code.`);
+}
+
+/** A T3 Code workspace linked to this machine's T3 Code, for T3's own thread moves and `delegate_task`. */
 export async function runT3Link(
   args: JsonArgs & {
-    repo?: string;
+    repo?: string | false;
     ref?: string;
+    name?: string;
     access: string;
     provider?: string;
     connection?: string[];
+    defaultConnections?: boolean;
   },
 ) {
   const reporter = progressReporter(args.json);
   const client = createGittermClient();
-  const cloud = gittermCloud(client, { provider: args.provider, connections: args.connection });
+  const cloud = gittermCloud(client, {
+    provider: args.provider,
+    connections: args.connection,
+    defaultConnections: args.defaultConnections,
+  });
   let workspaceId: string | undefined;
   try {
-    let repo = args.repo;
-    let name = "T3 Code environment";
-    if (!repo) {
-      const root = await checkoutRoot(process.cwd()).catch(() => undefined);
-      repo = root ? await repositoryUrl(root) : undefined;
-      if (root) name = `${path.basename(root)} (T3 Code)`;
-    }
+    checkT3LinkFlags(args);
+    t3Binary();
+    const { repo, project } = await t3LinkSource(process.cwd(), args.repo);
+    const name =
+      args.name?.trim() ||
+      t3EnvironmentName(
+        project,
+        (await t3Workspaces(client)).map((workspace) => workspace.name ?? ""),
+      );
     reporter.progress("Creating the cloud workspace");
     workspaceId = await cloud.create({
       agent: "t3code",
       name,
       repo,
       branch: args.ref,
-      metadata: { "t3.environment": "linked" },
+      metadata: T3_METADATA,
       idempotencyKey: `t3-environment:${crypto.randomUUID()}`,
     });
     reporter.progress("Waiting for the workspace to start");
     const { url, directory } = await cloud.ready(workspaceId);
     reporter.progress("Linking it to your T3 Code");
     const linked = await pairEnvironment(cloud.machine(workspaceId), {
+      workspaceId,
       url,
       cwd: directory,
       access: args.access,
+      name,
     });
     reporter.stop();
     const result = { workspaceId, ...linked, url };
     if (args.json) return printJson(result);
-    success(`Linked a cloud workspace to your T3 Code${repo ? ` with ${repo}` : ""}.`);
-    console.log(`environmentId: ${result.environmentId}`);
-    console.log(`projectId:     ${result.projectId}`);
-    console.log(`workspaceId:   ${result.workspaceId}`);
-    console.log(chalk.dim(`Delete it when done: gitterm t3 unlink ${result.workspaceId}`));
+    const machine = chalk.bold(result.environmentName);
+    success("Cloud workspace ready");
+    console.log(
+      [
+        "",
+        `  Machine   ${machine}`,
+        "",
+        "  In T3 Code, right-click your thread and choose",
+        `  ${chalk.bold(`Continue on another machine → ${result.environmentName}`)}`,
+        "",
+        chalk.dim("  Move threads back here: gitterm t3 return"),
+        chalk.dim(`  Delete workspace: gitterm t3 unlink ${workspaceId}`),
+      ].join("\n"),
+    );
   } catch (err) {
     reporter.stop();
     if (workspaceId) await cloud.end(workspaceId, "delete").catch(() => {});
@@ -472,18 +585,128 @@ export async function runT3Link(
   }
 }
 
-export async function runT3Unlink(args: JsonArgs & { workspaceId: string; pause?: boolean }) {
+/** Asks which T3 Code workspace to act on. */
+async function chooseT3Workspace(verb: string) {
+  const workspaces = await t3Workspaces(createGittermClient());
+  if (!workspaces.length) throw new Error("You have no T3 Code workspaces.");
+  return workspaces[
+    await choose(
+      `Which machine do you want to ${verb}?`,
+      // Told apart by repository and age too (startedAt is set at creation).
+      workspaces.map((workspace) => {
+        const details = [
+          workspace.status,
+          workspace.repositoryUrl?.replace(/^https:\/\//, "") ?? "no checkout",
+          workspace.startedAt &&
+            `created ${new Date(workspace.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`,
+        ];
+        return `${workspace.name ?? workspace.id}  ${chalk.dim(details.filter(Boolean).join(" · "))}`;
+      }),
+    )
+  ]!;
+}
+
+/**
+ * Lets the workspace reach this machine's T3 Code until the user says their threads are back:
+ * T3's "Continue on another machine" there then lists this machine.
+ */
+async function bringBack(workspaceId: string, name: string) {
+  const cloud = gittermCloud(createGittermClient());
+  const spin = startSpinner("Opening a way back to this machine");
   try {
-    const client = createGittermClient();
-    const url = await client.workspaces.getRuntimeAccess(args.workspaceId).then(
-      (runtime) => runtime.url,
-      () => null,
+    await cloud.ready(workspaceId);
+    const way = await openReturn(cloud.machine(workspaceId), { label: name });
+    spin?.stop();
+    console.log(
+      [
+        "",
+        `  In T3 Code, right-click each thread on ${chalk.bold(name)} and choose`,
+        `  ${chalk.bold(`Continue on another machine → ${way.name}`)}`,
+        "",
+      ].join("\n"),
     );
-    if (url && !args.pause) await unpairEnvironment(url);
-    await gittermCloud(client).end(args.workspaceId, args.pause ? "pause" : "delete");
-    if (args.json)
-      return printJson({ workspaceId: args.workspaceId, ended: args.pause ? "paused" : "deleted" });
-    success(args.pause ? "Paused the workspace." : "Unlinked and deleted the workspace.");
+    // The workspace already reaches this machine another way: nothing to hold open.
+    if (way.existing)
+      return console.log(chalk.dim("  It uses the link the workspace already has."));
+    let done = false;
+    void way.closed.then(() => {
+      if (!done) warn("Lost the connection to the workspace. Run gitterm t3 return again.");
+    });
+    // Ctrl+C exits here; the relay then closes its port by itself.
+    while (!(await confirm("Done moving threads back?", true)));
+    done = true;
+    try {
+      await way.close();
+      success("Closed the way back.");
+    } catch (error) {
+      warn((error as Error).message);
+    }
+  } finally {
+    spin?.stop();
+  }
+}
+
+export async function runT3Return(args: { workspaceId?: string }) {
+  try {
+    if (!process.stdin.isTTY)
+      throw new Error("gitterm t3 return waits in a terminal while you move threads back.");
+    const picked = args.workspaceId
+      ? { id: args.workspaceId, name: undefined }
+      : await chooseT3Workspace("move threads back from");
+    await bringBack(picked.id, picked.name ?? picked.id);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function runT3Unlink(args: JsonArgs & { workspaceId?: string; pause?: boolean }) {
+  try {
+    if (!args.workspaceId && (args.json || !process.stdin.isTTY))
+      throw new Error("Name the workspace: gitterm t3 unlink <workspaceId>.");
+    const picked = args.workspaceId
+      ? undefined
+      : await chooseT3Workspace(args.pause ? "pause" : "unlink");
+    const workspaceId = args.workspaceId ?? picked!.id;
+    const client = createGittermClient();
+    const workspace = args.pause
+      ? undefined
+      : (picked ?? (await client.workspaces.get(workspaceId)));
+    const terminated = workspace?.status === "terminated";
+    const name = picked?.name ?? workspaceId;
+    const movedBack =
+      !terminated &&
+      !args.pause &&
+      !args.json &&
+      (await confirm(`Move threads on ${name} back to this machine first?`, true));
+    if (movedBack) await bringBack(workspaceId, name);
+    if (
+      !terminated &&
+      !args.pause &&
+      !args.json &&
+      process.stdin.isTTY &&
+      !(await confirm(`Delete ${name}? Work there that hasn't moved back is lost.`))
+    )
+      return console.log("Kept it.");
+    if (workspace) {
+      await unpairEnvironment(workspaceId, async () => {
+        if (!terminated) {
+          const runtime = await client.workspaces.getRuntimeAccess(workspaceId).catch((error) => {
+            if (!workspace.domain) throw error;
+          });
+          if (runtime?.url) return runtime.url;
+        }
+        if (workspace.domain) return `https://${workspace.domain}`;
+        throw new Error(`Cannot locate the T3 Code link for ${name}.`);
+      });
+    }
+    if (!terminated) await gittermCloud(client).end(workspaceId, args.pause ? "pause" : "delete");
+    if (args.json) return printJson({ workspaceId, ended: args.pause ? "paused" : "deleted" });
+    if (args.pause) return success("Paused the workspace.");
+    success(terminated ? "Removed the T3 Code link." : "Unlinked and deleted the workspace.");
+    // The T3 Code app keeps its own connection to the workspace, which only the app can remove.
+    console.log(
+      chalk.dim(`  If T3 Code still lists ${name} under Settings → Environments, remove it there.`),
+    );
   } catch (err) {
     handleError(err, args.json);
   }

@@ -46,6 +46,8 @@ export interface CloudProvider {
   machineProfiles?: MachineProfile[];
   awsAccessProfiles?: Array<{ id: string; name: string; description: string; roleArn: string }>;
   sshAccessSupport?: sshAccessSupport;
+  /** The user's own account on this provider, which runs and bills their workspaces here. */
+  account?: { status: "connected" | "needs_reauth"; label: string | null } | null;
 }
 
 export interface MachineProfile {
@@ -60,7 +62,19 @@ export interface MachineProfile {
   available?: boolean;
   /** Hourly price in millionths of a dollar; null when unpriced or without billing. */
   priceMicrosPerHour?: number | null;
+  os?: "linux" | "macos" | "windows";
 }
+
+/** InstaBox bills a Mac on the user's own account for at least 24 hours. */
+export const hasMacLease = (
+  provider: Pick<CloudProvider, "providerKey" | "account"> | null | undefined,
+  profile: Pick<MachineProfile, "os"> | null | undefined,
+) =>
+  provider?.providerKey === "instabox" &&
+  provider.account?.status === "connected" &&
+  profile?.os === "macos";
+
+export const MAC_LEASE_NOTE = "24h minimum Mac lease · billed by InstaBox.";
 
 /** "$0.120/h" from an hourly price in millionths of a dollar. */
 export function formatHourlyPrice(priceMicrosPerHour: number): string {
@@ -133,8 +147,10 @@ export const ICON_MAP: Record<string, string> = {
   boat: "/boat.svg",
   blaxel: "/blaxel.svg",
   boxd: "/boxd.svg",
+  instabox: "/instabox.svg",
   modal: "/modal.svg",
   namespace: "/namespace.svg",
+  computesdk: "/computesdk.svg",
   "exe.dev": "/exe.png",
   exedev: "/exe.png",
   gcp: "/google-cloud.svg",

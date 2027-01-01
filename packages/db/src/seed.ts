@@ -11,13 +11,19 @@ import {
 } from "./schema/cloud";
 import { modelProvider } from "./schema/model-credentials";
 import { providerType, providerConfigField } from "./schema/provider-config";
-import { GCP_CLOUD_PROVIDER, GCP_MACHINE_PROFILES, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { GCP_CLOUD_PROVIDER, PROVIDER_DEFINITIONS } from "@gitterm/schema";
+import { DEFAULT_MACHINE, E2B_SANDBOX_TEMPLATE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { MODEL_PROVIDERS } from "@gitterm/schema/model-providers";
 import { removeRetiredImageProviders, RETIRED_IMAGE_PROVIDERS } from "./seed-image-cleanup";
 import { RUNTIME_IMAGE_MAJOR } from "./runtime-image";
 import cliPackage from "../../cli/package.json" with { type: "json" };
-import { npmInstallCommand } from "@gitterm/schema/agent-install";
-import { PI_INSTALL_COMMAND } from "@gitterm/schema/pi";
+import {
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
+  npmInstallCommand,
+  runTogether,
+} from "@gitterm/schema/agent-install";
+import { piInstallCommand } from "@gitterm/schema/pi";
 
 /**
  * Seed data definitions
@@ -222,6 +228,26 @@ const seedCloudProviders: Array<{
     terminationSettlement: "immediate" as ProviderSettlement,
   },
   {
+    // Sandboxes only: the router has no pause, so an idle one is terminated, and no image runs an agent there.
+    name: "ComputeSDK",
+    providerKey: "computesdk",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: false,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
+  {
     name: "exe.dev",
     providerKey: "exedev",
     isEnabled: false,
@@ -243,6 +269,25 @@ const seedCloudProviders: Array<{
   {
     name: "boxd",
     providerKey: "boxd",
+    isEnabled: false,
+    isSandbox: true,
+    autoPersistent: true,
+    supportsRegions: false,
+    machineSelectionPolicy: { mode: "profiles" },
+    supportServerOnly: true,
+    sshAccessSupport: {
+      supported: false,
+      label: "Not supported",
+      description: "Workspaces on this provider do not offer SSH editor access.",
+    },
+    creationSettlement: "immediate" as ProviderSettlement,
+    stopSettlement: "immediate" as ProviderSettlement,
+    restartSettlement: "immediate" as ProviderSettlement,
+    terminationSettlement: "immediate" as ProviderSettlement,
+  },
+  {
+    name: "InstaBox",
+    providerKey: "instabox",
     isEnabled: false,
     isSandbox: true,
     autoPersistent: true,
@@ -316,10 +361,12 @@ const GITTERM_CLI = `'@gitterm/cli@<${cliMajor === 0 ? `0.${cliMinor + 1}` : cli
 /** Blaxel's Node image may not have git, which the checkout needs. */
 const BLAXEL_GIT = "command -v git >/dev/null || (apt-get update && apt-get install -y git)";
 const INSTALL_OPENCODE = npmInstallCommand(["@opencode/cli@2", GITTERM_CLI]);
+/** Pi's instructions name gitterm commands (workspace rename, ports), so it gets the CLI too. */
+const INSTALL_PI = piInstallCommand([GITTERM_CLI]);
 const INSTALL_T3CODE = npmInstallCommand([
   "t3",
-  "@anthropic-ai/claude-code",
-  "@openai/codex",
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
   "@opencode/cli@2",
   GITTERM_CLI,
 ]);
@@ -329,18 +376,17 @@ const INSTALL_T3CODE = npmInstallCommand([
  * per agent and size (built by the runtime release). An admin can set their own instead.
  */
 const E2B_TEMPLATE_OWNER = "brightoginni123";
-const SANDBOX_E2B_TEMPLATE = `${E2B_TEMPLATE_OWNER}/gitterm-sandbox:${RUNTIME_IMAGE_MAJOR}`;
 const SEEDED_E2B_TEMPLATE = /^brightoginni123\/gitterm-/;
 
 /**
- * The seed owns an image's provider settings, except the prebuilt an admin chose: a
- * `snapshot`, or an E2B `templateId` other than GitTerm's.
+ * Preserve images registered by compute:setup and admin-selected snapshots or E2B templates.
  */
-function keepPrebuilt(
+export function keepPrebuilt(
   existing: ImageProviderMetadata | null | undefined,
   seeded: ImageProviderMetadata,
 ): ImageProviderMetadata {
   const merged: Record<string, Record<string, unknown>> = { ...seeded } as never;
+  if (existing?.gitterm) merged.gitterm = existing.gitterm;
   for (const [provider, options] of Object.entries(existing ?? {})) {
     if (!options || typeof options !== "object") continue;
     const { snapshot, templateId } = options as { snapshot?: unknown; templateId?: unknown };
@@ -358,7 +404,7 @@ function keepPrebuilt(
 /** E2B-only 4 vCPU template, superseded by the `-sm`/`-lg` size templates. */
 const RETIRED_IMAGE_NAMES = ["gitterm-opencode-server-lg"];
 
-const seedImages = [
+export const seedImages = [
   {
     name: "gitterm-opencode",
     imageId: `opeoginni/gitterm-opencode:${RUNTIME_IMAGE_MAJOR}`,
@@ -408,8 +454,9 @@ const seedImages = [
       boat: {
         setupCommands: [INSTALL_OPENCODE],
       },
-      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_OPENCODE] },
+      blaxel: { setupCommands: [runTogether(BLAXEL_GIT, INSTALL_OPENCODE)] },
       boxd: { setupCommands: [INSTALL_OPENCODE] },
+      instabox: { setupCommands: [INSTALL_OPENCODE] },
       gcp: { setupCommands: [INSTALL_OPENCODE] },
     },
   },
@@ -445,8 +492,9 @@ const seedImages = [
       exedev: {
         setupCommands: [INSTALL_T3CODE],
       },
-      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_T3CODE] },
+      blaxel: { setupCommands: [runTogether(BLAXEL_GIT, INSTALL_T3CODE)] },
       boxd: { setupCommands: [INSTALL_T3CODE] },
+      instabox: { setupCommands: [INSTALL_T3CODE] },
       gcp: { setupCommands: [INSTALL_T3CODE] },
     },
   },
@@ -459,167 +507,22 @@ const seedImages = [
       daytona: {
         image: "node:24-bookworm",
         resources: { cpu: 2, memory: 4 },
-        setupCommands: [PI_INSTALL_COMMAND],
+        setupCommands: [INSTALL_PI],
       },
-      vercel: { runtime: "node24" as const, setupCommands: [PI_INSTALL_COMMAND], vcpus: 2 },
-      boat: { setupCommands: [PI_INSTALL_COMMAND] },
-      exedev: { image: "node:24-bookworm", setupCommands: [PI_INSTALL_COMMAND] },
-      blaxel: { setupCommands: [BLAXEL_GIT, PI_INSTALL_COMMAND] },
-      boxd: { setupCommands: [PI_INSTALL_COMMAND] },
+      vercel: { runtime: "node24" as const, setupCommands: [INSTALL_PI], vcpus: 2 },
+      boat: { setupCommands: [INSTALL_PI] },
+      exedev: { image: "node:24-bookworm", setupCommands: [INSTALL_PI] },
+      // One after the other: both use apt, which locks.
+      blaxel: { setupCommands: [BLAXEL_GIT, INSTALL_PI] },
+      boxd: { setupCommands: [INSTALL_PI] },
+      instabox: { setupCommands: [INSTALL_PI] },
       // The sandbox user can't install tmux there, so start from the Pi image that has it.
       gcp: {
         image: `opeoginni/gitterm-pi:${RUNTIME_IMAGE_MAJOR}`,
-        setupCommands: [PI_INSTALL_COMMAND],
+        setupCommands: [INSTALL_PI],
       },
     },
   },
-];
-
-/**
- * Each provider's machine sizes. `vcpus`/`memoryGb` must match what the provider
- * actually provisions for `providerOptions`: users see them, and managed free
- * plans are limited to a provider's smallest enabled size.
- */
-const seedMachineProfiles: Array<{
-  providerName: string;
-  key: string;
-  name: string;
-  vcpus: number;
-  memoryGb: number;
-  providerOptions: Record<string, unknown>;
-  isDefault: boolean;
-}> = [
-  ...GCP_MACHINE_PROFILES.map((profile) => ({ providerName: "Google Cloud", ...profile })),
-  // E2B fixes resources per template; build.ts builds each template at every size.
-  {
-    providerName: "E2B",
-    key: "small",
-    name: "Small",
-    vcpus: 2,
-    memoryGb: 4,
-    providerOptions: { templateSuffix: "-sm" },
-    isDefault: false,
-  },
-  {
-    providerName: "E2B",
-    key: "standard",
-    name: "Standard",
-    vcpus: 4,
-    memoryGb: 8,
-    providerOptions: {},
-    isDefault: true,
-  },
-  {
-    providerName: "E2B",
-    key: "large",
-    name: "Large",
-    vcpus: 8,
-    memoryGb: 8,
-    providerOptions: { templateSuffix: "-lg" },
-    isDefault: false,
-  },
-  {
-    providerName: "Boat",
-    key: "small",
-    name: "Small",
-    vcpus: 2,
-    memoryGb: 4,
-    providerOptions: { size: "small" },
-    isDefault: false,
-  },
-  {
-    providerName: "Boat",
-    key: "standard",
-    name: "Standard",
-    vcpus: 4,
-    memoryGb: 8,
-    providerOptions: { size: "default" },
-    isDefault: true,
-  },
-  {
-    providerName: "Boat",
-    key: "large",
-    name: "Large",
-    vcpus: 8,
-    memoryGb: 16,
-    providerOptions: { size: "large" },
-    isDefault: false,
-  },
-  ...(
-    [
-      ["small", "Small", 1, 2, false],
-      ["standard", "Standard", 2, 4, true],
-      ["large", "Large", 4, 8, false],
-    ] as const
-  ).flatMap(([key, name, cpu, memory, isDefault]) => [
-    {
-      providerName: "Daytona",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      // SSH workspaces use editorResources; keep them the same size.
-      providerOptions: { resources: { cpu, memory }, editorResources: { cpu, memory } },
-      isDefault,
-    },
-    {
-      providerName: "Vercel Sandbox",
-      key,
-      name,
-      vcpus: cpu,
-      // Vercel allocates 2 GB per vCPU.
-      memoryGb: cpu * 2,
-      providerOptions: { vcpus: cpu },
-      isDefault,
-    },
-    {
-      providerName: "exe.dev",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { cpu, memory: `${memory}GB`, disk: "20GB" },
-      isDefault,
-    },
-    {
-      providerName: "Blaxel",
-      key,
-      name,
-      // Blaxel gives one vCPU per 2 GB, and keeps the filesystem in that memory.
-      vcpus: cpu,
-      memoryGb: cpu * 2,
-      providerOptions: { memory: cpu * 2048 },
-      isDefault,
-    },
-    {
-      providerName: "Modal",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { cpu, memoryMiB: memory * 1024 },
-      isDefault,
-    },
-    {
-      providerName: "Namespace",
-      key,
-      name,
-      vcpus: cpu,
-      memoryGb: memory,
-      providerOptions: { vcpus: cpu, memoryMb: memory * 1024 },
-      isDefault,
-    },
-    {
-      providerName: "boxd",
-      key,
-      name,
-      // boxd pairs 4 GiB RAM per vCPU (1/4G, 2/8G, 4/16G, 8/32G).
-      vcpus: cpu,
-      memoryGb: cpu * 4,
-      providerOptions: { vcpu: cpu },
-      isDefault,
-    },
-  ]),
 ];
 
 const seedProviderTypes = PROVIDER_DEFINITIONS;
@@ -827,37 +730,31 @@ export async function seedDatabase(): Promise<void> {
   }
 
   console.log("[seed] Seeding machine profiles...");
-  for (const profile of seedMachineProfiles) {
-    const cloudProviderId = providerMap.get(profile.providerName);
-    if (!cloudProviderId) continue;
-    const profileValues = {
-      key: profile.key,
-      name: profile.name,
-      description: null,
-      vcpus: profile.vcpus,
-      memoryGb: profile.memoryGb,
-      providerOptions: profile.providerOptions,
-    };
-    const existing = await db.query.machineProfile.findFirst({
-      where: and(
-        eq(machineProfile.cloudProviderId, cloudProviderId),
-        eq(machineProfile.key, profile.key),
-      ),
-    });
-    if (existing) {
-      // Default and enablement are admin-owned; only refresh the size definition.
-      await db
-        .update(machineProfile)
-        .set({ ...profileValues, updatedAt: new Date() })
-        .where(eq(machineProfile.id, existing.id));
-    } else {
-      await db.insert(machineProfile).values({
-        ...profileValues,
-        cloudProviderId,
-        isDefault: profile.isDefault,
-        isEnabled: true,
-      });
-    }
+  for (const provider of seedCloudProviders) {
+    const cloudProviderId = providerMap.get(provider.name);
+    const machines = PROVIDER_MACHINES[provider.providerKey];
+    if (!cloudProviderId || !machines) continue;
+    const [hasDefault] = await db
+      .select({ id: machineProfile.id })
+      .from(machineProfile)
+      .where(
+        and(
+          eq(machineProfile.cloudProviderId, cloudProviderId),
+          eq(machineProfile.isDefault, true),
+        ),
+      )
+      .limit(1);
+    // Only adds what is missing: names, sizes, defaults and enablement are the admin's after that.
+    await db
+      .insert(machineProfile)
+      .values(
+        machines.map((machine) => ({
+          ...machine,
+          cloudProviderId,
+          isDefault: !hasDefault && machine.key === DEFAULT_MACHINE,
+        })),
+      )
+      .onConflictDoNothing();
   }
 
   // =========================================================================
@@ -1001,21 +898,21 @@ export async function seedDatabase(): Promise<void> {
   const sandboxTemplate = sandboxImage?.providerMetadata?.e2b?.templateId;
   if (
     sandboxImage &&
-    sandboxTemplate !== SANDBOX_E2B_TEMPLATE &&
+    sandboxTemplate !== E2B_SANDBOX_TEMPLATE &&
     /^(base|gitterm-sandbox|brightoginni123\/gitterm-sandbox(:.+)?)$/.test(sandboxTemplate ?? "")
   ) {
     await db
       .update(image)
       .set({
-        imageId: SANDBOX_E2B_TEMPLATE,
+        imageId: E2B_SANDBOX_TEMPLATE,
         providerMetadata: {
           ...sandboxImage.providerMetadata,
-          e2b: { ...sandboxImage.providerMetadata?.e2b, templateId: SANDBOX_E2B_TEMPLATE },
+          e2b: { ...sandboxImage.providerMetadata?.e2b, templateId: E2B_SANDBOX_TEMPLATE },
         },
         updatedAt: new Date(),
       })
       .where(eq(image.id, sandboxImage.id));
-    console.log(`[seed]   Pointed managed E2B sandboxes at "${SANDBOX_E2B_TEMPLATE}"`);
+    console.log(`[seed]   Pointed managed E2B sandboxes at "${E2B_SANDBOX_TEMPLATE}"`);
   }
 
   // =========================================================================

@@ -47,7 +47,15 @@ export function formatDate(value: Date | string): string {
   });
 }
 
-type ProviderLike = { isEnabled: boolean; providerConfig: { isEnabled: boolean } | null };
+type ProviderLike = {
+  isEnabled: boolean;
+  providerKey?: string;
+  providerConfig: {
+    config?: Record<string, unknown>;
+    /** Masked secrets; an empty preview means the secret isn't set. */
+    configPreviews?: Record<string, string>;
+  } | null;
+};
 
 /** Whether workspaces can start on a provider, and what to fix if not. */
 export function providerStatus(provider: ProviderLike): {
@@ -56,9 +64,15 @@ export function providerStatus(provider: ProviderLike): {
   label: string;
 } {
   if (!provider.isEnabled) return { state: "off", tone: "muted", label: "Off" };
-  if (!provider.providerConfig) return { state: "setup", tone: "warn", label: "No credentials" };
-  if (!provider.providerConfig.isEnabled)
-    return { state: "setup", tone: "warn", label: "Credentials off" };
+  const config = provider.providerConfig;
+  if (!config) return { state: "setup", tone: "warn", label: "No credentials" };
+  // Boat and InstaBox run on the deployment's API key or on users' own accounts (OAuth).
+  if (provider.providerKey === "boat" || provider.providerKey === "instabox") {
+    const hasApiKey = Boolean(config.configPreviews?.apiKey);
+    const hasOAuth = Boolean(String(config.config?.oauthClientId ?? "").trim());
+    if (hasOAuth) return { state: "ready", tone: "ok", label: "User accounts only" };
+    if (!hasApiKey) return { state: "setup", tone: "warn", label: "Needs setup" };
+  }
   return { state: "ready", tone: "ok", label: "Ready" };
 }
 

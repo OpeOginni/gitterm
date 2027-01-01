@@ -150,7 +150,6 @@ try {
     .returning();
   const compute = await getProviderConfigService().createProviderConfig({
     providerTypeId: kind!.id,
-    name: "smoke",
     config: { apiKey: "synthetic-compute-key", webhookSecret: "synthetic-webhook-secret" },
   });
   const encryption = getEncryptionService();

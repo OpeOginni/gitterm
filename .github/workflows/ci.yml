@@ -4,17 +4,21 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily, so a new agent release that breaks GitTerm shows up without a PR.
+  schedule:
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
     name: Lint, Format & Typecheck
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,10 +61,45 @@ jobs:
       - name: Typecheck
         run: bun run check-types
 
-  opencode:
-    name: OpenCode and T3 compatibility
+  database:
+    name: Database tests
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: gitterm_test
+          POSTGRES_PASSWORD: password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: &database postgresql://postgres:password@localhost:5432/gitterm_test
+      WORKSPACE_DATABASE_TEST_URL: *database
+      SANDBOX_DATABASE_TEST_URL: *database
+      BOT_DATABASE_TEST_URL: *database
+      BILLING_DATABASE_TEST_URL: *database
+      COMPUTE_ACCOUNTS_DATABASE_TEST_URL: *database
+      REDIS_URL: &redis redis://localhost:6379
+      REDIS_COORDINATION_TEST_URL: *redis
+      # The products the billing tests send in webhooks.
+      POLAR_STARTER_PRODUCT_ID: starter-product
+      POLAR_PRO_PRODUCT_ID: pro-product
+      POLAR_GROWTH_PRODUCT_ID: growth-product
+      POLAR_CREDITS_PRODUCT_ID: credits-product
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -69,23 +108,75 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Install matching OpenCode CLI
+      # The server writes the browser terminal's built page to workspaces.
+      - name: Build packages
+        run: bunx turbo -F @gitterm/cli -F @gitterm/opencode -F @gitterm/terminal build
+      - name: Migrate and seed
         run: |
-          VERSION=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
-          npm install --prefix "$RUNNER_TEMP/opencode" "@opencode/cli@$VERSION" --no-audit --fund=false
-      # The smoke imports the OpenCode plugin, which resolves @gitterm/sdk and @gitterm/move from their built dist.
-      - name: Build SDK and move flows
-        run: bunx turbo -F @gitterm/sdk -F @gitterm/move build
+          bun packages/db/src/migrate-cli.ts --prod
+          bun packages/db/src/seed-cli.ts --prod
+      # Every test file that needs one of the databases above; the others run in `checks`.
+      - name: Test
+        # Isolated, because some files set what the server reads when it loads, and Bun's file order varies.
+        run: bun test --isolate $(git grep -l '_TEST_URL' -- 'packages/*.test.ts')
+
+  agents:
+    # Pinned: the versions GitTerm ships. Latest: each agent's newest release, to warn early.
+    name: Agent compatibility (${{ matrix.channel }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [pinned, latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - name: Install agents
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          if [ "$CHANNEL" = latest ]; then
+            OPENCODE=latest T3=latest
+            echo "PI_SMOKE_PACKAGE=@earendil-works/pi-coding-agent@latest" >> "$GITHUB_ENV"
+            echo "OPENCODE_SMOKE_ANY_VERSION=1" >> "$GITHUB_ENV"
+          else
+            OPENCODE=$(bun -p 'require("./packages/agent-runtime/package.json").dependencies["@opencode/client"]')
+            T3=0.1.18
+          fi
+          mkdir -p "$RUNNER_TEMP/agents"
+          echo '{"allowScripts":{"@opencode/cli":true}}' > "$RUNNER_TEMP/agents/package.json"
+          npm install --prefix "$RUNNER_TEMP/agents" "@opencode/cli@$OPENCODE" "t3@$T3" --no-audit --fund=false
+          echo "Agents ($CHANNEL): OpenCode $("$RUNNER_TEMP/agents/node_modules/.bin/opencode" --version), $("$RUNNER_TEMP/agents/node_modules/.bin/t3" --version)" >> "$GITHUB_STEP_SUMMARY"
+      # The smokes import the OpenCode plugin and the move flows, which resolve built packages;
+      # the Pi workspace writes the browser terminal's built page.
+      - name: Build packages
+        run: bunx turbo -F @gitterm/sdk -F @gitterm/move -F @gitterm/agent-runtime -F @gitterm/terminal build
       - name: Test real OpenCode server
+        if: ${{ !cancelled() }}
         run: bun run test:opencode
         env:
-          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/opencode/node_modules/.bin/opencode
+          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/opencode
           OPENCODE_SMOKE_ROOT: ${{ runner.temp }}
-      - name: Install T3
-        run: npm install --prefix "$RUNNER_TEMP/t3code" t3@0.1.4 --no-audit --fund=false
       - name: Test T3 with OpenCode V2
+        if: ${{ !cancelled() }}
         run: bun scripts/t3code-smoke.ts
         env:
-          T3_SMOKE_BINARY: ${{ runner.temp }}/t3code/node_modules/.bin/t3
-          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/opencode/node_modules/.bin/opencode
+          T3_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/t3
+          OPENCODE_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/opencode
           T3_SMOKE_ROOT: ${{ runner.temp }}
+      - name: Test T3 Code moving threads to a linked workspace
+        if: ${{ !cancelled() }}
+        run: bun scripts/t3-cloud-smoke.ts
+        env:
+          T3_SMOKE_BINARY: ${{ runner.temp }}/agents/node_modules/.bin/t3
+      - name: Test a Pi workspace in Docker
+        if: ${{ !cancelled() }}
+        run: bun test packages/move/src/agents/pi.docker.test.ts
+        env:
+          GITTERM_SANDBOX_DOCKER_TESTS: "1"

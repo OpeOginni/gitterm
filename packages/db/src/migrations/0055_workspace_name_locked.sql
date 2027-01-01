@@ -1,0 +1,1 @@
+ALTER TABLE "workspace" ADD COLUMN "name_locked" boolean DEFAULT false NOT NULL;

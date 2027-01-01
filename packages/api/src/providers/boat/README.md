@@ -23,7 +23,7 @@ Each agent image enabled for Boat needs `providerMetadata.boat`:
 }
 ```
 
-Available sizes are `small`, `default`, and `large`. The seeded OpenCode Server and T3Code agents run their `setupCommands` after the Box is ready and before GitTerm starts the agent server. This is intentionally blocking: the workspace is not marked ready until its selected agent is installed.
+Available sizes are `small`, `default`, `large`, and `xlarge`. The seeded OpenCode Server and T3Code agents run their `setupCommands` after the Box is ready and before GitTerm starts the agent server. This is intentionally blocking: the workspace is not marked ready until its selected agent is installed.
 
 Boat also offers a per-Box `setup-file`, but it runs in the background and does not delay readiness. GitTerm uses its API command flow instead because agent installation must finish before the server starts. Setup commands may run for up to 600 seconds, which accommodates first-time npm installs.
 

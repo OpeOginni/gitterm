@@ -1,4 +1,13 @@
-import { pgTable, text, timestamp, uuid, boolean, pgEnum, jsonb } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  boolean,
+  pgEnum,
+  jsonb,
+  primaryKey,
+} from "drizzle-orm/pg-core";
 import type { JsonWebKey } from "node:crypto";
 import { user } from "./auth";
 import { relations } from "drizzle-orm";
@@ -20,6 +29,22 @@ export const googleCloudIntegration = pgTable("google_cloud_integration", {
   connectedAt: timestamp("connected_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/**
+ * Connections a user adds to every new workspace unless the request opts out. `connectionId` is
+ * a connection id from `integrations.connections.list`; a removed connection's row is ignored.
+ */
+export const defaultConnection = pgTable(
+  "default_connection",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.connectionId] })],
+);
 
 /** Deployment-wide integration policy. Missing rows are disabled, not implicitly enabled. */
 export const integrationSettings = pgTable("integration_settings", {

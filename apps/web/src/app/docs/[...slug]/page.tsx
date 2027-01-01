@@ -1,3 +1,4 @@
+import { pageMetadata } from "@/lib/site/metadata";
 import type { Metadata } from "next";
 import type { Route } from "next";
 import Link from "next/link";
@@ -20,15 +21,12 @@ type Props = { params: Promise<{ slug: string[] }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const page = getPage((await params).slug.join("/"));
   if (!page) return {};
-  return {
+  return pageMetadata({
     title: `${page.title} · Gitterm docs`,
-    description: page.description,
-    alternates: {
-      canonical: `/docs/${page.slug}`,
-      types: { "text/markdown": `/docs/${page.slug}.md` },
-    },
-    openGraph: { title: page.title, description: page.description, url: `/docs/${page.slug}` },
-  };
+    description: page.description ?? "",
+    path: `/docs/${page.slug}`,
+    alternates: { "text/markdown": `/docs/${page.slug}.md` },
+  });
 }
 
 const ACTION =
@@ -42,7 +40,7 @@ export default async function DocPage({ params }: Props) {
 
   return (
     <div className="min-[1180px]:grid min-[1180px]:grid-cols-[minmax(0,1fr)_200px] min-[1180px]:gap-12 min-[1360px]:gap-16">
-      <article className="max-w-[740px] min-w-0 pt-8 pb-16 lg:pt-12 min-[1180px]:mx-auto min-[1180px]:w-full">
+      <article className="max-w-[1080px] min-w-0 pt-8 pb-16 lg:pt-12 min-[1180px]:mx-auto min-[1180px]:w-full">
         <header className="mb-10 border-b border-line pb-8">
           <h1 className="m-0 text-[clamp(2rem,3.4vw,2.6rem)] leading-[1.1] font-display font-medium tracking-[-0.025em] text-balance text-fg">
             {page.title}

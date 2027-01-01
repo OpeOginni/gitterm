@@ -26,7 +26,8 @@ installed, it offers to update it.
 - **OpenCode:** installs the `@gitterm/opencode` plugin: `sandbox_*` tools, and `/cloud` and
   `/cloud-return`.
 - **Pi:** installs GitTerm's Pi extension, with the same tools and commands.
-- **T3 Code:** turns on linked environments, so a moved thread opens from your T3 Code.
+- **T3 Code:** nothing to install. T3 Code moves threads itself; `gitterm t3 link` gives it a
+  cloud workspace to move to.
 - **Every agent that reads skills** (Claude Code, Codex, ...): the `gitterm-cloud` skill, so you
   can ask the agent to move its session to the cloud, and the `gitterm-sandbox` skill, so it
   runs builds and tests in a sandbox with `gitterm sandbox`.
@@ -81,15 +82,16 @@ variables:
 ```bash
 gitterm sandbox account                     # selected account, provider, who is charged
 gitterm sandbox create --lifetime 30
-gitterm sandbox list                        # live sandboxes for the account
+gitterm sandbox list                        # live sandboxes for the account, with their repo
 gitterm sandbox sync <id>                   # current checkout, including uncommitted changes
 gitterm sandbox exec <id> "npm test" --wait 300
 gitterm sandbox job <id> <jobId> --offset 0 --limit 65536
 gitterm sandbox cancel <id> <jobId>
-gitterm sandbox preview <id> 3000 --command "npm run dev" --serve
+gitterm sandbox preview <id> 3000 --command "npm run dev" --name "Web app" --serve
 gitterm sandbox artifact <id> <jobId> dist/app.tar.gz
 gitterm sandbox apply <id> <localPath> dist/app.tar.gz  # checked against that job's snapshot
 gitterm sandbox resume <id>                # managed sandboxes paused for inactivity
+gitterm sandbox rename <id> "run e2e tests" # GitTerm accounts only
 gitterm sandbox destroy <id>
 ```
 
@@ -152,6 +154,8 @@ gitterm auth status
 | `gitterm move [message]`                                                             | Move this session to the cloud    |
 | `gitterm return [workspaceId]`                                                       | Bring a moved session back        |
 | `gitterm moves`                                                                      | List sessions in the cloud        |
+| `gitterm t3 link [--repo <url> \| --no-repo] [--name <name>]`                        | Link a T3 Code workspace          |
+| `gitterm t3 unlink [workspaceId]`                                                    | Unlink and delete it              |
 | `gitterm login [--server <url>]`                                                     | Sign in via device-code flow      |
 | `gitterm logout`                                                                     | Clear saved credentials           |
 | `gitterm auth status [--json]`                                                       | Show the logged-in account        |
@@ -187,6 +191,7 @@ images. When those credentials are present, the CLI switches to a restricted com
 
 ```bash
 gitterm workspace info
+gitterm workspace rename "fix login redirect"   # unless you named it
 gitterm ports list
 gitterm ports open 3000 --name app
 gitterm ports open 8080 --name api --public

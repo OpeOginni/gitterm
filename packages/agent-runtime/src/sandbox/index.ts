@@ -1,22 +1,29 @@
 import { createBlaxelSandboxTransport } from "./blaxel";
 import { createBoatSandboxTransport } from "./boat";
 import { createBoxdSandboxTransport } from "./boxd";
+import { createComputeSdkSandboxTransport } from "./computesdk-router";
 import { createDaytonaSandboxTransport } from "./daytona";
 import { createE2BSandboxTransport } from "./e2b";
 import { createExeDevSandboxTransport } from "./exedev";
+import { createInstaboxSandboxTransport } from "./instabox";
 import { createModalSandboxTransport } from "./modal";
 import { createNamespaceSandboxTransport } from "./namespace";
 import { createRailwaySandboxTransport } from "./railway";
-import type { SandboxTransport } from "./types";
+import type { RefreshableSandboxAuth, SandboxTransport } from "./types";
 import { createVercelSandboxTransport } from "./vercel";
 
+export * from "./oom";
 export * from "./types";
+export * from "./webhooks";
 
 /** Settings for providers usable with a caller-owned credential. AWS is managed-only. */
 export type SandboxTransportConfig =
   | { provider: "e2b"; apiKey: string; template?: string; snapshot?: string }
   | {
       provider: "daytona";
+      macModel?: string;
+      windows?: string;
+      gpu?: string;
       apiKey: string;
       target?: "us" | "eu";
       snapshot?: string;
@@ -28,11 +35,17 @@ export type SandboxTransportConfig =
       apiKey: string;
       teamId: string;
       projectId: string;
-      runtime?: "node24" | "node22" | "python3.13";
+      runtime?: "node26" | "node24" | "node22" | "python3.13";
       vcpus?: number;
       snapshot?: string;
     }
-  | { provider: "boat"; apiKey: string; size?: "small" | "default" | "large"; snapshot?: string }
+  | (RefreshableSandboxAuth & {
+      provider: "boat";
+      /** Boat organization id, sent as `X-Boat-Org`. */
+      org?: string;
+      size?: "small" | "default" | "large" | "xlarge";
+      snapshot?: string;
+    })
   | {
       provider: "exedev";
       apiKey: string;
@@ -51,6 +64,7 @@ export type SandboxTransportConfig =
     }
   | {
       provider: "modal";
+      windows?: boolean;
       tokenId: string;
       /** The token secret. */
       apiKey: string;
@@ -88,6 +102,26 @@ export type SandboxTransportConfig =
       snapshot?: string;
       vcpu?: number;
       memory?: string;
+    }
+  | (RefreshableSandboxAuth & {
+      provider: "instabox";
+      orgId?: string;
+      baseURL?: string;
+      template?: string;
+      snapshot?: string;
+      vcpus?: number;
+      memMiB?: number;
+      gpu?: string;
+      windows?: boolean;
+      macOS?: boolean;
+      acceptMinimumLease?: boolean;
+    })
+  | {
+      provider: "computesdk";
+      apiKey: string;
+      providerOrder?: string[];
+      image?: string;
+      size?: string;
     };
 
 export function createSandboxTransport(config: SandboxTransportConfig): SandboxTransport {
@@ -112,5 +146,9 @@ export function createSandboxTransport(config: SandboxTransportConfig): SandboxT
       return createNamespaceSandboxTransport(config);
     case "boxd":
       return createBoxdSandboxTransport(config);
+    case "instabox":
+      return createInstaboxSandboxTransport(config);
+    case "computesdk":
+      return createComputeSdkSandboxTransport(config);
   }
 }

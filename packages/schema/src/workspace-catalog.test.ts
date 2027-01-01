@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   parseProviderMachineOptions,
+  PROVIDER_KEYS,
   providerKeySchema,
+  supportsWorkload,
   workspaceProviderSelectionSchema,
 } from "./workspace-catalog";
 
@@ -51,5 +53,51 @@ describe("workspace catalog schemas", () => {
     expect(() =>
       workspaceProviderSelectionSchema.parse({ type: "e2b", region: "us-east-1" }),
     ).toThrow();
+  });
+});
+
+describe("provider workloads", () => {
+  test("providers without pause run sandboxes only; every other provider runs both", () => {
+    const sandboxesOnly = PROVIDER_KEYS.filter((key) => !supportsWorkload(key, "workspace"));
+    expect(sandboxesOnly.toSorted()).toEqual(["computesdk", "modal", "namespace", "railway"]);
+    for (const key of PROVIDER_KEYS) expect(supportsWorkload(key, "sandbox")).toBe(true);
+  });
+
+  test("an unknown provider runs nothing", () => {
+    expect(supportsWorkload("local", "workspace")).toBe(false);
+    expect(supportsWorkload("nope", "sandbox")).toBe(false);
+  });
+
+  test("InstaBox runs sandboxes and workspaces; macOS machines have a fixed size", () => {
+    expect(supportsWorkload("instabox", "workspace")).toBe(true);
+    expect(supportsWorkload("instabox", "sandbox")).toBe(true);
+    expect(workspaceProviderSelectionSchema.parse({ type: "instabox" })).toEqual({
+      type: "instabox",
+    });
+    expect(parseProviderMachineOptions("instabox", { vcpus: 8, memMiB: 16384 })).toEqual({
+      vcpus: 8,
+      memMiB: 16384,
+    });
+    expect(parseProviderMachineOptions("instabox", { gpu: "l4:2" })).toEqual({ gpu: "l4:2" });
+    expect(parseProviderMachineOptions("instabox", { macOS: true })).toEqual({ macOS: true });
+    expect(parseProviderMachineOptions("instabox", { macOS: true, template: "macos" })).toEqual({
+      macOS: true,
+      template: "macos",
+    });
+    for (const extra of [{ vcpus: 4 }, { memMiB: 8192 }, { gpu: "l4" }, { template: "ubuntu" }])
+      expect(() => parseProviderMachineOptions("instabox", { macOS: true, ...extra })).toThrow();
+    // The Mac template without macOS would skip the Mac paths and the lease opt-in.
+    expect(() => parseProviderMachineOptions("instabox", { template: "macos" })).toThrow();
+    expect(() => parseProviderMachineOptions("instabox", { vcpus: 0 })).toThrow();
+    expect(() => parseProviderMachineOptions("instabox", { acceptMinimumLease: true })).toThrow();
+  });
+
+  test("ComputeSDK machines take a router size or raw resources, not both", () => {
+    expect(parseProviderMachineOptions("computesdk", { size: "large" })).toEqual({ size: "large" });
+    expect(parseProviderMachineOptions("computesdk", { cpus: 2, memoryMb: 4096 })).toEqual({
+      cpus: 2,
+      memoryMb: 4096,
+    });
+    expect(() => parseProviderMachineOptions("computesdk", { size: "small", cpus: 2 })).toThrow();
   });
 });

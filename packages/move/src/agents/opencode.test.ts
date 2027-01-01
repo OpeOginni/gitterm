@@ -1,11 +1,21 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { moveToCloud, returnFromCloud, type Cloud } from "../flows.js";
 import { loadRecords } from "../records.js";
+import { MOVED_ENTRY } from "./opencode-session.js";
 import type { ExportedSession } from "./types.js";
 import { opencodeAgent, opencodeMachine } from "./opencode.js";
 
@@ -166,6 +176,14 @@ test.skipIf(!withOpencode)(
       password: cloud.password,
     });
     // GitTerm's checkout transfer works through OpenCode alone.
+    const stage = path.join(cloud.repo, ".gitterm-handoff-abc");
+    mkdirSync(stage, { mode: 0o700 });
+    const file = path.join(stage, "snapshot.bin");
+    writeFileSync(file, "", { mode: 0o600 });
+    const data = randomBytes(1024 * 1024);
+    await remote.writeFile(file, data);
+    expect(readFileSync(file).equals(data)).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
     await remote.writeFile(path.join(cloud.repo, "probe.bin"), Buffer.from("through opencode"));
     expect((await remote.readFile(path.join(cloud.repo, "probe.bin"))).toString()).toBe(
       "through opencode",
@@ -205,13 +223,30 @@ test.skipIf(!withOpencode)(
   120_000,
 );
 
-test.skipIf(!withOpencode)(
-  "a session goes to a workspace and comes back with what was done there",
-  async () => {
-    const local = await serve("from", 47943);
-    const cloud = await serve("to", 47944);
+/** Counts the turns that start on a server from now on. */
+async function countTurns(client: OpenCodeClient, signal: AbortSignal) {
+  const turns = { started: 0 };
+  const stream = client.event.subscribe({ types: ["session.execution.started"], signal });
+  const events = stream[Symbol.asyncIterator]();
+  // The server's first event says the subscription is open.
+  await events.next();
+  void (async () => {
+    while (!(await events.next()).done) turns.started++;
+  })().catch(() => {});
+  return turns;
+}
+
+test.skipIf(!withOpencode).each([
+  { name: "starting there", waitForPrompt: undefined, ports: [47943, 47944] as const },
+  { name: "waiting for a prompt there", waitForPrompt: true, ports: [47946, 47947] as const },
+])(
+  "a session goes to a workspace, $name, and comes back with what was done there",
+  async ({ waitForPrompt, ports }) => {
+    const local = await serve(`from-${ports[0]}`, ports[0]);
+    const cloud = await serve(`to-${ports[1]}`, ports[1]);
+    const listening = new AbortController();
     const home = process.env.HOME;
-    process.env.HOME = path.join(root, "home");
+    process.env.HOME = path.join(root, `home-${ports[0]}`);
     const git = (cwd: string, ...args: string[]) =>
       spawnSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
         cwd,
@@ -253,18 +288,46 @@ test.skipIf(!withOpencode)(
       const there = opencodeAgent.session(
         opencodeAgent.remote!({ ...cloud, directory: cloud.repo }),
       );
-      // The notice starts a turn, which waits for a model the test has none of: stop it.
+      // By default the notice starts a turn, which waits for a model the test has none of: stop it.
       const atRest = () => there.stop!({ ref: session.id });
 
+      const turns = await countTurns(cloud.client, listening.signal);
       const moved = await moveToCloud(deps, {
         ref: session.id,
         changes: true,
         fromSession: false,
+        waitForPrompt,
       });
       expect(moved.workspaceId).toBe("ws-1");
       expect(readFileSync(path.join(cloud.repo, "a.txt"), "utf8")).toBe("uncommitted\n");
       expect(git(cloud.repo, "log", "--format=%s")).toBe("one");
-      await atRest();
+      const ran = await atRest();
+      expect(ran).toBe(!waitForPrompt);
+      expect(turns.started > 0).toBe(!waitForPrompt);
+      const entries = await cloud.client.experimental.session.instructions.entry.list({
+        sessionID: session.id,
+      });
+      const entry = entries.find((item) => item.key === MOVED_ENTRY);
+      expect(entry?.value).toContain(`The working directory is now ${cloud.repo}.`);
+      if (waitForPrompt) {
+        expect(await there.status({ ref: session.id })).toEqual({ busy: false });
+        // The only input is the notice, which rides along with the user's first prompt.
+        const inbox = await cloud.client.session.inbox.list({ sessionID: session.id });
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]).toMatchObject({
+          type: "synthetic",
+          payload: { metadata: { source: "gitterm" } },
+        });
+        expect(JSON.stringify([entries, inbox])).not.toContain("Continue the task");
+        await cloud.client.session.prompt({ sessionID: session.id, text: "from my phone" });
+        await atRest();
+        const { payload } = await there.export({ ref: session.id });
+        const messages = payload.messages as Array<{ type: string; text?: string }>;
+        expect(messages.slice(0, 2)).toMatchObject([
+          { type: "synthetic", text: expect.stringContaining("<session-moved") },
+          { type: "user", text: "from my phone" },
+        ]);
+      }
 
       // Work done in the cloud.
       writeFileSync(path.join(cloud.repo, "b.txt"), "from the cloud\n");
@@ -278,6 +341,7 @@ test.skipIf(!withOpencode)(
       expect(ends).toEqual(["delete"]);
       expect((await loadRecords())[0]?.returnedAt).toBeString();
     } finally {
+      listening.abort();
       process.env.HOME = home;
     }
   },

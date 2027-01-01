@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { and, db, eq, sql } from "@gitterm/db";
 import { user } from "@gitterm/db/schema/auth";
@@ -319,9 +319,15 @@ describe("billing analytics", () => {
   integration("records pay-as-you-go and cap changes with previous values", async () => {
     const userId = await createUser();
     await syncSubscription(subscription(userId));
-    await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 500 });
-    await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 2000 });
-    await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 2000 }); // no change
+    // Changes in the same millisecond are still separate changes.
+    setSystemTime(new Date());
+    try {
+      await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 500 });
+      await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 2000 });
+      await billing.updateSettings(userId, { payAsYouGo: true, spendCapCents: 2000 }); // no change
+    } finally {
+      setSystemTime();
+    }
     const events = await db
       .select()
       .from(billingAccountEvent)
@@ -331,7 +337,7 @@ describe("billing analytics", () => {
           eq(billingAccountEvent.eventType, "payg_changed"),
         ),
       )
-      .orderBy(billingAccountEvent.recordedAt);
+      .orderBy(billingAccountEvent.spendCapCents);
     expect(events.map((event) => [event.previousSpendCapCents, event.spendCapCents])).toEqual([
       [null, 500],
       [500, 2000],

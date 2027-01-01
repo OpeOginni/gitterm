@@ -1,6 +1,17 @@
 import env from "@gitterm/env/server";
-import type { SandboxProviderKey, SandboxTransport } from "@gitterm/agent-runtime/sandbox/types";
 import {
+  CLAUDE_CODE_PACKAGE,
+  CODEX_PACKAGE,
+  npmInstallCommand,
+} from "@gitterm/schema/agent-install";
+import { TRPCError } from "@trpc/server";
+import {
+  SandboxProviderError,
+  type SandboxProviderKey,
+  type SandboxTransport,
+} from "@gitterm/agent-runtime/sandbox/types";
+import {
+  cloneCommand,
   provisionWorkspace,
   WorkspaceSetupError,
   type WorkspacePlan,
@@ -27,10 +38,22 @@ import type {
 import {
   managedSandboxTransport,
   parseSandboxHandle,
+  providerConnectionIdForHandle,
   sandboxHandle,
 } from "../service/sandbox-transport";
 import { getWorkspaceIdleTimeoutMs } from "../service/workspace-timeouts";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
+
+/** Native Daytona machines skip the Linux image, so the agent is installed at setup. */
+function nativeAgentInstall(windows: boolean, image: string | undefined) {
+  const packages = image?.includes("t3code")
+    ? ["t3", CLAUDE_CODE_PACKAGE, CODEX_PACKAGE, "@opencode/cli@2", "@gitterm/cli"]
+    : ["@opencode/cli@2", "@gitterm/cli"];
+  // Windows npm needs a Windows path; Node comes with the Cygwin setup.
+  return windows
+    ? `npm install -g --prefix "$(cygpath -w "$HOME/.local")" --no-audit --fund=false ${packages.join(" ")}`
+    : npmInstallCommand(packages);
+}
 
 const DEFAULT_AGENT_SERVE = {
   command: "opencode serve --hostname 0.0.0.0 --port 4096",
@@ -56,8 +79,6 @@ const ENTRYPOINT_ONLY_ENV = new Set([
   "WORKSPACE_SETUP_COMMAND_BASE64",
   "WORKSPACE_TOOLING_MANIFEST_BASE64",
 ]);
-
-const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
 
 /** Uses `$GITHUB_APP_TOKEN` from the workspace's env, which GitTerm renews. */
 const GITHUB_APP_CREDENTIAL_HELPER = `git config --global credential.helper '!f() { [ "$1" = get ] || exit 0; printf "%s\\n" "protocol=https" "host=github.com" "username=x-access-token" "password=$GITHUB_APP_TOKEN"; }; f'`;
@@ -95,8 +116,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     private readonly options: TransportWorkspaceOptions,
   ) {}
 
-  private transport(): Promise<SandboxTransport> {
-    return managedSandboxTransport(this.name, this.options.cloudProviderId);
+  private transport(providerConnectionId?: string | null): Promise<SandboxTransport> {
+    return managedSandboxTransport(this.name, this.options.cloudProviderId, providerConnectionId);
   }
 
   private getDomain(subdomain: string): string {
@@ -138,21 +159,34 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       sshTemplateId: _ssh,
       editorResources: _editor,
       ...profile
-    } = metadata;
+    } = config.providerConnectionId ? userAccountMetadata(metadata) : metadata;
     const machine = Object.keys(profile).length ? profile : defaultMachine;
+    if (
+      this.name === "instabox" &&
+      (machine?.windows === true || machine?.template === "windows" || template === "windows")
+    )
+      throw new Error("InstaBox Windows is supported for sandboxes only right now.");
+    const native = this.name === "daytona" && (machine?.macModel || machine?.windows);
+    if (native && (config.snapshot || snapshot))
+      throw new Error(
+        "A Linux snapshot cannot start a native Daytona workspace. Choose a clean machine.",
+      );
     const repo = spec?.repo;
     const ref = repo?.checkoutRef || repo?.branch;
-    const transport = await this.transport();
+    const transport = await this.transport(config.providerConnectionId);
 
     const plan: WorkspacePlan = {
       create: {
         labels: { gitterm_workspace: config.workspaceId },
-        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId),
+        timeoutMs: await getWorkspaceIdleTimeoutMs(config.userId, {
+          providerConnectionId: config.providerConnectionId,
+        }),
         onTimeout: "pause",
-        // boxd private proxies require `Authorization: Bearer`, which collides with OpenCode/Pi's
-        // Basic auth and expires after 24h; agent workspaces rely on their own credential behind Caddy.
-        ...(this.name === "boxd" ? { publicPreviews: true } : {}),
-        template: image ?? template ?? templateId,
+        // boxd and InstaBox private proxies require `Authorization: Bearer`, which collides with
+        // OpenCode/Pi's Basic auth; agent workspaces rely on their own credential behind Caddy.
+        // Only the agent port is public: ports the user exposes stay private upstream.
+        ...(this.name === "boxd" || this.name === "instabox" ? { publicPreviews: true } : {}),
+        template: native ? undefined : (image ?? template ?? templateId),
         ...(machine ? { machine } : {}),
         env: Object.fromEntries(
           Object.entries({ ...spec?.agent.env, ...config.environmentVariables }).filter(
@@ -163,9 +197,21 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         ...((config.snapshot ?? snapshot) ? { snapshot: config.snapshot ?? snapshot } : {}),
       },
       // A prebuilt snapshot or E2B template already has the agent.
-      setupCommands: snapshot || templateId ? [] : setupCommands,
+      setupCommands: native
+        ? (setupCommands ?? [nativeAgentInstall(Boolean(machine?.windows), image)])
+        : snapshot || templateId
+          ? []
+          : setupCommands,
       name: repo?.name ?? "workspace",
-      ...(repo ? { checkout: checkout(repo, ref, config.snapshot) } : {}),
+      ...(repo
+        ? {
+            checkout: {
+              ...checkout(repo, ref, config.snapshot),
+              // A snapshot's disk may hold symlinks from the agent's folders into the checkout.
+              filesDuringClone: !(config.snapshot ?? snapshot),
+            },
+          }
+        : {}),
       files: spec?.agent.files ?? [],
       beforeAgent: spec?.beforeAgentCommand,
       accessCredentialCommand: spec?.agent.serve?.accessCredentialCommand,
@@ -173,6 +219,8 @@ export class TransportWorkspaceProvider implements ComputeProvider {
       postStart: spec?.agent.serve?.postStartCommand,
     };
 
+    if ((machine?.macModel || machine?.macOS) && plan.create.env)
+      plan.create.env.WORKSPACE_REPO_DIR = `/Users/Shared/gitterm/workspace/${plan.name}`;
     const workspace = await provisionWorkspace(transport, plan, {
       step: (name, run) => logger.step(name, run),
       // Recorded first, so a sandbox whose setup fails is still deleted if the cleanup fails.
@@ -180,7 +228,15 @@ export class TransportWorkspaceProvider implements ComputeProvider {
         config.onProvisioned?.({ externalServiceId: sandboxHandle(this.name, id) }) ??
         Promise.resolve(),
     }).catch((error: unknown) => {
-      throw userFacing(error, { label, machine, repoUrl: repo?.url, ref, port: plan.serve.port });
+      throw userFacing(error, {
+        label,
+        machine,
+        repoUrl: repo?.url,
+        ref,
+        port: plan.serve.port,
+        userAccount: Boolean(config.providerConnectionId),
+        fromSnapshot: Boolean(config.snapshot),
+      });
     });
     return {
       externalServiceId: sandboxHandle(this.name, workspace.id),
@@ -229,7 +285,9 @@ export class TransportWorkspaceProvider implements ComputeProvider {
     const handle = parseSandboxHandle(externalId);
     if (handle?.provider !== this.name)
       throw new Error(`Not a ${this.options.label} workspace: ${externalId}`);
-    const preview = await (await this.transport()).preview(handle.id, port);
+    const preview = await (
+      await this.transport(await providerConnectionIdForHandle(externalId))
+    ).preview(handle.id, port);
     return {
       domain: preview.url,
       externalPortDomainId: `${handle.id}:${port}`,
@@ -247,6 +305,30 @@ export class TransportWorkspaceProvider implements ComputeProvider {
   async revokeWorkspaceSSHAccess(_config: WorkspaceSSHAccessCleanupConfig): Promise<void> {}
 }
 
+/** InstaBox's own templates, which every account has; the machine profiles pick them. */
+const INSTABOX_PUBLIC_TEMPLATES = new Set([
+  "gpu",
+  "gpu-metal",
+  "macos",
+  "windows",
+  "android",
+  "omarchy",
+]);
+
+/**
+ * Image metadata for a sandbox on the user's own account. Admin-chosen snapshots, images and
+ * templates live in the deployment's account, so setup commands install the agent instead.
+ */
+export function userAccountMetadata<T extends Record<string, unknown>>(metadata: T): T {
+  const kept: Record<string, unknown> = { ...metadata };
+  delete kept.snapshot;
+  delete kept.templateId;
+  delete kept.image;
+  if (typeof kept.template !== "string" || !INSTABOX_PUBLIC_TEMPLATES.has(kept.template))
+    delete kept.template;
+  return kept as T;
+}
+
 /** Gitterm's own sandboxes (gitterm.dev only), which restart the agent on resume themselves. */
 export const gittermProvider = new TransportWorkspaceProvider("gitterm", {
   label: "Gitterm",
@@ -261,16 +343,38 @@ function checkout(
 ): NonNullable<WorkspacePlan["checkout"]> {
   const url = repo.url.endsWith(".git") ? repo.url : `${repo.url}.git`;
   const inlineAuth = inlineGitAuthCommands(repo);
-  const base = repo.baseCommit
-    ? ` && GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin ${repo.baseCommit} && git checkout --detach ${repo.baseCommit}`
-    : "";
   return {
     auth: inlineAuth?.configure ?? (repo.authToken ? GITHUB_APP_CREDENTIAL_HELPER : undefined),
     command: snapshot
       ? repositoryCheckoutCommand(repo, url)
-      : `GIT_TERMINAL_PROMPT=0 git clone ${ref ? `--branch ${quote(ref)}` : ""} ${quote(url)} .${base}`,
+      : cloneCommand({
+          url,
+          ref,
+          baseCommit: repo.baseCommit,
+          // An inline token isn't renewed and is lost when the sandbox resumes from disk, after
+          // which git couldn't fetch older contents.
+          partial: !repo.inlineAuth,
+        }),
   };
 }
+
+/** Failures the user fixes on their own compute account; the router explains them. */
+const ACCOUNT_FAILURES = new Set(["billing", "scope", "auth"]);
+
+/** Git saying the repository is missing or refuses the credentials, over HTTPS or SSH. */
+const REPOSITORY_REFUSED =
+  /authentication failed|could not read (username|password)|invalid username or (password|token)|permission denied \(publickey|permission to \S+ denied|returned error: 40[13]\b|access to repository not granted|correct access rights|repository not found|repository '[^']*' not found|project you were looking for could not be found/i;
+/** Git saying the requested branch, tag or commit does not exist; its wording varies by version. */
+const REF_MISSING =
+  /couldn't find remote ref|remote branch .* not found|pathspec '[^']*' did not match|invalid reference:|does not take a path argument/i;
+
+/**
+ * Whether refreshing a project snapshot's clone failed for a reason a fresh clone shares. Any
+ * other failure (a stale lock, a damaged index) may be the snapshot's own, so it isn't blamed
+ * on the repository: a fresh machine is tried, and that one's clone reports what is left.
+ */
+const repositoryAtFault = (output: string, ref: string | undefined) =>
+  REPOSITORY_REFUSED.test(output) || (Boolean(ref) && REF_MISSING.test(output));
 
 /** A failed step as a message the user can act on. */
 function userFacing(
@@ -281,12 +385,23 @@ function userFacing(
     repoUrl?: string;
     ref?: string;
     port: number;
+    /** On the user's own account, billing and sign-in failures go up as they are. */
+    userAccount?: boolean;
+    /** Started from a project snapshot, whose clone is refreshed instead of made. */
+    fromSnapshot?: boolean;
   },
 ): unknown {
   if (!(error instanceof WorkspaceSetupError)) return error;
   const { label, machine, repoUrl, ref, port } = context;
   switch (error.stage) {
     case "create": {
+      const cause = error.cause;
+      if (
+        context.userAccount &&
+        (cause instanceof TRPCError ||
+          (cause instanceof SandboxProviderError && ACCOUNT_FAILURES.has(cause.code)))
+      )
+        return cause;
       const size = typeof machine?.size === "string" ? `a ${machine.size}` : "a";
       return new WorkspaceProvisionError(
         "SERVICE_UNAVAILABLE",
@@ -299,6 +414,11 @@ function userFacing(
         `Installing the agent on ${label} failed: ${error.output}`,
       );
     case "clone":
+      if (context.fromSnapshot && !repositoryAtFault(error.output, ref))
+        return new WorkspaceProvisionError(
+          "INTERNAL_SERVER_ERROR",
+          `Couldn't refresh the project snapshot's checkout of ${repoUrl}: ${error.output} Save the project snapshot again, or create the workspace without it.`,
+        );
       return new WorkspaceProvisionError(
         "BAD_REQUEST",
         `Couldn't clone ${repoUrl}${ref ? ` (branch ${ref})` : ""}: ${error.output} Check the URL and branch, and that Gitterm can access the repository.`,

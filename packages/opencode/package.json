@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/opencode",
-  "version": "0.1.5",
+  "version": "0.7.3",
   "description": "GitTerm for OpenCode: run builds, tests and previews in remote sandboxes, and move sessions to cloud workspaces with /cloud",
   "keywords": [
     "e2b",
@@ -23,6 +23,7 @@
   },
   "files": [
     "dist",
+    "gui",
     "README.md"
   ],
   "type": "module",
@@ -37,7 +38,8 @@
       "types": "./dist/tui.d.ts",
       "import": "./dist/tui.js",
       "default": "./dist/tui.js"
-    }
+    },
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "publishConfig": {
     "access": "public"
@@ -56,8 +58,8 @@
   "devDependencies": {
     "@gitterm/move": "workspace:*",
     "@gitterm/sdk": "workspace:*",
-    "@opencode/plugin": "^2.3.0",
-    "@opencode/util": "2.3.0",
+    "@opencode/plugin": "^2.7.0",
+    "@opencode/util": "2.7.0",
     "@opentui/core": "0.8.4",
     "@opentui/solid": "0.8.4",
     "@types/bun": "^1.2.6",

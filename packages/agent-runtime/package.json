@@ -1,6 +1,6 @@
 {
   "name": "@gitterm/agent-runtime",
-  "version": "0.6.0",
+  "version": "0.11.2",
   "description": "Agent runtime and sandbox transports for GitTerm",
   "homepage": "https://gitterm.dev",
   "license": "MIT",
@@ -39,8 +39,9 @@
     "@boxd-sh/sdk": "^0.3.9",
     "@computesdk/boat": "1.0.21",
     "@computesdk/daytona": "1.7.77",
+    "@daytona/sdk": "2.12.0",
     "@daytonaio/sdk": "^0.224.0",
-    "@opencode/client": "2.3.0",
+    "@opencode/client": "2.7.0",
     "@vercel/sandbox": "^3.2.1",
     "e2b": "^2.46.1",
     "modal": "^0.12.0"

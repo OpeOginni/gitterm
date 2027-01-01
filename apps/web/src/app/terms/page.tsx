@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site/metadata";
 import { SiteShell } from "@/components/site/site-shell";
 
-export const metadata: Metadata = {
-  title: "GitTerm · Terms of Service",
+export const metadata: Metadata = pageMetadata({
+  title: "Terms of service · Gitterm",
   description: "The terms that govern your use of the GitTerm hosted service.",
-  alternates: { canonical: "/terms" },
-};
+  path: "/terms",
+});
 
 const linkClass =
   "text-[#e2c47c] underline decoration-[#e2c47c]/40 underline-offset-4 transition-colors hover:decoration-[#e2c47c]";

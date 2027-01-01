@@ -8,7 +8,15 @@ import { isSelfHosted } from "@gitterm/env/web";
  */
 
 const DOCS = "https://gitterm.dev";
-const MARKETING = ["/pricing", "/privacy", "/terms", "/self-host", "/checkout", "/sitemap.xml"];
+const MARKETING = [
+  "/pricing",
+  "/cloud",
+  "/privacy",
+  "/terms",
+  "/self-host",
+  "/checkout",
+  "/sitemap.xml",
+];
 
 export function proxy(request: NextRequest) {
   if (!isSelfHosted()) return NextResponse.next();
@@ -45,6 +53,7 @@ export const config = {
     "/robots.txt",
     "/sitemap.xml",
     "/pricing",
+    "/cloud",
     "/privacy",
     "/terms",
     "/self-host",

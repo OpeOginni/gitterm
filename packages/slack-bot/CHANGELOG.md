@@ -1,5 +1,58 @@
 # @gitterm/slack-bot
 
+## 0.3.13
+
+### Patch Changes
+
+- Updated dependencies [b74fd42]
+- Updated dependencies [1c2c3a3]
+- Updated dependencies [122ebbe]
+- Updated dependencies [1ac8596]
+  - @gitterm/sdk@0.27.0
+  - @gitterm/bot@0.4.10
+
+## 0.3.12
+
+### Patch Changes
+
+- Updated dependencies
+  - @gitterm/sdk@0.26.0
+  - @gitterm/bot@0.4.9
+
+## 0.3.11
+
+### Patch Changes
+
+- Updated dependencies [07157dd]
+- Updated dependencies [0a136ff]
+  - @gitterm/sdk@0.25.0
+  - @gitterm/bot@0.4.8
+
+## 0.3.10
+
+### Patch Changes
+
+- Updated dependencies [b78cd69]
+  - @gitterm/sdk@0.24.0
+  - @gitterm/bot@0.4.7
+
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [9def99c]
+- Updated dependencies [4cb23d0]
+  - @gitterm/sdk@0.23.0
+  - @gitterm/bot@0.4.6
+
+## 0.3.8
+
+### Patch Changes
+
+- Updated dependencies
+  - @gitterm/sdk@0.22.0
+  - @gitterm/bot@0.4.5
+
 ## 0.3.7
 
 ### Patch Changes

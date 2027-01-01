@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_PACKAGE } from "@gitterm/schema/agent-install";
 import { Template, waitForPort, type TemplateClass } from "e2b";
 import { OPENCODE_PACKAGE } from "../../opencode-version";
 import { GITTERM_CLI_PACKAGE } from "./cli-package";
@@ -14,11 +15,7 @@ export function createOpencodeServerWithSSHTemplate(opencodeVersion: string): Te
     )
     .runCmd("mkdir -p /run/sshd && ssh-keygen -A", { user: "root" })
     .npmInstall(
-      [
-        `${OPENCODE_PACKAGE}@${opencodeVersion}`,
-        "@anthropic-ai/claude-code@latest",
-        GITTERM_CLI_PACKAGE,
-      ],
+      [`${OPENCODE_PACKAGE}@${opencodeVersion}`, CLAUDE_CODE_PACKAGE, GITTERM_CLI_PACKAGE],
       { g: true },
     )
     .setStartCmd(

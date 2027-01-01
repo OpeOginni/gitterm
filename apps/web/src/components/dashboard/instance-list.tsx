@@ -178,7 +178,8 @@ export function InstanceList({ kind }: { kind: "agents" | "sandboxes" }) {
     paused: workspaces.filter((w) => w.status === "paused").length,
   };
   const hourly = workspaces.filter(isLive).reduce((sum, workspace) => {
-    if (workspace.hostingType !== "cloud") return sum;
+    // Local compute and the user's own Boat or InstaBox account aren't billed by GitTerm.
+    if (workspace.hostingType !== "cloud" || workspace.computeAccount) return sum;
     return sum + (machineProfileOf(workspace, providerOf(workspace))?.priceMicrosPerHour ?? 0);
   }, 0);
 

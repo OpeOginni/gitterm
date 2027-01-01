@@ -7,16 +7,16 @@ This page defines the terms the rest of the docs use. Read it once before settin
 
 ## Sandbox, cloud workspace, and `/cloud`
 
-|                            | Sandbox                                 | Cloud workspace                           | `/cloud` handoff                              |
-| -------------------------- | --------------------------------------- | ----------------------------------------- | --------------------------------------------- |
-| Where the agent runs       | On your machine                         | In the cloud                              | In the cloud, after the move                  |
-| What runs remotely         | Only the commands your agent sends      | OpenCode or T3 Code, with your repository | OpenCode, with your conversation and checkout |
-| Model credentials remotely | None                                    | Yours, configured in Gitterm              | Yours, configured in Gitterm                  |
-| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                  | `/cloud`, or asking your agent                |
+|                            | Sandbox                                 | Cloud workspace                                | `/cloud` handoff                               |
+| -------------------------- | --------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| Where the agent runs       | On your machine                         | In the cloud                                   | In the cloud, after the move                   |
+| What runs remotely         | Only the commands your agent sends      | OpenCode, T3 Code, or Pi, with your repository | Your agent, with its conversation and checkout |
+| Model credentials remotely | None                                    | Yours, configured in Gitterm                   | Yours, configured in Gitterm                   |
+| How you start it           | `sandbox_*` tools, or `gitterm sandbox` | The dashboard or the SDK                       | `/cloud`, or asking your agent                 |
 
 - **Sandbox.** A plain remote machine your local agent uses for builds, tests, and preview servers. It runs no coding agent. See [Sandboxes overview](/docs/sandboxes/overview).
-- **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, or T3 Code (which drives Codex and Claude Code). You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
-- **`/cloud` handoff.** Moves one OpenCode session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code sessions do not move; start a new cloud agent instead. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
+- **Cloud workspace.** A remote machine that runs the agent itself: OpenCode, T3 Code (which drives Codex and Claude Code), or Pi. You open it in the browser or connect a local client. See [Cloud workspaces](/docs/workspaces/overview).
+- **`/cloud` handoff.** Moves an OpenCode or Pi session into a cloud workspace, and `/cloud-return` brings it back with the cloud's commits, changes and conversation. Nothing syncs in between: later local edits do not go up, and cloud changes come back only when you return the session, which replaces the local state rather than merging. T3 Code moves threads itself; `gitterm t3 link` gives it a cloud workspace to move to. See [Move a session](/docs/workspaces/move-a-session) and [Bring a session back](/docs/workspaces/return-a-session).
 
 ## Managed and direct accounts
 
@@ -25,7 +25,7 @@ A sandbox account says whose provider account runs the sandbox and who pays. An 
 | Account | Set up with                                             | Who holds the provider account | Who pays              | Needs a Gitterm account |
 | ------- | ------------------------------------------------------- | ------------------------------ | --------------------- | ----------------------- |
 | Direct  | `provider` and `apiKey` (or a provider CLI login)       | You (bring your own key)       | Your provider account | No                      |
-| Managed | No `apiKey`; optionally `size`, `serverUrl`, `provider` | The Gitterm deployment         | Your Gitterm plan     | Yes                     |
+| Managed | No `apiKey`; optionally `size`, `serverUrl`, `provider` | The Gitterm deployment         | Your Gitterm account  | Yes                     |
 
 Every sandbox belongs to the account that created it. Gitterm never falls back to another account: using a sandbox from another account, or a missing or rejected key, is an error. See [Setup](/docs/sandboxes/setup).
 
@@ -54,7 +54,7 @@ With `/cloud`, the selected conversation and Git history do move, by design. You
 
 ## Lifetimes and cleanup
 
-- **Sandboxes** end at their lifetime: Gitterm terminates managed ones, and the provider ends direct ones where it can. exe.dev and Railway never do, so destroy those yourself. See [Cleanup](/docs/sandboxes/security#cleanup).
+- **Sandboxes** end at their lifetime: Gitterm terminates managed ones, and the provider ends direct ones where it can. exe.dev never does, so destroy those yourself. See [Cleanup](/docs/sandboxes/security#cleanup).
 - **Cloud workspaces** run until you pause or terminate them, or until an idle timeout stops them. See [Lifecycle](/docs/workspaces/lifecycle).
 
 > [!WARNING]

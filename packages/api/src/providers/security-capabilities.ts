@@ -34,8 +34,10 @@ export const PROVIDER_SECURITY_CAPABILITIES: Record<ProviderKey, ProviderSecurit
   exedev: sandboxApi(),
   blaxel: sandboxApi(),
   boxd: sandboxApi(),
+  instabox: sandboxApi(),
   modal: sandboxApi(),
   namespace: sandboxApi(),
+  computesdk: sandboxApi(),
   gcp: { ...sandboxApi(), providerReceivesRawSecrets: false },
   gitterm: sandboxApi(),
 };

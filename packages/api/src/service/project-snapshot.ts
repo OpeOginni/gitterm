@@ -1,12 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
 import { SANDBOX_PROVIDER_PROFILES } from "@gitterm/agent-runtime/sandbox/types";
-import { and, db, desc, eq, gt, isNotNull, ne, or, sql } from "@gitterm/db";
+import { and, db, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "@gitterm/db";
 import { agentType, cloudProvider, image } from "@gitterm/db/schema/cloud";
 import { sandboxSnapshot, workspace } from "@gitterm/db/schema/workspace";
 import { PROJECT_SNAPSHOT_PROVIDERS, type ProjectSnapshotProvider } from "../providers/compute";
 import { getProviderByCloudProviderId } from "../providers";
-import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot";
+import { PREPARE_PROJECT_SNAPSHOT_COMMAND, SCRUBBED_AGENTS } from "../providers/project-snapshot";
 import { managedSandboxTransport, parseSandboxHandle } from "./sandbox-transport";
 
 /** A save that never finished stops counting against the plan limit after this long. */
@@ -43,7 +43,7 @@ export function workspaceMachineId(externalInstanceId: string): string {
 
 /**
  * Whether a workspace's agent is one whose credentials and conversations the snapshot's scrub
- * removes. Only OpenCode's are; other agents' workspaces are not saved.
+ * removes. Other agents' workspaces are not saved.
  */
 async function agentIsScrubbed(row: WorkspaceRow): Promise<boolean> {
   if (!row.imageId) return false;
@@ -52,14 +52,26 @@ async function agentIsScrubbed(row: WorkspaceRow): Promise<boolean> {
     .from(image)
     .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
     .where(eq(image.id, row.imageId));
-  return agent?.provisionerKey === "opencode";
+  return Boolean(agent && SCRUBBED_AGENTS.has(agent.provisionerKey));
 }
 
-const sameProject = (userId: string, repositoryUrl: string, cloudProviderId: string) =>
+/** Snapshots in the user's own compute account and in the deployment's never mix. */
+const sameAccount = (providerConnectionId: string | null | undefined) =>
+  providerConnectionId
+    ? eq(sandboxSnapshot.providerConnectionId, providerConnectionId)
+    : isNull(sandboxSnapshot.providerConnectionId);
+
+const sameProject = (
+  userId: string,
+  repositoryUrl: string,
+  cloudProviderId: string,
+  providerConnectionId: string | null | undefined,
+) =>
   and(
     eq(sandboxSnapshot.userId, userId),
     eq(sandboxSnapshot.repositoryUrl, repositoryUrl),
     eq(sandboxSnapshot.cloudProviderId, cloudProviderId),
+    sameAccount(providerConnectionId),
   );
 
 /**
@@ -70,6 +82,8 @@ export async function findProjectSnapshot(input: {
   userId: string;
   repositoryUrl: string;
   cloudProviderId: string;
+  /** The user's compute account the workspace runs on; unset for the deployment's. */
+  providerConnectionId?: string | null;
   imageId?: string;
 }): Promise<SnapshotRow | undefined> {
   const [row] = await db
@@ -77,7 +91,12 @@ export async function findProjectSnapshot(input: {
     .from(sandboxSnapshot)
     .where(
       and(
-        sameProject(input.userId, input.repositoryUrl, input.cloudProviderId),
+        sameProject(
+          input.userId,
+          input.repositoryUrl,
+          input.cloudProviderId,
+          input.providerConnectionId,
+        ),
         isNotNull(sandboxSnapshot.externalSnapshotId),
         input.imageId ? eq(sandboxSnapshot.imageId, input.imageId) : undefined,
       ),
@@ -108,6 +127,7 @@ export async function projectSnapshotStatus(
           userId: row.userId,
           repositoryUrl: row.repositoryUrl,
           cloudProviderId: row.cloudProviderId,
+          providerConnectionId: row.providerConnectionId,
         })
       : undefined;
   const reason = !projectSnapshotProvider(providerKey)
@@ -116,7 +136,8 @@ export async function projectSnapshotStatus(
       ? "agent"
       : !row.repositoryUrl
         ? "repository"
-        : maxSnapshots === 0
+        : // GitTerm's plan limits cover only snapshots in its own provider accounts.
+          !row.providerConnectionId && maxSnapshots === 0
           ? "plan"
           : row.status !== "running" || !row.externalInstanceId
             ? "not_running"
@@ -129,9 +150,50 @@ export async function projectSnapshotStatus(
 }
 
 /**
+ * Adds the row of a snapshot about to be saved. With a plan limit, the user's snapshots are
+ * counted under a per-user lock first, so parallel saves can't pass it.
+ */
+export async function reserveSnapshot(
+  values: typeof sandboxSnapshot.$inferInsert & { userId: string },
+  limit: number | null,
+): Promise<SnapshotRow> {
+  const { userId, repositoryUrl, cloudProviderId } = values;
+  return db.transaction(async (tx) => {
+    if (limit !== null) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
+      const [{ count }] = (await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(sandboxSnapshot)
+        .where(
+          and(
+            eq(sandboxSnapshot.userId, userId),
+            isNull(sandboxSnapshot.providerConnectionId),
+            or(
+              isNotNull(sandboxSnapshot.externalSnapshotId),
+              gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
+            ),
+            // The project snapshot this save replaces does not take a second slot.
+            repositoryUrl
+              ? sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`
+              : undefined,
+          ),
+        )) as [{ count: number }];
+      if (count >= limit)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `You've reached your plan limit of ${limit} snapshots. Delete one first.`,
+        });
+    }
+    const [created] = await tx.insert(sandboxSnapshot).values(values).returning();
+    return created!;
+  });
+}
+
+/**
  * Keeps a running workspace's disk as the snapshot for its repository, replacing the one
- * saved before. The workspace is prepared first: its agent is stopped and its credentials
- * and conversations are removed, so the caller must delete the workspace afterwards.
+ * saved before, and returns the one kept. The workspace is prepared first: its agent is
+ * stopped and its credentials and conversations are removed, so the caller must delete the
+ * workspace afterwards.
  */
 export async function saveProjectSnapshot(
   row: WorkspaceRow,
@@ -142,55 +204,33 @@ export async function saveProjectSnapshot(
   const refuse = (message: string) => new TRPCError({ code: "PRECONDITION_FAILED", message });
   if (!provider) throw refuse(`${providerKey} workspaces can't be saved as a snapshot.`);
   if (!(await agentIsScrubbed(row)))
-    throw refuse("Only OpenCode workspaces can be saved as a project snapshot.");
+    throw refuse("Only OpenCode, T3 Code and Pi workspaces can be saved as a project snapshot.");
   if (!row.userId || !row.repositoryUrl || !row.cloudProviderId)
     throw refuse("Only a workspace with a repository can be saved as a project snapshot.");
   if (row.status !== "running" || !row.externalInstanceId)
     throw refuse("Only a running workspace can be saved as a snapshot.");
-  if (maxSnapshots === 0)
+  // GitTerm's plan limits cover only snapshots in its own provider accounts.
+  const limit = row.providerConnectionId ? null : maxSnapshots;
+  if (limit === 0)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Your plan doesn't include snapshots. Upgrade to save them.",
     });
-  const { userId, repositoryUrl, cloudProviderId } = row;
-  const project = sameProject(userId, repositoryUrl, cloudProviderId);
+  const { userId, repositoryUrl, cloudProviderId, providerConnectionId } = row;
+  const project = sameProject(userId, repositoryUrl, cloudProviderId, providerConnectionId);
 
-  const pending = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`snapshot-quota:${userId}`}))`);
-    if (maxSnapshots !== null) {
-      // The one this save replaces does not take a second slot.
-      const [{ count }] = (await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(sandboxSnapshot)
-        .where(
-          and(
-            eq(sandboxSnapshot.userId, userId),
-            or(
-              isNotNull(sandboxSnapshot.externalSnapshotId),
-              gt(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
-            ),
-            sql`not (${sandboxSnapshot.repositoryUrl} is not distinct from ${repositoryUrl} and ${sandboxSnapshot.cloudProviderId} = ${cloudProviderId})`,
-          ),
-        )) as [{ count: number }];
-      if (count >= maxSnapshots)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: `You've reached your plan limit of ${maxSnapshots} snapshots. Delete one first.`,
-        });
-    }
-    const [created] = await tx
-      .insert(sandboxSnapshot)
-      .values({
-        userId,
-        cloudProviderId,
-        machineProfileId: row.machineProfileId,
-        label: repositoryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, ""),
-        repositoryUrl,
-        imageId: row.imageId,
-      })
-      .returning();
-    return created!;
-  });
+  const pending = await reserveSnapshot(
+    {
+      userId,
+      cloudProviderId,
+      machineProfileId: row.machineProfileId,
+      label: repositoryUrl.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, ""),
+      repositoryUrl,
+      imageId: row.imageId,
+      providerConnectionId,
+    },
+    limit,
+  );
 
   let external: string;
   try {
@@ -208,7 +248,11 @@ export async function saveProjectSnapshot(
         message:
           "The workspace's credentials and conversations could not be removed, so no snapshot was saved.",
       });
-    const transport = await managedSandboxTransport(provider, cloudProviderId);
+    const transport = await managedSandboxTransport(
+      provider,
+      cloudProviderId,
+      providerConnectionId,
+    );
     if (!transport.snapshots) throw refuse(`${providerKey} workspaces can't be saved.`);
     external = await transport.snapshots.create(
       workspaceMachineId(row.externalInstanceId),
@@ -220,22 +264,35 @@ export async function saveProjectSnapshot(
       throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
     throw error;
   }
-  const [saved] = await db
+  await db
     .update(sandboxSnapshot)
     .set({ externalSnapshotId: external })
-    .where(eq(sandboxSnapshot.id, pending.id))
-    .returning();
+    .where(eq(sandboxSnapshot.id, pending.id));
 
-  // One per repository and provider: the older ones go. A provider that refuses keeps its
-  // row, so the snapshot stays listed and can be deleted by hand.
-  const older = await db
+  // One per repository and provider: the newest stays, whichever save finishes last, so saves
+  // at the same time agree on it. One still being saved is left alone. A provider that refuses
+  // keeps its row, so the snapshot stays listed and can be deleted by hand.
+  const [kept, ...older] = await db
     .select()
     .from(sandboxSnapshot)
-    .where(and(project, ne(sandboxSnapshot.id, pending.id)));
+    .where(
+      and(
+        project,
+        or(
+          isNotNull(sandboxSnapshot.externalSnapshotId),
+          lte(sandboxSnapshot.createdAt, new Date(Date.now() - SNAPSHOT_SAVE_WINDOW_MS)),
+        ),
+      ),
+    )
+    .orderBy(desc(sandboxSnapshot.createdAt), desc(sandboxSnapshot.id));
   for (const stale of older) {
     try {
       if (stale.externalSnapshotId) {
-        const transport = await managedSandboxTransport(provider, cloudProviderId);
+        const transport = await managedSandboxTransport(
+          provider,
+          cloudProviderId,
+          providerConnectionId,
+        );
         await transport.snapshots?.delete(stale.externalSnapshotId);
       }
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.id, stale.id));
@@ -243,7 +300,7 @@ export async function saveProjectSnapshot(
       console.error("Could not delete a replaced project snapshot", stale.id, error);
     }
   }
-  return saved!;
+  return kept!;
 }
 
 /** The provider key of a workspace's cloud provider. */

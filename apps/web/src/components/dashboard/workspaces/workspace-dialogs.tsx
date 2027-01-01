@@ -355,6 +355,83 @@ export function OpenPortDialog({
   );
 }
 
+/** A manual name sticks: agents stop renaming a workspace once the user names it. */
+export function RenameDialog({
+  workspaceId,
+  currentName,
+  isSandbox,
+  open,
+  onOpenChange,
+  onSuccess,
+}: {
+  workspaceId: string;
+  currentName: string;
+  isSandbox: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSuccess: () => void;
+}) {
+  const [name, setName] = useState(currentName);
+  useEffect(() => {
+    if (open) setName(currentName);
+  }, [open, currentName]);
+
+  const rename = useMutation(
+    trpc.workspace.rename.mutationOptions({
+      onSuccess: () => {
+        onSuccess();
+        onOpenChange(false);
+      },
+      onError: (error) => toast.error(`Failed to rename: ${error.message}`),
+    }),
+  );
+  const trimmed = name.trim();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[425px]">
+        <DialogHeader>
+          <DialogTitle>Rename {isSandbox ? "sandbox" : "workspace"}</DialogTitle>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            rename.mutate({ workspaceId, name: trimmed });
+          }}
+        >
+          <div className="grid gap-2 py-4">
+            <Label htmlFor="workspace-name">Name</Label>
+            <Input
+              id="workspace-name"
+              autoFocus
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <p className="text-[13px] text-fg-3">
+              {isSandbox
+                ? "Shown in your dashboard and CLI."
+                : "Agents keep this name once you set it."}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={rename.isPending || !trimmed || trimmed === currentName}
+            >
+              {rename.isPending && <Loader2 className="size-4 animate-spin" />}
+              Rename
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Terminating removes the workspace's cloud resources, so it asks first. */
 export function TerminateDialog({
   workspace,

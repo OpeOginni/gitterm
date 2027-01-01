@@ -34,11 +34,23 @@ While the session is in the cloud, nothing syncs: later local edits are not uplo
 
 The agent doesn't have to be idle. If it is working, `/cloud` stops it here, and it continues where it left off in the cloud.
 
-You should see your conversation in the cloud workspace, on the same branch name as your local checkout, with your checkout restored. The agent there is told the session moved, so it doesn't mistake earlier answers about your machine for errors. Without a message, and if the agent wasn't working, nothing runs until you send something. Your local files and sessions are unchanged.
+You should see your conversation in the cloud workspace, on the same branch name as your local checkout, with your checkout restored. The agent there is told the session moved, so it doesn't mistake earlier answers about your machine for errors. Without a message, it continues the task it was working on, or says briefly that it is done. Your local files and sessions are unchanged.
 
 `/cloud` refuses to move a session with background commands running or a message waiting to be sent. Let them finish, or stop them, first.
 
 If you kept a [project snapshot](#start-from-a-project-snapshot) for this repository, the workspace starts from it.
+
+### Ask the agent instead
+
+You can also ask in plain words: "Let me continue this on my phone." The agent uses the plugin's `gitterm_cloud` tool and ends its reply.
+
+1. Approve the move.
+2. Wait until the cloud session is ready.
+3. Scan the terminal's QR code **inside the OpenCode app**. Choose the conversation if the app shows a list. Using your phone's camera opens the browser and uses up the one-time link. Run `/cloud` for a fresh code.
+
+The agent's finished reply moves with the conversation. The cloud agent waits for your next prompt. The workspace is billed while it runs.
+
+To bring the session back, type [`/cloud-return`](/docs/workspaces/return-a-session) in the original session on your computer.
 
 ## What transfers
 
@@ -88,7 +100,7 @@ When you [return a session](/docs/workspaces/return-a-session), you can keep the
 
 - A snapshot is used only when the new workspace would get the same provider, image and machine size. Otherwise the workspace is created fresh.
 - If a snapshot no longer starts, `/cloud` creates the workspace fresh instead.
-- Project snapshots work on E2B, Daytona, Vercel, Boat and Gitterm's own machines, on plans that include snapshots. See [Plans and billing](/docs/cloud/plans-and-billing#plans).
+- Project snapshots work on E2B, Daytona, Vercel, Boat and Gitterm's own machines, once you have bought credits on gitterm.dev. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
 
 ## Choose the provider and connections
 
@@ -131,7 +143,7 @@ Every option is listed in the [OpenCode plugin reference](/docs/reference/openco
 
 ## Other agents
 
-T3 Code threads that run Claude Code, and Pi sessions, move with the `gitterm` CLI and the `gitterm-cloud` skill. Codex threads don't move yet. An OpenCode session can also move with `gitterm move`, from its own shell or with `--agent opencode --session <id>`.
+Pi sessions move with the `gitterm` CLI and the `gitterm-cloud` skill. An OpenCode session can also move with `gitterm move`, from its own shell or with `--agent opencode --session <id>`.
 
 1. Set up your agents and sign in, once:
 
@@ -139,11 +151,17 @@ T3 Code threads that run Claude Code, and Pi sessions, move with the `gitterm` C
    npx @gitterm/cli@latest setup
    ```
 
-   It asks before setting up each agent it finds: the OpenCode plugin, the Pi extension and T3 Code's linked environments. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. `--yes` sets up every agent found without asking.
+   It asks before setting up each agent it finds: the OpenCode plugin and the Pi extension. It also installs the `gitterm-cloud` skill for agents that read skills, and offers to sign you in or create an account. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. `--yes` sets up every agent found without asking.
 
-2. In the thread, ask the agent to move to the cloud. It runs `gitterm move "<what to do next>"`, which copies the checkout and the conversation into a new T3 Code workspace and prints a link to the cloud thread. Your T3 Code is linked to the workspace, so the link opens there.
-3. To bring it back, ask the same thread to return. It runs `gitterm return`, which waits until its reply ends, then brings the cloud's commits, changes and conversation back into that thread.
+2. In the session, ask the agent to move to the cloud. It runs `gitterm move "<what to do next>"`, which copies the checkout and the conversation into a new workspace.
+3. To bring it back, ask the same session to return. It runs `gitterm return`, which waits until its reply ends, then brings the cloud's commits, changes and conversation back.
 
 In Pi, `gitterm setup` also installs GitTerm's Pi extension: type `/cloud` to move a session and `/cloud-return` to bring it back. Bring a Pi session back with `/cloud-return`, not by asking the agent: Pi keeps the open session and would write over the returned one. In the workspace, Pi runs in a tmux session the browser terminal attaches to, so it keeps working while the tab is closed.
 
-`gitterm moves` lists sessions that are in the cloud. To hand tasks to a cloud machine instead of moving a thread, `gitterm t3 link` creates a workspace linked to your T3 Code for `delegate_task`, and `gitterm t3 unlink <workspaceId>` deletes it.
+`gitterm moves` lists sessions that are in the cloud.
+
+## T3 Code
+
+T3 Code moves threads between machines itself. Run `gitterm t3 link` in your project to create a T3 Code workspace linked to your T3 Code. It needs a Git repository with at least one commit, and is named `<project> · GitTerm` (`· 2` for the next one) unless you pass `--name`. Then right-click a thread, choose **Continue on another machine** and pick that name. `gitterm t3 unlink` asks which workspace to delete.
+
+If you already deleted the workspace and T3 Code still lists the link, run `gitterm t3 unlink <workspaceId>` on the machine where you linked it.

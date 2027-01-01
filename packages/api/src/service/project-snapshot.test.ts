@@ -45,19 +45,21 @@ const row = {
   externalInstanceId: "sandbox:daytona:s1",
 } as never;
 
-test("only OpenCode workspaces can be kept, as only OpenCode's data is removed first", async () => {
+test("only a workspace whose agent's data is removed first can be kept", async () => {
   // The saved snapshot lookup, then the workspace's agent.
-  selects = [[], [{ provisionerKey: "pi" }]];
+  selects = [[], [{ provisionerKey: "another" }]];
   expect(await projectSnapshotStatus(row, "daytona", null)).toMatchObject({
     available: false,
     reason: "agent",
   });
-  selects = [[{ provisionerKey: "t3code" }]];
+  selects = [[{ provisionerKey: "another" }]];
   await expect(saveProjectSnapshot(row, "daytona", null)).rejects.toThrow("Only OpenCode");
   expect(create).not.toHaveBeenCalled();
 
-  selects = [[], [{ provisionerKey: "opencode" }]];
-  expect(await projectSnapshotStatus(row, "daytona", null)).toMatchObject({ available: true });
+  for (const provisionerKey of ["opencode", "t3code", "pi"]) {
+    selects = [[], [{ provisionerKey }]];
+    expect(await projectSnapshotStatus(row, "daytona", null)).toMatchObject({ available: true });
+  }
 });
 
 test("a workspace whose scrub fails is not saved", async () => {

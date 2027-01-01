@@ -31,6 +31,40 @@ export function hasGithubAuth(
   );
 }
 
+/** The executables in `~/.gitterm/bin`, with the runtime mode each one runs. */
+const GITHUB_LAUNCHERS = [
+  ["gh", "gh"],
+  ["git-credential-gitterm", "credential"],
+] as const;
+
+/**
+ * What `runtime.cjs setup` does, in plain shell, because starting Node on a cold sandbox takes
+ * longer than all of it. The runtime keeps its own copy for the container images' entrypoints:
+ * change both. Failures stop the `&&` chain, as `set -e` is off inside `( ) || exit`.
+ */
+const GITHUB_AUTH_SETUP = [
+  'github="$HOME/.gitterm/github" runtime="${GITTERM_RUNTIME_DIR:-/run/gitterm}/github" bin="$HOME/.gitterm/bin"',
+  'mkdir -p "$runtime"',
+  'chmod 700 "$github" "$runtime" "$bin" "$bin/gh" "$bin/git-credential-gitterm"',
+  'chmod 600 "$github/config.json" "$runtime/credential.json"',
+  // Retire our clone-time helpers, which predate host-scoped runtime auth. Exit 5: a repeated
+  // helper, which the first unset already removed.
+  `{ git config --global --get-all credential.helper || true; } | while IFS= read -r helper; do
+  case "$helper" in
+    /usr/local/bin/gitterm-git-credential|/run/gitterm/git-credential-helper.sh|/tmp/gitterm-repository-auth/git-credential-helper.sh|/workspace/.git-credential-helper.sh|*'password=$GITHUB_APP_TOKEN'*)
+      git config --global --fixed-value --unset-all credential.helper "$helper" || [ $? -eq 5 ] || exit 1 ;;
+  esac
+done`,
+  // Reset only GitHub's helper chain. Other hosts retain their own credentials.
+  'git config --global --replace-all credential.https://github.com.helper ""',
+  `git config --global --add credential.https://github.com.helper '!node "$HOME/.gitterm/github/runtime.cjs" credential'`,
+  // Login shells and interactive agent shells may reset PATH. No secrets in profiles.
+  `for profile in .profile .bashrc .zshrc; do
+  line='${GITHUB_AUTH_PATH} # gitterm-github-cli'
+  grep -qsF "$line" "$HOME/$profile" || (umask 077; printf '\n%s\n' "$line" >> "$HOME/$profile") || exit 1
+done`,
+].join(" &&\n");
+
 export function githubAuthProvisioning(repo?: GithubAuthRepository) {
   if (!hasGithubAuth(repo)) {
     return undefined;
@@ -42,6 +76,13 @@ export function githubAuthProvisioning(repo?: GithubAuthRepository) {
   };
   return {
     files: [
+      ...GITHUB_LAUNCHERS.map(([name, mode]) => ({
+        path: `~/.gitterm/bin/${name}`,
+        contentBase64: Buffer.from(
+          `#!/bin/sh\nexec node "$HOME/.gitterm/github/runtime.cjs" ${mode} "$@"\n`,
+        ).toString("base64"),
+        mode: 0o700 as const,
+      })),
       {
         path: "~/.gitterm/github/runtime.cjs",
         contentBase64: Buffer.from(GITHUB_AUTH_RUNTIME).toString("base64"),
@@ -64,7 +105,7 @@ export function githubAuthProvisioning(repo?: GithubAuthRepository) {
         mode: 0o600 as const,
       },
     ],
-    setup: `node "$HOME/.gitterm/github/runtime.cjs" setup || exit $?\n${GITHUB_AUTH_PATH}`,
+    setup: `(\n${GITHUB_AUTH_SETUP}\n) || exit $?\n${GITHUB_AUTH_PATH}`,
   };
 }
 

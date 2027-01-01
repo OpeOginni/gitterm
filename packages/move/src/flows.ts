@@ -30,7 +30,10 @@ export interface Cloud {
    */
   create(input: {
     agent: string;
-    name: string;
+    /** Locks the name against agent renames. */
+    name?: string;
+    /** What the agent works on; names the workspace until an agent renames it. */
+    activity?: string;
     repo?: string;
     branch?: string;
     metadata: Record<string, string>;
@@ -132,7 +135,22 @@ async function restore(
   encoded: Buffer,
   args: string[],
 ) {
-  await machine.script(directory, PREPARE_STAGE_SCRIPT, [stage]);
+  // Leave room for the restore script and shell quoting under the 60 KB command budget.
+  if (encoded.length <= 32 * 1024) {
+    const script = `{
+      ${PREPARE_STAGE_SCRIPT}
+      fs.writeFileSync(stage + "/snapshot.bin", process.argv.pop(), { encoding: "base64", mode: 0o600 });
+    }\n${RESTORE_SCRIPT}`;
+    return machine.script(directory, script, [stage, ...args, encoded.toString("base64")]);
+  }
+  // OpenCode's binary file API preserves permissions on an existing file.
+  const prepared = await machine.script(
+    directory,
+    `${PREPARE_STAGE_SCRIPT}
+    fs.writeFileSync(stage + "/snapshot.bin", "", { flag: "wx", mode: 0o600 });`,
+    [stage],
+  );
+  if (prepared.exit !== 0) throw new Error("Could not prepare the workspace for upload.");
   await machine.writeFile(path.posix.join(directory, stage, "snapshot.bin"), encoded);
   return machine.script(directory, RESTORE_SCRIPT, [stage, ...args]);
 }
@@ -158,12 +176,22 @@ export async function moveToCloud(
     fromSession: boolean;
     /** Stop a working session first (where the agent can), instead of refusing. */
     stopIfBusy?: boolean;
-    /** The workspace's name; the session's title by default. */
+    /**
+     * Leave the session idle in the cloud until the user's next prompt, instead of starting a
+     * turn. The agent still learns it moved. Can't be combined with `message`, and throws for
+     * agents without `canWaitForPrompt`.
+     */
+    waitForPrompt?: boolean;
+    /** The workspace's name, locked against agent renames; the session's title by default. */
     name?: string;
     /** Called once the workspace exists, before anything else happens in it. */
     created?(workspaceId: string): Promise<void>;
   },
 ) {
+  if (options.waitForPrompt && !deps.agent.canWaitForPrompt)
+    throw new Error(`${deps.agent.label} can't wait for a prompt after a move.`);
+  if (options.waitForPrompt && options.message?.trim())
+    throw new Error("A move that waits for a prompt can't start with a message.");
   // One workspace per session: a second move would bill a second one, so a move in flight
   // anywhere on this machine holds the session until its record is saved.
   const release = await claimMove(deps.agent.key, options.ref);
@@ -239,7 +267,8 @@ async function move(
     options.changes,
     {
       agent: agent.key,
-      name: options.name ?? (exported.title.slice(0, 80) || `${agent.label} session`),
+      name: options.name,
+      activity: exported.title.slice(0, 200) || `${agent.label} session`,
       metadata: { "move.agent": agent.key, "move.session": exported.ref.slice(0, 500) },
     },
     attempt,
@@ -286,10 +315,15 @@ async function move(
       );
 
     signal?.throwIfAborted();
-    await progress("Starting the agent in the cloud");
+    await progress(
+      options.waitForPrompt
+        ? "Preparing the agent in the cloud"
+        : "Starting the agent in the cloud",
+    );
     await agent.session(remote).notify({
       ref: imported.ref,
       where: "cloud",
+      ...(options.waitForPrompt ? { waitForPrompt: true } : {}),
       message: [
         `[GitTerm] This conversation moved from the user's machine (checkout ${root}) to a GitTerm cloud workspace. The working directory is now ${cloudCwd}.`,
         "Earlier messages ran on the user's machine: paths, processes and tool output in them describe that machine, and the command that moved you ended there.",
@@ -301,9 +335,13 @@ async function move(
               "GitTerm could not reach the repository's remote, so this checkout has none: git push and pull won't work here.",
             ]
           : []),
-        "",
-        options.message?.trim() ||
-          "Continue the task you were working on. If it is done, say so briefly and wait.",
+        ...(options.waitForPrompt
+          ? []
+          : [
+              "",
+              options.message?.trim() ||
+                "Continue the task you were working on. If it is done, say so briefly and wait.",
+            ]),
       ].join("\n"),
     });
 

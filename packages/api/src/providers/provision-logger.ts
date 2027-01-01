@@ -10,6 +10,7 @@ export function createProvisionLogger(
   const redactions = new Set(secrets.filter(Boolean));
   const startedAt = Date.now();
   const prefix = `[workspace-provision][${providerName}][${workspaceId}]`;
+  const steps: Record<string, number> = {};
 
   return {
     addSecrets(values: readonly string[]) {
@@ -17,6 +18,10 @@ export function createProvisionLogger(
     },
     log(message: string) {
       console.info(`${prefix} ${message} totalMs=${Date.now() - startedAt}`);
+    },
+    /** How long each step took so far, failed ones included, and the time since the start. */
+    getTimings() {
+      return { steps: { ...steps }, totalMs: Date.now() - startedAt };
     },
     redact<T>(value: T): T {
       return redactSecrets(value, [...redactions]) as T;
@@ -37,6 +42,10 @@ export function createProvisionLogger(
           redactSecrets(error, [...redactions]),
         );
         throw error;
+      } finally {
+        // The first word: some names carry details after it. A repeated step adds up.
+        const key = name.split(" ", 1)[0]!;
+        steps[key] = (steps[key] ?? 0) + Date.now() - stepStartedAt;
       }
     },
   };

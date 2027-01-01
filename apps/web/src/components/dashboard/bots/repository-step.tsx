@@ -12,7 +12,8 @@ import { trpc } from "@/utils/trpc";
 import { GitHub as Github } from "@/components/logos/Github";
 import { Button } from "@/components/ui/button";
 import { Seg } from "@/components/site/seg";
-import { GITHUB_RETURN_TO_KEY, githubInstallUrl } from "../github-connection";
+import { rememberReturnTo } from "@/lib/return-to";
+import { githubInstallUrl } from "../github-connection";
 import {
   GitHubRepositoryBranchField,
   type GitIntegrationSelection,
@@ -194,7 +195,7 @@ export function RepositoryStepBody({
   const connect = () => {
     if (!availability?.slug) return;
     setConnecting(true);
-    sessionStorage.setItem(GITHUB_RETURN_TO_KEY, "/dashboard/bots");
+    rememberReturnTo("/dashboard/bots");
     window.location.href = githubInstallUrl(availability.slug);
   };
 

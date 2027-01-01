@@ -12,6 +12,7 @@ import type { IntegrationAttemptStatus } from "@opencode/client";
 import { createBlaxelDirectProvider } from "./blaxel.js";
 import { createBoatDirectProvider } from "./boat.js";
 import { createBoxdDirectProvider } from "./boxd.js";
+import { createInstaboxDirectProvider } from "./instabox.js";
 import { createDaytonaDirectProvider } from "./daytona.js";
 import { createE2BDirectProvider } from "./e2b.js";
 import { createExeDevDirectProvider } from "./exedev.js";
@@ -68,6 +69,8 @@ function resolveProvider(provider: DirectGittermClientOptions["provider"]): Dire
       return createNamespaceDirectProvider(provider);
     case "boxd":
       return createBoxdDirectProvider(provider);
+    case "instabox":
+      return createInstaboxDirectProvider(provider);
     case "railway":
       return createRailwayDirectProvider(provider);
     case "vercel":

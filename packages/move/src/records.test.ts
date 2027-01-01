@@ -20,8 +20,8 @@ afterEach(async () => {
 
 const record = (workspaceId: string): MoveRecord => ({
   workspaceId,
-  agent: "t3code",
-  localRef: `thread-${workspaceId}`,
+  agent: "pi",
+  localRef: `session-${workspaceId}`,
   localMark: 0,
   localCwd: "/tmp",
   root: "/tmp",

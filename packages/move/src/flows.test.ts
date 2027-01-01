@@ -181,6 +181,17 @@ test("a session already in the cloud is not moved again until its workspace is g
   ]);
 });
 
+test("a move that can't wait for a prompt as asked is refused before it creates a workspace", async () => {
+  const { state, deps } = await fixture();
+  const options = { ref: "s1", changes: true, fromSession: false, waitForPrompt: true };
+  await expect(moveToCloud(deps, options)).rejects.toThrow("Fake can't wait for a prompt");
+  const agent = { ...fakeAgent, canWaitForPrompt: true };
+  await expect(moveToCloud({ ...deps, agent }, { ...options, message: "go on" })).rejects.toThrow(
+    "can't start with a message",
+  );
+  expect(state.created).toBe(0);
+});
+
 test("two moves of a session at once create one workspace", async () => {
   const { state, deps } = await fixture();
   const results = await Promise.allSettled([

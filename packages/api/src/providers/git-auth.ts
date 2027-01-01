@@ -1,8 +1,5 @@
+import { shellQuote } from "@gitterm/agent-runtime/sandbox/types";
 import type { WorkspaceRepoProvisioning } from "./compute";
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
-}
 
 export function inlineGitAuthCommands(repo: WorkspaceRepoProvisioning): {
   configure: string;

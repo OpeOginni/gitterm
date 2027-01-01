@@ -9,6 +9,7 @@ import type {
   WorkspaceSSHAccessConfig,
 } from "./ssh-access";
 import type { ImageProviderMetadata } from "@gitterm/db/schema/cloud";
+import type { SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 
 export type WorkspaceStatus = "pending" | "running" | "paused" | "terminated";
 
@@ -188,7 +189,7 @@ export interface WorkspaceRepoProvisioning {
 export interface AgentFile {
   path: string;
   contentBase64: string;
-  mode?: 0o400 | 0o600;
+  mode?: 0o400 | 0o600 | 0o700;
   /** Resolve this path below the cloned repository rather than from process cwd. */
   relativeToRepo?: boolean;
 }
@@ -283,8 +284,6 @@ export interface WorkspaceConfig {
   repositoryBranch?: string;
   repositoryBaseCommit?: string;
   repositoryCheckoutRef?: string;
-  /** Optional clone depth for providers that support shallow repositories. */
-  repositoryCloneDepth?: number;
   regionIdentifier?: string;
   /**
    * Runtime + container-transport env. Always present; container providers pass
@@ -304,6 +303,8 @@ export interface WorkspaceConfig {
    * skips installing the agent and refreshes the existing clone instead of cloning.
    */
   snapshot?: string;
+  /** The user's own Boat or InstaBox account to run on; null for the deployment's account. */
+  providerConnectionId?: string | null;
 }
 
 /** Providers whose workspaces can be saved as, and started from, a project snapshot. */
@@ -350,6 +351,8 @@ export interface WorkspaceStatusResult {
   lastActiveAt?: Date;
   /** Provider deployment currently backing the workspace, when applicable. */
   externalRunningDeploymentId?: string;
+  /** Why it stopped, when the provider says (an OOM kill, a crash, an expiry). */
+  stopped?: SandboxStopped;
 }
 
 export interface ComputeProvider {

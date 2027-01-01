@@ -1,10 +1,12 @@
 import path from "node:path";
 import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import {
   SandboxAccountError,
   type SandboxBackend,
   type SandboxInfo,
   type SandboxRef,
+  type SandboxRenameInput,
 } from "./backend.js";
 import { applyArtifact, fetchArtifact, type FetchedArtifact } from "./artifacts.js";
 import {
@@ -25,7 +27,8 @@ import {
   type SetupSnapshotStatus,
   type SetupSnapshotStore,
 } from "./setup-snapshots.js";
-import { projectDir, uploadSource, type CapturedSource } from "./source.js";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
+import { checkoutName, projectDir, uploadSource, type CapturedSource } from "./source.js";
 import {
   createFileSandboxStore,
   type JobRecord,
@@ -52,11 +55,13 @@ export const DEFAULT_SANDBOX_LIMITS: SandboxLimits = {
 export const DEFAULT_LOG_TAIL_BYTES = 8 * 1024;
 
 export type SandboxCreateOptions = {
-  name: string;
+  /** Defaults to the purpose. A given name is locked against agent renames (managed accounts). */
+  name?: string;
   purpose?: string;
   project?: string | null;
   sessionId?: string | null;
   lifetimeMinutes?: number;
+  machine?: string;
   publicPreviews?: boolean;
   /** Start from this snapshot, e.g. the project's setup snapshot. */
   snapshot?: string;
@@ -101,7 +106,18 @@ export type PreviewResult = {
   jobId: string | null;
 };
 
+/** Preview names are labels on a chip: longer ones are cut. */
+const PREVIEW_NAME_MAX = 40;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits between readiness checks: `ms` at first, doubling up to a second. */
+function backoff(ms: number) {
+  return async () => {
+    await sleep(ms);
+    ms = Math.min(ms * 2, 1_000);
+  };
+}
 
 /** Strips terminal escapes and control characters so output cannot spoof the UI. */
 export function sanitizeOutput(text: string, secrets: string[] = []): string {
@@ -155,12 +171,15 @@ export function createSandboxClient(options: {
   }
 
   const refOf = (id: string): SandboxRef => ({ ...identity, id });
+  const guest = (record: SandboxRecord) =>
+    record.macOS ? { ...backend, home: "/Users/Shared/gitterm" } : backend;
 
   function recordFrom(info: SandboxInfo, existing: SandboxRecord | null): SandboxRecord {
     return {
       ...(existing ?? {
         name: info.name ?? info.id,
         purpose: info.labels.gitterm_purpose ?? "",
+        repo: info.labels.gitterm_repo ?? null,
         project: null,
         sessionId: null,
         publicPreviews: false,
@@ -170,6 +189,7 @@ export function createSandboxClient(options: {
         previews: {},
       }),
       ...refOf(info.id),
+      macOS: info.macOS,
       state: info.state,
       expiresAt: info.expiresAt ?? existing?.expiresAt ?? null,
       updatedAt: new Date().toISOString(),
@@ -178,7 +198,11 @@ export function createSandboxClient(options: {
 
   const applyInfo = (info: SandboxInfo) => (record: SandboxRecord) => {
     record.state = info.state;
+    record.macOS = info.macOS;
     record.expiresAt = info.expiresAt ?? record.expiresAt;
+    // Picks up renames made from another client.
+    if (info.name) record.name = info.name;
+    record.repo ??= info.labels.gitterm_repo ?? null;
   };
 
   async function load(ref: SandboxRef): Promise<SandboxRecord> {
@@ -210,9 +234,10 @@ export function createSandboxClient(options: {
   /** Loads the sandbox, waiting while it starts: e.g. a parallel call is resuming it. */
   async function settled(ref: SandboxRef): Promise<SandboxRecord> {
     const deadline = Date.now() + 120_000;
+    const pause = backoff(200);
     let record = await load(ref);
     while (record.state === "pending" && Date.now() < deadline) {
-      await sleep(1_000);
+      await pause();
       record = await load(ref);
     }
     return record;
@@ -232,7 +257,7 @@ export function createSandboxClient(options: {
     if (record.state === "terminated")
       throw new SandboxProviderError(
         "not_found",
-        `Sandbox ${ref.id} no longer exists (deleted or expired).`,
+        `Sandbox ${ref.id} no longer exists (deleted, expired, or crashed — e.g. out of memory).`,
       );
     if (record.state !== "running") throw new Error(`Sandbox ${ref.id} is ${record.state}.`);
     return record;
@@ -245,13 +270,13 @@ export function createSandboxClient(options: {
   ): Promise<JobView> {
     const job = record.jobs[jobId];
     if (!job) throw new Error(`Unknown job ${jobId} for sandbox ${record.id}`);
-    const state = await readJobState(backend, record.id, jobId);
+    const state = await readJobState(guest(record), record.id, jobId);
     if (!state) throw new Error(`Job ${jobId} was not found in the sandbox`);
     const limit = Math.min(read.limit ?? read.tailBytes ?? DEFAULT_LOG_TAIL_BYTES, 1024 * 1024);
     const offset = read.offset ?? Math.max(0, state.logBytes - limit);
     const bytes =
       state.logBytes > offset
-        ? await readJobLog(backend, record.id, jobId, offset, limit)
+        ? await readJobLog(guest(record), record.id, jobId, offset, limit)
         : Buffer.alloc(0);
     const progress = {
       status: state.status,
@@ -288,7 +313,7 @@ export function createSandboxClient(options: {
       throw new Error(`Job timeout must be between 0 and ${maxMinutes} minutes`);
     for (const piece of redactablePieces(input.env)) secrets.add(piece);
     const id = newJobId();
-    const cwd = resolveCwd(backend.home, input.cwd);
+    const cwd = resolveCwd(guest(record).home, input.cwd);
     const job: JobRecord = {
       id,
       command: input.command,
@@ -308,7 +333,7 @@ export function createSandboxClient(options: {
     await store.update(record, (stored) => {
       stored.jobs[id] = job;
     });
-    await startJob(backend, ref.id, id, {
+    await startJob(guest(record), ref.id, id, {
       command: input.command,
       cwd,
       timeoutMs: job.timeoutMs,
@@ -316,6 +341,10 @@ export function createSandboxClient(options: {
     });
     return api.wait(ref, id, input.waitMs ?? 0);
   }
+
+  const recordedMachine = async (snapshotId: string) =>
+    (await setupSnapshots.list(identity)).find((record) => record.snapshotId === snapshotId)
+      ?.machine;
 
   const api = {
     identity,
@@ -335,26 +364,39 @@ export function createSandboxClient(options: {
         throw new Error(
           `Lifetime ${lifetimeMinutes} min exceeds the approved limit of ${limits.maxLifetimeMinutes} min`,
         );
-      const live = (await backend.list()).filter((item) => item.state !== "terminated");
+      const [existing, repo, machine] = await Promise.all([
+        backend.list(),
+        input.project ? checkoutName(input.project) : null,
+        // Before creating: a failure after it would leave the sandbox billing and untracked.
+        input.machine ?? (input.snapshot ? recordedMachine(input.snapshot) : ACCOUNT_DEFAULT),
+      ]);
+      const live = existing.filter((item) => item.state !== "terminated");
       if (live.length >= limits.maxSandboxes)
         throw new Error(
           `Account ${identity.account} already has ${live.length} live sandbox(es); the approved limit is ${limits.maxSandboxes}. Destroy one first.`,
         );
+      const name = input.name ?? formatAgentActivity(input.purpose) ?? undefined;
       const info = await backend.create({
+        machine: input.machine,
         name: input.name,
+        activity: input.purpose,
         lifetimeMs: lifetimeMinutes * 60_000,
         publicPreviews: input.publicPreviews === true,
         ...(input.snapshot ? { snapshot: input.snapshot } : {}),
         labels: {
           ...(input.purpose ? { gitterm_purpose: input.purpose.slice(0, 120) } : {}),
           ...(input.sessionId ? { gitterm_session: input.sessionId.slice(0, 120) } : {}),
+          ...(repo ? { gitterm_repo: repo.slice(0, 120) } : {}),
         },
       });
       const record: SandboxRecord = {
         ...recordFrom(info, null),
-        name: input.name,
+        ...(machine ? { machine } : {}),
+        // The server may have cleaned up the requested name, or picked one.
+        name: info.name || name || info.id,
         purpose: input.purpose ?? "",
         project: input.project ?? null,
+        repo,
         sessionId: input.sessionId ?? null,
         publicPreviews: input.publicPreviews === true,
         createdAt: info.createdAt ?? new Date().toISOString(),
@@ -362,9 +404,13 @@ export function createSandboxClient(options: {
       try {
         await store.put(record);
         // The synced project lives here; commands default to it even before the first sync.
-        const prepared = await backend.run(info.id, `mkdir -p '${projectDir(backend.home)}'`, {
-          timeoutMs: 30_000,
-        });
+        const prepared = await backend.run(
+          info.id,
+          `mkdir -p '${projectDir(guest(record).home)}'`,
+          {
+            timeoutMs: 30_000,
+          },
+        );
         if (prepared.exitCode !== 0)
           throw new Error("Could not prepare the sandbox project directory");
       } catch (error) {
@@ -405,7 +451,7 @@ export function createSandboxClient(options: {
     async sync(ref: SandboxRef, captured: CapturedSource) {
       const record = await running(ref, "sync");
       await store.putSnapshot(captured.snapshot);
-      const result = await uploadSource(backend, ref.id, captured);
+      const result = await uploadSource(guest(record), ref.id, captured);
       await store.update(record, (stored) => {
         stored.snapshot = {
           id: captured.snapshot.id,
@@ -445,7 +491,7 @@ export function createSandboxClient(options: {
     async cancel(ref: SandboxRef, jobId: string): Promise<JobView> {
       const record = await running(ref);
       if (!record.jobs[jobId]) throw new Error(`Unknown job ${jobId} for sandbox ${ref.id}`);
-      await cancelJob(backend, ref.id, jobId);
+      await cancelJob(guest(record), ref.id, jobId);
       return view(record, jobId, {});
     },
 
@@ -460,6 +506,8 @@ export function createSandboxClient(options: {
         env?: Record<string, string>;
         /** Per-port access for managed previews. Omit to keep the current setting. */
         public?: boolean;
+        /** A short name shown to the user. Omit to keep the current one; blank removes it. */
+        name?: string;
       },
     ): Promise<PreviewResult> {
       const record = await running(ref);
@@ -504,6 +552,7 @@ export function createSandboxClient(options: {
       });
       const url = gittermUrl ?? access.url;
       const deadline = Date.now() + (input.readyTimeoutMs ?? 60_000);
+      const pause = backoff(150);
       let ready = false;
       while (!ready && Date.now() < deadline) {
         const status =
@@ -532,13 +581,13 @@ export function createSandboxClient(options: {
         ready = status > 0 && ![502, 503, 504].includes(status);
         if (!ready) {
           if (jobId) {
-            const state = await readJobState(backend, ref.id, jobId);
+            const state = await readJobState(guest(record), ref.id, jobId);
             if (state && state.status !== "running")
               throw new Error(
                 `Preview command exited (${state.status}, exit ${state.exitCode}) before port ${input.port} answered. Read job ${jobId} logs.`,
               );
           }
-          await sleep(1_000);
+          await pause();
         }
       }
       const unauthenticatedStatus = await fetch(url, {
@@ -550,19 +599,26 @@ export function createSandboxClient(options: {
           return response.status;
         })
         .catch(() => null);
+      const viaGitterm = Boolean(gittermUrl);
       await store.update(record, (stored) => {
+        const name =
+          input.name === undefined
+            ? stored.previews[String(input.port)]?.name
+            : input.name.trim().slice(0, PREVIEW_NAME_MAX) || undefined;
         stored.previews[String(input.port)] = {
           port: input.port,
           jobId,
           url,
           public: wantPublic,
+          viaGitterm,
+          ...(name ? { name } : {}),
         };
       });
       return {
         url,
         port: input.port,
         public: wantPublic,
-        viaGitterm: Boolean(gittermUrl),
+        viaGitterm,
         access,
         ready,
         unauthenticatedStatus,
@@ -582,7 +638,7 @@ export function createSandboxClient(options: {
       const record = await running(ref);
       if (!record.jobs[producedBy.jobId])
         throw new Error(`Unknown job ${producedBy.jobId} for sandbox ${ref.id}`);
-      const artifact = await fetchArtifact(backend, ref.id, file);
+      const artifact = await fetchArtifact(guest(record), ref.id, file);
       await store.update(record, (stored) => {
         stored.artifacts = {
           ...stored.artifacts,
@@ -668,6 +724,27 @@ export function createSandboxClient(options: {
       return (await resumeSandbox(ref, backend.resume)).record;
     },
 
+    /** Whether this account can rename sandboxes (managed accounts only). */
+    canRename: Boolean(backend.rename),
+
+    /**
+     * A string sets the name as given; `activity` names it after the agent's activity. `applied`
+     * is false when the user named the sandbox, so an `activity` rename kept that name.
+     */
+    async rename(
+      ref: SandboxRef,
+      input: string | SandboxRenameInput,
+    ): Promise<SandboxRecord & { applied: boolean }> {
+      assertRef(ref);
+      if (!backend.rename) throw new Error("Renaming sandboxes needs a managed GitTerm account.");
+      const { applied, ...info } = await backend.rename(
+        ref.id,
+        typeof input === "string" ? { name: input } : input,
+      );
+      const record = (await store.update(ref, applyInfo(info))) ?? recordFrom(info, null);
+      return { ...record, applied: applied !== false };
+    },
+
     /** How saving a snapshot affects the sandbox, or null where this account cannot snapshot. */
     snapshotEffect: backend.snapshots?.effect ?? null,
 
@@ -690,6 +767,17 @@ export function createSandboxClient(options: {
     },
 
     /**
+     * The machine a sandbox started from this snapshot runs on: a key, `ACCOUNT_DEFAULT`, or undefined
+     * when nobody knows. A Gitterm account asks the server; other accounts have the local record.
+     */
+    async snapshotMachine(snapshotId: string): Promise<string | undefined> {
+      const { snapshots } = backend;
+      return snapshots?.machine
+        ? snapshots.machine(snapshotId).catch(() => undefined)
+        : recordedMachine(snapshotId);
+    },
+
+    /**
      * Snapshots the sandbox. `project` ties it to a checkout, whose dependency files are then
      * watched for changes; `replace` names a snapshot to delete once this one is saved. Where
      * the provider stops the sandbox to snapshot it (Vercel), the sandbox is gone after.
@@ -709,7 +797,7 @@ export function createSandboxClient(options: {
           )
         : undefined;
       if (input.replace && !previous) throw new Error(`No saved snapshot ${input.replace}.`);
-      await running(ref);
+      const { machine } = await running(ref);
       const project = input.project ?? null;
       const fingerprint = project ? await setupFingerprint(project) : {};
       const snapshotId = await backend.snapshots.create(
@@ -724,6 +812,7 @@ export function createSandboxClient(options: {
         note: input.note?.slice(0, 500) ?? "",
         fingerprint,
         sandboxId: ref.id,
+        ...(machine ? { machine } : {}),
         createdAt: new Date().toISOString(),
       };
       await setupSnapshots.put(record);

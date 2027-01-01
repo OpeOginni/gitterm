@@ -105,11 +105,13 @@ export type ProviderKey =
   | "exedev"
   | "blaxel"
   | "boxd"
+  | "instabox"
   /** Sandboxes only: they can't pause, so no workspace runs there. */
   | "modal"
   | "namespace"
+  | "computesdk"
   | "gcp"
-  /** gitterm.dev's own sandboxes: pick a size (`small` or `medium`) as the machine. */
+  /** gitterm.dev's own sandboxes: pick one of its machines (such as `small` or `medium`). */
   | "gitterm";
 
 type ProviderSelectionBase = {
@@ -129,6 +131,7 @@ export type WorkspaceProviderSelection =
         | "exedev"
         | "blaxel"
         | "boxd"
+        | "instabox"
         | "e2b"
         | "boat"
         | "gcp"
@@ -141,7 +144,15 @@ export type AgentKey = BuiltInAgentKey | (string & {});
 export type WorkspaceCreateInput = {
   provisioningProfile?: "personal" | "bot";
   idempotencyKey?: string;
+  /** Locks the name: agents working in the workspace no longer rename it. */
   name?: string;
+  /** What an agent works on, e.g. "Fix login redirect"; names the workspace without locking it. */
+  activity?: string;
+  /**
+   * Run Boat or InstaBox on GitTerm credits even when you connected your own account there,
+   * for example after a `ComputeAccountError` with `canUseGittermCredits`.
+   */
+  useGittermCredits?: true;
   /**
    * Caller-owned tags (e.g. tenant or channel ids). Up to 20 keys of letters,
    * digits, `_ . : -`; values up to 500 chars. Returned on the workspace and
@@ -184,8 +195,13 @@ export type WorkspaceCreateInput = {
    * shared one. At most one GitHub and one Google connection; any number of MCP/Executor ones.
    * A GitHub connection renews Git/gh credentials automatically; a Google connection injects
    * keyless ADC/gcloud auth. Cannot be combined with `repositoryCredentials` for GitHub.
+   *
+   * With a `repo` and no GitHub connection named, the one covering the repository is attached
+   * automatically. Your default connections (`connections.setDefault`) are attached too.
    */
   connections?: string[];
+  /** Attach your default connections as well as `connections`. Defaults to true. */
+  defaultConnections?: boolean;
   /** Defaults from the selected provider. */
   persistent?: boolean;
   /**
@@ -197,8 +213,10 @@ export type WorkspaceCreateInput = {
    * Start from the snapshot you kept of an earlier workspace for this repository
    * (`workspaces.terminate(id, { saveSnapshot: true })`), when one fits: same provider,
    * image and machine size. Its agent is already installed and its repository cloned, with
-   * the files Git ignores (installed dependencies) still there. Without a fitting snapshot
-   * the workspace is created fresh.
+   * the files Git ignores (installed dependencies) still there. Defaults to `true` for
+   * personal workspaces (falling back to a fresh machine if the snapshot cannot start) and
+   * `false` for bots; pass `false` to always start clean, or `true` to fail explicitly with
+   * `PROJECT_SNAPSHOT_FAILED` if the snapshot cannot start.
    */
   useProjectSnapshot?: boolean;
   workspaceProfile?: "standard" | "ssh-enabled";
@@ -223,8 +241,8 @@ export type WorkspaceCreateInput = {
     plugins?: string[];
     /**
      * OpenCode config (opencode.json keys) merged over your saved config for
-     * this workspace only. e.g. { permission: { edit: "allow", bash: "allow",
-     * webfetch: "allow" } } disables tool approval prompts in headless runs.
+     * this workspace only. For example, to block Code Mode calls to OpenCode:
+     * { permissions: [{ action: "opencode_api", resource: "*", effect: "deny" }] }.
      */
     config?: Record<string, unknown>;
   };
@@ -319,6 +337,8 @@ export type Connection = {
   status: ConnectionStatus;
   connectedAt: string;
   details: ConnectionDetails;
+  /** Added to every new workspace you create (`connections.list` only). */
+  isDefault?: boolean;
 };
 
 export type CreateConnectionInput =
@@ -745,17 +765,7 @@ export type WorkspaceCatalog = {
     /** Where the provider runs workspaces (e.g. "EU", "US"); null when not set. */
     location: string | null;
     /** Sizes you may pick on this provider; `isDefault` is used when none is requested. */
-    machines: Array<{
-      id: string;
-      key: string;
-      name: string;
-      description: string | null;
-      vcpus: number | null;
-      memoryGb: number | null;
-      /** Hourly price in millionths of a dollar on managed GitTerm; null when unpriced. */
-      priceMicrosPerHour: number | null;
-      isDefault: boolean;
-    }>;
+    machines: MachineOffer[];
     agentKeys: string[];
     ssh: boolean;
     /**
@@ -797,8 +807,25 @@ export type SavedBot = {
   updatedAt?: string;
 };
 
+/** A machine profile you may pick for a workspace or sandbox. */
+export type MachineOffer = {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  os?: string;
+  arch?: string | null;
+  gpu?: string | null;
+  vcpus: number | null;
+  memoryGb: number | null;
+  /** Hourly price in millionths of a dollar on managed GitTerm; null when unpriced. */
+  priceMicrosPerHour: number | null;
+  isDefault: boolean;
+};
+
 /** A plain command sandbox billed to the signed-in Gitterm account. No agent runs inside it. */
 export type ManagedSandbox = {
+  macOS?: boolean;
   id: string;
   provider: SandboxProviderKey;
   name: string | null;
@@ -821,14 +848,18 @@ export type SandboxJobFinished = {
   jobId: string;
   status: string;
   exitCode: number | null;
+  oomKilled?: boolean;
 };
 
 export type ManagedSandboxCreateInput = {
   /** Defaults to the server's default (see `sandboxes.providers()`). */
   provider?: SandboxProviderKey;
+  /** Locks the name: an `activity` rename no longer replaces it. */
   name?: string;
+  /** What an agent creates it for; names it when `name` is absent, without locking. */
+  activity?: string;
   lifetimeMinutes: number;
-  /** Machine profile key, e.g. `small` or `large`. Defaults to the plan's default size. */
+  /** Machine profile key, e.g. `small` or `large`. Defaults to the account's default size. */
   machine?: string;
   /** Serve preview URLs without the access header. Cannot be changed later. */
   publicPreviews?: boolean;
@@ -836,9 +867,17 @@ export type ManagedSandboxCreateInput = {
   idempotencyKey?: string;
   /** Start from one of your snapshots (same provider). It keeps the size it was saved at. */
   snapshotId?: string;
+  /**
+   * Run Boat or InstaBox on GitTerm credits even when you connected your own account there,
+   * for example after a `ComputeAccountError` with `canUseGittermCredits`.
+   */
+  useGittermCredits?: true;
 };
 
-/** A managed sandbox saved as a snapshot, counted against your plan's snapshot limit. */
+/**
+ * A managed sandbox saved as a snapshot, counted against your plan's snapshot limit unless it is
+ * stored in your own Boat or InstaBox account.
+ */
 export type ManagedSandboxSnapshot = {
   id: string;
   provider: SandboxProviderKey;

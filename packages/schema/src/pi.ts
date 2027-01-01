@@ -8,10 +8,10 @@
  * sessions and installs the extension below on the user's machine.
  */
 
-import { ENSURE_NODE_COMMAND } from "./agent-install.js";
+import { ENSURE_NODE_COMMAND, NPM_INSTALL_GLOBAL, runTogether } from "./agent-install.js";
 import { TERMINAL_INSTALL_COMMAND, type TerminalAgent } from "./terminal.js";
 
-export const PI_PACKAGE = "@earendil-works/pi-coding-agent@1.6.0";
+export const PI_PACKAGE = "@earendil-works/pi-coding-agent@1.12.0";
 /** Pi's global extension folder, below `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`). */
 export const PI_EXTENSION_PATH = "extensions/gitterm.ts";
 
@@ -29,15 +29,23 @@ export const PI_TERMINAL: TerminalAgent = {
 };
 
 /**
- * Installs Pi (with Node 22.19 or newer, when the image lacks it) and the browser terminal.
- * Pi goes to `~/.local`, so it works without root.
+ * Installs Pi (with Node 22.19 or newer, when the image lacks it), any other npm packages that
+ * need no install scripts, and the browser terminal, at the same time. All of it goes to
+ * `~/.local`, so it works without root.
  */
-export const PI_INSTALL_COMMAND = [
-  "set -e",
-  ENSURE_NODE_COMMAND,
-  `npm install -g --prefix "$HOME/.local" --ignore-scripts --no-audit --fund=false ${PI_PACKAGE}`,
-  TERMINAL_INSTALL_COMMAND,
-].join("\n");
+export function piInstallCommand(packages: string[] = []): string {
+  return [
+    "set -e",
+    'export PATH="$HOME/.local/bin:$PATH"',
+    runTogether(
+      TERMINAL_INSTALL_COMMAND,
+      [
+        ENSURE_NODE_COMMAND,
+        `${NPM_INSTALL_GLOBAL} --ignore-scripts ${[PI_PACKAGE, ...packages].join(" ")}`,
+      ].join("\n"),
+    ),
+  ].join("\n");
+}
 
 /**
  * Pi's GitTerm extension. Each part turns on by itself when it can work:
@@ -170,7 +178,7 @@ function describeJob(view, sandboxId) {
 }
 
 const describeRecord = (record, sessionId) =>
-  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" +
+  "- " + record.id + ' "' + record.name + '" [' + record.state + "] " + record.account + " (" + record.provider + ")" + (record.machine && record.machine !== "@default" ? " on " + record.machine : "") +
   (record.sessionId === sessionId ? " (this session)" : "") +
   "; expires " + (record.expiresAt || "unknown") +
   "; previews " + (Object.keys(record.previews || {}).join(", ") || "none");
@@ -363,7 +371,9 @@ export default function (pi) {
       const { question, always } = result.error;
       if (!ctx?.hasUI)
         throw new Error("Needs the user's approval: " + question + " This Pi run cannot ask them, so it was not done.");
-      const choice = await ctx.ui.select(question, always ? ["Yes", "Always in this project", "No"] : ["Yes", "No"]);
+      // CLIs before 0.15 answer true instead of saying what "Always" covers.
+      const label = always === true ? "Always in this project" : always;
+      const choice = await ctx.ui.select(question, label ? ["Yes", label, "No"] : ["Yes", "No"]);
       if (!choice || choice === "No") throw new Error("The user did not approve this.");
       result = await gitterm(["sandbox", ...args, choice === "Yes" ? "--yes" : "--always"], { signal });
     }
@@ -428,9 +438,24 @@ export default function (pi) {
 
   if (!sandboxesOn) return;
 
+  /**
+   * Tool arguments reach the CLI as argv, where text starting with "-" would be read as a flag
+   * (--yes, --name), so such text is refused.
+   */
+  const registerTool = (tool) =>
+    pi.registerTool({
+      ...tool,
+      async execute(id, params, ...rest) {
+        for (const value of Object.values(params ?? {}).flat())
+          if (typeof value === "string" && value.startsWith("-"))
+            throw new Error(JSON.stringify(value) + " can't start with a dash.");
+        return tool.execute(id, params, ...rest);
+      },
+    });
+
   const sandboxId = Type.String({ description: "Sandbox id from sandbox_list or sandbox_create" });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_create",
     label: "Create sandbox",
     description:
@@ -441,10 +466,12 @@ export default function (pi) {
       "In sandbox_exec, chain dependent steps in one command (bun install && bun run build), not one call per step.",
       "Run long sandbox_exec jobs with background: true, then carry on or end your turn: a message arrives when each job finishes, so never poll with sandbox_job.",
       "A sandbox you leave alone keeps its files and installs. Use sandbox_destroy only when the user is done with it; sandbox_pause stops billing and keeps it.",
+      "When you reuse a sandbox for a different task, rename it with sandbox_rename so the user can tell what it is for.",
       "After a slow setup succeeds in a sandbox, save it with sandbox_snapshot so later sandboxes start ready (when the account keeps setup snapshots).",
     ],
     parameters: Type.Object({
-      name: Type.Optional(Type.String()),
+      name: Type.Optional(Type.String({ description: "Display name; defaults to the purpose" })),
+      machine: Type.Optional(Type.String({description:"Managed machine key from sandbox_list. Omit for the account default."})),
       purpose: Type.Optional(Type.String({ description: "Why it exists, e.g. 'run integration tests'" })),
       lifetimeMinutes: Type.Optional(Type.Integer({ minimum: 1, description: "Minutes the sandbox lives; what happens then depends on the provider" })),
       publicPreviews: Type.Optional(Type.Boolean({ description: "Anyone with a preview URL can open it (needs the user's approval)" })),
@@ -454,7 +481,8 @@ export default function (pi) {
       const record = await sandbox(
         [
           "create", "--dir", ctx.cwd, "--session", ctx.sessionManager.getSessionId(),
-          "--name", params.name || "Pi sandbox",
+          ...(params.name ? ["--name", params.name] : []),
+          ...(params.machine ? ["--machine", params.machine] : []),
           ...(params.purpose ? ["--purpose", params.purpose] : []),
           ...(params.lifetimeMinutes ? ["--lifetime", String(params.lifetimeMinutes)] : []),
           ...(params.publicPreviews === true ? ["--public"] : params.publicPreviews === false ? ["--no-public"] : []),
@@ -475,7 +503,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_list",
     label: "List sandboxes",
     description: "Show the sandbox account (provider, who is charged; never credentials), its live sandboxes, and the setup snapshots for this checkout.",
@@ -501,7 +529,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_sync",
     label: "Sync to sandbox",
     description:
@@ -513,7 +541,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_exec",
     label: "Run in sandbox",
     description:
@@ -550,7 +578,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_job",
     label: "Sandbox job",
     description: "Read a sandbox job's status and output, page long logs with offset/limit, or cancel it. Not needed to wait: a message arrives when a job finishes.",
@@ -580,7 +608,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_preview",
     label: "Sandbox preview",
     description:
@@ -589,6 +617,7 @@ export default function (pi) {
       sandboxId,
       port: Type.Integer({ minimum: 1, maximum: 65535 }),
       command: Type.Optional(Type.String({ description: "Server command, started as a job" })),
+      name: Type.Optional(Type.String({ description: "Short name for this preview, shown to the user, e.g. 'Web app' or 'Storybook'." })),
       cwd: Type.Optional(Type.String()),
       public: Type.Optional(Type.Boolean({ description: "true makes this port's URL open to anyone (needs the user's approval); false makes it private again" })),
     }),
@@ -597,6 +626,7 @@ export default function (pi) {
         [
           "preview", params.sandboxId, String(params.port), "--dir", ctx.cwd,
           ...(params.command ? ["--command", params.command] : []),
+          ...(params.name !== undefined ? ["--name", params.name] : []),
           ...(params.cwd ? ["--cwd", params.cwd] : []),
           ...(params.public === true ? ["--public"] : params.public === false ? ["--no-public"] : []),
         ],
@@ -613,7 +643,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_artifact",
     label: "Fetch artifact",
     description: "Download one file a sandbox job produced into a local staging directory outside the checkout, and verify its hash. Use sandbox_apply to copy it into the checkout.",
@@ -628,7 +658,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_apply",
     label: "Apply artifact",
     description: "Copy a fetched artifact into the local checkout. Refuses if the target changed locally since the snapshot its job ran on.",
@@ -643,7 +673,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_snapshot",
     label: "Setup snapshot",
     description:
@@ -684,7 +714,7 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
     name: "sandbox_pause",
     label: "Pause sandbox",
     description: "Pause a sandbox to stop billing while keeping its files and installs. The next call that uses it resumes it. Running jobs are frozen until then.",
@@ -697,7 +727,25 @@ export default function (pi) {
     },
   });
 
-  pi.registerTool({
+  registerTool({
+    name: "sandbox_rename",
+    label: "Rename sandbox",
+    description: "Rename a sandbox to a short activity such as 'Fix login redirect' so the user can tell what it is for, e.g. when you reuse it for a different task. GitTerm accounts only.",
+    parameters: Type.Object({
+      sandboxId,
+      activity: Type.String({ description: "Short description of what you are using the sandbox for (under 40 chars, without the repo name), e.g. 'run integration tests'" }),
+    }),
+    async execute(_id, params, signal) {
+      const record = await sandbox(["rename", params.sandboxId, params.activity], signal);
+      return reply(
+        record.applied === false
+          ? "The user named sandbox " + record.id + ' "' + record.name + '", so it keeps that name.'
+          : "Renamed sandbox " + record.id + ' to "' + record.name + '".',
+      );
+    },
+  });
+
+  registerTool({
     name: "sandbox_destroy",
     label: "Destroy sandbox",
     description: "Delete a sandbox and everything in it, and confirm with the provider that it is gone. Only when the user is done with it.",

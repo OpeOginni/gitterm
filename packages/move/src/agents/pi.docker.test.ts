@@ -12,8 +12,9 @@ import { provisionWorkspace } from "@gitterm/agent-runtime/sandbox/workspace";
 import {
   PI_EXTENSION,
   PI_EXTENSION_PATH,
-  PI_INSTALL_COMMAND,
+  PI_PACKAGE,
   PI_TERMINAL,
+  piInstallCommand,
 } from "@gitterm/schema/pi";
 import {
   TERMINAL_DIR,
@@ -33,6 +34,7 @@ import { piAgent } from "./pi.js";
  * credentials, so the notice's turn fails after Pi receives it.
  *
  * Opt in: GITTERM_SANDBOX_DOCKER_TESTS=1 bun test src/move/agents/pi.docker.test.ts
+ * PI_SMOKE_PACKAGE installs another Pi, such as `@earendil-works/pi-coding-agent@latest`.
  */
 const RUN = `pi-workspace-${randomBytes(4).toString("hex")}`;
 const enabled = await dockerTestsEnabled();
@@ -41,7 +43,8 @@ const local = realpathSync(mkdtempSync(path.join(tmpdir(), "gitterm-pi-docker-")
 afterAll(async () => {
   rmSync(local, { recursive: true, force: true });
   if (enabled) await removeDockerRun(RUN);
-});
+  // Removing the container can take longer than the default 5 seconds in CI.
+}, 60_000);
 
 const ID = "11111111-2222-4333-8444-555555555555";
 
@@ -57,7 +60,9 @@ test.skipIf(!enabled)(
         template: "node:24-bookworm",
         env: { [TERMINAL_PASSWORD_ENV]: password, PI_TELEMETRY: "0", PI_SKIP_VERSION_CHECK: "1" },
       },
-      setupCommands: [PI_INSTALL_COMMAND],
+      setupCommands: [
+        piInstallCommand().replace(PI_PACKAGE, process.env.PI_SMOKE_PACKAGE || PI_PACKAGE),
+      ],
       name: "repo",
       files: [
         {

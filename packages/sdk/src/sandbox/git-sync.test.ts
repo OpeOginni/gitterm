@@ -44,6 +44,7 @@ await writeFile(path.join(repo, "new.txt"), "untracked\n");
 function localBackend() {
   const home = path.join(work, `home-${Math.random().toString(16).slice(2)}`);
   const uploads: string[][] = [];
+  const calls: string[] = [];
   let fetched = false;
   const backend = {
     identity: { mode: "direct", provider: "e2b", account: "test" },
@@ -53,6 +54,7 @@ function localBackend() {
         fetched = true;
         throw new Error("Sync must not run Git in the sandbox");
       }
+      calls.push("run");
       const result = spawnSync("bash", ["-c", command]);
       return {
         exitCode: result.status ?? 1,
@@ -61,12 +63,13 @@ function localBackend() {
       };
     },
     async writeFile(_id: string, file: string, data: Uint8Array) {
+      calls.push("write");
       if (file.endsWith(".tgz")) uploads.push(tarNames(data));
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, data);
     },
   } as unknown as SandboxBackend;
-  return { backend, home, uploads, fetched: () => fetched };
+  return { backend, home, uploads, calls, fetched: () => fetched };
 }
 
 const tarNames = (archive: Uint8Array) =>
@@ -85,17 +88,54 @@ async function projectFiles(home: string) {
 
 test("sync uploads only locally filtered files without fetching the GitHub commit", async () => {
   const captured = await captureSource(repo);
-  const { backend, home, uploads, fetched } = localBackend();
+  const { backend, home, uploads, calls, fetched } = localBackend();
   expect(await uploadSource(backend, "sbx", captured)).toEqual({
     verified: true,
     digest: captured.snapshot.digest,
   });
   expect(fetched()).toBe(false);
+  expect(calls).toEqual(["write", "run"]);
+  // The upload itself is gone.
+  expect((await readdir(home)).toSorted()).toEqual([".gitterm", "project"]);
   expect(uploads).toEqual([["a.txt", "big.bin", "committed.txt", "new.txt"]]);
   const files = await projectFiles(home);
   // keep.txt was deleted locally and .env is never synced, though the commit has both.
   expect(Object.keys(files)).toEqual(["a.txt", "big.bin", "committed.txt", "new.txt"]);
   expect(files["a.txt"]).toBe("local edit\n");
+  expect((await readdir(path.join(home, ".gitterm/source"))).toSorted()).toEqual([
+    "current.digest",
+    "current.files",
+  ]);
+});
+
+test("a damaged upload leaves the project and its last snapshot as they were", async () => {
+  const captured = await captureSource(repo);
+  const { backend, home } = localBackend();
+  await uploadSource(backend, "sbx", captured);
+  const before = await projectFiles(home);
+  // The archive holds something other than what the snapshot lists.
+  const [first, ...rest] = captured.snapshot.files;
+  const damaged = {
+    ...captured,
+    snapshot: {
+      ...captured.snapshot,
+      digest: "damaged",
+      files: [{ ...first!, sha256: "0".repeat(64) }, ...rest],
+    },
+  };
+  await expect(uploadSource(backend, "sbx", damaged)).rejects.toThrow(/exit 5.*staged files/s);
+  // Cut short on the way.
+  const cut = {
+    ...backend,
+    writeFile: (_id: string, file: string, data: Uint8Array) =>
+      writeFile(file, data.subarray(0, data.byteLength - 20)),
+  };
+  await expect(uploadSource(cut, "sbx", captured)).rejects.toThrow(/failed verification/);
+  expect(await projectFiles(home)).toEqual(before);
+  expect(await readFile(path.join(home, ".gitterm/source/current.digest"), "utf8")).toBe(
+    captured.snapshot.digest,
+  );
+  expect((await readdir(home)).toSorted()).toEqual([".gitterm", "project"]);
   expect((await readdir(path.join(home, ".gitterm/source"))).toSorted()).toEqual([
     "current.digest",
     "current.files",

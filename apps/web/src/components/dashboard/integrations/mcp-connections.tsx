@@ -12,8 +12,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Seg } from "@/components/site/seg";
 import { StatusDot } from "@/components/dashboard/kit";
+import { DefaultConnectionSwitch } from "./default-connection-switch";
 import { queryClient, trpc } from "@/utils/trpc";
 import { track } from "@/lib/analytics";
+import { rememberReturnTo } from "@/lib/return-to";
 
 type AuthMode = "oauth" | "none" | "bearer" | "headers";
 type Form = {
@@ -144,6 +146,12 @@ const AUTH_OPTIONS: { value: AuthMode; label: string }[] = [
   { value: "headers", label: "Headers" },
 ];
 
+/** Off to the provider's sign-in page; its callback lands on Integrations. */
+function startSignIn(authorizeUrl: string) {
+  rememberReturnTo(null);
+  window.location.assign(authorizeUrl);
+}
+
 export function McpConnections({
   allowCustom,
   allowExecutor,
@@ -175,7 +183,7 @@ export function McpConnections({
   const saving = create.isPending || update.isPending || authorize.isPending;
   // The provider's sign-in page returns to the API, which redirects back here.
   const signIn = async (id: string) =>
-    window.location.assign((await authorize.mutateAsync({ id })).authorizeUrl);
+    startSignIn((await authorize.mutateAsync({ id })).authorizeUrl);
   const change = <K extends keyof Form>(key: K, value: Form[K]) =>
     setForm((current) => (current ? { ...current, [key]: value } : current));
 
@@ -206,7 +214,7 @@ export function McpConnections({
         });
         // Added means persisted, not necessarily authenticated or passing its connection test.
         track("integration_added", { integration_type: form.integration });
-        if (result.status === "pending") return window.location.assign(result.authorizeUrl);
+        if (result.status === "pending") return startSignIn(result.authorizeUrl);
         toast[result.status === "connected" ? "success" : "warning"](
           result.status === "connected"
             ? "MCP connection test passed"
@@ -520,6 +528,9 @@ export function McpConnections({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="mr-2">
+                      <DefaultConnectionSwitch id={connection.id} name={connection.name} />
+                    </div>
                     {busyId === connection.id ? (
                       <Loader2 className="mr-2 size-4 animate-spin text-fg-3" />
                     ) : null}

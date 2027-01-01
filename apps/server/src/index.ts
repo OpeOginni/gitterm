@@ -9,6 +9,7 @@ import { DeviceCodeService } from "@gitterm/api/service/auth/cli/device-code";
 import { getGitHubAppService } from "@gitterm/api/service/github";
 import { workspaceJWT } from "@gitterm/api/service/auth/workspace-jwt";
 import { startRunWatcherSweep } from "@gitterm/api/service/agent-run";
+import { startComputeEvents } from "@gitterm/api/service/compute-events";
 import { and, db, eq } from "@gitterm/db";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { googleCloudIntegration, googleIssuerConfig } from "@gitterm/db/schema/integrations";
@@ -27,6 +28,8 @@ import {
   mcpOAuthServerMetadata,
 } from "@gitterm/api/service/integrations/mcp-oauth";
 import { testMcpConnection } from "@gitterm/api/service/integrations/mcp";
+import { completeComputeAccountOAuth } from "@gitterm/api/service/compute-accounts";
+import { isOAuthSandboxProvider } from "@gitterm/schema/provider-registry";
 
 import { TRPCError } from "@trpc/server";
 import { Hono } from "hono";
@@ -167,6 +170,47 @@ app.get("/api/mcp/oauth/callback", async (c) => {
       error instanceof McpOAuthError || error instanceof TRPCError
         ? error.message
         : "The sign-in could not be saved. Try again.",
+    );
+  }
+});
+
+// OAuth callback for users' own Boat or InstaBox accounts.
+app.get("/api/compute-accounts/:provider/callback", async (c) => {
+  const provider = c.req.param("provider");
+  if (!isOAuthSandboxProvider(provider)) return c.json({ error: "Unknown provider" }, 400);
+  const webUrl = env.BASE_URL || `http://${env.BASE_DOMAIN}`;
+  const failed = (message: string) =>
+    c.redirect(
+      `${webUrl}/dashboard/compute?error=compute_sign_in&provider=${provider}&message=${encodeURIComponent(message)}`,
+    );
+  const session = await auth.api.getSession({ headers: c.req.raw.headers });
+  if (!session) return c.redirect(`${webUrl}/login?returnTo=/dashboard/compute`);
+  const state = c.req.query("state");
+  const code = c.req.query("code");
+  const denied = c.req.query("error");
+  if (denied) {
+    // The query string is anyone's to write, so it is logged, never shown.
+    console.warn(
+      `[compute-accounts] ${provider} sign-in returned ${denied}:`,
+      c.req.query("error_description") ?? "",
+    );
+    return failed(
+      denied === "access_denied" ? "Sign-in was cancelled." : "The sign-in did not complete.",
+    );
+  }
+  if (!state || !code) return failed("The sign-in did not complete.");
+  try {
+    await completeComputeAccountOAuth(session.user.id, provider, {
+      code,
+      state,
+      iss: c.req.query("iss"),
+    });
+    return c.redirect(`${webUrl}/dashboard/compute?success=compute_connected&provider=${provider}`);
+  } catch (error) {
+    if (!(error instanceof TRPCError))
+      console.error(`[compute-accounts] ${provider} OAuth callback failed:`, error);
+    return failed(
+      error instanceof TRPCError ? error.message : "The sign-in could not be saved. Try again.",
     );
   }
 });
@@ -344,6 +388,8 @@ app.get("/api/health", (c) => {
 // Active runs are advanced only by a watcher; this re-attaches after a restart
 // and keeps ownership balanced across replicas.
 startRunWatcherSweep();
+// gitterm.dev: settles sandboxes Compute pauses or terminates on its own.
+startComputeEvents();
 
 export default {
   fetch: app.fetch,

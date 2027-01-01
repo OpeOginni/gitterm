@@ -10,7 +10,7 @@ import {
   workspaceSetupAuthProcedure,
   router,
 } from "../../index";
-import { db, eq, and, inArray } from "@gitterm/db";
+import { db, eq, and, inArray, ne } from "@gitterm/db";
 import { cloudProvider } from "@gitterm/db/schema/cloud";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceSetup } from "@gitterm/db/schema/workspace-setup";
@@ -21,8 +21,10 @@ import { encryptWorkspacePassword } from "../../utils/workspace-password";
 import { updateWorkspaceByIdAndInvalidate } from "../../service/workspace-mutations";
 import {
   deleteWorkspaceRouteAccess,
+  reusableInstaboxPreview,
   upsertWorkspaceRouteAccess,
 } from "../../service/workspace-route-access";
+import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { updateWorkspaceRoutingAndInvalidate } from "../../service/workspace-mutations";
 import { getProviderByCloudProviderId } from "../../providers";
 import { getWorkspacePortUrl, getWorkspaceUrl } from "../../utils/routing";
@@ -35,6 +37,7 @@ import {
   portVisibilitySchema,
   type ExposedPort,
 } from "@gitterm/schema/workspace-ports";
+import { formatAgentActivity } from "@gitterm/schema/sandbox-name";
 
 const workspacePortSchema = z.number().int().min(1).max(65535);
 const PORT_DOMAIN_TIMEOUT_MS = 15_000;
@@ -190,6 +193,52 @@ export const workspaceOperationsRouter = router({
     };
   }),
 
+  /** Titles the workspace with the agent's activity unless the user has named it. */
+  setTitle: workspaceAuthProcedure
+    .input(z.object({ activity: z.string().trim().min(1).max(200) }))
+    .mutation(async ({ input, ctx }) => {
+      const { workspaceAuth } = ctx;
+      if (!workspaceJWT.hasScope(workspaceAuth, "workspace:name")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
+      }
+      const [row] = await db
+        .select({ name: workspace.name })
+        .from(workspace)
+        .where(eq(workspace.id, workspaceAuth.workspaceId));
+      const name = formatAgentActivity(input.activity);
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "Activity is empty" });
+      // No updatedAt: lifecycle code reads it as the last operation's clock.
+      const [updated] = await db
+        .update(workspace)
+        .set({ name })
+        .where(
+          and(
+            eq(workspace.id, workspaceAuth.workspaceId),
+            eq(workspace.nameLocked, false),
+            ne(workspace.status, "terminated"),
+          ),
+        )
+        .returning({ name: workspace.name });
+      return updated ? { name: updated.name, applied: true } : { name: row!.name, applied: false };
+    }),
+
+  /** The workspace's agent reports how many sessions it has, for the dashboard. */
+  reportSessions: workspaceAuthProcedure
+    .input(z.object({ count: z.number().int().min(0).max(100_000) }))
+    .mutation(async ({ input, ctx }) => {
+      const { workspaceAuth } = ctx;
+      if (!workspaceJWT.hasScope(workspaceAuth, "workspace:sessions")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Insufficient workspace scope" });
+      }
+      // No updatedAt, as in setTitle.
+      const updated = await db
+        .update(workspace)
+        .set({ sessionCount: input.count })
+        .where(and(eq(workspace.id, workspaceAuth.workspaceId), ne(workspace.status, "terminated")))
+        .returning({ id: workspace.id });
+      return { applied: updated.length > 0 };
+    }),
+
   listPorts: workspaceAuthProcedure.query(async ({ ctx }) => {
     const { workspaceAuth } = ctx;
     if (!workspaceJWT.hasScope(workspaceAuth, "port:list")) {
@@ -225,9 +274,21 @@ export const workspaceOperationsRouter = router({
       }
 
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
-      const exposed = await withPortDomainTimeout(
-        computeProvider.createOrGetExposedPortDomain(ws.externalInstanceId, input.port),
-      );
+      const existingPort = ws.exposedPorts?.[input.port];
+      // A fresh transport has no InstaBox token cache: reuse the stored token, not a rotated one.
+      const reused =
+        provider.providerKey === "instabox"
+          ? await reusableInstaboxPreview(ws.id, input.port, existingPort?.upstreamUrl)
+          : null;
+      const exposed = reused
+        ? {
+            domain: reused.url,
+            externalPortDomainId: existingPort?.externalPortDomainId,
+            upstreamAccess: { headers: proxyRouteHeaders(reused.headers) },
+          }
+        : await withPortDomainTimeout(
+            computeProvider.createOrGetExposedPortDomain(ws.externalInstanceId, input.port),
+          );
       const entry: ExposedPort = {
         port: input.port,
         name: input.name,

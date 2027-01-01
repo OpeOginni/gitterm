@@ -17,6 +17,7 @@ export type SandboxProviderId =
   | "blaxel"
   | "namespace"
   | "boxd"
+  | "instabox"
   | "aws";
 
 export type SandboxProvider = {
@@ -59,7 +60,7 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     byoKey: true,
     workspaces: true,
     publicPreviews: true,
-    note: "Previews are public. Sandboxes run for up to five hours.",
+    note: "Previews are always public. Your Vercel plan sets how long a sandbox can run.",
   },
   {
     id: "boat",
@@ -116,13 +117,22 @@ export const SANDBOX_PROVIDERS: SandboxProvider[] = [
     note: "Pause a microVM and resume with its memory and running processes intact.",
   },
   {
+    id: "instabox",
+    name: "InstaBox",
+    logo: "/instabox.svg",
+    byoKey: true,
+    workspaces: true,
+    publicPreviews: false,
+    note: "Add a GPU, or lease a dedicated Mac for at least 24 hours. Paused Linux machines keep their processes.",
+  },
+  {
     id: "aws",
     name: "AWS",
     logo: "/aws.svg",
     byoKey: false,
     workspaces: true,
     publicPreviews: false,
-    note: "Run on an ECS cluster configured by your admin. Previews are private.",
+    note: "Self-host Gitterm to run in your own AWS account. Previews start private.",
   },
   {
     id: "gcp",

@@ -2,6 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import type { Route } from "next";
+import { usePathname } from "next/navigation";
+import { isBillingEnabled } from "@gitterm/env/web";
 import { useMutation } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -15,13 +19,16 @@ import {
   Infinity as InfinityIcon,
   Loader2,
   Lock,
+  MemoryStick,
   Monitor,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   Server,
   Smartphone,
+  Sparkles,
   SquareTerminal,
   Trash2,
   X,
@@ -46,6 +53,14 @@ import { Switch } from "@/components/ui/switch";
 import { CopyField } from "@/components/dashboard/copy-field";
 import { StatusDot } from "@/components/dashboard/kit";
 import {
+  computeAccountBillingUrl,
+  computeAccountErrorText,
+} from "@/components/dashboard/compute-account-error-notice";
+import {
+  computeAccountProviderName,
+  useComputeAccountSignIn,
+} from "@/components/dashboard/use-compute-account-sign-in";
+import {
   formatHourlyPrice,
   formatMachineSize,
   getIcon,
@@ -59,6 +74,7 @@ import {
   EditorAccessDialog,
   OpencodeAppDialog,
   OpenPortDialog,
+  RenameDialog,
   RestartFromDiskDialog,
   TerminateDialog,
 } from "./workspace-dialogs";
@@ -69,9 +85,11 @@ import {
   machineProfileOf,
   repoHref,
   repoName,
+  stopReasonOf,
   type CloudProvider,
   type Workspace,
 } from "./workspace-meta";
+import { StopReasonBadge } from "./stop-reason-badge";
 
 const invalidateWorkspaces = () =>
   queryClient.invalidateQueries({ queryKey: trpc.workspace.listWorkspaces.queryKey() });
@@ -79,7 +97,14 @@ const invalidateWorkspaces = () =>
 const ago = (date: Date | string) => formatDistanceToNow(new Date(date), { addSuffix: true });
 
 /** How long a sandbox has before it removes itself; sandboxes are created with a lifetime. */
-type RowDialog = "editor" | "port" | "terminate" | "app" | "restart-from-disk" | "resume";
+type RowDialog =
+  | "editor"
+  | "port"
+  | "rename"
+  | "terminate"
+  | "app"
+  | "restart-from-disk"
+  | "resume";
 
 const endsIn = (workspace: Workspace) => {
   if (!workspace.autoTerminateAt) return null;
@@ -113,7 +138,12 @@ export function WorkspaceRow({
   const isPending = workspace.status === "pending";
   const status = STATUS[workspace.status] ?? { label: workspace.status, tone: "muted" as const };
   const workspaceUrl = workspace.subdomain ? getWorkspaceUrl(workspace.subdomain) : null;
-  const repo = repoName(workspace.repositoryUrl);
+  // Sandboxes have no repository URL; the SDK labels them with the checkout's repo.
+  const repo = repoName(workspace.repositoryUrl) ?? workspace.metadata.gitterm_repo ?? null;
+  const stopReason = stopReasonOf(workspace);
+  const pathname = usePathname();
+  const signIn = useComputeAccountSignIn();
+  const startReconnect = (account: "boat" | "instabox") => signIn.start(account, pathname);
 
   const isT3 = isT3Agent(agent.name, agent.provisionerKey);
   const isOpencode = isOpencodeAgent(agent.name, agent.provisionerKey);
@@ -171,6 +201,27 @@ export function WorkspaceRow({
       onError: (error) => {
         if (error.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED") {
           setDialog("restart-from-disk");
+          return;
+        }
+        const accountError = error.data?.computeAccountError;
+        if (accountError) {
+          // A resume stays on the user's account: never offer GitTerm credits here.
+          const name = accountError.providerName;
+          const billingUrl = computeAccountBillingUrl(accountError);
+          toast.error(computeAccountErrorText(error.message), {
+            action:
+              accountError.code === "COMPUTE_ACCOUNT_BILLING"
+                ? billingUrl
+                  ? {
+                      label: `Fix billing on ${name}`,
+                      onClick: () => window.open(billingUrl, "_blank", "noopener,noreferrer"),
+                    }
+                  : undefined
+                : {
+                    label: `Reconnect ${name}`,
+                    onClick: () => startReconnect(accountError.provider),
+                  },
+          });
           return;
         }
         toast.error(error.message.replace(/^WORKSPACE_NON_RECOVERABLE: /, ""));
@@ -297,6 +348,24 @@ export function WorkspaceRow({
         </>
       );
     }
+  } else if (isPaused && workspace.computeAccount?.status === "needs_reauth") {
+    const account = workspace.computeAccount.provider;
+    primary = (
+      <Button
+        size="sm"
+        variant="secondary"
+        className="w-full"
+        disabled={signIn.pendingProvider != null}
+        onClick={() => startReconnect(account)}
+      >
+        {signIn.pendingProvider ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <RefreshCw className="size-3.5" />
+        )}
+        Reconnect {computeAccountProviderName(account)}
+      </Button>
+    );
   } else if (isPaused) {
     const diskRequired =
       restart.error?.data?.workspaceLifecycleCode === "WORKSPACE_DISK_RESUME_REQUIRED";
@@ -327,6 +396,10 @@ export function WorkspaceRow({
   }
 
   const lastSeen = workspace.lastActiveAt ?? workspace.startedAt;
+  const providerBadgeLogo =
+    providerKey && providerKey !== "gitterm" && providerKey !== "local"
+      ? PROVIDER_LOGOS[providerKey]
+      : undefined;
 
   return (
     <li>
@@ -337,7 +410,7 @@ export function WorkspaceRow({
           aria-expanded={open}
           className="group flex min-w-0 flex-1 items-center gap-3.5 rounded-md text-left focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:outline-none"
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
+          <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-fill">
             {sandbox ? (
               <Box className="size-4 text-fg-3" />
             ) : (
@@ -349,6 +422,20 @@ export function WorkspaceRow({
                 className="size-[18px] object-contain"
               />
             )}
+            {providerBadgeLogo ? (
+              <span
+                title={providerName}
+                className="absolute -right-1 -bottom-1 flex size-[18px] items-center justify-center rounded-[5px] border border-line-2 bg-fill-2 ring-2 ring-card"
+              >
+                <Image
+                  src={providerBadgeLogo}
+                  alt=""
+                  width={11}
+                  height={11}
+                  className="size-[11px] object-contain"
+                />
+              </span>
+            ) : null}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
@@ -364,6 +451,7 @@ export function WorkspaceRow({
                   <span className="max-sm:sr-only">Always on</span>
                 </span>
               )}
+              <StopReasonBadge reason={stopReason} detail={workspace.stopReasonDetail} />
             </span>
             <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]">
               {repo && (
@@ -377,6 +465,11 @@ export function WorkspaceRow({
               <span className="shrink-0 text-fg-4">
                 {sandbox ? "Agent sandbox" : agent.name} on {providerName}
               </span>
+              {!sandbox && workspace.sessionCount != null && (
+                <span className="shrink-0 text-fg-4">
+                  {workspace.sessionCount} {workspace.sessionCount === 1 ? "session" : "sessions"}
+                </span>
+              )}
               {snapshotLabel && (
                 <span className="min-w-0 truncate text-fg-4">
                   from <span className="font-mono text-[12px] text-fg-3">{snapshotLabel}</span>
@@ -456,6 +549,14 @@ export function WorkspaceRow({
         pending={restart.isPending}
         mayResumeFromMemory={dialog === "resume"}
       />
+      <RenameDialog
+        workspaceId={workspace.id}
+        currentName={workspace.name ?? ""}
+        isSandbox={sandbox}
+        open={dialog === "rename"}
+        onOpenChange={(o) => setDialog(o ? "rename" : null)}
+        onSuccess={() => void invalidateWorkspaces()}
+      />
       <TerminateDialog
         workspace={workspace}
         open={dialog === "terminate"}
@@ -507,10 +608,27 @@ function WorkspaceDetails({
 }) {
   const isRunning = workspace.status === "running";
   const canPause = isRunning || workspace.status === "pending";
+  const isTerminated = workspace.status === "terminated";
   const region = provider?.regions?.find((r) => r.id === workspace.regionId);
   const profile = machineProfileOf(workspace, provider);
   const size = profile ? formatMachineSize(profile) : null;
+  const hasLockedLargerLinux =
+    isBillingEnabled() &&
+    workspace.hostingType === "cloud" &&
+    !workspace.computeAccount &&
+    profile != null &&
+    profile.os === "linux" &&
+    !profile.gpu &&
+    (profile.vcpus ?? 0) <= 2 &&
+    (profile.memoryGb ?? 0) <= 4 &&
+    Boolean(provider?.machineProfiles.some((p) => !p.available && p.os === "linux" && !p.gpu));
   const repoUrl = repoHref(workspace);
+  const stopReason = stopReasonOf(workspace);
+  const stopDetail = workspace.stopReasonDetail ? (
+    <p className="line-clamp-2 text-[12px] text-fg-4" title={workspace.stopReasonDetail}>
+      {workspace.stopReasonDetail}
+    </p>
+  ) : null;
   const ports = Object.entries(workspace.exposedPorts ?? {});
 
   const pause = useMutation(
@@ -581,6 +699,60 @@ function WorkspaceDetails({
 
   const showAccess = isRunning && workspaceUrl;
 
+  let stopNotice: ReactNode = null;
+  if (stopReason === "oom") {
+    const larger = provider?.machineProfiles
+      .filter(
+        (p) =>
+          p.available &&
+          p.os === profile?.os &&
+          !p.gpu &&
+          (p.memoryGb ?? 0) > (profile?.memoryGb ?? 0),
+      )
+      .toSorted((a, b) => (a.memoryGb ?? 0) - (b.memoryGb ?? 0))[0];
+    // Only promise kept files where a pause keeps them; a terminated workspace lost its machine.
+    const message =
+      workspace.status === "paused" && workspace.keepsFilesWhenPaused
+        ? isBillingEnabled()
+          ? "Your workspace ran out of memory. We've paused it to stop using your credits. Your files are preserved. Restart it to continue."
+          : "Your workspace ran out of memory, so we paused it. Your files are preserved. Restart it to continue."
+        : "Your workspace stopped after running out of memory.";
+    stopNotice = (
+      <div className="grid gap-1 rounded-md border border-destructive/25 bg-destructive/[0.06] px-3 py-2.5 text-[12.5px] leading-relaxed">
+        <p className="flex items-start gap-1.5 text-fg">
+          <MemoryStick className="mt-[3px] size-3.5 shrink-0 text-destructive" />
+          {message}
+        </p>
+        {stopDetail}
+        {hasLockedLargerLinux ? (
+          <Link
+            href={"/dashboard/settings/account#billing" as Route}
+            className="inline-flex w-fit items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"
+          >
+            <Sparkles className="size-3" />
+            Add credits for larger machines
+          </Link>
+        ) : (
+          <p className="text-fg-2">
+            {larger
+              ? `For more memory, create a new workspace on ${larger.name} (${formatMachineSize(larger) ?? "more memory"}) or larger.`
+              : "For more memory, create a new workspace with a larger machine size."}
+          </p>
+        )}
+      </div>
+    );
+  } else if (stopReason === "error") {
+    stopNotice = (
+      <div className="grid gap-1 rounded-md border border-line bg-fill px-3 py-2.5 text-[12.5px] leading-relaxed">
+        <p className="font-medium text-fg">Crashed</p>
+        {stopDetail}
+        {workspace.status === "paused" && <p className="text-fg-3">Restart it to connect.</p>}
+      </div>
+    );
+  } else if (stopReason === "expired" && workspace.status === "terminated") {
+    stopNotice = <p className="text-[13px] text-fg-3">This workspace expired.</p>;
+  }
+
   return (
     <div className="@container border-t border-line bg-card px-4 pt-4 pb-5 sm:px-5 sm:pl-[70px]">
       <div className="flex flex-wrap items-center gap-2">
@@ -603,6 +775,17 @@ function WorkspaceDetails({
           </Button>
         )}
         <div className="flex items-center gap-1 max-sm:-ml-2.5 max-sm:basis-full sm:ml-auto">
+          {!isTerminated && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-fg-2"
+              onClick={() => onDialog("rename")}
+            >
+              <Pencil className="size-3.5" />
+              Rename
+            </Button>
+          )}
           {canPause && (
             <Button
               size="sm"
@@ -639,7 +822,9 @@ function WorkspaceDetails({
                 Runs commands for your local agent or your code through the SDK. No agent runs
                 inside.
               </p>
-              <p className="text-[13px] text-fg-2">{endsIn(workspace) ?? "No time limit"}</p>
+              {stopNotice ?? (
+                <p className="text-[13px] text-fg-2">{endsIn(workspace) ?? "No time limit"}</p>
+              )}
             </DetailGroup>
           ) : showAccess ? (
             <DetailGroup title={canPairOpencode ? "Manual connection" : "Connect"}>
@@ -669,17 +854,24 @@ function WorkspaceDetails({
               {isOpencode && (
                 <CopyField
                   label="Project path"
-                  value={getWorkspaceProjectPath(providerKey, workspace.repositoryUrl)}
+                  value={getWorkspaceProjectPath(providerKey, workspace.repositoryUrl, {
+                    externalInstanceId: workspace.externalInstanceId,
+                    os: machineProfileOf(workspace, provider)?.os,
+                  })}
                 />
               )}
             </DetailGroup>
           ) : (
             <DetailGroup title="Connect">
-              <p className="text-[13px] text-fg-3">
-                {workspace.status === "pending"
-                  ? "Connection details appear once it is running."
-                  : "Restart it to connect."}
-              </p>
+              {stopNotice ?? (
+                <p className="text-[13px] text-fg-3">
+                  {workspace.status === "pending"
+                    ? "Connection details appear once it is running."
+                    : workspace.status === "terminated"
+                      ? "This workspace has stopped."
+                      : "Restart it to connect."}
+                </p>
+              )}
             </DetailGroup>
           )}
 
@@ -737,12 +929,29 @@ function WorkspaceDetails({
               {(size || profile) && (
                 <Fact label="Size">
                   {size ?? profile?.name}
-                  {profile?.priceMicrosPerHour != null && (
+                  {!workspace.computeAccount && profile?.priceMicrosPerHour != null && (
                     <span className="text-fg-3">
                       {" "}
                       {formatHourlyPrice(profile.priceMicrosPerHour)}
                     </span>
                   )}
+                </Fact>
+              )}
+              {workspace.computeAccount && (
+                <Fact label="Billing">
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <span className="truncate">
+                      Your {computeAccountProviderName(workspace.computeAccount.provider)} account
+                      {workspace.computeAccount.label && (
+                        <span className="text-fg-3"> · {workspace.computeAccount.label}</span>
+                      )}
+                    </span>
+                    {workspace.computeAccount.status === "needs_reauth" && (
+                      <StatusDot tone="warn" className="shrink-0">
+                        Sign in again
+                      </StatusDot>
+                    )}
+                  </span>
                 </Fact>
               )}
               <Fact label="Started">{ago(workspace.startedAt)}</Fact>
@@ -783,6 +992,20 @@ function WorkspaceDetails({
                   }
                 />
               </label>
+            )}
+            {hasLockedLargerLinux && stopReason !== "oom" && (
+              <div className="mt-1 rounded-md border border-[#e2c47c]/25 bg-[#e2c47c]/[0.06] px-3 py-2 text-[12.5px] leading-relaxed text-fg-2">
+                <p>
+                  Need more memory than {profile.name}?{" "}
+                  <Link
+                    href={"/dashboard/settings/account#billing" as Route}
+                    className="inline-flex items-center gap-1 font-medium text-[#e2c47c] underline-offset-2 hover:underline"
+                  >
+                    <Sparkles className="size-3" />
+                    Add credits for larger machines
+                  </Link>
+                </p>
+              </div>
             )}
           </DetailGroup>
         </div>

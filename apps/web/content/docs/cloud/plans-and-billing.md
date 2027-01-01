@@ -1,54 +1,58 @@
 ---
 title: Plans and billing
-description: How plans and compute usage work on managed Gitterm, what each plan includes, and what self-hosted deployments get.
+description: How prepaid credits and compute usage work on managed Gitterm, what buying credits unlocks, and what self-hosted deployments get.
 ---
 
-This page explains what you pay for on managed Gitterm, how compute is counted, and what each plan allows. Read it when you choose a plan or want to keep usage down. For current prices, see [Pricing](/pricing).
+See [pricing](/pricing) for the hourly cost of each machine.
 
-On managed Gitterm you pay for the compute your workspaces and managed sandboxes use. Model usage is billed by your model provider: workspaces run on your own keys, and Gitterm adds no markup.
+On managed Gitterm you buy credits and spend them on the compute your workspaces and managed sandboxes use. There is no subscription. Model usage is billed by your model provider: workspaces run on your own keys, and Gitterm adds no markup.
 
-Self-hosted deployments have no plans or quotas, and every feature is unlocked. See [Self-hosting](/docs/self-hosting/overview).
+Self-hosted deployments have no credits or quotas, and every feature is unlocked. See [Self-hosting](/docs/self-hosting/overview).
+
+## Credits
+
+- Every account starts with $3 of free credit.
+- In **Settings → Account**, click **Add credits** and enter any amount from $10 to $1,000. Polar adds tax at checkout where it applies.
+- Credits never expire.
+- Refunds reduce your balance by the amount refunded before tax.
 
 ## How compute is counted
 
 - A usage session runs while a workspace or managed sandbox is running. Pausing ends it.
-- Paused time isn't billed as running compute.
-- Each machine size has its own hourly rate, so bigger machines use your allowance faster.
-- Managed sandboxes count the same way as workspaces. They run at the provider's default machine size, or its smallest on plans limited to the smallest size, and are billed at that size. [Direct sandboxes](/docs/sandboxes/setup) are billed by your own provider account instead.
+- Running compute is billed by the second at its machine's hourly rate. Bigger machines use credit faster.
+- Paused time costs nothing.
+- Managed sandboxes count the same way as workspaces, at the machine they run on. [Direct sandboxes](/docs/sandboxes/setup) are billed by your own provider account instead.
 
 To keep usage down, let idle workspaces pause and terminate the ones you're done with. See [Lifecycle](/docs/workspaces/lifecycle).
 
-## Plans
+## What buying credits unlocks
 
-|                                                    | Free                      | Pro                       | Growth                                                            |
-| -------------------------------------------------- | ------------------------- | ------------------------- | ----------------------------------------------------------------- |
-| Compute                                            | A daily runtime allowance | A monthly compute balance | A larger monthly compute balance, and a discount on extra compute |
-| Providers                                          | E2B and Boat              | Every enabled provider    | Every enabled provider                                            |
-| Machine sizes                                      | Smallest                  | Any                       | Any                                                               |
-| Workspaces kept (running, pending or paused)       | 2                         | 15                        | 50                                                                |
-| Persistent storage where optional                  | No                        | Yes                       | Yes                                                               |
-| Custom subdomain                                   | No                        | Yes                       | Yes                                                               |
-| Keep running when idle                             | No                        | Yes                       | Yes                                                               |
-| Idle time before pausing                           | 10 minutes                | 30 minutes                | 30 minutes                                                        |
-| Paused workspaces kept for                         | 2 days                    | 15 days                   | 30 days                                                           |
-| [Snapshots](/docs/sandboxes/setup#setup-snapshots) | No                        | 20                        | 100                                                               |
+|                                                    | Free (signup credit only) | After buying credits |
+| -------------------------------------------------- | ------------------------- | -------------------- |
+| Machine sizes                                      | Smallest                  | Any                  |
+| Workspaces running at once                         | 5                         | 10                   |
+| Managed sandboxes running at once                  | 10                        | 20                   |
+| Persistent storage where optional                  | No                        | Yes                  |
+| Custom subdomain                                   | No                        | Yes                  |
+| Keep running when idle                             | No                        | Yes                  |
+| Idle time before pausing                           | 10 minutes                | 30 minutes           |
+| Paused workspaces kept for                         | 2 days                    | 15 days              |
+| [Snapshots](/docs/sandboxes/setup#setup-snapshots) | No                        | 20                   |
 
-Snapshots cover both sandbox setup snapshots and [project snapshots](/docs/workspaces/move-a-session#start-from-a-project-snapshot) of cloud workspaces. Managed sandboxes count toward the workspace limit. A paused workspace is deleted when its retention period ends.
+Snapshots cover both sandbox setup snapshots and [project snapshots](/docs/workspaces/move-a-session#start-from-a-project-snapshot) of cloud workspaces. Running limits count workspaces and sandboxes that are running or starting. Paused ones don't count, so resuming one needs a free slot. Local workspaces have no limit. A paused workspace is deleted when its retention period ends.
 
-## When compute runs out
+## When credit runs out
 
-- **Free:** when the daily allowance is used up, workspaces pause and can't start again until it resets at midnight UTC.
-- **Paid plans:** when the included compute is used up, running workspaces pause and your files are kept. To keep running, turn on pay-as-you-go and set a spend limit. Workspaces pause when that limit is reached.
+- Running workspaces and sandboxes pause and keep their files. New ones won't start.
+- A workspace won't start when your balance can't cover about 15 minutes of its machine.
+- You get an email at 75% and 90% of your credit used, and when it runs out.
+- Buy credits and resume where you left off.
 
-Spending limits pause workspaces even when **Keep running when idle** is on.
+Running out pauses workspaces even when **Keep running when idle** is on.
 
-## Manage your plan
+## Manage your credits
 
-Open **Settings → Account** in the dashboard. Under **Usage** and **Plan and billing** you can:
-
-- see your plan, this period's compute use, and the rate of what is running now,
-- turn on **Keep running past the included compute** (pay-as-you-go) and set its **Spend limit**,
-- upgrade, or click **Manage** to change your subscription and see invoices.
+Open **Settings → Account** in the dashboard to see your balance and the hourly cost of running machines, add credits, or open **Receipts** for past purchases.
 
 `gitterm auth status` in the CLI and `client.auth.status()` in the SDK also show your plan.
 

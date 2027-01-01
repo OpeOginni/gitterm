@@ -1,27 +1,24 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
-import { agentScript, scriptSession } from "../script.js";
-import type { AgentAdapter, ExportedSession } from "./types.js";
+import { agentScript } from "../script.js";
+import type { Machine } from "../machine.js";
+import { openPipe, PIPE_PORT, RELAY_PORT, RELAY_SOURCE, relayToken } from "./t3-pipe.js";
 
 /**
- * T3 Code threads that run Claude Code. A thread's session is Claude Code's own session file
- * (`<claude home>/projects/<cwd with non-alphanumerics as ->/<session id>.jsonl`), which T3
- * in the workspace imports as a thread through its API.
+ * Links a GitTerm workspace running T3 Code to this machine's T3 Code. Moving a thread between
+ * them is T3 Code's own "Continue on another machine"; GitTerm only provides the machine.
  *
- * Its script talks to T3 only through its own CLI and API: `t3 auth session issue` for a
- * short-lived token, the HTTP API for threads and projects, and the WebSocket RPC for
- * session import. Beyond the common operations it has `enableLinks`, `pair` and
- * `clientLink`, which link a workspace to this machine's T3 Code.
+ * The script runs in the workspace and talks to T3 only through its own CLI and HTTP API:
+ * a pairing code, and a short-lived token to find or add the checkout's project.
  */
 const T3_SCRIPT = agentScript(String.raw`
 const base = process.env.T3CODE_HOME || path.join(home, ".t3");
-const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
 
 function findT3() {
-  const candidates = [input.t3, process.env.T3CODE_CLI_PATH];
+  const candidates = [process.env.T3CODE_CLI_PATH];
   for (const dir of (process.env.PATH || "").split(path.delimiter)) if (dir) candidates.push(path.join(dir, "t3"));
   candidates.push(path.join(home, ".t3", "bin", "t3"), path.join(home, ".local", "bin", "t3"));
   for (const candidate of candidates) {
@@ -39,223 +36,90 @@ function server() {
   return runtime.origin;
 }
 let session;
-async function api(method, pathname, body) {
-  const origin = server();
-  session = session || t3("auth", "session", "issue", "--scope", "orchestration:read", "--scope", "orchestration:operate", "--ttl", "10m", "--label", "gitterm", "--token-only").trim();
-  const response = await fetch(origin + pathname, {
-    method,
-    headers: { authorization: "Bearer " + session, "x-t3-orchestration-protocol": "2", ...(body ? { "content-type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) { const error = new Error("T3 " + method + " " + pathname + ": HTTP " + response.status); error.status = response.status; throw error; }
+async function get(pathname) {
+  session = session || t3("auth", "session", "issue", "--scope", "orchestration:read", "--ttl", "10m", "--label", "gitterm", "--token-only").trim();
+  const response = await fetch(server() + pathname, { headers: { authorization: "Bearer " + session, "x-t3-orchestration-protocol": "2" } });
+  if (!response.ok) fail("T3 GET " + pathname + ": HTTP " + response.status);
   return response.json();
 }
-async function rpc(tag, payload) {
-  const { ticket } = await api("POST", "/api/auth/websocket-ticket/rpc");
-  const url = new URL("/ws", server());
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("orchestrationProtocol", "2");
-  url.searchParams.set("wsTicket", ticket);
-  const socket = new WebSocket(url);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { socket.close(); reject(new Error("T3 " + tag + " timed out")); }, 120000);
-    socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
-    socket.onerror = () => reject(new Error("T3 " + tag + ": WebSocket error"));
-    socket.onmessage = (event) => {
-      for (const message of [JSON.parse(String(event.data))].flat()) {
-        if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
-        if (message._tag !== "Exit" || message.requestId !== "1") continue;
-        clearTimeout(timer);
-        socket.close();
-        if (message.exit._tag === "Success") resolve(message.exit.value);
-        else reject(new Error("T3 " + tag + " failed: " + JSON.stringify(message.exit).slice(0, 500)));
-      }
-    };
-  });
-}
-const environment = () => fetch(server() + "/.well-known/t3/environment").then((response) => response.json());
-const enc = (value) => encodeURIComponent(value);
-const sanitize = (dir) => dir.replace(/[^a-zA-Z0-9]/g, "-");
 
-function settings(change) {
-  const file = path.join(base, "userdata", "settings.json");
-  let value = {};
-  try { value = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
-  if (!change(value)) return false;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file + ".gitterm", JSON.stringify(value, null, 2) + "\n");
-  fs.renameSync(file + ".gitterm", file);
-  return true;
-}
-
-/** The thread's state and the native session behind it. */
-async function thread(threadId) {
-  const { projection } = await api("GET", "/api/orchestration/threads/" + enc(threadId));
-  const current = projection.thread;
-  const providerThreads = projection.providerThreads || [];
-  const provider = providerThreads.find((item) => item.id === current.activeProviderThreadId && item.nativeThreadRef)
-    || providerThreads.filter((item) => item.nativeThreadRef).sort((a, b) => (b.lastRunOrdinal || 0) - (a.lastRunOrdinal || 0))[0];
-  const busy = (projection.runs || []).some((run) => ["preparing", "queued", "starting", "running", "waiting"].includes(run.status));
-  return { thread: current, native: provider && provider.nativeThreadRef, busy, title: current.title, model: current.modelSelection && current.modelSelection.model };
-}
-
-function sessionFile(sessionId) {
-  const projects = path.join(claudeHome, "projects");
-  for (const dir of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {
-    const file = path.join(projects, dir, sessionId + ".jsonl");
-    if (fs.existsSync(file)) return file;
-  }
-  return null;
-}
-
-/** Rewrites only the records' session id and working directory; history stays as it was. */
-function rewrite(text, sessionId, cwd) {
-  return text.split("\n").map((line) => {
-    if (!line.trim()) return line;
-    let record;
-    try { record = JSON.parse(line); } catch { return line; }
-    if (typeof record.sessionId === "string") record.sessionId = sessionId;
-    if (typeof record.cwd === "string") record.cwd = cwd;
-    return JSON.stringify(record);
-  }).join("\n");
-}
-
+// "t3 project add" prints no JSON, so the project id is read back from the API.
 async function projectFor(cwd) {
-  const shell = await api("GET", "/api/orchestration/shell");
-  const found = (shell.projects || []).find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const find = async () => ((await get("/api/orchestration/shell")).projects || [])
+    .find((project) => !project.archivedAt && real(project.workspaceRoot) === real(cwd));
+  const found = await find();
   if (found) return found.id;
-  const added = /^Added project (\S+) /m.exec(t3("project", "add", cwd));
+  t3("project", "add", cwd);
+  const added = await find();
   if (!added) fail("T3 Code did not create a project for " + cwd + ".");
-  return added[1];
+  return added.id;
 }
 
 const ops = {
-  /** This server's identity and version. */
-  async info() {
-    const env = await environment();
-    return { version: env.serverVersion, environmentId: env.environmentId, label: env.label };
-  },
-
-  /** Turns on Linked environments, so this server can link and accept links. */
-  async enableLinks() {
-    return { changed: settings((value) => value.linkedEnvironmentsEnabled !== true && (value.linkedEnvironmentsEnabled = true)) };
-  },
-
-  /** A one-time pairing code for this server and the project for a checkout, for linking it. */
-  async pair() {
-    settings((value) => value.linkedEnvironmentsEnabled !== true && (value.linkedEnvironmentsEnabled = true));
-    const scopes = input.access === "read-only" ? ["orchestration:read"]
-      : input.access === "full-access" ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
-      : ["orchestration:read", "orchestration:operate"];
-    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", input.label || "gitterm", ...scopes.flatMap((scope) => ["--scope", scope])));
-    const env = await environment();
-    return { pairingCode: created.credential, projectId: input.cwd ? await projectFor(input.cwd) : undefined, environmentId: env.environmentId, serverVersion: env.serverVersion };
-  },
-
-  /** A one-time link that signs a T3 Code app in to this server. */
-  async clientLink() {
-    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "30m", "--label", input.label || "gitterm", "--base-url", input.baseUrl));
-    return { url: created.pairingUrl || created.url || input.baseUrl + "/pair#token=" + enc(created.credential) };
-  },
-
-  /** The thread's native session, compressed, with the directory it ran in. */
-  async export() {
-    const state = await thread(input.ref);
-    if (!state.native) fail("This thread has no agent session yet. Send it a message first.");
-    if (state.native.driver !== "claudeAgent") fail("Only Claude Code threads can move between machines so far; this one runs " + state.native.driver + ".");
-    if (state.busy && !input.allowBusy) fail("The thread is still working. Let it finish or stop it, then try again.");
-    const file = sessionFile(state.native.nativeId);
-    if (!file) fail("Claude Code's session file for this thread was not found under " + claudeHome + ".");
-    const text = fs.readFileSync(file, "utf8");
-    let cwd = null;
-    for (const line of text.split("\n")) { try { const record = JSON.parse(line); if (typeof record.cwd === "string") cwd = record.cwd; } catch {} }
-    if (!cwd) fail("The session file does not say which directory it ran in.");
-    const memory = {};
-    const memoryDir = path.join(path.dirname(file), "memory");
-    for (const name of fs.existsSync(memoryDir) ? fs.readdirSync(memoryDir) : []) {
-      const entry = path.join(memoryDir, name);
-      if (fs.statSync(entry).isFile() && fs.statSync(entry).size < 256 * 1024) memory[name] = fs.readFileSync(entry, "utf8");
-    }
-    return {
-      ref: input.ref,
-      cwd,
-      title: state.title,
-      mark: Buffer.byteLength(text),
-      payload: {
-        providerInstanceId: state.thread.providerInstanceId,
-        session: zlib.gzipSync(text).toString("base64"),
-        memory,
-      },
-    };
-  },
-
   /**
-   * Writes a session for cwd. With "ref" it replaces that thread's own session (keeping a
-   * copy of the old one); otherwise it imports the session as a new thread here.
+   * A one-time pairing code for this server and the project for a checkout, for linking it.
+   * Without a clone (no remote), an empty repository: T3's move brings the whole history.
    */
-  async import() {
-    const cwd = real(input.cwd);
-    const payload = input.payload;
-    let text = zlib.gunzipSync(Buffer.from(payload.session, "base64")).toString("utf8");
-    let sessionId = crypto.randomUUID();
-    let target = null;
-    if (input.ref) {
-      const state = await thread(input.ref);
-      if (state.busy) fail("The thread here is working. Let it finish or stop it, then try again.");
-      if (!state.native || state.native.driver !== "claudeAgent") fail("The thread here has no Claude Code session to replace.");
-      sessionId = state.native.nativeId;
-      target = sessionFile(sessionId);
-      // T3 keeps a thread's agent process for 30 idle minutes and continues from its memory,
-      // not the file. Release it so the next turn resumes from the session written here.
-      await rpc("orchestration.forceStopThread", { threadId: input.ref }).catch(() => {});
-    }
-    text = rewrite(text, sessionId, cwd);
-    const dir = path.join(claudeHome, "projects", sanitize(cwd));
-    fs.mkdirSync(path.join(dir, "memory"), { recursive: true });
-    for (const [name, content] of Object.entries(payload.memory || {})) {
-      const file = path.join(dir, "memory", path.basename(name));
-      if (!fs.existsSync(file)) fs.writeFileSync(file, content);
-    }
-    const file = target || path.join(dir, sessionId + ".jsonl");
-    let kept = null;
-    if (fs.existsSync(file)) {
-      kept = file + ".gitterm-" + Date.now();
-      fs.copyFileSync(file, kept);
-    }
-    fs.writeFileSync(file + ".gitterm-new", text, { mode: 0o600 });
-    fs.renameSync(file + ".gitterm-new", file);
-    if (input.ref) return { ref: input.ref, kept };
-
-    const projectId = await projectFor(cwd);
-    // Import works from the last scan, so scan first or a new session file is not seen.
-    await rpc("agentSessions.scan", {});
-    await rpc("agentSessions.import", { projectId });
-    const threadId = "import:" + (payload.providerInstanceId || "claudeAgent") + ":" + sessionId;
-    try { await api("GET", "/api/orchestration/threads/" + enc(threadId)); }
-    catch (error) { fail("T3 Code did not import the moved session" + (error.status === 404 ? "." : ": " + error.message)); }
-    return { ref: threadId, projectId };
+  async pair() {
+    if (!fs.existsSync(path.join(input.cwd, ".git"))) cp.execFileSync("git", ["init", "-q", input.cwd]);
+    // The name T3 shows for this machine in "Continue on another machine". T3 before 0.1.17
+    // cannot rename it; then it keeps the machine's host name.
+    if (input.name) try { t3("environment", "name", input.name); } catch {}
+    const created = JSON.parse(t3("auth", "pairing", "create", "--json", "--ttl", "10m", "--label", "gitterm", ...input.scopes.flatMap((scope) => ["--scope", scope])));
+    return { pairingCode: created.credential, projectId: await projectFor(input.cwd) };
   },
-
-  /** Starts a run in a thread with a message; does not wait for it. */
-  async notify() {
-    t3("thread", "send", input.ref, input.message);
+  /** The machines linked here, and whether each answers now. */
+  async links() {
+    return { links: JSON.parse(t3("environment", "list", "--json")) };
+  },
+  /** Links the machine that ran gitterm here, first unlinking input.replace (stale links). */
+  async linkBack() {
+    for (const id of input.replace) t3("environment", "unlink", id);
+    t3("environment", "link", input.url, "--pairing-code", input.pairingCode, "--access", input.access);
     return {};
   },
-
-  /** Whether a thread is working. */
-  async status() {
-    const state = await thread(input.ref);
-    return { busy: state.busy, title: state.title };
+  /** Forgets a linked machine here; T3 also ends this workspace's session there if it answers. */
+  async unlink() {
+    try { t3("environment", "unlink", input.id); }
+    catch (error) { fail(String(error.stderr || error.message).trim().split("\n").pop()); }
+    return {};
+  },
+  /** Starts the relay of "gitterm t3 return" (see t3-pipe.ts), which opens its own port. */
+  async relay() {
+    const file = "/tmp/gitterm-t3-relay.js";
+    fs.writeFileSync(file, input.source, { mode: 0o600 });
+    const child = cp.spawn(process.execPath, [file, input.token], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const line = await new Promise((resolve) => {
+      let out = "";
+      child.stdout.on("data", (chunk) => { out += chunk; if (out.includes("\n")) resolve(out.split("\n")[0]); });
+      child.on("exit", () => resolve(out.split("\n")[0] || "error the relay stopped"));
+    });
+    child.stdout.destroy();
+    child.unref();
+    if (!line.startsWith("ready ")) fail("Could not start the way back in the workspace: " + line.replace(/^error /, ""));
+    return { url: line.slice("ready ".length), pid: child.pid };
+  },
+  /** Stops the relay, which closes its port as it goes, and says whether the port is still open. */
+  async stopRelay() {
+    // Only if that process is still this relay: its command line holds the token.
+    const ours = () => { try { return fs.readFileSync("/proc/" + input.pid + "/cmdline", "utf8").includes(input.token); } catch { return false; } };
+    if (ours()) process.kill(input.pid, "SIGTERM");
+    for (let i = 0; i < 140 && ours(); i++) await new Promise((resolve) => setTimeout(resolve, 500));
+    let ports;
+    try { ports = JSON.parse(cp.execFileSync("gitterm", ["ports", "list", "--json"], { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "ignore"] })); }
+    catch { fail("Could not check whether port " + input.port + " is closed."); }
+    return { portOpen: ports.some((port) => port.port === input.port) };
   },
 };
 
 `);
 
 /** This machine's T3 Code: its data directory and CLI, as the T3 script finds them. */
-export function t3BaseDir(): string {
+function t3BaseDir(): string {
   return process.env.T3CODE_HOME || path.join(homedir(), ".t3");
 }
 
+/** This machine's `t3` command; throws when T3 Code is not installed. */
 export function t3Binary(): string {
   const candidates = [process.env.T3CODE_CLI_PATH];
   for (const dir of (process.env.PATH ?? "").split(path.delimiter))
@@ -293,136 +157,226 @@ function t3(args: string[]): Promise<string> {
   );
 }
 
-export type LinkedEnvironment = {
-  environmentId: string;
-  label: string;
-  urls: string[];
-  status: string;
-};
-
-export async function linkedEnvironments(): Promise<LinkedEnvironment[]> {
-  return JSON.parse(await t3(["environment", "list", "--json"])) as LinkedEnvironment[];
+/** What a pairing code for `access` lets the linking machine do. */
+function pairingScopes(access: string) {
+  if (access === "read-only") return ["orchestration:read"];
+  if (access === "full-access")
+    return [
+      "orchestration:read",
+      "orchestration:operate",
+      "settings:write",
+      "source-control:write",
+    ];
+  return ["orchestration:read", "orchestration:operate"];
 }
 
-/** Links the environment at url to this machine's T3 Code, so its agents can work there. */
-export async function linkEnvironment(url: string, pairingCode: string, access: string) {
-  await t3(["environment", "link", url, "--pairing-code", pairingCode, "--access", access]);
-  const origin = new URL(url).origin;
-  const linked = (await linkedEnvironments()).find((environment) =>
-    environment.urls.some((item) => URL.canParse(item) && new URL(item).origin === origin),
+async function linkedEnvironments() {
+  return JSON.parse(await t3(["environment", "list", "--json"])) as Array<{
+    environmentId: string;
+    label: string;
+    urls: string[];
+  }>;
+}
+
+function address(value: string) {
+  const parsed = new URL(value);
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+async function linkedAt(url: string) {
+  const target = address(url);
+  return (await linkedEnvironments()).find((environment) =>
+    environment.urls.some((item) => URL.canParse(item) && address(item) === target),
   );
-  if (!linked) throw new Error(`Linked ${url}, but T3 Code does not list it`);
-  return linked;
 }
 
-export async function unlinkEnvironment(environmentId: string) {
-  await t3(["environment", "unlink", environmentId]);
+function linkFile(workspaceId: string) {
+  return path.join(
+    homedir(),
+    ".config",
+    "gitterm",
+    "t3-links",
+    `${encodeURIComponent(workspaceId)}.id`,
+  );
 }
-
-/** A thread link T3 Code renders as a chip and opens, through a link when it is elsewhere. */
-export const threadLink = (environmentId: string, threadId: string) =>
-  `t3-thread://v2/${environmentId}/${encodeURIComponent(threadId)}`;
-
-/** Whether a real user message was added to a Claude Code session after its first `bytes` (UTF-8). */
-export function sentSince(session: string, bytes: number): boolean {
-  return Buffer.from(session)
-    .subarray(bytes)
-    .toString("utf8")
-    .split("\n")
-    .some((line) => {
-      try {
-        const record = JSON.parse(line) as {
-          type?: string;
-          isMeta?: boolean;
-          isSidechain?: boolean;
-          message?: { content?: unknown };
-        };
-        if (record.type !== "user" || record.isMeta || record.isSidechain) return false;
-        const content = record.message?.content;
-        if (typeof content === "string") return content.trim().length > 0;
-        return (
-          Array.isArray(content) &&
-          content.some((block: { type?: string }) => block.type === "text") &&
-          !content.some((block: { type?: string }) => block.type === "tool_result")
-        );
-      } catch {
-        return false;
-      }
-    });
-}
-
-const sessionText = (exported: ExportedSession) =>
-  gunzipSync(Buffer.from(String(exported.payload.session), "base64")).toString("utf8");
-
-export const t3Agent: AgentAdapter = {
-  key: "t3code",
-  label: "T3 Code",
-  /** Its server keeps its state in `~/.t3` (T3CODE_HOME). */
-  installed: async () =>
-    existsSync(process.env.T3CODE_HOME || path.join(process.env.HOME || homedir(), ".t3")),
-  howToMove:
-    "Ask the agent in a thread to move its session to the cloud (the gitterm-cloud skill).",
-  script: T3_SCRIPT,
-  session: scriptSession(T3_SCRIPT),
-  currentSession: (env) => env.T3CODE_THREAD_ID,
-  sentSince: (exported, mark) => sentSince(sessionText(exported), mark),
-
-  async setup(local) {
-    const linked = await local.agent<{ changed: boolean }>(T3_SCRIPT, "enableLinks");
-    return { changes: linked.changed ? ["Turned on Linked environments in T3 Code."] : [] };
-  },
-
-  /** Links the workspace to this machine's T3 Code, so the moved thread opens from here. */
-  async connect({ local, remote, url, cwd, ref }) {
-    const warnings: string[] = [];
-    const access = "full-access";
-    const paired = await remote.agent<{ pairingCode: string }>(T3_SCRIPT, "pair", { access, cwd });
-    const linked = await linkEnvironment(url, paired.pairingCode, access);
-    const links: Record<string, string> = {};
-    const there = await remote.agent<{ environmentId: string }>(T3_SCRIPT, "info");
-    links["Cloud thread"] = threadLink(there.environmentId, ref);
-    try {
-      links["Open in a T3 Code app (one-time link)"] = (
-        await remote.agent<{ url: string }>(T3_SCRIPT, "clientLink", { baseUrl: url })
-      ).url;
-    } catch {
-      /* The thread link still works through the linked environment. */
-    }
-    void local;
-    return { links, warnings, state: { linkedEnvironmentId: linked.environmentId } };
-  },
-
-  async disconnect(state) {
-    if (state.linkedEnvironmentId) await unlinkEnvironment(state.linkedEnvironmentId);
-  },
-
-  async link(local, ref) {
-    const here = await local.agent<{ environmentId: string }>(T3_SCRIPT, "info");
-    return threadLink(here.environmentId, ref);
-  },
-};
 
 /**
- * A workspace linked to this machine's T3 Code, for its agents to hand tasks to with
- * `delegate_task`. Nothing moves: the workspace clones the pushed branch.
+ * A workspace linked to this machine's T3 Code: its agents can hand it tasks with
+ * `delegate_task`, and a thread can move there with T3 Code's "Continue on another machine".
  */
 export async function pairEnvironment(
-  remote: import("../machine.js").Machine,
-  input: { url: string; cwd: string; access: string },
+  remote: Machine,
+  input: { workspaceId: string; url: string; cwd: string; access: string; name?: string },
 ) {
+  const file = linkFile(input.workspaceId);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const paired = await remote.agent<{ pairingCode: string; projectId: string }>(T3_SCRIPT, "pair", {
-    access: input.access,
+    scopes: pairingScopes(input.access),
     cwd: input.cwd,
+    name: input.name,
   });
-  const linked = await linkEnvironment(input.url, paired.pairingCode, input.access);
-  return { environmentId: linked.environmentId, projectId: paired.projectId };
+  await t3([
+    "environment",
+    "link",
+    input.url,
+    "--pairing-code",
+    paired.pairingCode,
+    "--access",
+    input.access,
+  ]);
+  const linked = await linkedAt(input.url);
+  if (!linked) throw new Error(`Linked ${input.url}, but T3 Code does not list it`);
+  try {
+    await writeFile(file, linked.environmentId, { mode: 0o600 });
+  } catch (error) {
+    await t3(["environment", "unlink", linked.environmentId]);
+    throw error;
+  }
+  return {
+    environmentId: linked.environmentId,
+    /** The machine's name in T3 Code's "Continue on another machine". */
+    environmentName: linked.label,
+    projectId: paired.projectId,
+  };
 }
 
-/** Unlinks the environment at url from this machine's T3 Code, if it is linked. */
-export async function unpairEnvironment(url: string) {
-  const origin = new URL(url).origin;
-  const linked = (await linkedEnvironments().catch(() => [])).find((environment) =>
-    environment.urls.some((item) => URL.canParse(item) && new URL(item).origin === origin),
+/**
+ * What a workspace may do on this machine: the lowest level at which T3's move still works
+ * (it imports the thread, so not read-only; checked with T3 0.1.17).
+ */
+const RETURN_ACCESS = "approval-required";
+
+/** This machine's T3 Code server. */
+function localServer(): URL {
+  const runtime = JSON.parse(
+    readFileSync(path.join(t3BaseDir(), "userdata", "server-runtime.json"), "utf8"),
+  ) as { origin?: string };
+  if (!runtime.origin)
+    throw new Error("T3 Code is not running on this machine. Open it, then try again.");
+  return new URL(runtime.origin);
+}
+
+/** Where the workspace reaches this machine during a return: the relay (see t3-pipe.ts). */
+const RELAY_ADDRESS = `http://127.0.0.1:${PIPE_PORT}`;
+
+/**
+ * Lets `remote` move threads back to this machine's T3 Code with T3's "Continue on another
+ * machine". If the workspace already links this machine some other way (Tailscale, LAN, a
+ * route the user set up), that link is used as it is. Otherwise a relay in the workspace
+ * carries a link made for this return until `close`, which removes it again. Not over T3
+ * Connect: that would count against the user's T3 Connect machines. `closed` settles if the
+ * relay drops.
+ */
+export async function openReturn(remote: Machine, input: { label?: string } = {}) {
+  const target = localServer();
+  const here = (await fetch(`${target.origin}/.well-known/t3/environment`).then((response) =>
+    response.json(),
+  )) as { environmentId: string; label: string };
+  const { links } = await remote.agent<{
+    links: Array<{ environmentId: string; urls: string[]; status?: string }>;
+  }>(T3_SCRIPT, "links");
+  const relayOrigin = new URL(RELAY_ADDRESS).origin;
+  // GitTerm's own only if every address is the relay's: T3 keeps several per link.
+  const atRelay = (link: { urls: string[] }) =>
+    link.urls.length > 0 &&
+    link.urls.every((item) => URL.canParse(item) && new URL(item).origin === relayOrigin);
+  const existing = links.find(
+    (link) => link.environmentId === here.environmentId && !atRelay(link),
   );
-  if (linked) await unlinkEnvironment(linked.environmentId);
+  if (existing) {
+    if (existing.status !== "reachable")
+      throw new Error(
+        `The workspace already links ${here.label} at ${existing.urls.join(", ")}, but can't reach it now. Fix that route, or remove that link in T3 Code on the workspace, then try again.`,
+      );
+    return {
+      name: here.label,
+      existing: true,
+      closed: new Promise<void>(() => {}),
+      close: async () => {},
+    };
+  }
+
+  const token = relayToken();
+  const relay = await remote.agent<{ url: string; pid: number }>(T3_SCRIPT, "relay", {
+    source: RELAY_SOURCE,
+    token,
+  });
+  // The relay closes its public port as it stops, and stops by itself once this machine is gone.
+  const stopRelay = async () => {
+    const { portOpen } = await remote.agent<{ portOpen: boolean }>(T3_SCRIPT, "stopRelay", {
+      pid: relay.pid,
+      token,
+      port: RELAY_PORT,
+    });
+    if (portOpen)
+      throw new Error(
+        `The workspace's port ${RELAY_PORT} is still open. Close it in the dashboard, or with \`gitterm ports close ${RELAY_PORT}\` in the workspace.`,
+      );
+  };
+  let pipe: Awaited<ReturnType<typeof openPipe>>;
+  try {
+    pipe = await openPipe(relay.url, token, target);
+  } catch (error) {
+    await stopRelay().catch(() => {});
+    throw error;
+  }
+  let linked = false;
+  /**
+   * Removes the link this return made while the pipe still reaches this machine, so T3 ends
+   * the workspace's session here too, then stops the relay. Reports what it could not undo.
+   */
+  const close = async () => {
+    const problems: string[] = [];
+    if (linked)
+      await remote
+        .agent(T3_SCRIPT, "unlink", { id: here.environmentId })
+        .catch((error: Error) =>
+          problems.push(
+            `Could not unlink ${here.label} in the workspace (${error.message}), so it may still have access here. Revoke it in T3 Code under Settings → Sharing & access.`,
+          ),
+        );
+    pipe.close();
+    await stopRelay().catch((error: Error) => problems.push(error.message));
+    if (problems.length) throw new Error(problems.join("\n"));
+  };
+  try {
+    const created = JSON.parse(
+      await t3([
+        "auth",
+        "pairing",
+        "create",
+        "--json",
+        "--ttl",
+        "10m",
+        "--label",
+        input.label ?? "gitterm",
+        ...pairingScopes(RETURN_ACCESS).flatMap((scope) => ["--scope", scope]),
+      ]),
+    ) as { credential: string };
+    // Links left at the relay's address (an earlier return that did not close) are GitTerm's own.
+    await remote.agent(T3_SCRIPT, "linkBack", {
+      url: RELAY_ADDRESS,
+      pairingCode: created.credential,
+      access: RETURN_ACCESS,
+      replace: links.filter(atRelay).map((link) => link.environmentId),
+    });
+    linked = true;
+  } catch (error) {
+    await close().catch(() => {});
+    throw error;
+  }
+  return { name: here.label, existing: false, closed: pipe.closed, close };
+}
+
+export async function unpairEnvironment(workspaceId: string, legacyUrl: () => Promise<string>) {
+  const file = linkFile(workspaceId);
+  const saved = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const id = saved ?? (await linkedAt(await legacyUrl()))?.environmentId;
+  if (!id) return;
+  await t3(["environment", "unlink", id]);
+  if ((await linkedEnvironments()).some((link) => link.environmentId === id))
+    throw new Error(`T3 Code still lists environment ${id}.`);
+  await rm(file, { force: true });
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { HOME_DESCRIPTION, HOME_TITLE, pageMetadata } from "@/lib/site/metadata";
 import localFont from "next/font/local";
 import { Suspense } from "react";
 import "../index.css";
@@ -41,36 +42,11 @@ const display = localFont({
   ],
 });
 
-const TITLE = "Gitterm: give your agents more room to work";
-const DESCRIPTION =
-  "Give your coding agents more room to work, on any cloud provider you choose. Switch anytime. Open source.";
-
 export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
+  ...pageMetadata({ title: HOME_TITLE, description: HOME_DESCRIPTION, path: "/" }),
+  // Each public page sets its own canonical; the app's pages shouldn't all claim to be "/".
+  alternates: undefined,
   metadataBase: new URL("https://gitterm.dev"),
-  openGraph: {
-    title: TITLE,
-    description: DESCRIPTION,
-    url: "https://gitterm.dev",
-    siteName: "Gitterm",
-    images: [
-      {
-        url: "/og-card/og-card-v6.png",
-        width: 2400,
-        height: 1260,
-        alt: TITLE,
-      },
-    ],
-    locale: "en_US",
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: TITLE,
-    description: DESCRIPTION,
-    images: ["/og-card/og-card-v7.png"],
-  },
   manifest: "/favicon_io/site.webmanifest",
   icons: {
     icon: [

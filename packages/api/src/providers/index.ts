@@ -22,9 +22,11 @@ const availableProviders: Record<string, ComputeProvider> = {
   exedev: new TransportWorkspaceProvider("exedev", { label: "exe.dev" }),
   blaxel: new TransportWorkspaceProvider("blaxel", { label: "Blaxel" }),
   boxd: new TransportWorkspaceProvider("boxd", { label: "boxd" }),
+  instabox: new TransportWorkspaceProvider("instabox", { label: "InstaBox" }),
   // Sandboxes only: no image supports them, so no agent workspace is offered or created.
   modal: new TransportWorkspaceProvider("modal", { label: "Modal" }),
   namespace: new TransportWorkspaceProvider("namespace", { label: "Namespace" }),
+  computesdk: new TransportWorkspaceProvider("computesdk", { label: "ComputeSDK" }),
   gcp: new TransportWorkspaceProvider("gcp", { label: "Google Cloud" }),
   // gitterm.dev only: there is no cloud provider row for it elsewhere, so nothing offers it.
   gitterm: gittermProvider,

@@ -1,12 +1,15 @@
 import { opencodeAgent } from "./opencode.js";
 import { piAgent } from "./pi.js";
-import { t3Agent } from "./t3.js";
 import type { AgentAdapter } from "./types.js";
 
 /** Every agent whose sessions can move. Adding one is an adapter here. */
-export const AGENTS: AgentAdapter[] = [t3Agent, piAgent, opencodeAgent];
+export const AGENTS: AgentAdapter[] = [piAgent, opencodeAgent];
 
 export function agentByKey(key: string): AgentAdapter {
+  if (key === "t3code")
+    throw new Error(
+      "T3 Code threads now move with T3 Code's own Continue on another machine. Use it in the cloud thread to bring this one back.",
+    );
   const agent = AGENTS.find((item) => item.key === key);
   if (!agent)
     throw new Error(

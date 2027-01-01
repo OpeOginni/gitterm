@@ -70,25 +70,26 @@ Only `repo` is required. Without `agent`, the server uses `opencode`. Without `p
 
 Select a cloud first. The **Agent** menu lists only enabled agents with a compatible image for that cloud. If the list is empty, try another cloud or ask your admin to check the agent and image settings. Set your default under **Compute** in the dashboard.
 
-Modal and Namespace run [sandboxes](/docs/sandboxes/providers) for a local agent. They cannot host a workspace.
+Modal, Namespace and ComputeSDK run [sandboxes](/docs/sandboxes/providers) for a local agent. They cannot host a workspace. `gitterm` is available only on gitterm.dev, and [Google Cloud](/docs/self-hosting/google-cloud) needs a self-hosted server.
 
-| Provider                                        | Key       | Kind    |
-| ----------------------------------------------- | --------- | ------- |
-| Gitterm Cloud                                   | `gitterm` | Sandbox |
-| [Google Cloud](/docs/self-hosting/google-cloud) | `gcp`     | Sandbox |
-| E2B                                             | `e2b`     | Sandbox |
-| Daytona                                         | `daytona` | Sandbox |
-| Vercel Sandbox                                  | `vercel`  | Sandbox |
-| Boat                                            | `boat`    | Sandbox |
-| exe.dev                                         | `exedev`  | Sandbox |
-| Blaxel                                          | `blaxel`  | Sandbox |
-| boxd                                            | `boxd`    | Sandbox |
-| AWS                                             | `aws`     | Compute |
+| Provider       | Key        | Kind    |
+| -------------- | ---------- | ------- |
+| Gitterm Cloud  | `gitterm`  | Sandbox |
+| Google Cloud   | `gcp`      | Sandbox |
+| E2B            | `e2b`      | Sandbox |
+| Daytona        | `daytona`  | Sandbox |
+| Vercel Sandbox | `vercel`   | Sandbox |
+| Boat           | `boat`     | Sandbox |
+| exe.dev        | `exedev`   | Sandbox |
+| Blaxel         | `blaxel`   | Sandbox |
+| boxd           | `boxd`     | Sandbox |
+| InstaBox       | `instabox` | Sandbox |
+| AWS            | `aws`      | Compute |
 
 - Sandbox providers return a `running` workspace right away.
 - Whether files survive a pause depends on the provider. See [Lifecycle](/docs/workspaces/lifecycle#what-is-kept-while-paused).
 - The admin sets the machine sizes. `client.catalog.workspaceOptions()` lists the sizes you may use, with `vcpus` and `memoryGb`.
-- On managed Gitterm, your plan limits which providers and sizes you can use. See [Plans and billing](/docs/cloud/plans-and-billing#plans).
+- On managed Gitterm, your account limits which providers and sizes you can use. See [Plans and billing](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
 
 ## Related
 

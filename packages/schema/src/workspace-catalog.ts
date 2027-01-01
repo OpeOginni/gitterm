@@ -1,3 +1,4 @@
+import { DAYTONA_GPUS, DAYTONA_MACS } from "./machines";
 import { z } from "zod";
 
 export const PROVIDER_KEYS = [
@@ -10,9 +11,10 @@ export const PROVIDER_KEYS = [
   "exedev",
   "blaxel",
   "boxd",
-  /** Sandboxes only: no pause, so no agent workspaces. */
+  "instabox",
   "modal",
   "namespace",
+  "computesdk",
   "gcp",
   /** gitterm.dev's own sandboxes; configured by env, never in the admin panel. */
   "gitterm",
@@ -20,6 +22,43 @@ export const PROVIDER_KEYS = [
 
 export const providerKeySchema = z.enum(PROVIDER_KEYS);
 export type ProviderKey = z.infer<typeof providerKeySchema>;
+
+/** What a provider can run: agent workspaces, plain sandboxes, or both. */
+export type ProviderWorkload = "workspace" | "sandbox";
+
+const BOTH = ["workspace", "sandbox"] as const;
+const SANDBOXES_ONLY = ["sandbox"] as const;
+
+/**
+ * The one place that says what each provider runs. A workspace sleeps between sessions, so a
+ * provider that can't pause a machine runs sandboxes only, which are disposable. The catalog,
+ * workspace creation, the default provider and the admin panel all read this.
+ */
+export const PROVIDER_WORKLOADS: Record<ProviderKey, readonly ProviderWorkload[]> = {
+  aws: BOTH,
+  e2b: BOTH,
+  daytona: BOTH,
+  vercel: BOTH,
+  boat: BOTH,
+  exedev: BOTH,
+  blaxel: BOTH,
+  boxd: BOTH,
+  instabox: BOTH,
+  gcp: BOTH,
+  gitterm: BOTH,
+  // No pause.
+  modal: SANDBOXES_ONLY,
+  namespace: SANDBOXES_ONLY,
+  computesdk: SANDBOXES_ONLY,
+  // Deprecated: no longer hosts workspaces.
+  railway: SANDBOXES_ONLY,
+};
+
+/** Whether `providerKey` can run `workload`. Unknown keys run nothing. */
+export function supportsWorkload(providerKey: string, workload: ProviderWorkload): boolean {
+  const parsed = providerKeySchema.safeParse(providerKey.toLowerCase());
+  return parsed.success && PROVIDER_WORKLOADS[parsed.data].includes(workload);
+}
 
 /** A Google Cloud provider row, seeded or added by an admin. */
 export const GCP_CLOUD_PROVIDER = {
@@ -36,25 +75,6 @@ export const GCP_CLOUD_PROVIDER = {
   terminationSettlement: "immediate",
 } as const;
 
-export const GCP_MACHINE_PROFILES = [
-  {
-    key: "standard",
-    name: "Standard",
-    vcpus: 2,
-    memoryGb: 8,
-    providerOptions: { machineType: "e2-standard-2", diskGb: 20 },
-    isDefault: true,
-  },
-  {
-    key: "large",
-    name: "Large",
-    vcpus: 4,
-    memoryGb: 16,
-    providerOptions: { machineType: "e2-standard-4", diskGb: 40 },
-    isDefault: false,
-  },
-] as const;
-
 export const AGENT_PROVISIONER_KEYS = ["opencode", "t3code", "pi"] as const;
 export const agentProvisionerKeySchema = z.enum(AGENT_PROVISIONER_KEYS);
 export type AgentProvisionerKey = z.infer<typeof agentProvisionerKeySchema>;
@@ -63,7 +83,6 @@ export const BUILT_IN_AGENT_KEYS = ["opencode-ttyd", "opencode", "t3code", "pi"]
 export type BuiltInAgentKey = (typeof BUILT_IN_AGENT_KEYS)[number];
 
 const positiveResourceSchema = z.number().positive();
-
 export const providerMachineOptionsSchemas = {
   railway: z.object({}).strict(),
   aws: z
@@ -88,6 +107,9 @@ export const providerMachineOptionsSchemas = {
     .strict(),
   daytona: z
     .object({
+      macModel: z.enum(Object.keys(DAYTONA_MACS) as (keyof typeof DAYTONA_MACS)[]).optional(),
+      windows: z.enum(["windows-small", "windows-medium", "windows-large"]).optional(),
+      gpu: z.enum(DAYTONA_GPUS).optional(),
       resources: z
         .object({
           cpu: positiveResourceSchema.optional(),
@@ -105,9 +127,25 @@ export const providerMachineOptionsSchemas = {
         .strict()
         .optional(),
     })
+    .strict()
+    .refine(
+      (o) =>
+        [o.macModel, o.windows, o.gpu, o.resources || o.editorResources].filter(Boolean).length <=
+        1,
+      "Choose one Daytona machine type. Specialty machines set their own resources.",
+    ),
+  vercel: z
+    .object({
+      vcpus: z
+        .number()
+        .int()
+        .min(1)
+        .max(32)
+        .refine((n) => n === 1 || n % 2 === 0, "Use one or an even number of vCPUs.")
+        .optional(),
+    })
     .strict(),
-  vercel: z.object({ vcpus: positiveResourceSchema.optional() }).strict(),
-  boat: z.object({ size: z.enum(["small", "default", "large"]).optional() }).strict(),
+  boat: z.object({ size: z.enum(["small", "default", "large", "xlarge"]).optional() }).strict(),
   exedev: z
     .object({
       cpu: positiveResourceSchema.optional(),
@@ -122,8 +160,33 @@ export const providerMachineOptionsSchemas = {
       memory: z.string().trim().min(1).optional(),
     })
     .strict(),
+  instabox: z
+    .object({
+      template: z.string().trim().min(1).optional(),
+      vcpus: z.number().int().positive().optional(),
+      memMiB: z.number().int().positive().optional(),
+      gpu: z.string().trim().min(1).optional(),
+      windows: z.boolean().optional(),
+      macOS: z.boolean().optional(),
+    })
+    .strict()
+    .refine(
+      (o) =>
+        o.macOS
+          ? !(o.vcpus || o.memMiB || o.gpu || o.windows || (o.template && o.template !== "macos"))
+          : o.template !== "macos",
+      "InstaBox macOS machines set macOS: true and use a fixed size: no vcpus, memMiB, gpu, windows or other template.",
+    )
+    .refine(
+      (o) =>
+        o.windows
+          ? !(o.gpu || o.macOS || (o.template && o.template !== "windows"))
+          : o.template !== "windows",
+      "InstaBox Windows machines set windows: true and cannot combine with gpu, macOS or another template.",
+    ),
   modal: z
     .object({
+      windows: z.boolean().optional(),
       cpu: positiveResourceSchema.optional(),
       memoryMiB: z.number().int().positive().optional(),
       gpu: z.string().trim().min(1).optional(),
@@ -136,6 +199,19 @@ export const providerMachineOptionsSchemas = {
       arch: z.enum(["amd64", "arm64"]).optional(),
     })
     .strict(),
+  // A router size, or raw resources: ComputeSDK takes one or the other.
+  computesdk: z
+    .object({
+      size: z.enum(["small", "medium", "large", "xlarge", "2xlarge", "3xlarge"]).optional(),
+      cpus: z.number().int().positive().optional(),
+      memoryMb: z.number().int().positive().optional(),
+      diskMb: z.number().int().positive().optional(),
+    })
+    .strict()
+    .refine(
+      (o) => !(o.size && (o.cpus || o.memoryMb || o.diskMb)),
+      "Use a size or cpus, memoryMb and diskMb, not both.",
+    ),
   gcp: z
     .object({
       /** Families that boot from a balanced Persistent Disk and can be suspended. */
@@ -149,7 +225,18 @@ export const providerMachineOptionsSchemas = {
       diskGb: z.number().int().min(20).max(500).optional(),
     })
     .strict(),
-  gitterm: z.object({ size: z.enum(["small", "medium"]).optional() }).strict(),
+  // A machine key from Gitterm Compute's catalog (`GET /v1/machines`), with its platform.
+  gitterm: z
+    .object({
+      size: z
+        .string()
+        .regex(/^[a-z0-9-]+$/)
+        .optional(),
+      os: z.enum(["linux", "macos", "windows"]).optional(),
+      arch: z.enum(["x86_64", "arm64"]).optional(),
+      gpu: z.string().min(1).optional(),
+    })
+    .strict(),
 } satisfies Record<ProviderKey, z.ZodType<Record<string, unknown>>>;
 
 export type ProviderMachineOptions = {
@@ -188,7 +275,18 @@ export const workspaceProviderSelectionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   ...(
-    ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gcp", "gitterm"] as const
+    [
+      "e2b",
+      "daytona",
+      "vercel",
+      "boat",
+      "exedev",
+      "blaxel",
+      "boxd",
+      "instabox",
+      "gcp",
+      "gitterm",
+    ] as const
   ).map((type) => z.object({ type: z.literal(type), ...providerSelectionBase }).strict()),
 ]);
 

@@ -2,15 +2,22 @@ import { expect, mock, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { saveConfig } from "@gitterm/sdk";
 
 const created: { publicPreviews?: boolean; snapshot?: string }[] = [];
 let setupSnapshots: unknown[] = [];
+let offers: unknown[] = [];
 let jobStatus = "running";
+let jobExitCode: number | null | undefined;
+let jobOomKilled: boolean | undefined;
 let saved: unknown[] = [];
 let pushes = false;
 let pushed: ((event: { sandboxId: string; jobId: string }) => void) | undefined;
 let failRead: { code: string; message: string } | undefined;
 let canPause = false;
+let canRename = false;
+const renamed: Array<{ id: string; input: unknown }> = [];
+let renameLocked = false;
 let jobReads = 0;
 /** While set, job reads wait for it, like a slow read still under way when a pause starts. */
 let heldRead: Promise<void> | undefined;
@@ -18,13 +25,14 @@ const events: string[] = [];
 let lists = 0;
 const paused: string[] = [];
 let execEnv: Record<string, string> | undefined;
-const previewed: Array<{ port: number; public?: boolean }> = [];
+const previewed: Array<{ port: number; public?: boolean; name?: string }> = [];
 let previewEnv: Record<string, string> | undefined;
 const jobView = (status: string) => ({
   job: { id: "job1", command: "bun run build", cwd: "/w", snapshotId: null, timeoutMs: 60_000 },
   state: {
     status,
-    exitCode: status === "running" ? null : 1,
+    exitCode: status === "running" ? null : (jobExitCode ?? 1),
+    ...(jobOomKilled ? { oomKilled: true } : {}),
     startedAt: null,
     finishedAt: null,
     processAlive: status === "running",
@@ -34,6 +42,8 @@ const jobView = (status: string) => ({
 let previews = "either";
 /** Account resolutions that fail first, like a GitTerm server that is down at startup. */
 let resolveFailures = 0;
+let resolveError: Error | undefined;
+let resolves = 0;
 const actual = await import("@gitterm/sdk/sandbox");
 // Kept before mocking: mock.module also replaces it on `actual`.
 const realResolve = actual.resolveSandboxAccount;
@@ -59,6 +69,8 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     };
   },
   resolveSandboxAccount: async (...args: Parameters<typeof realResolve>) => {
+    resolves++;
+    if (resolveError) throw resolveError;
     if (resolveFailures > 0) {
       resolveFailures--;
       throw new Error("connect ECONNREFUSED");
@@ -66,6 +78,7 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     return realResolve(...args);
   },
   createSandboxBackend: () => ({}),
+  listSandboxMachines: async () => offers,
   createSandboxClient: () => ({
     identity: { mode: "direct", account: "e2b", provider: "e2b" },
     home: "/home/sandbox",
@@ -83,12 +96,25 @@ mock.module("@gitterm/sdk/sandbox", () => ({
     get canPause() {
       return canPause;
     },
+    get canRename() {
+      return canRename;
+    },
+    rename: async (ref: { id: string }, input: { activity: string }) => {
+      renamed.push({ id: ref.id, input });
+      return renameLocked
+        ? { id: ref.id, name: "My sandbox", applied: false }
+        : { id: ref.id, name: input.activity, applied: true };
+    },
     pause: async (ref: { id: string }) => {
       events.push("pause");
       paused.push(ref.id);
       return { id: ref.id, state: "paused", jobs: { job1: { id: "job1", status: "running" } } };
     },
     setupSnapshots: async () => setupSnapshots,
+    snapshotMachine: async (id: string) =>
+      (setupSnapshots as { record: { snapshotId: string; machine?: string } }[]).find(
+        ({ record }) => record.snapshotId === id,
+      )?.record.machine,
     store: { list: async () => saved },
     get onJobFinished() {
       return pushes
@@ -172,7 +198,7 @@ async function createSandbox(options: Record<string, unknown>, input: Record<str
   };
   // One account inline, as most users write it.
   const settings = { provider: "e2b", apiKey: "k", ...options };
-  await registerSandboxTools(ctx as never, settings as never);
+  await registerSandboxTools(ctx as never, settings as never, () => {});
   created.length = 0;
   const result = await create!(input, { sessionID: "ses", agent: "a", messageID: "m", id: "t" });
   return {
@@ -227,6 +253,7 @@ async function tools(reconcileMs?: number, options: Record<string, unknown> = {}
   const added = new Map<string, (input: unknown, context: unknown) => Promise<any>>();
   const posted: Record<string, any>[] = [];
   const asked: string[] = [];
+  const signedOut: number[] = [];
   const ctx = {
     tool: {
       transform: async (transform: (editor: unknown) => void) =>
@@ -249,10 +276,16 @@ async function tools(reconcileMs?: number, options: Record<string, unknown> = {}
     accounts: { e2b: { provider: "e2b", apiKey: "k" } },
     ...options,
   };
-  const unload = await registerSandboxTools(ctx as never, settings as never, 10, reconcileMs);
+  const unload = await registerSandboxTools(
+    ctx as never,
+    settings as never,
+    (login) => signedOut.push(login),
+    10,
+    reconcileMs,
+  );
   const call = (name: string, input: unknown) =>
     added.get(name)!(input, { sessionID: "ses", agent: "a", messageID: "m", id: "t" });
-  return { call, posted, unload, names: [...added.keys()], asked };
+  return { call, posted, unload, names: [...added.keys()], asked, signedOut };
 }
 
 test("sandbox_sync takes the source limit from settings", async () => {
@@ -302,6 +335,39 @@ test("live sandboxes are reconciled, so a pause made in the dashboard reaches th
   saved = [];
 });
 
+test("a rejected login is reported once and not used again until the user signs in", async () => {
+  const home = process.env.HOME;
+  process.env.HOME = await mkdtemp(path.join(tmpdir(), "gitterm-login-"));
+  const signIn = (token: string, createdAt: number) =>
+    saveConfig({ serverUrl: "https://gitterm.test", token, createdAt });
+  await signIn("gt_old", 1);
+  // Not a GittermError from here: the built SDK has one class per entry point.
+  resolveError = Object.assign(new Error("expired"), { code: "UNAUTHORIZED" });
+  const plugin = await tools(10);
+  try {
+    await Bun.sleep(50);
+    resolves = 0;
+    await Bun.sleep(50);
+    expect(resolves).toBe(0);
+    expect(plugin.signedOut).toEqual([1]);
+
+    resolveError = undefined;
+    await signIn("gt_new", 2);
+    await Bun.sleep(50);
+    expect(resolves).toBe(1);
+
+    await signIn("gt_newer", 3);
+    await Bun.sleep(50);
+    expect(resolves).toBe(2);
+    expect(plugin.signedOut).toEqual([1]);
+  } finally {
+    resolveError = undefined;
+    await plugin.unload();
+    await rm(process.env.HOME!, { recursive: true });
+    process.env.HOME = home;
+  }
+});
+
 test("sandbox_pause is offered only where the account can pause", async () => {
   canPause = false;
   const direct = await tools();
@@ -312,6 +378,35 @@ test("sandbox_pause is offered only where the account can pause", async () => {
   expect(managed.names).toContain("sandbox_pause");
   await managed.unload();
   canPause = false;
+});
+
+test("sandbox_rename is offered only where the account can rename", async () => {
+  canRename = false;
+  const direct = await tools();
+  expect(direct.names).not.toContain("sandbox_rename");
+  await direct.unload();
+  canRename = true;
+  try {
+    const managed = await tools();
+    expect(managed.names).toContain("sandbox_rename");
+    renamed.length = 0;
+    const result = await managed.call("sandbox_rename", {
+      sandboxId: "sbx",
+      activity: "debug flaky e2e",
+    });
+    expect(renamed).toEqual([{ id: "sbx", input: { activity: "debug flaky e2e" } }]);
+    expect(result.content).toBe('Renamed sandbox sbx to "debug flaky e2e".');
+    expect(result.metadata).toEqual({ sandbox: "sbx", name: "debug flaky e2e", applied: true });
+
+    renameLocked = true;
+    const locked = await managed.call("sandbox_rename", { sandboxId: "sbx", activity: "other" });
+    expect(locked.content).toBe('The user named sandbox sbx "My sandbox", so it keeps that name.');
+    expect(locked.metadata).toEqual({ sandbox: "sbx", name: "My sandbox", applied: false });
+    await managed.unload();
+  } finally {
+    canRename = false;
+    renameLocked = false;
+  }
 });
 
 test("pausing stops the job watch, which would otherwise resume the sandbox", async () => {
@@ -476,6 +571,47 @@ test("where the account pushes job completions, the event sends the message at o
   }
 });
 
+test("a short machine name is approved and created as the machine it stands for", async () => {
+  offers = [
+    { key: "windows-large", vcpus: 8, memoryGb: 16 },
+    { key: "windows-medium", vcpus: 4, memoryGb: 8 },
+  ];
+  try {
+    const result = await createSandbox({}, { machine: "windows" });
+    expect(result.resources).toEqual(["e2b:e2b:windows-medium@4vcpu-8gb"]);
+    expect(created[0]).toMatchObject({ machine: "windows-medium" });
+    await expect(createSandbox({}, { machine: "gpu" })).rejects.toThrow("unavailable");
+  } finally {
+    offers = [];
+  }
+});
+
+test("a sandbox from a snapshot is approved for the machine the snapshot starts on", async () => {
+  const { realpath } = await import("node:fs/promises");
+  const project = await realpath(process.cwd());
+  const record = { snapshotId: "cuda", label: "cuda", project, note: "", createdAt: "2026-12-23" };
+  setupSnapshots = [{ record: { ...record, machine: "gpu-t4" }, changed: [] }];
+  try {
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:gpu-t4"]);
+    expect((await createSandbox({ snapshots: true }, { machine: " " })).resources).toEqual([
+      "e2b:e2b:gpu-t4",
+    ]);
+    expect((await createSandbox({ snapshots: true }, { snapshot: "none" })).resources).toEqual([
+      "e2b:e2b",
+    ]);
+    // Without a record of its machine, the default's approval doesn't cover it.
+    setupSnapshots = [{ record, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:cuda"]);
+    setupSnapshots = [{ record: { ...record, machine: "@default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b"]);
+    // A machine an admin named `default` isn't the account's default one.
+    setupSnapshots = [{ record: { ...record, machine: "default" }, changed: [] }];
+    expect((await createSandbox({ snapshots: true }, {})).resources).toEqual(["e2b:e2b:default"]);
+  } finally {
+    setupSnapshots = [];
+  }
+});
+
 test("with snapshots on, a sandbox starts from the checkout's newest snapshot unless told otherwise", async () => {
   const { realpath } = await import("node:fs/promises");
   const here = await realpath(process.cwd());
@@ -564,7 +700,7 @@ test("envFiles go to every command as secrets, with secretEnv values from the lo
   }
 });
 
-test("sandbox_preview can make a port public, asking first unless publicPreviews is set", async () => {
+test("sandbox_preview can make a port public, asking first unless publicPreviews is set, and passes its name", async () => {
   for (const publicPreviews of [false, true]) {
     previewed.length = 0;
     const asked: string[] = [];
@@ -590,14 +726,58 @@ test("sandbox_preview can make a port public, asking first unless publicPreviews
         apiKey: "k",
         publicPreviews,
       } as never,
+      () => {},
     );
     const result = await added.get("sandbox_preview")!(
-      { sandboxId: "sbx", port: 3000, public: true },
+      { sandboxId: "sbx", port: 3000, public: true, name: "Web app" },
       { sessionID: "ses", agent: "a", messageID: "m", id: "t" },
     );
-    expect(previewed).toMatchObject([{ port: 3000, public: true }]);
+    expect(previewed).toMatchObject([{ port: 3000, public: true, name: "Web app" }]);
     expect(result.output.public).toBe(true);
     expect(asked.includes("gitterm.sandbox.public")).toBe(!publicPreviews);
+    await unload?.();
+  }
+});
+
+test("OOM-killed jobs report oomKilled and larger-machine guidance in sandbox_job and notifications", async () => {
+  jobStatus = "running";
+  jobExitCode = 137;
+  jobOomKilled = true;
+  let unload: (() => Promise<void>) | undefined;
+  try {
+    const registered = await tools();
+    unload = registered.unload;
+    await registered.call("sandbox_exec", {
+      sandboxId: "sbx",
+      command: "bun run build",
+      background: true,
+    });
+    jobStatus = "failed";
+    for (let i = 0; i < 30 && registered.posted.length === 0; i++) await Bun.sleep(25);
+    expect(registered.posted).toHaveLength(1);
+    expect(registered.posted[0]!.description).toContain("[out of memory]");
+    expect(registered.posted[0]!.text).toContain('oom="true"');
+    expect(registered.posted[0]!.text).toContain("larger machine");
+    expect(registered.posted[0]!.metadata).toMatchObject({
+      state: "failed",
+      exitCode: 137,
+      oomKilled: true,
+    });
+
+    const inspected = await registered.call("sandbox_job", { sandboxId: "sbx", jobId: "job1" });
+    expect(inspected.output).toMatchObject({ status: "failed", exitCode: 137, oomKilled: true });
+    expect(inspected.content).toContain("out of memory");
+    expect(inspected.content).toContain("Run fewer tasks in parallel");
+    // Node rejects --max-old-space-size without a value.
+    expect(inspected.content).toContain("NODE_OPTIONS=--max-old-space-size=2560");
+    expect(inspected.content).not.toMatch(/--max-old-space-size(?!=\d)/);
+    expect(inspected.content).toContain("larger machine");
+    // Direct accounts are not told to buy Gitterm credits.
+    expect(inspected.content).not.toContain("Settings → Account");
+  } finally {
+    jobStatus = "running";
+    jobExitCode = undefined;
+    jobOomKilled = undefined;
     await unload?.();
   }
 });

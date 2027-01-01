@@ -54,7 +54,7 @@ async function load(name: string, pathEnv: string, respond: (args: string[]) => 
   return { tools, calls };
 }
 
-const needsApproval = (question: string, always: boolean): Exec => ({
+const needsApproval = (question: string, always: boolean | string): Exec => ({
   stdout: "",
   stderr: JSON.stringify({
     error: { code: "NEEDS_APPROVAL", message: "Needs approval", question, always },
@@ -104,14 +104,31 @@ test("Pi asks the CLI's question and runs again with the answer", async () => {
   expect(
     calls.map((call) => call.filter((arg) => arg.startsWith("--") && arg !== "--json")),
   ).toEqual([
-    ["--dir", "--session", "--name"],
-    ["--dir", "--session", "--name", "--always"],
+    ["--dir", "--session"],
+    ["--dir", "--session", "--always"],
   ]);
   // "No" runs nothing more.
   await expect(
     tools.sandbox_sync!.execute("2", { sandboxId: "sbx" }, undefined, undefined, ctx("No")),
   ).rejects.toThrow(/did not approve/);
   expect(calls).toHaveLength(3);
+});
+
+test("Pi says what 'Always' covers when the CLI does", async () => {
+  asked.length = 0;
+  const always = "Always on gitterm/gpu-t4 in this project";
+  const { tools, calls } = await load("scope", "/nonexistent", (args) =>
+    args.includes("--always") ? cliAsks(args) : needsApproval("Create on gpu-t4?", always),
+  );
+  await tools.sandbox_create!.execute(
+    "1",
+    { machine: "gpu-t4" },
+    undefined,
+    undefined,
+    ctx(always),
+  );
+  expect(asked[0]!.options).toEqual(["Yes", always, "No"]);
+  expect(calls.at(-1)).toContain("--always");
 });
 
 test("Pi runs gitterm from PATH, or through npx when setup ran from npx", async () => {
@@ -149,4 +166,77 @@ test("sandbox_create passes the agent's choice of public previews, false too", a
     ["--public"],
     [],
   ]);
+});
+
+test("sandbox_preview passes the preview's name to the CLI", async () => {
+  const { tools, calls } = await load("preview-name", "/nonexistent", () =>
+    ok({ url: "https://3000.example", ready: true, public: false, jobId: null }),
+  );
+  const preview = (params: Record<string, unknown>) =>
+    tools.sandbox_preview!.execute(
+      "1",
+      { sandboxId: "sbx", port: 3000, ...params },
+      undefined,
+      undefined,
+      ctx(),
+    );
+  await preview({ name: "Web app" });
+  await preview({});
+  expect(
+    calls.map((call) => call.slice(call.indexOf("--name"), call.indexOf("--name") + 2)),
+  ).toEqual([["--name", "Web app"], []]);
+});
+
+test("sandbox_rename hands the activity to the CLI", async () => {
+  const { tools, calls } = await load("rename", "/nonexistent", () =>
+    ok({ ...record, name: "run e2e" }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(calls[0]!.slice(3)).toEqual(["sandbox", "rename", "sbx", "run e2e", "--json"]);
+  expect(result.content[0]!.text).toBe('Renamed sandbox sbx to "run e2e".');
+});
+
+test("sandbox tools refuse text the CLI would read as a flag", async () => {
+  const { tools, calls } = await load("flags", "/nonexistent", () => ok(record));
+  await expect(
+    tools.sandbox_rename!.execute(
+      "1",
+      { sandboxId: "sbx", activity: "--name=Hijack" },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow('"--name=Hijack" can\'t start with a dash.');
+  await expect(
+    tools.sandbox_exec!.execute(
+      "1",
+      { sandboxId: "sbx", command: "ls", cwd: "--yes", secretEnv: ["TOKEN"] },
+      undefined,
+      undefined,
+      ctx(),
+    ),
+  ).rejects.toThrow("can't start with a dash");
+  expect(calls).toEqual([]);
+});
+
+test("sandbox_rename reports a name the user set", async () => {
+  const { tools } = await load("rename-locked", "/nonexistent", () =>
+    ok({ ...record, name: "My sandbox", applied: false }),
+  );
+  const result = (await tools.sandbox_rename!.execute(
+    "1",
+    { sandboxId: "sbx", activity: "run e2e" },
+    undefined,
+    undefined,
+    ctx(),
+  )) as { content: Array<{ text: string }> };
+  expect(result.content[0]!.text).toBe(
+    'The user named sandbox sbx "My sandbox", so it keeps that name.',
+  );
 });

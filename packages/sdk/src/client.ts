@@ -9,6 +9,8 @@ import type { AppRouter } from "@gitterm/api/routers/index";
 import { EventSource } from "eventsource";
 import { DEFAULT_GITTERM_SERVER_URL, loadConfigSync } from "./config.js";
 import {
+  COMPUTE_ACCOUNT_ERROR_CODES,
+  ComputeAccountError,
   GittermError,
   WORKSPACE_LIFECYCLE_ERROR_CODES,
   WorkspaceLifecycleError,
@@ -61,6 +63,7 @@ import type {
   McpConnectionTestResult,
   UpdateMcpConnectionInput,
   ManagedSandbox,
+  MachineOffer,
   ManagedSandboxCreateInput,
   ManagedSandboxSnapshot,
   SandboxJobFinished,
@@ -151,6 +154,11 @@ export type GittermClient = {
       options?: WaitOptions,
     ): Promise<WorkspaceEnsureRunningResult>;
     pause(workspace: WorkspaceRef): Promise<WorkspacePauseResult>;
+    /** Sets a name you chose. Agent activity titles no longer replace it. */
+    rename(
+      workspace: WorkspaceRef,
+      name: string,
+    ): Promise<{ id: string; name: string | null; nameLocked: boolean }>;
     restart(
       workspace: WorkspaceRef,
       options?: WorkspaceRestartOptions,
@@ -200,9 +208,18 @@ export type GittermClient = {
   sandboxes: {
     /** Providers you can use on this server, and the one `create` uses when you don't name one. */
     providers(): Promise<{ providers: SandboxProviderKey[]; default: SandboxProviderKey | null }>;
+    machines(provider: SandboxProviderKey): Promise<MachineOffer[]>;
     create(input: ManagedSandboxCreateInput): Promise<ManagedSandbox>;
     list(input?: { includeTerminated?: boolean }): Promise<ManagedSandbox[]>;
     get(sandboxId: string): Promise<ManagedSandbox>;
+    /**
+     * A string or `name` sets the name as given. `activity` names it after the agent's activity.
+     * `applied` is false when the user named the sandbox, so an `activity` rename kept that name.
+     */
+    rename(
+      sandboxId: string,
+      input: string | { name?: string; activity?: string },
+    ): Promise<ManagedSandbox & { applied: boolean }>;
     /** A non-zero exit is returned, not thrown. At most two minutes; use jobs for longer work. */
     run(
       sandboxId: string,
@@ -232,8 +249,8 @@ export type GittermClient = {
     terminate(sandboxId: string): Promise<void>;
     /**
      * Save a running sandbox as a snapshot new sandboxes can start from (`snapshotId` on
-     * create). Counts against your plan's snapshot limit until deleted. On Vercel, saving
-     * stops the sandbox.
+     * create). Counts against your plan's snapshot limit until deleted, unless the sandbox runs
+     * on your own Boat or InstaBox account. On Vercel, saving stops the sandbox.
      */
     saveSnapshot(sandboxId: string, label: string): Promise<ManagedSandboxSnapshot>;
     listSnapshots(): Promise<ManagedSandboxSnapshot[]>;
@@ -286,6 +303,11 @@ export type GittermClient = {
       create(input: CreateConnectionInput): Promise<CreateConnectionResult>;
       /** Removes a personal connection. Shared connections are managed by the admin. */
       remove(id: string): Promise<void>;
+      /**
+       * Add a connection to every workspace you create (unless it passes
+       * `defaultConnections: false`), or stop. GitHub needs no default: it follows the repository.
+       */
+      setDefault(id: string, enabled: boolean): Promise<void>;
       /**
        * Poll until a connection for `integration` connected after `since` appears; use after a
        * `pending` create result once the browser step is done.
@@ -489,12 +511,39 @@ function credentialErrorCode(message: string): CredentialErrorCode | undefined {
   return match?.[1] as CredentialErrorCode | undefined;
 }
 
+/** The structured data of a compute account failure, when the server sent it whole. */
+function computeAccountErrorData(
+  value: unknown,
+): ConstructorParameters<typeof ComputeAccountError>[0] | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  const code = COMPUTE_ACCOUNT_ERROR_CODES.find((candidate) => candidate === data.code);
+  if (!code || (data.provider !== "boat" && data.provider !== "instabox")) return null;
+  return {
+    code,
+    provider: data.provider,
+    providerName:
+      typeof data.providerName === "string"
+        ? data.providerName
+        : data.provider === "boat"
+          ? "Boat"
+          : "InstaBox",
+    billingUrl: typeof data.billingUrl === "string" ? data.billingUrl : null,
+    canUseGittermCredits: data.canUseGittermCredits === true,
+  };
+}
+
 function toGittermError(serverUrl: string, error: unknown): GittermError {
   if (error instanceof GittermError) return error;
 
   if (error instanceof TRPCClientError) {
     const data = error.data as
-      | { code?: string; httpStatus?: number; workspaceLifecycleCode?: unknown }
+      | {
+          code?: string;
+          httpStatus?: number;
+          workspaceLifecycleCode?: unknown;
+          computeAccountError?: unknown;
+        }
       | undefined;
     // No error envelope means the request never produced a tRPC response
     // (connection refused, DNS failure, non-tRPC proxy error, ...).
@@ -512,6 +561,8 @@ function toGittermError(serverUrl: string, error: unknown): GittermError {
     if (structuredLifecycleCode) {
       return new WorkspaceLifecycleError(structuredLifecycleCode, error.message, status);
     }
+    const account = computeAccountErrorData(data.computeAccountError);
+    if (account) return new ComputeAccountError(account, error.message, status);
     if (error.message.startsWith("INPUT_NOT_PENDING:"))
       return new GittermError("INPUT_NOT_PENDING", error.message, status);
     const credentialCode = credentialErrorCode(error.message);
@@ -524,7 +575,7 @@ function toGittermError(serverUrl: string, error: unknown): GittermError {
     return new GittermError(
       code,
       code === "UNAUTHORIZED"
-        ? `${error.message}. Check your GitTerm API token, or create a new one in the dashboard.`
+        ? `${error.message}. Run: gitterm login, or replace your API token if you set one.`
         : error.message,
       status,
     );
@@ -779,6 +830,14 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
           });
           return { durationMinutes: result.durationMinutes };
         }),
+      rename: (ref: WorkspaceRef, name: string) =>
+        run(async () => {
+          const result = await trpc.workspace.rename.mutate({
+            workspaceId: workspaceIdOf(ref),
+            name,
+          });
+          return result.workspace;
+        }),
       restart: (ref: WorkspaceRef, restartOptions?: WorkspaceRestartOptions) =>
         run(async (): Promise<WorkspaceRestartResult> => {
           const result = await trpc.workspace.restartWorkspace.mutate({
@@ -816,9 +875,18 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
     },
     sandboxes: {
       providers: () => run(() => trpc.sandbox.providers.query()),
+      machines: (provider) => run(() => trpc.sandbox.machines.query({ provider })),
       create: (input) => run(() => trpc.sandbox.create.mutate(input)),
       list: (input) => run(() => trpc.sandbox.list.query(input)),
       get: (sandboxId) => run(() => trpc.sandbox.get.query({ sandboxId })),
+      rename: (sandboxId, input) =>
+        run(() =>
+          trpc.sandbox.rename.mutate({
+            ...(typeof input === "string" ? { name: input } : input),
+            // Last, so a sandboxId inside the input can't redirect the rename.
+            sandboxId,
+          }),
+        ),
       run: (sandboxId, command, options) =>
         run(async () => {
           const result = await trpc.sandbox.run.mutate({ sandboxId, command, ...options });
@@ -981,6 +1049,10 @@ export function createGittermClient(options: GittermClientOptions = {}): Gitterm
         remove: (id) =>
           run(async (): Promise<void> => {
             await trpc.integrations.connections.remove.mutate({ id });
+          }),
+        setDefault: (id, enabled) =>
+          run(async (): Promise<void> => {
+            await trpc.integrations.connections.setDefault.mutate({ id, enabled });
           }),
         waitFor: ({
           integration,

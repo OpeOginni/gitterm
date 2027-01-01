@@ -21,6 +21,7 @@ Sandbox output is wrapped in an `untrusted` block that tells the model to treat 
 | [`sandbox_artifact`](#sandbox_artifact) | Downloads a file to a staging directory                           | No                                     |
 | [`sandbox_apply`](#sandbox_apply)       | Copies a downloaded file into the checkout                        | Yes, every time                        |
 | [`sandbox_pause`](#sandbox_pause)       | Pauses a sandbox, keeping its files                               | No                                     |
+| [`sandbox_rename`](#sandbox_rename)     | Renames a sandbox to what it is for now (GitTerm accounts)        | No                                     |
 | [`sandbox_destroy`](#sandbox_destroy)   | Deletes a sandbox                                                 | No                                     |
 | [`sandbox_snapshot`](#sandbox_snapshot) | Saves or deletes a setup snapshot (with the `snapshots` option)   | Yes                                    |
 
@@ -32,7 +33,7 @@ Creates a sandbox. Billing starts now. No coding agent runs in it.
 
 | Argument          | Type    | Required | Default                                   | What it does                                                                                                                                                                                                                                                                                          |
 | ----------------- | ------- | -------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | string  | No       | `OpenCode sandbox` or `Pi sandbox`        | Display name.                                                                                                                                                                                                                                                                                         |
+| `name`            | string  | No       | The `purpose`                             | Display name. The repo is shown separately, from the checkout's `origin` repository, else its folder name.                                                                                                                                                                                            |
 | `purpose`         | string  | No       | None                                      | Why it exists, for example `run integration tests`.                                                                                                                                                                                                                                                   |
 | `lifetimeMinutes` | integer | No       | `defaultLifetimeMinutes` (30)             | When the sandbox ends. At most `maxLifetimeMinutes`.                                                                                                                                                                                                                                                  |
 | `publicPreviews`  | boolean | No       | The `publicPreviews` option, else `false` | Makes every preview reachable by anyone with the URL. Fixed for the sandbox's life. Needs a separate approval unless the plugin's `publicPreviews` option is on. Has no effect where previews are always private; see [Previews by provider](/docs/sandboxes/jobs-and-previews#previews-by-provider). |
@@ -98,13 +99,14 @@ Use either `waitSeconds` (wait, then show the last 8 KiB) or `offset` and `limit
 
 Exposes a port in the sandbox and waits up to 60 seconds for it to answer. If you pass `command`, it starts that server as a job first.
 
-| Argument     | Type    | Required | Default     | What it does                                                                                                  |
-| ------------ | ------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `sandboxId`  | string  | Yes      | None        | Target sandbox.                                                                                               |
-| `port`       | integer | Yes      | None        | Port to expose, 1 to 65535.                                                                                   |
-| `command`    | string  | No       | None        | Server to start first, for example `npm run dev`. Needs the `exec` approval.                                  |
-| `cwd`        | string  | No       | `~/project` | Working directory for `command`.                                                                              |
-| `localProxy` | boolean | No       | `false`     | For a private preview, also returns a loopback URL that local browser tools can open. Needs its own approval. |
+| Argument     | Type    | Required | Default     | What it does                                                                                                                  |
+| ------------ | ------- | -------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `sandboxId`  | string  | Yes      | None        | Target sandbox.                                                                                                               |
+| `port`       | integer | Yes      | None        | Port to expose, 1 to 65535.                                                                                                   |
+| `command`    | string  | No       | None        | Server to start first, for example `npm run dev`. Needs the `exec` approval.                                                  |
+| `name`       | string  | No       | None        | Short name shown to the user, such as `Web app`, up to 40 characters. Omit to keep the port's current name; blank removes it. |
+| `cwd`        | string  | No       | `~/project` | Working directory for `command`.                                                                                              |
+| `localProxy` | boolean | No       | `false`     | For a private preview, also returns a loopback URL that local browser tools can open. Needs its own approval.                 |
 
 The result shows the URL, whether it is public or private, the status a request without access gets, and the server job id. The access header is never shown to the model.
 
@@ -141,6 +143,15 @@ Pauses a sandbox so it stops billing, keeping its files and installs. The next t
 | Argument    | Type   | Required | Default | What it does      |
 | ----------- | ------ | -------- | ------- | ----------------- |
 | `sandboxId` | string | Yes      | None    | Sandbox to pause. |
+
+## sandbox_rename
+
+Renames a sandbox to a short activity, for example `run integration tests`, so you can tell what it is for. The agent uses it when it reuses a sandbox for a different task. Offered on GitTerm accounts only; your own provider accounts can't rename.
+
+| Argument    | Type   | Required | Default | What it does                                                                                    |
+| ----------- | ------ | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `sandboxId` | string | Yes      | None    | Sandbox to rename.                                                                              |
+| `activity`  | string | Yes      | None    | What the sandbox is for now, without the repo name. Cut to 40 characters, e.g. `run e2e tests`. |
 
 ## sandbox_destroy
 
@@ -179,6 +190,7 @@ Codex, Claude Code and other agents use these commands, as the `gitterm-sandbox`
 | `sandbox_artifact` | `gitterm sandbox artifact <id> <jobId> <path>`               |
 | `sandbox_apply`    | `gitterm sandbox apply <id> <artifact> <target>`             |
 | `sandbox_pause`    | `gitterm sandbox pause <id>`                                 |
+| `sandbox_rename`   | `gitterm sandbox rename <id> "<activity>"`                   |
 | `sandbox_destroy`  | `gitterm sandbox destroy <id>`                               |
 | `sandbox_snapshot` | `gitterm sandbox snapshot save` / `delete`                   |
 

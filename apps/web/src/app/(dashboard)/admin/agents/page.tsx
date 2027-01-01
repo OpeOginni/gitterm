@@ -46,6 +46,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   exedev: "exe.dev",
   blaxel: "Blaxel",
   boxd: "boxd",
+  instabox: "InstaBox",
   railway: "Railway",
 };
 

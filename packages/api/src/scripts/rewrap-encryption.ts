@@ -5,7 +5,9 @@ import { workspace, workspaceEnvironmentVariables } from "@gitterm/db/schema/wor
 import { workspaceRouteAccess } from "@gitterm/db/schema/workspace-route-access";
 import { githubRepositoryConfig, googleIssuerConfig } from "@gitterm/db/schema/integrations";
 import { mcpConnection } from "@gitterm/db/schema/mcp";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
 import { mcpAuthContext } from "../service/integrations/mcp";
+import { computeAccountAuthContext } from "../service/compute-accounts";
 import { encryptionContext, getEncryptionService } from "../service/encryption";
 import { workspaceEnvironmentContext } from "../service/workspace-environment-secrets";
 import { workspacePasswordContext } from "../utils/workspace-password";
@@ -185,6 +187,28 @@ try {
             and(eq(mcpConnection.id, row.id), eq(mcpConnection.encryptedAuth, row.encryptedAuth)),
           )
           .returning({ id: mcpConnection.id }),
+    });
+  }
+
+  for (const row of await db.select().from(sandboxProviderConnection)) {
+    const encryptedAuth = row.encryptedAuth;
+    if (!encryptedAuth) continue;
+    await rewrapText({
+      value: encryptedAuth,
+      recordBound: true,
+      context: computeAccountAuthContext(row),
+      update: (encrypted) =>
+        db
+          .update(sandboxProviderConnection)
+          .set({ encryptedAuth: encrypted })
+          .where(
+            and(
+              eq(sandboxProviderConnection.id, row.id),
+              eq(sandboxProviderConnection.userId, row.userId),
+              eq(sandboxProviderConnection.encryptedAuth, encryptedAuth),
+            ),
+          )
+          .returning({ id: sandboxProviderConnection.id }),
     });
   }
 

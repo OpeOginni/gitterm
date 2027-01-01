@@ -69,38 +69,6 @@ export const authClient: AppAuthClient = (isBillingEnabled
 // ============================================================================
 
 /**
- * Checkout slug types
- */
-type CheckoutSlug = "pro" | "growth";
-
-/**
- * Initiate checkout for a subscription plan
- * Redirects to Polar checkout page
- *
- * @param slug - Product slug ("pro", "growth")
- *
- * @example
- * await initiateCheckout("pro");
- * await initiateCheckout("growth");
- */
-export async function initiateCheckout(slug: CheckoutSlug) {
-  if (!isBillingEnabled) {
-    console.warn("[auth-client] Billing is not enabled. Checkout unavailable.");
-    return;
-  }
-
-  // Store the selected plan in sessionStorage so the success page can display it
-  // This is needed because the webhook may not have updated the user's plan yet
-  if (typeof window !== "undefined") {
-    sessionStorage.setItem("checkout_plan", slug.replace("_", " "));
-  }
-
-  // The checkout method is added by the polarClient plugin
-  // It accepts either { products: [...productIds] } or { slug: "..." }
-  await (authClient as any).checkout({ slug });
-}
-
-/**
  * Open the Polar Customer Portal
  * Redirects to Polar portal where users can manage subscriptions, view orders, etc.
  */

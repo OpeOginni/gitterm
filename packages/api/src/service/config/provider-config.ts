@@ -12,16 +12,13 @@ import {
 
 export interface ProviderConfigInput {
   providerTypeId: string;
-  name: string;
   config: Record<string, any>;
   isDefault?: boolean;
-  priority?: number;
 }
 
 export interface DecryptedProviderConfig {
   id: string;
   providerTypeId: string;
-  name: string;
   providerType: {
     id: string;
     name: string;
@@ -31,35 +28,65 @@ export interface DecryptedProviderConfig {
   config: Record<string, any>;
   configPreviews?: Record<string, string>;
   isDefault: boolean;
-  isEnabled: boolean;
-  priority: number;
   createdAt: Date;
   updatedAt: Date;
 }
 
+/** A change made by another server process shows up here at most this much later. */
+const CACHE_TTL_MS = 30_000;
+
 class ProviderConfigService {
   private encryption = getEncryptionService();
+  /** Decrypted configs by `id:<id>` and `name:<provider type>`. Misses are never kept. */
+  private cache = new Map<string, { config: DecryptedProviderConfig; expiresAt: number }>();
+  /** Counts invalidations, so a read that began before one cannot store what it replaced. */
+  private cacheVersion = 0;
 
-  async getAllProviderConfigs(includeDisabled = false): Promise<DecryptedProviderConfig[]> {
+  /** Drops every cached config; each write below calls it. */
+  clearCache(): void {
+    this.cache.clear();
+    this.cacheVersion++;
+  }
+
+  private async cached(
+    key: string,
+    load: () => Promise<DecryptedProviderConfig | null>,
+  ): Promise<DecryptedProviderConfig | null> {
+    const hit = this.cache.get(key);
+    // Copied on the way out: a caller changing its config must not change the next one's.
+    if (hit && hit.expiresAt > Date.now()) return structuredClone(hit.config);
+    this.cache.delete(key);
+    const version = this.cacheVersion;
+    const config = await load();
+    if (config && version === this.cacheVersion)
+      this.cache.set(key, {
+        config: structuredClone(config),
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
+    return config;
+  }
+
+  async getAllProviderConfigs(): Promise<DecryptedProviderConfig[]> {
     const configs = await db.query.providerConfig.findMany({
-      where: includeDisabled ? undefined : eq(providerConfig.isEnabled, true),
       with: {
         providerType: true,
       },
-      orderBy: (config, { desc }) => [desc(config.priority), desc(config.createdAt)],
+      orderBy: (config, { desc }) => [desc(config.createdAt)],
     });
 
     return configs.map((config) => this.decryptConfig(config));
   }
 
-  async getAllProviderConfigsForDisplay(
-    includeDisabled = false,
-  ): Promise<DecryptedProviderConfig[]> {
-    const configs = await this.getAllProviderConfigs(includeDisabled);
+  async getAllProviderConfigsForDisplay(): Promise<DecryptedProviderConfig[]> {
+    const configs = await this.getAllProviderConfigs();
     return configs.map((config) => this.redactConfigForDisplay(config));
   }
 
   async getProviderConfigById(id: string): Promise<DecryptedProviderConfig | null> {
+    return this.cached(`id:${id}`, () => this.loadProviderConfigById(id));
+  }
+
+  private async loadProviderConfigById(id: string): Promise<DecryptedProviderConfig | null> {
     const config = await db.query.providerConfig.findFirst({
       where: eq(providerConfig.id, id),
       with: {
@@ -72,12 +99,19 @@ class ProviderConfigService {
   }
 
   async getProviderConfigByIdForDisplay(id: string): Promise<DecryptedProviderConfig | null> {
-    const config = await this.getProviderConfigById(id);
+    // Read fresh: an admin's edit is checked against the `updatedAt` shown here.
+    const config = await this.loadProviderConfigById(id);
     if (!config) return null;
     return this.redactConfigForDisplay(config);
   }
 
   async getProviderConfigByName(providerName: string): Promise<DecryptedProviderConfig | null> {
+    return this.cached(`name:${providerName}`, () => this.loadProviderConfigByName(providerName));
+  }
+
+  private async loadProviderConfigByName(
+    providerName: string,
+  ): Promise<DecryptedProviderConfig | null> {
     const fetchedProviderType = await db.query.providerType.findFirst({
       where: eq(providerType.name, providerName),
     });
@@ -133,15 +167,13 @@ class ProviderConfigService {
       .values({
         id,
         providerTypeId: input.providerTypeId,
-        name: input.name,
         encryptedCredentials,
         configMetadata: metadata,
         isDefault: input.isDefault ?? false,
-        isEnabled: true,
-        priority: input.priority ?? 0,
       })
       .returning();
 
+    this.clearCache();
     if (!newConfig) {
       throw new Error("Issue with creating new config");
     }
@@ -204,10 +236,8 @@ class ProviderConfigService {
     const [updated] = await db
       .update(providerConfig)
       .set({
-        ...(updates.name && { name: updates.name }),
         ...(updates.config && { encryptedCredentials, configMetadata }),
         ...(updates.isDefault !== undefined && { isDefault: updates.isDefault }),
-        ...(updates.priority !== undefined && { priority: updates.priority }),
         updatedAt: new Date(),
       })
       .where(
@@ -220,6 +250,7 @@ class ProviderConfigService {
       )
       .returning();
 
+    this.clearCache();
     if (!updated) {
       if (expectedUpdatedAt)
         throw new Error("Provider configuration changed. Reload and retry your change.");
@@ -240,29 +271,7 @@ class ProviderConfigService {
 
   async deleteProviderConfig(id: string): Promise<void> {
     await db.delete(providerConfig).where(eq(providerConfig.id, id));
-  }
-
-  async toggleProviderConfig(id: string, isEnabled: boolean): Promise<DecryptedProviderConfig> {
-    const [updated] = await db
-      .update(providerConfig)
-      .set({ isEnabled, updatedAt: new Date() })
-      .where(eq(providerConfig.id, id))
-      .returning();
-
-    if (!updated) {
-      throw new Error("Issue with toggling config");
-    }
-
-    const config = await db.query.providerConfig.findFirst({
-      where: eq(providerConfig.id, updated.id),
-      with: {
-        providerType: true,
-      },
-    });
-
-    if (!config) throw new Error("Failed to toggle provider config");
-
-    return this.decryptConfig(config);
+    this.clearCache();
   }
 
   private separateConfigFields(
@@ -321,6 +330,7 @@ class ProviderConfigService {
       }
 
       const incomingValue = incomingConfig[field.fieldName];
+      // A blank secret keeps the saved one, since forms never show it; only null clears it.
       if (
         incomingValue === undefined ||
         (typeof incomingValue === "string" && incomingValue.trim() === "")
@@ -328,6 +338,9 @@ class ProviderConfigService {
         mergedConfig[field.fieldName] = existingConfig[field.fieldName];
       }
     }
+    // null means no value: drop it before the provider schema validates the config.
+    for (const [fieldName, value] of Object.entries(mergedConfig))
+      if (value === null || value === undefined) delete mergedConfig[fieldName];
 
     return mergedConfig;
   }
@@ -371,7 +384,6 @@ class ProviderConfigService {
     return {
       id: config.id,
       providerTypeId: config.providerTypeId,
-      name: config.name,
       providerType: {
         id: config.providerType.id,
         name: config.providerType.name,
@@ -380,8 +392,6 @@ class ProviderConfigService {
       },
       config: fullConfig,
       isDefault: config.isDefault,
-      isEnabled: config.isEnabled,
-      priority: config.priority,
       createdAt: config.createdAt,
       updatedAt: config.updatedAt,
     };
@@ -437,14 +447,12 @@ class ProviderConfigService {
       .update(cloudProvider)
       .set({ providerConfigId })
       .where(eq(cloudProvider.id, cloudProviderId));
+    this.clearCache();
   }
 
   async getProviderConfigForUse(providerName: string): Promise<Record<string, any> | null> {
     const config = await this.getProviderConfigByName(providerName);
-    if (!config || !config.isEnabled) {
-      return null;
-    }
-    return config.config;
+    return config?.config ?? null;
   }
 
   async getProviderConfigFields(providerTypeId: string): Promise<ProviderConfigField[]> {

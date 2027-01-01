@@ -5,6 +5,7 @@ import path from "node:path";
 import { GittermPlugin, type GittermPluginOptions } from "./index";
 import { checkoutRoot, git } from "@gitterm/move/checkout/snapshot";
 import { saveRecord, type MoveRecord } from "@gitterm/move/records";
+import { createFileSandboxStore, type SandboxRecord } from "@gitterm/sdk/sandbox/store";
 
 let root: string;
 let home: string;
@@ -12,6 +13,7 @@ const saved = {
   HOME: process.env.HOME,
   GITTERM_API_TOKEN: process.env.GITTERM_API_TOKEN,
   GITTERM_SANDBOX_CONFIG: process.env.GITTERM_SANDBOX_CONFIG,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME,
 };
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), "gitterm-plugin-test-"));
@@ -22,6 +24,7 @@ beforeEach(async () => {
   process.env.HOME = home;
   delete process.env.GITTERM_API_TOKEN;
   delete process.env.GITTERM_SANDBOX_CONFIG;
+  delete process.env.XDG_STATE_HOME;
 });
 afterEach(async () => {
   process.env.HOME = saved.HOME;
@@ -29,6 +32,7 @@ afterEach(async () => {
     process.env.GITTERM_API_TOKEN = saved.GITTERM_API_TOKEN;
   if (saved.GITTERM_SANDBOX_CONFIG !== undefined)
     process.env.GITTERM_SANDBOX_CONFIG = saved.GITTERM_SANDBOX_CONFIG;
+  if (saved.XDG_STATE_HOME !== undefined) process.env.XDG_STATE_HOME = saved.XDG_STATE_HOME;
   await rm(root, { recursive: true, force: true });
   await rm(home, { recursive: true, force: true });
 });
@@ -43,6 +47,7 @@ async function setup(options: GittermPluginOptions = {}) {
   const run: Record<string, (input: { sessionID: string }) => Promise<void>> = {};
   const hooks: string[] = [];
   const rpc: string[] = [];
+  const handlers: Record<string, (input: unknown) => Promise<unknown>> = {};
   const tools: string[] = [];
   const context = {
     options,
@@ -63,8 +68,13 @@ async function setup(options: GittermPluginOptions = {}) {
       },
     },
     rpc: {
-      register: async (definition: { id: string; methods: object }) => {
+      register: async (
+        definition: { id: string; methods: object },
+        methods: Record<string, (input: unknown) => Promise<unknown>>,
+      ) => {
         rpc.push(`${definition.id}: ${Object.keys(definition.methods).join(", ")}`);
+        for (const [name, handler] of Object.entries(methods))
+          handlers[`${definition.id}.${name}`] = handler;
         return { events: { emit: async () => {} }, dispose: async () => {} };
       },
     },
@@ -81,7 +91,7 @@ async function setup(options: GittermPluginOptions = {}) {
   } as unknown as Context;
   const cleanup = await GittermPlugin.setup(context);
   if (cleanup) await cleanup();
-  return { commands, hooks, rpc, tools, run };
+  return { commands, hooks, rpc, handlers, tools, run };
 }
 
 /** A move recorded by @gitterm/move, from /cloud or from the CLI alike. */
@@ -102,12 +112,60 @@ const moved = (changes: Partial<MoveRecord>) =>
     ...changes,
   });
 
-test("signed out, no sandbox account: /cloud (it signs in), /cloud-return, its hooks and channel, no tools", async () => {
+test("signed out, no sandbox account: commands and the phone handoff can sign in", async () => {
   expect(await setup()).toMatchObject({
     commands: ["cloud", "cloud-return"],
     hooks: ["prompt", "fork"],
-    rpc: ["gitterm.cloud: cancel"],
-    tools: [],
+    rpc: ["gitterm.sandboxes: list", "gitterm.cloud: cancel"],
+    tools: ["gitterm_cloud"],
+  });
+});
+
+test("the desktop app's Sandboxes panel gets this checkout's sandboxes from the local records", async () => {
+  const sandbox = (id: string, project: string): SandboxRecord => ({
+    mode: "direct",
+    provider: "e2b",
+    account: "e2b",
+    id,
+    name: `gitterm: ${id}`,
+    purpose: "",
+    project,
+    sessionId: null,
+    state: "running",
+    publicPreviews: true,
+    createdAt: "2026-11-03T10:00:00.000Z",
+    expiresAt: null,
+    snapshot: null,
+    jobs: {},
+    previews: { p: { port: 3000, jobId: null, url: `https://3000-${id}.example`, public: true } },
+    updatedAt: "2026-11-03T10:00:00.000Z",
+  });
+  const store = createFileSandboxStore();
+  await store.put(sandbox("here", root));
+  await store.put(sandbox("elsewhere", "/other"));
+  const { handlers } = await setup();
+  expect(await handlers["gitterm.sandboxes.list"]!({})).toEqual({
+    rows: [
+      {
+        id: "here",
+        title: "gitterm: here",
+        detail: ":3000 · E2B",
+        state: "running",
+        where: "E2B",
+        running: 0,
+        createdAt: "2026-11-03T10:00:00.000Z",
+        expiresAt: null,
+        previews: [
+          {
+            port: 3000,
+            url: "https://3000-here.example",
+            label: null,
+            public: true,
+            viaGitterm: false,
+          },
+        ],
+      },
+    ],
   });
 });
 
@@ -173,9 +231,10 @@ test("the gitterm CLI's sandbox settings count when the plugin has no sandbox op
 test("the options can turn each part off, as a project's own opencode.json does", async () => {
   const signedIn = { serverUrl: "http://127.0.0.1:9", token: "test-token" };
   const noSandbox = await setup({ ...signedIn, sandbox: false });
-  expect(noSandbox.tools).toEqual([]);
+  expect(noSandbox.tools).toEqual(["gitterm_cloud"]);
   expect(noSandbox.commands).toEqual(["cloud", "cloud-return"]);
   const noCloud = await setup({ ...signedIn, cloud: false });
   expect(noCloud.tools).toEqual(expect.arrayContaining(SANDBOX_TOOLS));
+  expect(noCloud.tools).not.toContain("gitterm_cloud");
   expect(noCloud.commands).toEqual([]);
 });

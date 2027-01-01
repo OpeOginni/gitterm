@@ -4,19 +4,13 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Check, ArrowRight } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
-import { useCurrentPlan } from "@/lib/billing";
-import { cn } from "@/lib/utils";
 import { track, useAnalyticsReady } from "@/lib/analytics";
 import { SiteShell } from "@/components/site/site-shell";
 
 function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
   const checkoutId = searchParams.get("checkout_id");
-  const { isPending } = authClient.useSession();
-  const currentPlan = useCurrentPlan();
   const [showPing, setShowPing] = useState(true);
-  const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const analyticsReady = useAnalyticsReady();
   const trackedReturn = useRef(false);
 
@@ -26,26 +20,11 @@ function CheckoutSuccessContent() {
   }, []);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const storedPlan = sessionStorage.getItem("checkout_plan");
-      if (storedPlan) {
-        setCheckoutPlan(storedPlan);
-        sessionStorage.removeItem("checkout_plan");
-      }
-    }
-  }, []);
-
-  useEffect(() => {
     if (!analyticsReady || trackedReturn.current || !checkoutId) return;
-    if (checkoutPlan !== "pro" && checkoutPlan !== "growth") return;
     trackedReturn.current = true;
-    // This is a browser return, not proof of a paid subscription. Revenue belongs to webhooks.
-    track("checkout_returned", { plan: checkoutPlan });
-  }, [analyticsReady, checkoutId, checkoutPlan]);
-
-  const userPlan = checkoutPlan || currentPlan;
-  const planName = userPlan.charAt(0).toUpperCase() + userPlan.slice(1);
-  const isPaidPlan = userPlan !== "free";
+    // This is a browser return, not proof of payment. Revenue belongs to webhooks.
+    track("checkout_returned", { plan: "credits" });
+  }, [analyticsReady, checkoutId]);
 
   return (
     <SiteShell footer={false}>
@@ -65,38 +44,17 @@ function CheckoutSuccessContent() {
               Payment successful.
             </h1>
             <p className="mt-3 text-[16px] leading-[1.6] text-fg-3">
-              Your account has been upgraded. You're ready to build.
+              Your credits are added as soon as Polar confirms the payment, usually within seconds.
             </p>
-          </div>
-
-          <div className="mt-9 border-y border-line py-4">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-[15px] text-fg-3">Your plan</span>
-              <span
-                className={cn(
-                  "text-[15px] font-medium",
-                  isPaidPlan ? "text-[#e2c47c]" : "text-fg-2",
-                )}
-              >
-                {isPending && !checkoutPlan ? "..." : planName}
-              </span>
-            </div>
-            {checkoutId && (
-              <p className="mt-2 truncate font-mono text-[12.5px] text-fg-4">ID: {checkoutId}</p>
-            )}
           </div>
 
           <div className="mt-7">
             <h2 className="m-0 text-[15px] font-medium text-fg-2">What's next</h2>
             <ul className="mt-3 space-y-2.5">
               {[
-                "Your plan benefits are now active",
-                ...(userPlan === "pro"
-                  ? ["480 min/day runtime + all providers", "Custom subdomains for all workspaces"]
-                  : userPlan === "starter"
-                    ? ["180 min/day runtime + all providers", "Persistent workspaces unlocked"]
-                    : []),
-                "Manage your subscription anytime from Settings",
+                "Every machine size, always-on workspaces and sandbox snapshots",
+                "Spent by the second at each machine's hourly rate",
+                "Credits never expire",
               ].map((item) => (
                 <li
                   key={item}
@@ -121,7 +79,7 @@ function CheckoutSuccessContent() {
               href="/dashboard/settings/account#billing"
               className="inline-flex h-11 items-center justify-center rounded-lg bg-white/[0.04] px-4 text-[14.5px] font-medium text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] transition-colors hover:bg-white/[0.07] hover:text-fg"
             >
-              Manage subscription
+              View balance
             </Link>
           </div>
         </div>

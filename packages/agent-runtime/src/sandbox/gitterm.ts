@@ -15,18 +15,20 @@ const info = (sandbox: {
   labels: Record<string, string>;
   startedAt: string | null;
   expiresAt: string | null;
+  stopped?: SandboxProviderInfo["stopped"];
 }): SandboxProviderInfo => ({
   id: sandbox.id,
   state: sandbox.state,
   labels: sandbox.labels,
   startedAt: sandbox.startedAt,
   expiresAt: sandbox.expiresAt,
+  ...(sandbox.stopped ? { stopped: sandbox.stopped } : {}),
 });
 
 /**
  * Gitterm's own sandboxes, on gitterm.dev only (self-hosted deployments never configure them).
- * Callers ask for a size: `small` or `medium`, from the machine profile's `size`
- * option. A thin client for the service's API, authenticated with the token the Gitterm
+ * Callers ask for a machine by key (such as `small` or `medium`), from the machine profile's
+ * `size` option; Compute lists them at `GET /v1/machines`. A thin client for the service's API, authenticated with the token the Gitterm
  * server holds.
  */
 export function createGittermComputeTransport(config: {

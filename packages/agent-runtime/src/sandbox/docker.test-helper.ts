@@ -101,7 +101,15 @@ export function createDockerTransport(
     },
     async run(id, command, options = {}) {
       const result = await docker(
-        ["exec", ...(options.cwd ? ["-w", options.cwd] : []), id, "bash", "-c", command],
+        [
+          "exec",
+          ...(options.cwd ? ["-w", options.cwd] : []),
+          ...Object.entries(options.env ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
+          id,
+          "bash",
+          "-c",
+          command,
+        ],
         undefined,
         options.timeoutMs ?? 60_000,
       );

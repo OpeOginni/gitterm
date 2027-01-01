@@ -31,6 +31,8 @@ jobs:
       t3: ${{ steps.versions.outputs.t3 }}
       pi: ${{ steps.versions.outputs.pi }}
       cli: ${{ steps.versions.outputs.cli }}
+      claude: ${{ steps.versions.outputs.claude }}
+      codex: ${{ steps.versions.outputs.codex }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -63,6 +65,8 @@ jobs:
             import { getLatestOpencodeVersion } from "./packages/api/src/providers/opencode-version";
             import { getLatestT3Version } from "./packages/api/src/providers/t3-version";
             import cli from "./packages/cli/package.json";
+            import { CLAUDE_CODE_VERSION, CODEX_VERSION } from "./packages/schema/src/agent-install";
+            console.log(`claude=${CLAUDE_CODE_VERSION}\ncodex=${CODEX_VERSION}`);
             const [opencode, t3] = await Promise.all([getLatestOpencodeVersion(), getLatestT3Version()]);
             console.log(`opencode=${opencode}\nt3=${t3}\ncli=${cli.version}`);
           ' >> "$GITHUB_OUTPUT"
@@ -85,9 +89,11 @@ jobs:
           T3: ${{ steps.versions.outputs.t3 }}
           PI: ${{ steps.versions.outputs.pi }}
           CLI: ${{ steps.versions.outputs.cli }}
+          CLAUDE: ${{ steps.versions.outputs.claude }}
+          CODEX: ${{ steps.versions.outputs.codex }}
         run: |
           if [[ -n "$CLI" ]]; then
-            echo "Runtime candidate \`$BUILD_TAG\` from \`$GITHUB_SHA\`: OpenCode $OPENCODE, T3 Code $T3, Pi $PI, GitTerm CLI $CLI." >> "$GITHUB_STEP_SUMMARY"
+            echo "Runtime candidate \`$BUILD_TAG\` from \`$GITHUB_SHA\`: OpenCode $OPENCODE, T3 Code $T3, Pi $PI, Claude Code $CLAUDE, Codex $CODEX, GitTerm CLI $CLI." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Checking published runtime line \`$MAJOR\`." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -142,6 +148,8 @@ jobs:
             T3_VERSION=${{ needs.plan.outputs.t3 }}
             PI_VERSION=${{ needs.plan.outputs.pi }}
             GITTERM_CLI_VERSION=${{ needs.plan.outputs.cli }}
+            CLAUDE_CODE_VERSION=${{ needs.plan.outputs.claude }}
+            CODEX_VERSION=${{ needs.plan.outputs.codex }}
       - name: Check published image
         run: docker buildx imagetools inspect "$IMAGE:$TAG"
       - name: Smoke-test installed runtime
@@ -151,12 +159,16 @@ jobs:
           T3_VERSION: ${{ needs.plan.outputs.t3 }}
           CLI_VERSION: ${{ needs.plan.outputs.cli }}
           IMAGE_NAME: ${{ matrix.image }}
+          CLAUDE_VERSION: ${{ needs.plan.outputs.claude }}
+          CODEX_VERSION: ${{ needs.plan.outputs.codex }}
         run: |
           docker run --rm --entrypoint sh "$IMAGE:$TAG" -ec '
             version=$(opencode --version)
             test "${version#opencode v}" = "$1"
             test "$(gitterm --version)" = "$2"
+            test "$(claude --version)" = "$5 (Claude Code)"
             if [ "$3" = gitterm-t3code-server ]; then
+              test "$(codex --version)" = "codex-cli $6"
               test "$(node -p "require(process.argv[1]).version" "$(npm root -g)/t3/package.json")" = "$4"
               t3 --version
             fi
@@ -170,7 +182,7 @@ jobs:
               fi
               test "$(node -p "JSON.parse(process.argv[1]).version" "$info")" = "$1"
             fi
-          ' sh "$OPENCODE_VERSION" "$CLI_VERSION" "$IMAGE_NAME" "$T3_VERSION"
+          ' sh "$OPENCODE_VERSION" "$CLI_VERSION" "$IMAGE_NAME" "$T3_VERSION" "$CLAUDE_VERSION" "$CODEX_VERSION"
       - name: Smoke-test installed Pi
         if: inputs.publish && matrix.image == 'gitterm-pi'
         env:

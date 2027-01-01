@@ -4,7 +4,7 @@ export interface ProviderRow {
   providerKey: string;
   isEnabled: boolean;
   supportsRegions: boolean;
-  providerConfig: { isEnabled: boolean } | null;
+  providerConfig: object | null;
   regions: Array<{
     id: string;
     name: string;

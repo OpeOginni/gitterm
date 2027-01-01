@@ -28,6 +28,10 @@ process.on("SIGINT", () => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Only connections idle for two weeks are refreshed, so once an hour is plenty.
+const CONNECTION_REFRESH_INTERVAL_MS = 60 * 60_000;
+let lastConnectionRefreshAt = 0;
+
 async function runOnce() {
   let totalTransitions = 0;
 
@@ -135,9 +139,29 @@ async function runOnce() {
       console.error("[idle-reaper] Failed to renew always-on workspace leases:", error);
     }
     try {
-      const { paused } = await internalClient.internal.settleProviderPausedWorkspaces.mutate();
+      const { paused, agentExited = [] } =
+        await internalClient.internal.settleProviderPausedWorkspaces.mutate();
       if (paused > 0)
-        console.log(`[idle-reaper] Marked ${paused} provider-stopped workspace(s) paused`);
+        console.log(`[idle-reaper] Marked ${paused} provider-stopped workspace(s) stopped`);
+      // The agent died (often of OOM) but its machine still runs and bills. Pausing keeps the
+      // files, stops billing, and records why, so the dashboard shows the upgrade banner.
+      for (const ws of agentExited) {
+        try {
+          await internalClient.internal.pauseWorkspaceInternal.mutate({
+            workspaceId: ws.id,
+            stopSource: "error",
+            stopReason: ws.stopReason,
+            stopReasonDetail: ws.stopReasonDetail,
+          });
+          console.log(`[idle-reaper] Paused workspace ${ws.id}: ${ws.stopReasonDetail}`);
+          totalTransitions++;
+        } catch (error) {
+          console.error(
+            `[idle-reaper] Failed to pause workspace ${ws.id} after agent exit:`,
+            error,
+          );
+        }
+      }
     } catch (error) {
       console.error("[idle-reaper] Failed to check provider-stopped workspaces:", error);
     }
@@ -213,6 +237,23 @@ async function runOnce() {
       }
     } catch (error) {
       console.error("[idle-reaper] AWS orphan cleanup failed:", error);
+    }
+
+    // ========================================================================
+    // 5. Refresh users' compute account sign-ins before their refresh tokens expire
+    // ========================================================================
+    if (Date.now() - lastConnectionRefreshAt >= CONNECTION_REFRESH_INTERVAL_MS) {
+      lastConnectionRefreshAt = Date.now();
+      try {
+        const { refreshed, failed } =
+          await internalClient.internal.refreshSandboxConnections.mutate();
+        if (refreshed || failed)
+          console.log(
+            `[idle-reaper] Compute account refresh: ${refreshed} refreshed, ${failed} failed`,
+          );
+      } catch (error) {
+        console.error("[idle-reaper] Compute account refresh failed:", error);
+      }
     }
 
     console.log(`[idle-reaper] Pass completed. Lifecycle transitions: ${totalTransitions}`);

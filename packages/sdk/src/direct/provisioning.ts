@@ -21,6 +21,7 @@ import {
   opencodeCredentialFiles,
   type OpencodeCredentialEntry,
 } from "@gitterm/agent-runtime/opencode-credentials";
+import { cloneCommand } from "@gitterm/agent-runtime/sandbox/workspace";
 
 export const DIRECT_OPENCODE_PORT = 4096;
 export const DIRECT_OPENCODE_COMMAND = `opencode serve --hostname 0.0.0.0 --port ${DIRECT_OPENCODE_PORT}`;
@@ -300,9 +301,8 @@ export function shellPath(path: string): string {
 
 export function cloneRepositoryScript(
   repository: NonNullable<DirectProvisioningPlan["repository"]>,
-  directory: string,
+  directory = ".",
 ): string {
-  const ref = repository.checkoutRef ?? repository.branch;
   const commands = [
     `mkdir -p ${shellQuote(directory)}`,
     ...(repository.authToken
@@ -314,13 +314,15 @@ export function cloneRepositoryScript(
           `git config --global credential.helper ${shellQuote('!f() { [ "$1" = get ] || exit 0; printf "%s\\n" "username=$(cat /tmp/gitterm/git-username)" "password=$(cat /tmp/gitterm/git-token)"; }; f')}`,
         ]
       : []),
-    `GIT_TERMINAL_PROMPT=0 git clone ${ref ? `--branch ${shellQuote(ref)} ` : ""}${shellQuote(repository.url)} ${shellQuote(directory)}`,
-    ...(repository.baseCommit
-      ? [
-          `GIT_TERMINAL_PROMPT=0 git -C ${shellQuote(directory)} fetch --depth 1 origin ${shellQuote(repository.baseCommit)}`,
-          `git -C ${shellQuote(directory)} checkout --detach ${shellQuote(repository.baseCommit)}`,
-        ]
-      : []),
+    `cd ${shellQuote(directory)}`,
+    cloneCommand({
+      url: repository.url,
+      ref: repository.checkoutRef ?? repository.branch,
+      baseCommit: repository.baseCommit,
+      // The token is removed below, and the agent's copy of GitHub's is lost when the sandbox
+      // resumes from disk, so git couldn't fetch older contents later.
+      partial: !repository.authToken,
+    }),
     ...(repository.authToken
       ? ["git config --global --unset-all credential.helper || true", "rm -rf /tmp/gitterm"]
       : []),
@@ -362,7 +364,7 @@ export async function waitForDirectRuntime(
   timeoutMs = 60_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  for (let delayMs = 100; Date.now() < deadline; delayMs = Math.min(1_000, delayMs * 2)) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5_000);
     const ready = await fetch(runtime.url, {
@@ -376,7 +378,7 @@ export async function waitForDirectRuntime(
       .catch(() => false)
       .finally(() => clearTimeout(timer));
     if (ready) return;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
   throw new Error("Timed out waiting for the OpenCode runtime");
 }

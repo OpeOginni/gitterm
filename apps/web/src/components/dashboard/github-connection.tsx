@@ -25,6 +25,7 @@ import { CopyField } from "@/components/dashboard/copy-field";
 import { SettingsEmpty } from "@/components/dashboard/settings/settings-page";
 import { Panel, PanelRow, SectionHeading, StatusDot } from "@/components/dashboard/kit";
 import { authClient } from "@/lib/auth-client";
+import { rememberReturnTo } from "@/lib/return-to";
 import { cn } from "@/lib/utils";
 import { queryClient, trpc } from "@/utils/trpc";
 import env from "@gitterm/env/web";
@@ -34,9 +35,6 @@ export function githubInstallUrl(slug: string): string {
   const redirectUrl = apiPath(env.NEXT_PUBLIC_SERVER_URL || "", "github/callback");
   return `https://github.com/apps/${slug}/installations/new?redirect_uri=${encodeURIComponent(redirectUrl)}`;
 }
-
-/** Remembered across the GitHub round trip so the callback can return the user to this page. */
-export const GITHUB_RETURN_TO_KEY = "gitterm:github-return-to";
 
 type Installation = {
   id: string;
@@ -230,6 +228,7 @@ export function GitHubConnection() {
   function handleConnect() {
     if (!appAvailability?.enabled || !appAvailability.configured || !appAvailability.slug) return;
     setIsConnecting(true);
+    rememberReturnTo(null);
     window.location.href = githubInstallUrl(appAvailability.slug);
   }
 

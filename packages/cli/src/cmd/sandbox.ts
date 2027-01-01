@@ -2,11 +2,13 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import {
+  ACCOUNT_DEFAULT,
   approveProject,
   assertProjectAllows,
   createGittermClient,
   DEFAULT_GITTERM_SERVER_URL,
   loadConfig,
+  projectApproves,
   projectSettings,
 } from "@gitterm/sdk";
 import {
@@ -16,6 +18,9 @@ import {
   createSandboxBackend,
   createSandboxClient,
   describeSandboxAccount,
+  findSandboxMachine,
+  listSandboxMachines,
+  machineApproval,
   isOwnKey,
   loadSandboxSettingsFile,
   sandboxSettingsPath,
@@ -41,7 +46,7 @@ import {
   warn,
 } from "../ui.js";
 import { signIn } from "./auth.js";
-import { projectRoot } from "./project.js";
+import { describeScope, projectRoot } from "./project.js";
 
 type Common = { json?: boolean; account?: string };
 
@@ -117,33 +122,34 @@ async function guarded<T>(
 
 /**
  * Asks before a step that costs money or shares the checkout. Routine steps (create, sync,
- * apply) don't ask in a project the user approved with "Always in this project"; secrets and
- * public previews ask every time. `--yes` approves once; `--always` also approves the project.
- * Without a terminal, a step that needs asking fails with NEEDS_APPROVAL, carrying the question,
- * so an agent or plugin asks the user. A command asks at most one question, so `--yes` answers
- * only what was asked.
+ * apply) pass the `scope` an "Always" is saved for in this project (see `projectApproves`), and
+ * don't ask once it is; secrets and public previews have none and ask every time. `--yes`
+ * approves once; `--always` also saves the scope. Without a terminal, a step that needs asking
+ * fails with NEEDS_APPROVAL, carrying the question, so an agent or plugin asks the user. A
+ * command asks at most one question, so `--yes` answers only what was asked.
  */
 async function approve(
   args: Common & { yes?: boolean; always?: boolean; dir?: string },
   question: string,
-  routine = true,
+  scope?: string,
 ) {
   const root = await projectRoot(args.dir);
-  if (routine && args.always) return void approveProject(root);
-  if (args.yes || (routine && projectSettings(root).approved)) return;
+  if (scope && args.always) return void approveProject(root, scope);
+  if (args.yes || (scope && projectApproves(projectSettings(root), scope))) return;
+  const always = scope ? `Always on ${describeScope(scope)} in this project` : false;
   if (args.json || !process.stdin.isTTY)
     throw Object.assign(
       new Error(
-        `Needs the user's approval: ${question} Ask them, then run again with --yes${routine ? ", or with --always to stop asking in this project" : ""}.`,
+        `Needs the user's approval: ${question} Ask them, then run again with --yes${scope ? `, or with --always to stop asking on ${describeScope(scope)} in this project` : ""}.`,
       ),
-      { code: "NEEDS_APPROVAL", details: { question, always: routine } },
+      { code: "NEEDS_APPROVAL", details: { question, always } },
     );
-  const answer = routine
-    ? await choose(question, ["Yes", "Always in this project", "No"])
+  const answer = always
+    ? await choose(question, ["Yes", always, "No"])
     : (await confirm(question))
       ? 0
       : 2;
-  if (answer === 1) approveProject(root);
+  if (scope && answer === 1) approveProject(root, scope);
   if (answer === 2) throw new Error("Not approved.");
 }
 
@@ -156,9 +162,15 @@ function exitWithJob(view: JobView): JobView {
 
 function printJob(view: JobView) {
   const { job, state, log } = view;
+  const oom = Boolean(state.oomKilled);
   console.log(
-    `${chalk.bold(job.id)} ${state.status}${state.exitCode === null ? "" : ` (exit ${state.exitCode})`}`,
+    `${chalk.bold(job.id)} ${state.status}${state.exitCode === null ? "" : ` (exit ${state.exitCode})`}${oom ? chalk.yellow(" [out of memory]") : ""}`,
   );
+  if (oom) {
+    warn(
+      "Killed (likely out of memory). Run fewer tasks in parallel (e.g. -j1, fewer test or build workers) or bound the Node heap (e.g. NODE_OPTIONS=--max-old-space-size=2560). Need more memory? Use a larger machine size.",
+    );
+  }
   console.log(
     chalk.dim(
       `snapshot ${job.snapshotId ?? "none"}  started ${state.startedAt ?? "-"}  finished ${state.finishedAt ?? "-"}  alive ${state.processAlive}`,
@@ -174,7 +186,11 @@ export async function runSandboxAccount(args: Common) {
     "Reading settings...",
     async () => {
       const account = await resolveSandboxAccount(await loadSettings(), args.account);
-      return { ...describeSandboxAccount(account), configFile: sandboxSettingsPath() };
+      return {
+        ...describeSandboxAccount(account),
+        machines: await listSandboxMachines(account),
+        configFile: sandboxSettingsPath(),
+      };
     },
     (summary) => {
       console.log(`${chalk.bold(summary.name)}  ${summary.provider}`);
@@ -182,6 +198,8 @@ export async function runSandboxAccount(args: Common) {
         `credential: ${summary.credentialSource}${summary.credentialPresent ? "" : chalk.red(" (missing)")}`,
       );
       console.log(`charged to: ${summary.chargedTo}`);
+      console.log(`machine: ${summary.machine}`);
+      for (const m of summary.machines) console.log(`${m.key}  ${m.name}  ${m.description ?? ""}`);
     },
   );
 }
@@ -191,6 +209,7 @@ export async function runSandboxCreate(
     name?: string;
     purpose?: string;
     lifetime?: number;
+    machine?: string;
     public?: boolean;
     snapshot?: string;
     session?: string;
@@ -203,18 +222,16 @@ export async function runSandboxCreate(
     allowed(args.dir);
     const { client, settings, account } = await clientFor(args);
     const summary = describeSandboxAccount(account);
+    let listed: ReturnType<typeof listSandboxMachines> | undefined;
+    const offers = () => (listed ??= listSandboxMachines(account));
+    // `windows` becomes `windows-medium`, so what the user approves is one machine.
+    const named =
+      args.machine && (findSandboxMachine(await offers(), args.machine)?.key ?? args.machine);
     // Where previews are always private there is nothing to approve.
     const publicPreviews =
       (args.public ?? settings.publicPreviews) === true &&
       client.capabilities.previews !== "private" &&
       client.capabilities.previews !== "none";
-    // Public previews ask every time, so that question replaces the routine one.
-    const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
-    await approve(
-      args,
-      `Create a billable sandbox charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
-      !askPublic,
-    );
     const project = await checkout(args.dir);
     // A sandbox starts from the newest setup snapshot saved for this checkout, unless told
     // which one, or `none`.
@@ -230,19 +247,42 @@ export async function runSandboxCreate(
         `No setup snapshot ${args.snapshot} for this checkout. See \`gitterm sandbox snapshot list\`, or pass --snapshot none.`,
       );
     const startFrom =
-      args.snapshot === "none"
+      args.snapshot === "none" || (named && !args.snapshot)
         ? null
         : (args.snapshot ??
           snapshots.find((item) => item.record.project === project)?.record.snapshotId ??
           null);
+    // A snapshot starts on the machine it was saved on. When nobody knows which, the user approves
+    // that one snapshot, never a machine.
+    const machine =
+      named || (startFrom ? await client.snapshotMachine(startFrom) : ACCOUNT_DEFAULT);
+    const approval =
+      machine === ACCOUNT_DEFAULT
+        ? machine
+        : machine
+          ? machineApproval(await offers(), machine)
+          : startFrom!;
+    const what = !machine
+      ? ` from setup snapshot ${startFrom}, on the machine it was saved on (this computer doesn't know which),`
+      : approval === ACCOUNT_DEFAULT
+        ? ""
+        : ` on ${describeScope(approval)}`;
+    // Public previews ask every time, so that question replaces the routine one.
+    const askPublic = args.public === true && publicPreviews && !settings.publicPreviews;
+    await approve(
+      args,
+      `Create a billable sandbox${what} charged to ${summary.chargedTo}${askPublic ? ", with every preview public to anyone with its URL" : ""}?`,
+      askPublic ? undefined : `${account.name}/${approval}`,
+    );
     await guarded(
       args,
       "Creating sandbox...",
-      async () => ({
-        ...(await client
+      async () => {
+        const record = await client
           .create({
-            name: args.name ?? "CLI sandbox",
-            purpose: args.purpose ?? "cli",
+            name: args.name,
+            ...(named ? { machine: named } : {}),
+            purpose: args.purpose,
             project,
             sessionId: args.session ?? null,
             lifetimeMinutes: args.lifetime,
@@ -253,10 +293,13 @@ export async function runSandboxCreate(
             if (startFrom && error instanceof Error)
               error.message = `${error.message} It was to start from setup snapshot ${startFrom}: retry with --snapshot none, and delete the snapshot if it is gone or broken.`;
             throw error;
-          })),
-        startedFrom: startFrom,
-        projectDir: projectDir(client.home),
-      }),
+          });
+        return {
+          ...record,
+          startedFrom: startFrom,
+          projectDir: projectDir(record.macOS ? "/Users/Shared/gitterm" : client.home),
+        };
+      },
       (record) =>
         success(
           `Sandbox ${chalk.bold(record.id)} (${record.account}) expires ${record.expiresAt ?? "-"}${record.startedFrom ? `, from setup snapshot ${record.startedFrom}` : ""}`,
@@ -279,8 +322,10 @@ export async function runSandboxList(args: Common) {
         const age = record.createdAt
           ? Math.round((Date.now() - Date.parse(record.createdAt)) / 60_000)
           : null;
+        const label = record.repo ?? (record.project && path.basename(record.project));
+        const repo = label ? `  ${chalk.dim(label)}` : "";
         console.log(
-          `${chalk.bold(record.id)}  ${record.state}  ${record.account}  "${record.name}"  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
+          `${chalk.bold(record.id)}  ${record.state}  ${record.account}${record.machine && record.machine !== ACCOUNT_DEFAULT ? `/${record.machine}` : ""}  "${record.name}"${repo}  age ${age ?? "?"} min  expires ${record.expiresAt ?? "-"}`,
         );
       }
     },
@@ -308,7 +353,11 @@ export async function runSandboxSync(
       for (const item of snapshot.excluded)
         console.error(chalk.dim(`excluded ${item.path} (${item.reason})`));
     }
-    await approve(args, `Upload this checkout to sandbox ${args.sandboxId}?`);
+    await approve(
+      args,
+      `Upload this checkout to sandbox ${args.sandboxId}?`,
+      client.identity.account,
+    );
     await guarded(
       args,
       "Uploading...",
@@ -346,7 +395,6 @@ export async function runSandboxExec(
       await approve(
         args,
         `Pass ${names.join(", ")} from this machine to sandbox ${args.sandboxId}?`,
-        false,
       );
       for (const name of names) {
         const value = process.env[name];
@@ -424,6 +472,7 @@ export async function runSandboxPreview(
     sandboxId: string;
     port: number;
     command?: string;
+    name?: string;
     cwd?: string;
     public?: boolean;
     serve?: boolean;
@@ -435,16 +484,13 @@ export async function runSandboxPreview(
     allowed(args.dir);
     const { client, settings } = await clientFor(args);
     if (args.public === true && !settings.publicPreviews)
-      await approve(
-        args,
-        `Make port ${args.port} of this sandbox public to anyone with its URL?`,
-        false,
-      );
+      await approve(args, `Make port ${args.port} of this sandbox public to anyone with its URL?`);
     const spin = startSpinner("Waiting for the preview...", args.json);
     const preview = await client
       .preview(refOf(client, args.sandboxId), {
         port: args.port,
         public: args.public,
+        name: args.name,
         command: args.command,
         cwd: args.cwd,
         env: args.command ? await envFileVars(settings, args.dir) : undefined,
@@ -511,6 +557,7 @@ export async function runSandboxApply(
             await approve(
               { ...args, dir: plan.root },
               `Write ${plan.target} in ${plan.root} (from job ${plan.jobId})?`,
+              client.identity.account,
             );
           },
         }),
@@ -548,6 +595,28 @@ export async function runSandboxPause(args: Common & { sandboxId: string }) {
     },
     (record) =>
       success(`Sandbox ${record.id} is ${record.state}. Its files are kept; using it resumes it.`),
+  );
+}
+
+/** `--name` sets the name as given; an activity names it after what it is for now. */
+export async function runSandboxRename(
+  args: Common & { sandboxId: string; activity?: string; name?: string },
+) {
+  await guarded(
+    args,
+    "Renaming...",
+    async () => {
+      if (!args.name && !args.activity) throw new Error("Give an activity, or --name.");
+      const { client } = await clientFor(args);
+      const ref = refOf(client, args.sandboxId);
+      return client.rename(ref, args.name ?? { activity: args.activity });
+    },
+    (record) =>
+      success(
+        record.applied
+          ? `Sandbox ${record.id} is now "${record.name}".`
+          : `The user named sandbox ${record.id} "${record.name}", so it keeps that name.`,
+      ),
   );
 }
 
@@ -656,18 +725,21 @@ export async function runSandboxDestroy(args: Common & { sandboxId: string }) {
 
 // ---------- gitterm sandbox setup ----------
 
-/** Providers a sandbox account can use with your own key. Railway is deprecated. */
-const DIRECT = [
+/** Providers a sandbox account can use with your own key. Railway is deprecated. `key` names
+ * the credential in prompts when it isn't an API key. */
+const DIRECT: ReadonlyArray<{ provider: string; name: string; env: string; key?: string }> = [
   { provider: "e2b", name: "E2B", env: "E2B_API_KEY" },
   { provider: "daytona", name: "Daytona", env: "DAYTONA_API_KEY" },
   { provider: "vercel", name: "Vercel", env: "VERCEL_TOKEN" },
   { provider: "boat", name: "Boat", env: "BOAT_API_KEY" },
   { provider: "exedev", name: "exe.dev", env: "EXEDEV_API_KEY" },
-  { provider: "modal", name: "Modal (token secret)", env: "MODAL_TOKEN_SECRET" },
+  { provider: "modal", name: "Modal", env: "MODAL_TOKEN_SECRET", key: "Modal token secret" },
   { provider: "blaxel", name: "Blaxel", env: "BL_API_KEY" },
   { provider: "namespace", name: "Namespace", env: "NSC_TOKEN" },
   { provider: "boxd", name: "boxd", env: "BOXD_API_KEY" },
-] as const;
+  { provider: "instabox", name: "InstaBox", env: "INSTABOX_API_KEY" },
+  { provider: "computesdk", name: "ComputeSDK", env: "COMPUTE_API_KEY" },
+];
 
 /** Account fields; everything else in the settings applies to every account. */
 const OPTION_KEYS = [
@@ -769,7 +841,7 @@ async function gittermAccount(): Promise<{ name: string; account: Record<string,
       ))
     )
       throw new Error(
-        "Sandboxes on a Gitterm plan need a Gitterm login. Run `gitterm login`, then try again.",
+        "Sandboxes on your Gitterm account need a Gitterm login. Run `gitterm login`, then try again.",
       );
     await signIn(
       process.env.GITTERM_SERVER_URL ??
@@ -795,14 +867,34 @@ async function gittermAccount(): Promise<{ name: string; account: Record<string,
       ]!;
     if (picked !== offered.default) provider = picked;
   }
-  const size = await ask("Machine size, such as small or medium (Enter for your plan's default):");
+  const selected = providers.find((key) => key === (provider ?? offered.default)) ?? providers[0]!;
+  // Servers older than the machine list only take a typed size.
+  const machines = await client.sandboxes.machines(selected).catch(() => []);
+  const size = machines.length
+    ? machines[
+        (await choose("Which machine should run sandboxes?", [
+          "Account default (allow the agent to choose)",
+          ...machines.map((m) =>
+            [
+              m.name,
+              m.vcpus && `${m.vcpus} vCPU`,
+              m.memoryGb && `${m.memoryGb} GB`,
+              m.priceMicrosPerHour != null ? `$${m.priceMicrosPerHour / 1e6}/hour` : null,
+              m.description,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ),
+        ])) - 1
+      ]?.key
+    : await ask("Machine size, such as small or medium (Enter for the default):");
   return {
     name: "gitterm",
     // What was asked; undefined clears it (the server's default provider, the plan's size).
     account: {
       // The server marks it a GitTerm account: { provider: "e2b" } alone is E2B's CLI login.
       serverUrl: client.serverUrl,
-      provider,
+      provider: machines.some((m) => m.key === size) ? selected : provider,
       size: size || undefined,
     },
   };
@@ -814,13 +906,17 @@ async function directAccount(): Promise<{
   account: Record<string, unknown>;
   key?: string;
 }> {
-  const { provider, name, env } =
-    DIRECT[
-      await choose(
-        "Which provider?",
-        DIRECT.map((item) => item.name),
-      )
-    ]!;
+  const {
+    provider,
+    name,
+    env,
+    key: keyName = `${name} API key`,
+  } = DIRECT[
+    await choose(
+      "Which provider?",
+      DIRECT.map((item) => item.name),
+    )
+  ]!;
   // The credential is always asked about: none set means the provider CLI's login.
   const account: Record<string, unknown> = { provider, apiKey: undefined, apiKeyEnv: undefined };
   let key: string | undefined;
@@ -828,13 +924,13 @@ async function directAccount(): Promise<{
     ? await cliLogin(provider)
     : undefined;
   const how =
-    (await choose(`How should Gitterm get your ${name} key?`, [
+    (await choose(`How should Gitterm get your ${keyName}?`, [
       ...(login ? [`Use your ${login.source}`] : []),
       "Paste it now (saved in a file only you can read)",
       `From an environment variable, such as ${env}`,
     ])) - (login ? 1 : 0);
   if (how === 0) {
-    key = await ask(`${name} API key:`, { hidden: true });
+    key = await ask(`${keyName}:`, { hidden: true });
     if (!key) throw new Error("No key was given.");
   } else if (how === 1) {
     const variable = await ask("Environment variable:", { fallback: env });
@@ -857,6 +953,19 @@ async function directAccount(): Promise<{
   if (provider === "blaxel") {
     account.workspace = await ask("Blaxel workspace:");
     if (!account.workspace) throw new Error("Blaxel sandboxes need a workspace.");
+  }
+  if (provider === "computesdk") {
+    // Without an order ComputeSDK uses the organization's saved routing, credits included.
+    // An order bypasses that and uses the provider keys connected to the organization.
+    const order = await ask(
+      "Providers to use, in order, with your connected provider keys, such as e2b, daytona (Enter for your saved routing in ComputeSDK Settings):",
+    );
+    const providerOrder = order
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    // Undefined, not left out, so Enter clears an order saved before.
+    account.providerOrder = providerOrder.length ? providerOrder : undefined;
   }
   if (provider === "exedev") {
     if (
@@ -884,7 +993,7 @@ export async function runSandboxSetup() {
         `Run \`gitterm sandbox setup\` in a terminal, or edit ${sandboxSettingsPath()}.`,
       );
     const where = await choose("Where should sandboxes run?", [
-      "On your Gitterm plan: no provider account needed",
+      "On your Gitterm account: no provider account needed",
       `On your own provider account (${DIRECT.map((item) => item.name).join(", ")}), billed by them`,
     ]);
     const { name, account, key } =

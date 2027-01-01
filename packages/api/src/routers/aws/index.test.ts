@@ -62,11 +62,11 @@ beforeEach(() => {
 });
 afterEach(() => mock.restore());
 
-test("reset preserves provider/config records and disables config until bootstrap succeeds", async () => {
+test("reset preserves provider/config records and hides the provider until bootstrap succeeds", async () => {
   const result = await caller().deleteInfrastructure({ providerId, preserveProvider: true });
   expect(deleted).toEqual([]);
   expect(updated).toHaveLength(1);
-  expect(updated[0]?.table).toBe(providerConfig);
+  expect(updated[0]?.table).toBe(cloudProvider);
   expect(updated[0]?.values.isEnabled).toBe(false);
   expect(result.deletedProviderId).toBeNull();
 });

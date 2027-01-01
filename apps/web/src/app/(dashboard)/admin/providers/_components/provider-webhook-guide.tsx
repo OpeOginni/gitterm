@@ -44,6 +44,13 @@ const WEBHOOK_SETUPS: Record<string, WebhookSetup> = {
     secret:
       "boat shows the whsec_ secret once; paste it into Webhook Signing Secret below. Required.",
   },
+  instabox: {
+    route: "instabox.handleWebhook",
+    where: "InstaBox dashboard, Webhooks (optional)",
+    events: ["sandbox.suspended", "sandbox.stopped", "sandbox.deleted", "sandbox.error"],
+    secret:
+      "Optional. InstaBox shows the whsec_ secret once; paste it into Webhook Signing Secret below to sync auto-suspends and external deletes immediately.",
+  },
 };
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

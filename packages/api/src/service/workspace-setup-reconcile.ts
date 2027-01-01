@@ -243,7 +243,11 @@ export async function reconcileWorkspaceSetupStatus(workspaceId: string): Promis
       .from(cloudProvider)
       .where(eq(cloudProvider.id, record.cloudProviderId));
     const providerKey = provider?.providerKey?.toLowerCase() ?? null;
-    const directory = resolveProjectDirectory(record.repositoryUrl, providerKey ?? undefined);
+    const directory = resolveProjectDirectory(
+      record.repositoryUrl,
+      providerKey,
+      record.externalInstanceId,
+    );
 
     let markers: SetupMarkers | null = null;
     if (providerKey === "daytona") {

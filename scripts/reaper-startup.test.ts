@@ -17,7 +17,7 @@ const api = Bun.serve({
           : procedure === "internal.keepAlwaysOnWorkspacesAlive"
             ? { renewed: 0 }
             : procedure === "internal.settleProviderPausedWorkspaces"
-              ? { paused: 0 }
+              ? { paused: 0, agentExited: [] }
               : procedure === "internal.runBillingTasks"
                 ? { notices: 0, sent: 0 }
                 : procedure === "internal.sweepAwsResourcesInternal"

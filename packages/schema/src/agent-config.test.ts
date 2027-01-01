@@ -11,7 +11,7 @@ test("saved OpenCode configuration accepts V2 fields and the CLI theme", () => {
       policies: [{ action: "websearch.use", resource: "*", effect: "deny" }],
       warming: { interval: "auto" },
       compaction: { keep: { tokens: 8000 } },
-      experimental: { background_compaction: true },
+      experimental: { mcp_apps: true },
     }).success,
   ).toBe(true);
   expect(

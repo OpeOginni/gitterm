@@ -67,6 +67,10 @@ const baseSchema = z
     POLAR_STARTER_PRODUCT_ID: optional,
     POLAR_PRO_PRODUCT_ID: optional,
     POLAR_GROWTH_PRODUCT_ID: optional,
+    /** One-time credits product; the amount paid (before tax) is credited. */
+    POLAR_CREDITS_PRODUCT_ID: optional,
+    /** Deprecated alias for POLAR_CREDITS_PRODUCT_ID kept for zero-downtime migration. */
+    POLAR_CREDITS_25_PRODUCT_ID: optional,
 
     // Tunnel
     WORKSPACE_JWT_SECRET: optional,
@@ -149,10 +153,10 @@ const baseSchema = z
           message: "POLAR_WEBHOOK_SECRET is required in managed mode",
         });
       }
-      if (!data.POLAR_PRO_PRODUCT_ID) {
+      if (!data.POLAR_CREDITS_PRODUCT_ID && !data.POLAR_CREDITS_25_PRODUCT_ID) {
         errors.push({
-          path: "POLAR_PRO_PRODUCT_ID",
-          message: "POLAR_PRO_PRODUCT_ID is required in managed mode",
+          path: "POLAR_CREDITS_PRODUCT_ID",
+          message: "POLAR_CREDITS_PRODUCT_ID is required in managed mode",
         });
       }
     }

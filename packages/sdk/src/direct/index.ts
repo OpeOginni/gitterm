@@ -7,6 +7,7 @@ export { createE2BDirectProvider } from "./e2b.js";
 export { createBlaxelDirectProvider } from "./blaxel.js";
 export { createBoatDirectProvider } from "./boat.js";
 export { createBoxdDirectProvider } from "./boxd.js";
+export { createInstaboxDirectProvider } from "./instabox.js";
 export { createDaytonaDirectProvider } from "./daytona.js";
 export { createExeDevDirectProvider } from "./exedev.js";
 export { createModalDirectProvider } from "./modal.js";

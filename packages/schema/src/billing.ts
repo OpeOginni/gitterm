@@ -29,8 +29,10 @@ export interface Entitlements {
   /** Provider keys the user may use; null means every enabled provider. */
   providerKeys: string[] | null;
   machineAccess: MachineAccess;
-  /** Most workspaces (running, pending, or paused) the user may keep; null means no limit. */
-  maxWorkspaces: number | null;
+  /** Most workspaces the user may run at once (running or starting); null means no limit. */
+  maxRunningWorkspaces: number | null;
+  /** Most managed sandboxes the user may run at once (running or starting); null means no limit. */
+  maxRunningSandboxes: number | null;
   /** Most managed sandbox snapshots the user may keep; null means no limit. */
   maxSnapshots: number | null;
   /** Whether the user may opt into persistent storage on providers that make it optional. */
@@ -47,7 +49,7 @@ export interface Entitlements {
 /**
  * Why compute may not run. `*_reserved` means the balance or cap is not yet
  * used up, but would be within the reserved minutes of running compute.
- * `machine_unpriced`: the size being started has no price, so it can't run.
+ * `machine_unpriced`: the Gitterm size being started has no price, so it can't run.
  */
 export type RunDenialCode =
   | "machine_unpriced"
@@ -55,7 +57,9 @@ export type RunDenialCode =
   | "allowance_exhausted"
   | "allowance_reserved"
   | "spend_cap_reached"
-  | "spend_cap_reserved";
+  | "spend_cap_reserved"
+  | "credits_exhausted"
+  | "credits_reserved";
 
 export type RunAllowance =
   | { allowed: true }
@@ -115,6 +119,17 @@ export interface ComputeUsage {
   runningCentsPerHour: number;
 }
 
+/** Prepaid compute. Amounts are in cents. */
+export interface CreditUsage {
+  /** Every credit granted (signup credit and purchases), minus refunds. */
+  creditedCents: number;
+  /** Compute used since the first credit, at list prices, including what's running. */
+  usedCents: number;
+  balanceCents: number;
+  /** Hourly cost of the workspaces and sandboxes running now. */
+  runningCentsPerHour: number;
+}
+
 /** Dashboard view of a user's plan. Only returned while billing is on. */
 export interface BillingAccount {
   plan: string;
@@ -122,10 +137,10 @@ export interface BillingAccount {
   priceCents: number;
   /** ISO timestamps of the current billing period. */
   period: { start: string; end: string };
-  /** Paid plans: monthly compute balance. */
+  /** Legacy subscriptions: monthly compute balance. */
   compute: ComputeUsage | null;
-  /** Free plan: runtime used today and the daily limit (null when unlimited). */
-  dailyMinutes: { used: number; limit: number | null } | null;
+  /** Prepaid accounts: the credit balance. */
+  credits: CreditUsage | null;
 }
 
 export interface BillingSettings {
@@ -145,6 +160,7 @@ export interface BillingNotice {
 
 export interface Billing {
   readonly enabled: boolean;
+  checkoutCredits(userId: string, cents: number): Promise<string>;
   /** Plan ids an admin may assign by hand; empty when billing is off. */
   readonly plans: readonly string[];
   getEntitlements(userId: string): Promise<Entitlements>;
@@ -189,7 +205,8 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
   plan: null,
   providerKeys: null,
   machineAccess: "any",
-  maxWorkspaces: null,
+  maxRunningWorkspaces: null,
+  maxRunningSandboxes: null,
   maxSnapshots: null,
   persistence: true,
   customSubdomain: true,

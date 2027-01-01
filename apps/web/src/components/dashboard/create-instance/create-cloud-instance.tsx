@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getAgentCapabilities } from "@gitterm/schema/agent-capabilities";
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { queryClient, trpc } from "@/utils/trpc";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -31,7 +32,10 @@ import {
   formatHourlyPrice,
   formatMachineSize,
   getIcon,
+  hasMacLease,
+  MAC_LEASE_NOTE,
   type CloudProvider,
+  type MachineProfile,
   type Region,
   type CreateInstanceResult,
   type WorkspaceProfile,
@@ -40,6 +44,11 @@ import { GitHubRepositoryBranchField } from "./github-repository-branch-field";
 import { ModelProviderEmpty, ModelProviderPicker } from "./model-provider-picker";
 import { useBillingAccount } from "@/lib/billing";
 import { normalizeGitHubRepositoryUrl } from "./github-repository-utils";
+import {
+  ComputeAccountErrorNotice,
+  type ComputeAccountErrorData,
+} from "@/components/dashboard/compute-account-error-notice";
+import { useComputeAccountSignIn } from "@/components/dashboard/use-compute-account-sign-in";
 
 interface CreateCloudInstanceProps {
   onSuccess: (result: CreateInstanceResult) => void;
@@ -75,6 +84,17 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const [googleCloudIntegrationId, setGoogleCloudIntegrationId] = useState("none");
   const [mcpConnectionIds, setMcpConnectionIds] = useState<string[]>([]);
   const [showIntegrations, setShowIntegrations] = useState(false);
+  const [accountError, setAccountError] = useState<
+    (ComputeAccountErrorData & { message: string }) | null
+  >(null);
+  const accountErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (accountError) {
+      accountErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [accountError]);
+  const pathname = usePathname();
+  const signIn = useComputeAccountSignIn();
   // Editor (SSH) access is no longer offered here; every workspace uses the standard profile.
   const workspaceProfile: WorkspaceProfile = "standard";
 
@@ -84,7 +104,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     staleTime: STALE_TIME,
   });
   const { data: cloudProvidersData, isLoading: isLoadingCloudProviders } = useQuery({
-    ...trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+    ...trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
     staleTime: STALE_TIME,
   });
   const { data: installationsData } = useQuery({
@@ -120,6 +140,26 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const mcpConnections = connections.filter(
     (connection) => connection.integration === "mcp" || connection.integration === "executor",
   );
+  // Your default connections start ticked; what's ticked is exactly what the workspace gets.
+  const appliedDefaults = useRef(false);
+  useEffect(() => {
+    if (appliedDefaults.current || !connections.length) return;
+    appliedDefaults.current = true;
+    const defaults = connections.filter(
+      (connection) => connection.isDefault && connection.status === "connected",
+    );
+    if (!defaults.length) return;
+    const google = defaults.find((connection) => connection.integration === "google");
+    if (google) setGoogleCloudIntegrationId(google.id);
+    setMcpConnectionIds(
+      defaults
+        .filter(
+          (connection) => connection.integration === "mcp" || connection.integration === "executor",
+        )
+        .map((connection) => connection.id),
+    );
+    setShowIntegrations(true);
+  }, [connections]);
   const hasPickableIntegrations = isGoogleCloudAvailable || mcpConnections.length > 0;
   const hasConnection = (key: string) =>
     connections.some((connection) => connection.integration === key);
@@ -226,7 +266,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const { data: session } = authClient.useSession();
   const { data: billingAccount } = useBillingAccount();
   const [alwaysOn, setAlwaysOn] = useState(false);
-  const canKeepAlwaysOn = billingAccount?.entitlements.alwaysOn ?? !isBillingEnabled();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
 
   const defaultGroupKey: CloudGroupKey | "" = useMemo(() => {
@@ -290,6 +329,20 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   const selectedMachineProfile = availableMachineProfiles.find(
     (profile) => profile.id === selectedMachineProfileId,
   );
+  // The user's own account bills runs here, so GitTerm's prices and plan limits don't apply.
+  const billedByAccount =
+    selectedCloudProvider?.account?.status === "connected" ? selectedCloudProvider.name : null;
+  const canKeepAlwaysOn =
+    billedByAccount !== null || (billingAccount?.entitlements.alwaysOn ?? !isBillingEnabled());
+  // The trigger stays compact because the Cloud picker beside it already says "Your account".
+  const machinePrice = (profile: MachineProfile, compact = false) => {
+    if (!billedByAccount)
+      return profile.priceMicrosPerHour != null
+        ? formatHourlyPrice(profile.priceMicrosPerHour)
+        : null;
+    const lease = hasMacLease(selectedCloudProvider, profile) ? "24h min lease" : null;
+    return compact ? lease : [`Billed by ${billedByAccount}`, lease].filter(Boolean).join(" · ");
+  };
 
   // Persistence capability for the selected provider. Some providers cannot keep files
   // between sessions at all.
@@ -360,6 +413,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     (googleCloudIntegrationId !== "none" ? 1 : 0) + (supportsMcp ? mcpConnectionIds.length : 0);
 
   const handleCloudGroupChange = (groupKey: CloudGroupKey) => {
+    setAccountError(null);
     setUserCloudGroupKey(groupKey);
     setUserRegionId(null);
     setUserMachineProfileId(null);
@@ -372,6 +426,7 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
   };
 
   const handleRegionChange = (regionValue: string) => {
+    setAccountError(null);
     setUserRegionId(regionValue);
     setUserMachineProfileId(null);
     if (isAwsGroup) {
@@ -413,7 +468,10 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
           });
         }
         console.error(error);
-        toast.error(`Failed to create workspace: ${error.message}`);
+        const computeAccountError = error.data?.computeAccountError;
+        if (computeAccountError)
+          setAccountError({ ...computeAccountError, message: error.message });
+        else toast.error(`Failed to create workspace: ${error.message}`);
       },
     }),
   );
@@ -425,8 +483,9 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     (!shouldShowRegionSelector || selectedRegion)
   );
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (overrides?: { useGittermCredits?: true }) => {
     if (isSubmitting || createAttempt.current) return;
+    setAccountError(null);
     if (!isValid) {
       toast.error("Please fill in all required fields.");
       return;
@@ -485,7 +544,6 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
     track("workspace_create_started", properties);
     try {
       await createWorkspace({
-        name: normalizedRepoUrl.split("/").pop() || "new-workspace",
         repo: normalizedRepoUrl,
         branch: trimmedBranch || undefined,
         agentTypeId: selectedAgentTypeId,
@@ -494,11 +552,14 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
         machineProfileId: selectedMachineProfileId,
         awsAccessProfileId: isAwsGroup ? selectedAwsProfileId : undefined,
         connections: workspaceConnections,
+        // Defaults were ticked above, so the selection already says what to attach.
+        defaultConnections: false,
         persistent: effectivePersistent,
         alwaysOn: canKeepAlwaysOn && alwaysOn,
         subdomain: subdomain || undefined,
         workspaceProfile,
         models: { inherit: "none", providers: Object.fromEntries(selectedModelCredentials) },
+        useGittermCredits: overrides?.useGittermCredits,
       });
     } catch {
       // onError reports the failure to the user and records its safe category.
@@ -573,11 +634,11 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                 Auto-generated.
                 {isBillingEnabled() && (
                   <Link
-                    href={"/pricing" as Route}
+                    href={"/dashboard/settings/account#billing" as Route}
                     className="inline-flex items-center gap-1 text-[#e2c47c] hover:underline underline-offset-2"
                   >
                     <Sparkles className="size-3" />
-                    Upgrade to Pro
+                    Add credits to choose a subdomain
                   </Link>
                 )}
               </span>
@@ -692,6 +753,13 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                                   {cloud.location}
                                 </span>
                               )}
+                              {cloud.account?.status === "connected" ? (
+                                <span className="ml-1.5 text-[12.5px] text-fg-4">Your account</span>
+                              ) : cloud.account?.status === "needs_reauth" ? (
+                                <span className="ml-1.5 text-[12.5px] text-[#fb923c]">
+                                  Sign in again
+                                </span>
+                              ) : null}
                             </div>
                           </SelectItem>
                         ))
@@ -746,7 +814,13 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
               )}
             >
               <Label className="text-[13px] font-medium text-fg-2">Machine</Label>
-              <Select value={selectedMachineProfileId} onValueChange={setUserMachineProfileId}>
+              <Select
+                value={selectedMachineProfileId}
+                onValueChange={(id) => {
+                  setAccountError(null);
+                  setUserMachineProfileId(id);
+                }}
+              >
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue placeholder="Select machine size">
                     {selectedMachineProfile && (
@@ -755,9 +829,9 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                         <span className="font-mono text-[12.5px] whitespace-nowrap text-fg-4">
                           {formatMachineSize(selectedMachineProfile) ?? selectedMachineProfile.key}
                         </span>
-                        {selectedMachineProfile.priceMicrosPerHour != null && (
-                          <span className="font-mono text-[12.5px] text-fg-4">
-                            {formatHourlyPrice(selectedMachineProfile.priceMicrosPerHour)}
+                        {machinePrice(selectedMachineProfile, true) && (
+                          <span className="truncate font-mono text-[12.5px] text-fg-4">
+                            {machinePrice(selectedMachineProfile, true)}
                           </span>
                         )}
                       </span>
@@ -782,19 +856,14 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                         <span className="grid min-w-0 flex-1 gap-0.5 py-0.5">
                           <span className="flex items-baseline justify-between gap-3">
                             <span className="truncate">{profile.name}</span>
-                            {profile.available === false && (
+                            {profile.available === false && !billedByAccount && (
                               <span className="shrink-0 text-[12px] text-[#e2c47c]">
                                 Paid plans
                               </span>
                             )}
                           </span>
                           <span className="truncate font-mono text-[12px] text-fg-4">
-                            {[
-                              formatMachineSize(profile) ?? profile.key,
-                              profile.priceMicrosPerHour != null
-                                ? formatHourlyPrice(profile.priceMicrosPerHour)
-                                : null,
-                            ]
+                            {[formatMachineSize(profile) ?? profile.key, machinePrice(profile)]
                               .filter(Boolean)
                               .join(" · ")}
                           </span>
@@ -803,21 +872,29 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
                     ))}
                 </SelectContent>
               </Select>
-              {selectedMachineProfile?.description && (
+              {hasMacLease(selectedCloudProvider, selectedMachineProfile) ? (
+                <p className="text-[12.5px] text-fg-3">{MAC_LEASE_NOTE}</p>
+              ) : selectedMachineProfile?.description ? (
                 <p className="text-[12.5px] text-fg-4">{selectedMachineProfile.description}</p>
-              )}
+              ) : null}
               {isBillingEnabled() &&
+                !billedByAccount &&
                 usableMachineProfiles.length < availableMachineProfiles.length && (
                   <Link
-                    href={"/pricing" as Route}
+                    href={"/dashboard/settings/account#billing" as Route}
                     className="inline-flex items-center gap-1 text-[12.5px] text-[#e2c47c] hover:underline underline-offset-2"
                   >
                     <Sparkles className="size-3" />
-                    Upgrade for larger machines
+                    Add credits for larger machines
                   </Link>
                 )}
             </div>
           )}
+          {/* With one size there is no picker, but its lease must still be shown. */}
+          {availableMachineProfiles.length <= 1 &&
+            hasMacLease(selectedCloudProvider, selectedMachineProfile) && (
+              <p className="text-[12.5px] text-fg-3 sm:col-span-2">{MAC_LEASE_NOTE}</p>
+            )}
 
           {canKeepAlwaysOn ? (
             <label className="flex items-start gap-2.5 text-[13px] sm:col-span-2">
@@ -1093,11 +1170,25 @@ export function CreateCloudInstance({ onSuccess, onCancel }: CreateCloudInstance
         ) : null}
       </div>
 
+      {accountError ? (
+        <div ref={accountErrorRef} className="scroll-mb-24 pb-3">
+          <ComputeAccountErrorNotice
+            error={accountError}
+            disabled={signIn.pendingProvider != null}
+            onReconnect={(provider) => signIn.start(provider, pathname)}
+            onUseGittermCredits={() => handleSubmit({ useGittermCredits: true })}
+          />
+        </div>
+      ) : null}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel} disabled={isSubmitting}>
           Cancel
         </Button>
-        <Button onClick={handleSubmit} disabled={isSubmitting || !isValid} className="gap-2">
+        <Button
+          onClick={() => handleSubmit()}
+          disabled={isSubmitting || !isValid}
+          className="gap-2"
+        >
           {isSubmitting ? (
             <>
               <Loader2 className="size-4 animate-spin" />

@@ -1,5 +1,52 @@
 # @gitterm/bot
 
+## 0.4.10
+
+### Patch Changes
+
+- Updated dependencies [b74fd42]
+- Updated dependencies [1c2c3a3]
+- Updated dependencies [122ebbe]
+- Updated dependencies [1ac8596]
+  - @gitterm/sdk@0.27.0
+
+## 0.4.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @gitterm/sdk@0.26.0
+
+## 0.4.8
+
+### Patch Changes
+
+- Updated dependencies [07157dd]
+- Updated dependencies [0a136ff]
+  - @gitterm/sdk@0.25.0
+
+## 0.4.7
+
+### Patch Changes
+
+- Updated dependencies [b78cd69]
+  - @gitterm/sdk@0.24.0
+
+## 0.4.6
+
+### Patch Changes
+
+- Updated dependencies [9def99c]
+- Updated dependencies [4cb23d0]
+  - @gitterm/sdk@0.23.0
+
+## 0.4.5
+
+### Patch Changes
+
+- Updated dependencies
+  - @gitterm/sdk@0.22.0
+
 ## 0.4.4
 
 ### Patch Changes

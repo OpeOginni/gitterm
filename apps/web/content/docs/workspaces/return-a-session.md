@@ -6,7 +6,7 @@ description: Use /cloud-return to bring a session and the cloud's commits, chang
 
 `/cloud-return` is the way back from [`/cloud`](/docs/workspaces/move-a-session). It brings the cloud's new commits, its uncommitted changes and its conversation to your local checkout and session, then ends the cloud workspace. Use it when the cloud agent has finished and you want to continue on your machine.
 
-The command appears in OpenCode only while a session of this checkout is in the cloud.
+Use the same command after asking the agent to move your session to your phone. Type it yourself in the original local session.
 
 ## Bring the session back
 
@@ -45,7 +45,7 @@ Where your provider and plan support it, you are first asked whether to keep a s
 
 The next `/cloud` for the repository starts from that snapshot. See [Start from a project snapshot](/docs/workspaces/move-a-session#start-from-a-project-snapshot).
 
-There is one project snapshot per repository. Keeping another replaces the older one, and once you have kept one, the question is to update it, with yes preselected. Before it is saved, the workspace's credentials and its conversations are removed from it. Project snapshots count toward your plan's snapshots and are listed under **Snapshots** in the dashboard, where you can delete them.
+There is one project snapshot per repository. Keeping another replaces the older one, and once you have kept one, the question is to update it, with yes preselected. Before it is saved, the workspace's credentials and its conversations are removed from it. Project snapshots count toward your account's snapshots and are listed under **Snapshots** in the dashboard, where you can delete them.
 
 ## Limits
 

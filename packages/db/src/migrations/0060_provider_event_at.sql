@@ -1,0 +1,1 @@
+ALTER TABLE "workspace" ADD COLUMN "provider_event_at" timestamp;

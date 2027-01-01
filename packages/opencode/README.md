@@ -122,14 +122,20 @@ gets a message when each job finishes.
 | `sandbox_sync`     | Upload your checkout                                                 |
 | `sandbox_exec`     | Run a command; with `background`, get a message when it finishes     |
 | `sandbox_job`      | Check a command's output, or cancel it                               |
-| `sandbox_preview`  | Open a port, for example a dev server                                |
+| `sandbox_preview`  | Open a port, for example a dev server, with an optional short `name` |
 | `sandbox_artifact` | Download a file the command produced                                 |
 | `sandbox_apply`    | Copy that file into your checkout, if your copy did not change since |
 | `sandbox_snapshot` | Save or delete the project's setup snapshot (with `snapshots: true`) |
 | `sandbox_pause`    | Pause a sandbox, keeping its files; using it again resumes it        |
+| `sandbox_rename`   | Rename a sandbox to what it is for now (GitTerm accounts)            |
 | `sandbox_destroy`  | Delete a sandbox                                                     |
 
-The right sidebar lists this checkout's sandboxes, with what each is running.
+The terminal's right sidebar lists this checkout's sandboxes, with what each is running. In
+OpenCode Desktop and the web app, open the **GitTerm Sandboxes** panel from a session's **+**
+menu: a card per sandbox with its status, where it runs (GitTerm Cloud or your own provider),
+when it was created, its running jobs, and links to its previews. The first time, the app asks you to enable the GitTerm plugin with one permission,
+calling server plugin methods: the panel gets the list from GitTerm's server plugin, which
+reads the local sandbox records.
 
 ### Optional settings
 
@@ -153,8 +159,9 @@ The right sidebar lists this checkout's sandboxes, with what each is running.
 
 #### Machine size
 
-You choose the size per account; the agent can't change it. If a build runs out of memory,
-pick a bigger size:
+With your own key, sandboxes get 4 vCPU and 8 GB of memory (16 GB on boxd), which costs more than
+most providers' own defaults. exe.dev, Blaxel and Modal keep theirs. If a build runs out of memory, or you want something cheaper, set
+the size on the account:
 
 ```jsonc
 { "size": "medium" }
@@ -165,9 +172,9 @@ pick a bigger size:
 { "provider": "exedev", "apiKey": "{env:EXEDEV_API_KEY}", "cpu": 4, "memory": "8GB", "allowUnboundedLifetime": true }
 ```
 
-E2B's default `base` template has 512 MB of memory, too little for most builds. E2B sets
-memory when a template is built, so build your own once
-(`e2b template build --cpu-count 4 --memory-mb 8192`) and put its name in `template`.
+E2B sets a sandbox's size when its template is built. The default is GitTerm's public copy of E2B's
+`base` template at 4 vCPU and 8 GB. For another size or more tools, build your own
+(`e2b template build --cpu-count 2 --memory-mb 4096`) and put its name in `template`.
 
 `publicPreviews: true` makes every preview URL open to anyone who has it, with no
 prompt. With your own key it works on E2B and Daytona. Boat, exe.dev, and Railway are
@@ -256,7 +263,12 @@ In a Git repository, type `/cloud` in OpenCode. The workspace is billed while it
 
 The agent doesn't have to be idle. If it is working, `/cloud` stops it here and it picks up
 where it left off in the cloud. Text after the command is sent to the cloud agent:
-`/cloud finish the migration and run the tests`.
+`/cloud finish the migration and run the tests`. Without text, it continues the current task.
+
+You can also ask the agent: _"Let me continue this on my phone."_ It uses the `gitterm_cloud`
+tool. Approve the move, wait until the cloud session is ready, then scan the terminal's QR
+code inside the OpenCode app. Select the conversation if prompted. The agent's finished reply moves too, and the cloud
+session waits for your next prompt.
 
 Run `/cloud` again later to reconnect to the same workspace, with or without a message.
 **Pause or delete the workspace in GitTerm when you are done**, or bring the session back.
@@ -271,10 +283,7 @@ Checking this does not keep the workspace awake: an idle workspace still pauses 
 If you send a message in that session locally, OpenCode asks first, because the cloud session
 would not see it.
 
-`/cloud-return` appears in the command list only while a session of this checkout is in the
-cloud.
-
-When the cloud agent has stopped, type `/cloud-return` in the local session.
+When the cloud agent has stopped, type `/cloud-return` yourself in the original local session.
 
 The cloud's new commits, its uncommitted changes and its conversation replace the local ones.
 

@@ -1,10 +1,17 @@
-import { polar, checkout, portal, webhooks } from "@polar-sh/better-auth";
+import { polar, portal, webhooks } from "@polar-sh/better-auth";
 import type { BetterAuthPlugin } from "better-auth";
 import type { models } from "@polar-sh/sdk/2026-10";
 import env from "@gitterm/env/auth";
 import { recordCancellation, setPlan, type SubscriptionEvent } from "./accounts";
+import {
+  ensureSignupCredits,
+  getPurchaser,
+  grantCredit,
+  hasPurchasedCredits,
+  reconcileRefunds,
+} from "./credits";
 import { recordOrder, recordRefund, type PolarOrder, type PolarRefund } from "./analytics/payments";
-import { getPlanForProduct, polarCheckoutProducts, polarClient } from "./polar";
+import { getPlanForProduct, isCreditsProduct, polarClient } from "./polar";
 
 /** Polar subscription (API version 2026-10): snake_case fields, ISO date strings. */
 type PolarSubscription = models.Subscription;
@@ -85,7 +92,7 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
     console.warn("[polar] Subscription revoked but no external_id (userId)");
     return;
   }
-  // Access has ended - downgrade to free.
+  // Access has ended - downgrade to free, or to the credits bought meanwhile.
   console.log(`[polar] Subscription revoked: user=${userId} - downgrading to free`);
   await setPlan(userId, "free", null, {
     source: "polar_webhook",
@@ -97,10 +104,62 @@ export async function revokeSubscription(subscription: PolarSubscription): Promi
     occurredAt: changedAt(subscription, new Date()),
     idempotencyKey: subscriptionKey("revoked", subscription),
   });
+  if (await hasPurchasedCredits(userId))
+    await unlockCredits(
+      userId,
+      changedAt(subscription, new Date()),
+      subscriptionKey("credits", subscription),
+    );
 }
 
 const saveOrder = (order: PolarOrder) =>
   recordOrder(order, "webhook", order.customer.external_id ?? null);
+
+/** A paid credit purchase adds what was paid before tax, once, and unlocks the Credits plan. */
+export async function creditOrder(order: PolarOrder): Promise<void> {
+  const userId = order.customer.external_id;
+  if (!order.paid || !isCreditsProduct(order.product_id) || !userId) return;
+  if (order.currency.toLowerCase() !== "usd" || order.net_amount <= 0) return;
+  await ensureSignupCredits([userId]);
+  const granted = await grantCredit({
+    userId,
+    amountCents: order.net_amount,
+    kind: "purchase",
+    reference: `order:${order.id}`,
+  });
+  if (!granted && (await getPurchaser(order.id)) !== userId) return;
+  await reconcileRefunds(order.id, userId);
+  await unlockCredits(userId, new Date(order.created_at), `polar:order:${order.id}:credits`);
+}
+
+/**
+ * Moves a Free account to the Credits plan. A legacy subscription keeps its plan until it ends.
+ * A purchase and a revocation both call this after recording theirs, so whichever is handled
+ * last sees the other.
+ */
+async function unlockCredits(userId: string, occurredAt: Date, idempotencyKey: string) {
+  await setPlan(userId, "credits", null, {
+    source: "polar_webhook",
+    actor: "payment_provider",
+    category: "paid",
+    onlyFrom: "free",
+    occurredAt,
+    idempotencyKey,
+  });
+}
+
+/** A refund takes back what it returned (before tax) from the purchase's credit. */
+export async function debitRefund(refund: PolarRefund): Promise<void> {
+  if (refund.status !== "succeeded" || !refund.order_id) return;
+  const userId = await getPurchaser(refund.order_id);
+  if (!userId) return;
+  await grantCredit({
+    userId,
+    amountCents: -refund.amount,
+    kind: "refund",
+    reference: `refund:${refund.id}`,
+  });
+}
 
 // Refunds carry no customer external id; reports link them through their order.
 const saveRefund = (refund: PolarRefund) => recordRefund(refund, "webhook", null);
@@ -113,11 +172,6 @@ export function createBillingAuthPlugins(): BetterAuthPlugin[] {
       client: polarClient,
       createCustomerOnSignUp: true,
       use: [
-        checkout({
-          authenticatedUsersOnly: true,
-          successUrl: "/checkout/success?checkout_id={CHECKOUT_ID}",
-          products: polarCheckoutProducts,
-        }),
         portal(),
         ...(env.POLAR_WEBHOOK_SECRET
           ? [
@@ -136,10 +190,19 @@ export function createBillingAuthPlugins(): BetterAuthPlugin[] {
                 onSubscriptionRevoked: (payload) => revokeSubscription(payload.data),
                 onOrderCreated: (payload) => saveOrder(payload.data),
                 onOrderUpdated: (payload) => saveOrder(payload.data),
-                onOrderPaid: (payload) => saveOrder(payload.data),
+                onOrderPaid: async (payload) => {
+                  await saveOrder(payload.data);
+                  await creditOrder(payload.data);
+                },
                 onOrderRefunded: (payload) => saveOrder(payload.data),
-                onRefundCreated: (payload) => saveRefund(payload.data),
-                onRefundUpdated: (payload) => saveRefund(payload.data),
+                onRefundCreated: async (payload) => {
+                  await saveRefund(payload.data);
+                  await debitRefund(payload.data);
+                },
+                onRefundUpdated: async (payload) => {
+                  await saveRefund(payload.data);
+                  await debitRefund(payload.data);
+                },
               }),
             ]
           : []),

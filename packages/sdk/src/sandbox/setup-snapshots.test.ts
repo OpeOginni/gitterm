@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SandboxBackend, SandboxInfo } from "./backend.js";
+import { ACCOUNT_DEFAULT } from "../project.js";
 import { createSandboxClient } from "./client.js";
 import { createFileSetupSnapshotStore } from "./setup-snapshots.js";
 import { createFileSandboxStore } from "./store.js";
@@ -118,6 +119,83 @@ test("a checkout keeps several setup snapshots that go stale, are replaced, and 
     expect(deleted).toEqual(["snap1", "snap3"]);
     await expect(client.deleteSetupSnapshot("snap3")).rejects.toThrow("No saved snapshot snap3");
     expect(await client.setupSnapshots(project)).toHaveLength(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a sandbox started from a snapshot is on the machine the snapshot was saved on", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gitterm-setup-"));
+  const identity = { mode: "managed" as const, provider: "gitterm" as const, account: "gitterm" };
+  let count = 0;
+  const info = (id: string): SandboxInfo => ({
+    ...identity,
+    id,
+    state: "running",
+    name: id,
+    createdAt: new Date().toISOString(),
+    expiresAt: null,
+    labels: {},
+  });
+  const client = createSandboxClient({
+    backend: {
+      identity,
+      home: "/home/user",
+      capabilities: {},
+      create: async () => info(`sbx${++count}`),
+      get: async (id: string) => info(id),
+      list: async () => [],
+      run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+      snapshots: { effect: "pauses", create: async () => `snap${++count}`, delete: async () => {} },
+    } as unknown as SandboxBackend,
+    store: createFileSandboxStore(path.join(root, "state")),
+    setupSnapshots: createFileSetupSnapshotStore(path.join(root, "state", "setup")),
+  });
+  try {
+    const gpu = await client.create({ machine: "gpu-t4" });
+    expect(gpu.machine).toBe("gpu-t4");
+    const { record } = await client.saveSetupSnapshot(gpu, { label: "cuda" });
+    expect(record.machine).toBe("gpu-t4");
+    const again = await client.create({ snapshot: record.snapshotId });
+    expect(again.machine).toBe("gpu-t4");
+    // It survives a refresh from the provider, which doesn't name machines.
+    expect((await client.get(again)).machine).toBe("gpu-t4");
+    expect(await client.snapshotMachine(record.snapshotId)).toBe("gpu-t4");
+    const plain = await client.create({});
+    expect(plain.machine).toBe(ACCOUNT_DEFAULT);
+    const deps = await client.saveSetupSnapshot(plain, { label: "deps" });
+    expect(await client.snapshotMachine(deps.record.snapshotId)).toBe(ACCOUNT_DEFAULT);
+
+    // A sandbox made elsewhere could be on any machine, and so could its snapshots.
+    const found = await client.get({ ...identity, id: "made-elsewhere" });
+    expect(found.machine).toBeUndefined();
+    const unknown = await client.saveSetupSnapshot(found, { label: "elsewhere" });
+    expect(await client.snapshotMachine(unknown.record.snapshotId)).toBeUndefined();
+    const from = await client.create({ snapshot: unknown.record.snapshotId });
+    expect(from.machine).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable snapshot list stops before a sandbox is created", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "gitterm-setup-"));
+  let created = 0;
+  const client = createSandboxClient({
+    backend: {
+      identity: { mode: "direct", provider: "e2b", account: "mine" },
+      list: async () => [],
+      create: async () => created++,
+    } as unknown as SandboxBackend,
+    store: createFileSandboxStore(path.join(root, "state")),
+    setupSnapshots: {
+      ...createFileSetupSnapshotStore(path.join(root, "state", "setup")),
+      list: async () => Promise.reject(new Error("unreadable")),
+    },
+  });
+  try {
+    await expect(client.create({ snapshot: "snap1" })).rejects.toThrow("unreadable");
+    expect(created).toBe(0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

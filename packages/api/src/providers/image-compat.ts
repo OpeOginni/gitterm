@@ -9,6 +9,7 @@ export const IMAGE_PROVIDER_KEYS = [
   "exedev",
   "blaxel",
   "boxd",
+  "instabox",
   "gcp",
 ] as const;
 
@@ -72,6 +73,8 @@ export function imageSupportsProvider(
       return Boolean(metadata?.blaxel?.setupCommands?.length || metadata?.blaxel?.image);
     case "boxd":
       return Boolean(metadata?.boxd?.setupCommands?.length || metadata?.boxd?.image);
+    case "instabox":
+      return Boolean(metadata?.instabox?.setupCommands?.length || metadata?.instabox?.template);
     case "gcp":
       return Boolean(metadata?.gcp);
     case "gitterm":

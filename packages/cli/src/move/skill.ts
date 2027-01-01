@@ -5,19 +5,52 @@ import path from "node:path";
 /**
  * How an agent moves its own session: every supported agent reads skills, so one skill works
  * for all of them. It runs the `gitterm` CLI, which finds the session from the agent's
- * environment.
+ * environment. OpenCode uses its plugin's `gitterm_cloud` tool instead.
  */
 export const SKILL = `---
 name: gitterm-cloud
-description: Move this coding session to a GitTerm cloud workspace and back. Use when the user asks to continue in the cloud, move or send this session to GitTerm, or bring it back from the cloud.
+description: Move this coding session to a GitTerm cloud workspace and back. Use when the user asks to continue in the cloud or on their phone, move or send this session to GitTerm, or bring it back from the cloud.
 ---
 
 # GitTerm cloud
 
+In T3 Code or OpenCode, follow only that section below to move or return the session.
+
 Run these with your shell tool. If \`gitterm\` is not installed, use \`npx -y @gitterm/cli@latest\`
 instead. If a command says the user is not signed in, ask them to run \`gitterm login\` and stop.
 If it says moving is turned off for this project, tell the user and stop.
-In OpenCode and Pi, their \`/cloud\` and \`/cloud-return\` commands do the same.
+In Pi, the \`/cloud\` and \`/cloud-return\` commands do the same.
+
+## In T3 Code
+
+If \`T3CODE_THREAD_ID\` is set, you run in T3 Code, which moves threads itself. Don't run
+\`gitterm move\` or \`gitterm return\`. Instead:
+
+1. If the user has no linked GitTerm workspace for this project yet (check your
+   \`t3_environment_links\` tool), run \`gitterm t3 link --json\`. It creates one, links it to
+   this T3 Code and prints its \`environmentId\` and \`projectId\`. It takes a minute or two.
+2. Call your \`t3_thread_handoff\` tool with that \`environmentId\` and \`projectId\`, and the
+   remaining work as \`continuationPrompt\`, then end your turn. The user confirms the move in
+   a card.
+
+To bring it back, the user chooses Continue on another machine in the cloud thread.
+
+## In OpenCode
+
+If \`T3CODE_THREAD_ID\` is set, follow the T3 Code section instead. Never run \`gitterm move\` or
+\`gitterm return\` in OpenCode.
+
+When the user explicitly asks to continue on their phone or in the cloud, call the
+\`gitterm_cloud\` tool with no arguments. Then end your turn with a brief message: approve the
+move, wait until the cloud session is ready, then scan the QR code inside the OpenCode app or open the
+connection link in the form. Tell the user: “If you don’t see the QR code, type \`/cloud\` in
+this session to show it.” Do no more work here: the move
+starts after your turn ends, this finished turn moves too, and the cloud session waits for the
+user's next prompt.
+
+If you don't have the tool or the session already moved, tell the user to type \`/cloud\` in
+the original OpenCode session and scan the QR code with the OpenCode app. To bring it back, ask
+them to type \`/cloud-return\` here on their machine; only the user can run it.
 
 ## Move this session to the cloud
 
@@ -71,7 +104,8 @@ the user and stop: don't work around it.
 A sandbox is billed while it exists. Run \`create\`, \`sync\` and \`apply\` without \`--yes\`
 first: in a project the user already approved, they just run. If one fails with
 \`NEEDS_APPROVAL\`, ask the user: yes once, always in this project, or no. Then run it again
-with \`--yes\` (once) or \`--always\` (no more asking here). \`gitterm sandbox account\` shows
+with \`--yes\` (once) or \`--always\` (no more asking here for that machine; another one asks
+again). \`gitterm sandbox account\` shows
 who is charged.
 
 ## Run something
@@ -112,9 +146,11 @@ gitterm sandbox apply <id> <downloaded path> dist/report.html   # copies it into
 
 ## When you are done
 
-A sandbox you leave alone keeps its files and installs for the next command. \`gitterm sandbox
-pause <id>\` stops billing and keeps it. \`gitterm sandbox destroy <id>\` deletes it: only when the
-user is done with it. \`gitterm sandbox list\` shows what is running.
+A sandbox you leave alone keeps its files and installs for the next command. If you reuse it
+for a different task, run \`gitterm sandbox rename <id> "<short activity>"\` so the user can
+tell what it is for (GitTerm accounts only). \`gitterm sandbox pause <id>\` stops billing and
+keeps it. \`gitterm sandbox destroy <id>\` deletes it: only when the user is done with it.
+\`gitterm sandbox list\` shows what is running.
 `;
 
 const SKILLS = { "gitterm-cloud": SKILL, "gitterm-sandbox": SANDBOX_SKILL };

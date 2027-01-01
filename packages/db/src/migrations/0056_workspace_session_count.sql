@@ -1,0 +1,1 @@
+ALTER TABLE "workspace" ADD COLUMN "session_count" integer;

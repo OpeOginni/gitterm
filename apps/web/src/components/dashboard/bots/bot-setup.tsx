@@ -162,13 +162,17 @@ export function BotSetup({
 
   // Compute: one entry per provider type (AWS has a row per region).
   const { data: providersList } = useQuery(
-    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true }),
+    trpc.workspace.listCloudProviders.queryOptions({ cloudOnly: true, workload: "workspace" }),
   );
   const computeOptions: ComputeOption[] = [
     ...new Map(
       (providersList?.cloudProviders ?? []).map((entry) => [
         entry.providerKey,
-        { key: entry.providerKey, name: entry.providerKey === "aws" ? "AWS" : entry.name },
+        {
+          key: entry.providerKey,
+          name: entry.providerKey === "aws" ? "AWS" : entry.name,
+          account: entry.account?.status,
+        },
       ]),
     ).values(),
   ];

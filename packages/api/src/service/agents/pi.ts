@@ -3,6 +3,7 @@ import { terminalFiles, terminalServeCommand, TERMINAL_PASSWORD_ENV } from "../t
 import { AGENT_CAPABILITIES } from "@gitterm/schema/agent-capabilities";
 import type { AgentFile, AgentProvisioning } from "../../providers/compute";
 import { buildGittermInstructions } from "./opencode";
+import { PI_SESSIONS_PATH, PI_SESSIONS_SOURCE } from "./session-reporters";
 import type { AgentProvisioner, UserProviderCredential } from "./types";
 
 export const PI_SERVE_PORT = 4096;
@@ -60,6 +61,10 @@ export const piProvisioner: AgentProvisioner = {
         file(`skills/${skill.name}/SKILL.md`, skill.content),
       ),
       ...terminalFiles(),
+      {
+        path: PI_SESSIONS_PATH,
+        contentBase64: Buffer.from(PI_SESSIONS_SOURCE).toString("base64"),
+      },
     ];
     return {
       files,
@@ -68,7 +73,10 @@ export const piProvisioner: AgentProvisioner = {
         PI_TELEMETRY: "0",
         PI_SKIP_VERSION_CHECK: "1",
       },
-      serve: { command: terminalServeCommand(PI_SERVE_PORT, PI_TERMINAL), port: PI_SERVE_PORT },
+      serve: {
+        command: terminalServeCommand(PI_SERVE_PORT, PI_TERMINAL, PI_SESSIONS_PATH),
+        port: PI_SERVE_PORT,
+      },
       usesServerPassword: true,
     };
   },

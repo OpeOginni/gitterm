@@ -1,7 +1,11 @@
 import type { ComputeProvider, WorkspaceStatusResult } from "./compute";
-import { destroyAndConfirm, SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
-import { managedSandboxTransport, parseSandboxHandle } from "../service/sandbox-transport";
-import { afterResume } from "@gitterm/agent-runtime/sandbox/workspace";
+import {
+  destroyAndConfirm,
+  SandboxProviderError,
+  type SandboxStopped,
+} from "@gitterm/agent-runtime/sandbox/types";
+import { transportForSandboxHandle } from "../service/sandbox-transport";
+import { afterResume, readAgentExit } from "@gitterm/agent-runtime/sandbox/workspace";
 import { pollHttpRuntimeHealth } from "../utils/runtime-health";
 import { proxyRouteHeaders } from "../service/proxy-route-headers";
 
@@ -16,15 +20,8 @@ export function withSandboxHandles(
   provider: ComputeProvider,
   cloudProviderId?: string,
 ): ComputeProvider {
-  const transportFor = async (handle: string) => {
-    const parsed = parseSandboxHandle(handle);
-    return parsed
-      ? {
-          transport: await managedSandboxTransport(parsed.provider, cloudProviderId),
-          id: parsed.id,
-        }
-      : null;
-  };
+  // A sandbox on the user's own account is reached with their token, found from its row.
+  const transportFor = (handle: string) => transportForSandboxHandle(handle, cloudProviderId);
   return new Proxy(provider, {
     get(target, property, receiver) {
       const original = Reflect.get(target, property, receiver);
@@ -76,12 +73,15 @@ export function withSandboxHandles(
                 }
                 const healthRoute = route ?? recovery.route;
                 const url = healthRoute && new URL(recovery.health.path, healthRoute.url).href;
+                // Resumed with its memory, the agent is already running and answers within moments.
+                const warm = recovery.mode !== "disk" && !fromDisk;
                 const ready =
                   url &&
                   (await pollHttpRuntimeHealth({
                     url,
                     headers: { ...healthRoute.headers, ...recovery.health.headers },
                     timeoutMs: 10_000,
+                    ...(warm ? { intervalMs: 100 } : {}),
                     fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
                     isHealthy: (response) =>
                       response.ok &&
@@ -89,14 +89,7 @@ export function withSandboxHandles(
                   })) &&
                   // An agent that came back without its password would also answer the check
                   // above, so it must still challenge a request that has none.
-                  (await fetch(url, {
-                    headers: healthRoute.headers,
-                    redirect: "error",
-                    signal: AbortSignal.timeout(5_000),
-                  }).then(
-                    (response) => response.status,
-                    () => 0,
-                  )) === 401;
+                  (await challengesAnonymous(url, healthRoute.headers));
                 if (!ready) {
                   throw new SandboxProviderError(
                     "provider",
@@ -129,8 +122,8 @@ export function withSandboxHandles(
           return async (externalId: string): Promise<WorkspaceStatusResult> => {
             const sandbox = await transportFor(externalId);
             if (!sandbox) return original.call(target, externalId);
-            const { state } = await sandbox.transport.info(sandbox.id);
-            return { status: state };
+            const { state, stopped } = await sandbox.transport.info(sandbox.id);
+            return stopped ? { status: state, stopped } : { status: state };
           };
         case "keepAliveWorkspace":
           return async (externalId: string, timeoutMs: number) => {
@@ -153,4 +146,46 @@ export function withSandboxHandles(
       }
     },
   });
+}
+
+/**
+ * Whether the agent refuses a request without its password. Asked again once when no answer
+ * came: a slow one is not proof either way.
+ */
+async function challengesAnonymous(url: string, headers?: Record<string, string>) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const status = await fetch(url, {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(2_000),
+    }).then(
+      (response) => response.status,
+      () => 0,
+    );
+    if (status) return status === 401;
+  }
+  return false;
+}
+
+/**
+ * Why the agent server inside a running `sandbox:<provider>:<id>` workspace died, or null while
+ * it runs, for other handles, or when the sandbox cannot be reached. The machine stays up after
+ * its agent dies (for example of OOM), so the provider's status alone misses it.
+ */
+export async function inspectWorkspaceAgentExit(
+  externalId: string,
+  cloudProviderId?: string,
+): Promise<SandboxStopped | null> {
+  const sandbox = await transportForSandboxHandle(externalId, cloudProviderId);
+  if (!sandbox) return null;
+  const exit = await readAgentExit(sandbox.transport, sandbox.id);
+  if (!exit) return null;
+  const { exitCode, oom } = exit;
+  return oom
+    ? {
+        reason: "oom",
+        detail: `The agent ran out of memory (exit ${exitCode}). Use a larger machine size.`,
+        exitCode,
+      }
+    : { reason: "error", detail: `The agent exited unexpectedly (exit ${exitCode}).`, exitCode };
 }

@@ -24,6 +24,7 @@ import {
   runSandboxList,
   runSandboxPause,
   runSandboxPreview,
+  runSandboxRename,
   runSandboxResume,
   runSandboxSetup,
   runSandboxSnapshotDelete,
@@ -37,12 +38,14 @@ import {
   runReturn,
   runSetup,
   runT3Link,
+  runT3Return,
   runT3Unlink,
   runUpgrade,
 } from "./cmd/move.js";
 import { runProjectReset, runProjectSet, runProjectStatus } from "./cmd/project.js";
 import {
   runCurrentWorkspaceInfo,
+  runCurrentWorkspaceRename,
   runPortClose,
   runPortList,
   runPortOpen,
@@ -100,6 +103,24 @@ if (workspaceEnvironment) {
           "Show this workspace",
           (builder) => builder.options(jsonOption),
           (argv) => runCurrentWorkspaceInfo({ json: argv.json }),
+        )
+        .command(
+          "rename <activity..>",
+          "Title this workspace with a short activity unless you named it yourself",
+          (builder) =>
+            builder
+              .positional("activity", {
+                type: "string",
+                array: true,
+                demandOption: true,
+                description: "What the agent is doing, e.g. 'fix login redirect'",
+              })
+              .options(jsonOption),
+          (argv) =>
+            runCurrentWorkspaceRename({
+              activity: (argv.activity as string[]).join(" "),
+              json: argv.json,
+            }),
         )
         .demandCommand(1, "Please specify a workspace command")
         .strict(),
@@ -241,12 +262,18 @@ if (workspaceEnvironment) {
             provider: {
               type: "string",
               description:
-                "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, gitterm)",
+                "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, instabox, gitterm)",
             },
             connection: {
               type: "array",
               string: true,
               description: "Connections to attach, e.g. github",
+            },
+            "default-connections": {
+              type: "boolean",
+              default: true,
+              description:
+                "Attach your default connections too (--no-default-connections leaves them off)",
             },
           }),
       (argv) => runMove(argv),
@@ -286,15 +313,20 @@ if (workspaceEnvironment) {
       t3
         .command(
           "link",
-          "Create a workspace for this repository and link it to T3 Code for delegate_task",
+          "Create a workspace for this repository and link it to T3 Code, to move threads or delegate tasks to",
           (b) =>
             b.options({
               ...jsonOption,
               repo: {
                 type: "string",
-                description: "Repository URL (default: this checkout's origin)",
+                description:
+                  "Repository URL (default: this checkout's origin). --no-repo: a workspace with no checkout",
               },
               ref: { type: "string", description: "Branch to check out" },
+              name: {
+                type: "string",
+                description: 'Name in T3 Code and GitTerm (default: "<project> · GitTerm")',
+              },
               access: {
                 choices: [
                   "read-only",
@@ -309,21 +341,33 @@ if (workspaceEnvironment) {
               provider: {
                 type: "string",
                 description:
-                  "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, gitterm)",
+                  "Provider (e2b, daytona, vercel, boat, exedev, modal, blaxel, namespace, boxd, instabox, gitterm)",
               },
               connection: {
                 type: "array",
                 string: true,
                 description: "Connections to attach, e.g. github",
               },
+              "default-connections": {
+                type: "boolean",
+                default: true,
+                description:
+                  "Attach your default connections too (--no-default-connections leaves them off)",
+              },
             }),
           (argv) => runT3Link(argv),
         )
         .command(
-          "unlink <workspaceId>",
+          "return [workspaceId]",
+          "Let a workspace reach this machine's T3 Code, to move threads back",
+          (b) => b.positional("workspaceId", { type: "string" }),
+          (argv) => runT3Return(argv),
+        )
+        .command(
+          "unlink [workspaceId]",
           "Unlink a workspace from T3 Code and delete it",
           (b) =>
-            b.positional("workspaceId", { type: "string", demandOption: true }).options({
+            b.positional("workspaceId", { type: "string" }).options({
               ...jsonOption,
               pause: { type: "boolean", description: "Pause instead of deleting" },
             }),
@@ -377,7 +421,7 @@ if (workspaceEnvironment) {
         .options(sandboxOptions)
         .command(
           "setup",
-          "Choose where sandboxes run: your Gitterm plan or your own provider account",
+          "Choose where sandboxes run: your Gitterm account or your own provider account",
           (b) => b,
           () => runSandboxSetup(),
         )
@@ -397,6 +441,7 @@ if (workspaceEnvironment) {
                 type: "string",
                 description: "Why it exists, e.g. 'run integration tests'",
               },
+              machine: { type: "string", description: "Machine key from gitterm sandbox account" },
               lifetime: {
                 type: "number",
                 description:
@@ -496,6 +541,11 @@ if (workspaceEnvironment) {
               .positional("port", { type: "number", demandOption: true })
               .options({
                 command: { type: "string", description: "Server command to start first" },
+                name: {
+                  type: "string",
+                  description:
+                    "Short name shown for this preview, e.g. 'Web app' (blank removes it)",
+                },
                 cwd: { type: "string", description: "Where the server command runs" },
                 public: {
                   type: "boolean",
@@ -547,6 +597,29 @@ if (workspaceEnvironment) {
           "Pause a sandbox to stop billing; its files are kept and using it resumes it",
           (b) => b.positional("sandboxId", { type: "string", demandOption: true }),
           (argv) => runSandboxPause(argv),
+        )
+        .command(
+          "rename <sandboxId> [activity..]",
+          "Rename a managed sandbox to a short activity, or to --name",
+          (b) =>
+            b
+              .positional("sandboxId", { type: "string", demandOption: true })
+              .positional("activity", {
+                type: "string",
+                array: true,
+                description: "What it is for now, e.g. 'run integration tests'",
+              })
+              .options({
+                name: { type: "string", description: "Use this name as given" },
+              }),
+          (argv) =>
+            runSandboxRename({
+              ...argv,
+              activity:
+                Array.isArray(argv.activity) && argv.activity.length > 0
+                  ? argv.activity.join(" ")
+                  : undefined,
+            }),
         )
         .command("snapshot", "Setup snapshots new sandboxes can start from", (snapshot) =>
           snapshot

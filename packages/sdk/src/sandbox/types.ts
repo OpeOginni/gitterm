@@ -15,10 +15,31 @@ export type SandboxProviderKey =
   | "blaxel"
   | "namespace"
   | "boxd"
+  | "instabox"
+  | "computesdk"
   | "railway"
   | "aws"
   | "gcp"
   | "gitterm";
+
+/** Each provider as people write it. */
+export const SANDBOX_PROVIDER_NAMES: Record<SandboxProviderKey, string> = {
+  e2b: "E2B",
+  daytona: "Daytona",
+  vercel: "Vercel",
+  boat: "Boat",
+  exedev: "exe.dev",
+  modal: "Modal",
+  blaxel: "Blaxel",
+  namespace: "Namespace",
+  boxd: "boxd",
+  instabox: "InstaBox",
+  computesdk: "ComputeSDK",
+  gcp: "Google Cloud",
+  railway: "Railway",
+  aws: "AWS",
+  gitterm: "Gitterm",
+};
 
 export type SandboxCapabilities = {
   /**
@@ -50,12 +71,20 @@ export type SandboxFailureCode =
   | "timeout"
   | "disk_resume_required"
   | "disk_unavailable"
+  /** The provider account needs a plan, payment method, or credit. */
+  | "billing"
+  /** The credential works but lacks the permission (scope) for this action. */
+  | "scope"
   | "provider";
 
 /** A provider or API failure, as opposed to a command that exited non-zero. */
 export type SandboxProviderFailure = Error & {
   name: "SandboxProviderError";
   code: SandboxFailureCode;
+  /** Where the account owner fixes a `billing` failure, when the provider says. */
+  billingUrl?: string;
+  /** The provider's own error code, such as Boat's `plan_required`. */
+  providerCode?: string;
 };
 
 export function isSandboxProviderError(error: unknown): error is SandboxProviderFailure {

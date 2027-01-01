@@ -5,6 +5,7 @@ import { Band, PartHeading, SectionHead, Wrap } from "@/components/site/section"
 import { CodeBlock } from "@/components/site/code-block";
 import { CopyButton } from "@/components/site/copy-button";
 import { Mark } from "@/components/site/mark";
+import { TextCells } from "@/components/site/text-cells";
 import { GITHUB_URL, INSTALL_SETUP, SANDBOX_PROVIDERS, T3_LOGO } from "@/lib/site/providers";
 import { SITE_URL } from "@/lib/docs/content";
 import { cn } from "@/lib/utils";
@@ -26,21 +27,13 @@ const linkText =
 // ---------- Hero ----------
 
 /**
- * Hover (or keyboard focus inside) draws a gold line along a cell's top, then down its right
- * edge, as one stroke; leaving undraws it in reverse. The cell must be `relative`, and its own
- * `::before` and `::after` stay free for this.
- */
-const DRAW_EDGE =
-  "transition-colors before:absolute before:-inset-x-px before:-top-px before:h-0.5 before:origin-left before:scale-x-0 before:bg-primary before:transition-transform before:delay-[220ms] before:duration-[400ms] before:ease-[cubic-bezier(0.22,1,0.36,1)] after:pointer-events-none after:absolute after:-top-px after:-right-px after:-bottom-px after:w-0.5 after:origin-top after:scale-y-0 after:bg-primary after:transition-transform after:delay-0 after:duration-[360ms] after:ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:before:scale-x-100 focus-within:before:delay-0 focus-within:after:scale-y-100 focus-within:after:delay-[300ms] hover:bg-[#131317] hover:before:scale-x-100 hover:before:delay-0 hover:after:scale-y-100 hover:after:delay-[300ms]";
-
-/**
  * A prompt to paste into a coding agent. It sends the agent to llms.txt instead of spelling out
  * setup steps here, so it stays right as the docs change, and it asks the user before acting.
  */
 const SETUP_PROMPT = `Set up Gitterm for me. Read ${SITE_URL}/llms.txt first and follow the docs it links to. Don't guess at commands or config.
 
 Before you change anything, ask me which of these I want:
-1. Moving my agents' sessions to a cloud workspace and back. Run \`${INSTALL_SETUP}\`: it asks which agents to set up (OpenCode, Pi, T3 Code), adds a skill for other agents, and signs me in.
+1. Moving my agents' sessions to a cloud workspace and back. Run \`${INSTALL_SETUP}\`: it asks which agents to set up (OpenCode, Pi), adds a skill for other agents, and signs me in. In T3 Code, run \`gitterm t3 link\` and use its own Continue on another machine.
 2. Remote sandboxes for my agents on this machine, for builds, tests and previews. The same setup command adds them. Ask whether I'll use a Gitterm plan or my own provider key. If I want to use my own key, offer only providers that support it. \`gitterm sandbox setup\` asks the same.
 3. A cloud workspace that runs OpenCode, Pi, or T3 Code with Codex or Claude Code, started from ${SITE_URL}/dashboard.
 
@@ -104,6 +97,7 @@ const DEMO_PROVIDERS = [
   "boat",
   "namespace",
   "boxd",
+  "instabox",
   "gitterm",
   "aws",
   "gcp",
@@ -126,7 +120,7 @@ export function ProvidersStrip() {
           data-prov-strip
           role="group"
           aria-label="Sandbox providers"
-          className="mx-auto mt-6 grid max-w-4xl grid-cols-3 gap-y-2 sm:grid-cols-4 md:grid-cols-6 md:gap-y-4"
+          className="mx-auto mt-6 flex max-w-4xl flex-wrap justify-center gap-y-2 md:gap-y-4"
         >
           {DEMO_PROVIDERS.map((p) => (
             <button
@@ -134,7 +128,7 @@ export function ProvidersStrip() {
               type="button"
               data-prov={p.id}
               aria-pressed={p.id === "e2b"}
-              className="group flex cursor-pointer flex-col items-center gap-2.5 rounded-lg py-2 text-[14px] text-fg-3 transition-colors hover:text-fg-2 aria-pressed:text-fg max-[420px]:text-[12.5px]"
+              className="group flex basis-1/3 cursor-pointer flex-col items-center gap-2.5 rounded-lg py-2 sm:basis-1/4 md:basis-[14%] text-[14px] text-fg-3 transition-colors hover:text-fg-2 aria-pressed:text-fg max-[420px]:text-[12.5px]"
             >
               <Logo
                 src={p.logo}
@@ -309,23 +303,20 @@ export function HowItWorks() {
 // ---------- Keys ----------
 
 /**
- * A card's logos, stacked so they overlap; hovering the card spreads them apart. A logo marked
+ * A card's logos in a tight row; hovering the card opens the gaps a little. A logo marked
  * `demo` follows the provider the demo is on (engine.ts swaps every `img[data-plogo]`).
  */
 function LogoStack({ logos }: { logos: { src: string; demo?: boolean }[] }) {
   return (
-    <div className="mb-5 flex">
-      {logos.map((l, i) => (
+    <div className="mb-5 flex min-w-0 items-center">
+      {logos.map((l) => (
         <span
           key={l.src}
-          className={cn(
-            "grid size-12 place-items-center rounded-xl bg-fill-2 shadow-[0_0_0_1px_var(--color-line),0_0_0_4px_var(--color-background)] backdrop-blur transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            i > 0 && "-ml-4 group-hover:ml-2.5",
-          )}
+          className="flex min-w-0 basis-[26px] transition-[flex-basis] duration-500 ease-out last:flex-none group-hover:not-last:basis-8"
         >
           <Logo
             src={l.src}
-            className="size-6 object-contain"
+            className="size-5 shrink-0 object-contain"
             {...(l.demo ? { "data-plogo": true } : {})}
           />
         </span>
@@ -353,10 +344,7 @@ export function Keys() {
               body: (
                 <>
                   No provider accounts and one bill. Gitterm stops anything that outlives its
-                  deadline and pauses idle sandboxes. Free to start, no card.{" "}
-                  <Link href="/pricing" className={linkText}>
-                    See plans
-                  </Link>
+                  deadline and pauses idle sandboxes. Free to start, no card.
                 </>
               ),
               logos: [{ src: "/gitterm.svg" }],
@@ -522,7 +510,8 @@ function WorksWith({
   );
 }
 
-export function Agents() {
+/** The cloud handoff demo. `more` links on to /cloud, for the landing page. */
+export function Agents({ more = false }: { more?: boolean }) {
   return (
     <Band id="agents" className="border-line-2">
       <Wrap>
@@ -609,6 +598,14 @@ export function Agents() {
           <ReplayButton id="ho-replay" />
         </div>
         <HandoffDetails />
+        {more && (
+          <p className="mt-8 text-[15px] text-fg-3">
+            Phones, Slack and Discord, the SDK, and the rest of what a workspace can do:{" "}
+            <Link href={"/cloud" as Route} className={linkText}>
+              more on cloud agents
+            </Link>
+          </p>
+        )}
       </Wrap>
     </Band>
   );
@@ -622,6 +619,11 @@ function HandoffDetails() {
         <p className={cellText}>
           Run <code>{INSTALL_SETUP}</code>, then use <code>/cloud</code> in OpenCode or Pi to move
           your conversation, commits, and uncommitted changes.
+        </p>
+        <p className="mt-3 text-[15px] leading-[1.6]">
+          <Link href={"/docs/workspaces/move-a-session" as Route} className={linkText}>
+            Continue an OpenCode session from your phone
+          </Link>
         </p>
       </div>
       <div>
@@ -830,20 +832,7 @@ export function Features() {
           Start one from the dashboard, the CLI or the SDK, or let <code>/cloud</code> make one for
           you.
         </SectionHead>
-        <div className={cn(cells, "grid-cols-3 max-[900px]:grid-cols-2 max-[560px]:grid-cols-1")}>
-          {FEATURES.map(([t, d]) => (
-            <div
-              key={t}
-              className={cn(
-                "relative px-6 pt-6 pb-7 max-[640px]:px-[18px] max-[640px]:py-5",
-                DRAW_EDGE,
-              )}
-            >
-              <h3 className={cn(h3, "text-[16.5px]")}>{t}</h3>
-              <p className={cellText}>{d}</p>
-            </div>
-          ))}
-        </div>
+        <TextCells items={FEATURES.map(([title, body]) => ({ title, body }))} />
       </Wrap>
     </Band>
   );
@@ -897,9 +886,6 @@ export function RunIt() {
                 className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-[14.5px] font-medium text-primary-foreground transition-colors hover:bg-[#c09a45]"
               >
                 Try for free
-              </Link>
-              <Link href="/pricing" className={linkText}>
-                See plans
               </Link>
             </div>
           </div>

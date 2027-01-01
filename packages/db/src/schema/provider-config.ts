@@ -21,12 +21,9 @@ export const providerConfig = pgTable("provider_config", {
   providerTypeId: uuid("provider_type_id")
     .notNull()
     .references(() => providerType.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
   encryptedCredentials: text("encrypted_credentials").notNull(),
   configMetadata: jsonb("config_metadata"),
   isDefault: boolean("is_default").notNull().default(false),
-  isEnabled: boolean("is_enabled").notNull().default(true),
-  priority: integer("priority").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

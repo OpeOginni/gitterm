@@ -1,10 +1,12 @@
-import { db, eq, inArray, ne, sql } from "@gitterm/db";
+import { randomUUID } from "node:crypto";
+import { db, eq, inArray, sql } from "@gitterm/db";
 import { billingAccount } from "@gitterm/db/schema/billing";
 import { billingAccountEvent } from "@gitterm/db/schema/billing-analytics";
 import { ensureSubject } from "./analytics/subjects";
 import { currentPlanTerms, ensurePlanVersion } from "./analytics/plan-versions";
 import { getFreeDailyMinuteLimit } from "./free-limit";
-import { toPlanId, type PlanId } from "./plans";
+import { resumeCredit, settleCreditUsage } from "./credits";
+import { PLANS, toPlanId, type PlanId } from "./plans";
 
 /** How an account got its plan. An admin-assigned plan is not evidence of payment. */
 export type CommercialCategory =
@@ -73,9 +75,9 @@ export async function getAccount(userId: string): Promise<Account> {
   return (await getAccounts([userId])).get(userId) ?? freeAccount(userId);
 }
 
-/** Accounts on any plan but free, for periodic usage reporting. */
-export async function listPaidAccounts(): Promise<Account[]> {
-  const rows = await db.select().from(billingAccount).where(ne(billingAccount.plan, "free"));
+/** Signup balances need the same low-credit alerts as purchased balances. */
+export async function listBillingAccounts(): Promise<Account[]> {
+  const rows = await db.select().from(billingAccount);
   return rows.map(toAccount);
 }
 
@@ -146,9 +148,8 @@ async function insertAccountEvent(
       periodEnd: after.periodEnd,
       subscriptionId: after.subscriptionId,
       provenance: change.provenance ?? "observed",
-      idempotencyKey:
-        change.idempotencyKey ??
-        `${change.source}:${analyticsId}:${eventType}:${now.toISOString()}`,
+      // Without a key every change counts, even two in the same millisecond.
+      idempotencyKey: change.idempotencyKey ?? `${change.source}:${randomUUID()}`,
       metadata: change.metadata ?? null,
     })
     .onConflictDoNothing({ target: billingAccountEvent.idempotencyKey });
@@ -202,7 +203,8 @@ function staleSubscriptionEvent(
 /**
  * Change a user's plan and record why. A null period bills by calendar month
  * (e.g. admin-assigned plans). The event type is derived from what changed
- * unless given. Returns false when a subscription event was stale and ignored.
+ * unless given. Returns false when it was not applied: a stale subscription event, or an
+ * account that isn't on the `onlyFrom` plan.
  */
 export async function setPlan(
   userId: string,
@@ -213,11 +215,14 @@ export async function setPlan(
     subscriptionId?: string | null;
     subscription?: SubscriptionEvent;
     eventType?: AccountEventType;
+    /** Only change an account on this plan, checked on the locked row. */
+    onlyFrom?: PlanId;
   },
 ): Promise<boolean> {
   const analyticsId = await ensureSubject(userId);
   return db.transaction(async (tx) => {
     const before = await lockAccount(tx, userId);
+    if (change.onlyFrom && (before?.plan ?? "free") !== change.onlyFrom) return false;
     if (change.subscription) {
       const stale = staleSubscriptionEvent(before, change.subscription, period?.start ?? null);
       if (stale) {
@@ -243,6 +248,11 @@ export async function setPlan(
       .onConflictDoUpdate({ target: billingAccount.userId, set: values })
       .returning();
     const after = toAccount(row!);
+    // Each hour of compute is paid once: by the subscription while there is one, else by credit.
+    const wasPrepaid = PLANS[before?.plan ?? "free"].prepaid;
+    const isPrepaid = PLANS[after.plan].prepaid;
+    if (wasPrepaid && !isPrepaid) await settleCreditUsage(tx, userId, now);
+    if (!wasPrepaid && isPrepaid) await resumeCredit(tx, userId, now);
     if (!analyticsId) return true;
 
     const eventType =

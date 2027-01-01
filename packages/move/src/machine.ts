@@ -98,7 +98,7 @@ const DOWNLOAD_CHUNK = 3 << 20;
 /**
  * A workspace, through a command runner. Some providers throw on a non-zero exit, so every
  * command reports its own exit code. Files travel as base64, in one command when small.
- * Scripts are uploaded once per content and reused.
+ * Agent scripts are uploaded once per content and reused.
  */
 export function remoteMachine(exec: Exec): Machine {
   const shell = async (command: string) => {
@@ -161,10 +161,11 @@ export function remoteMachine(exec: Exec): Machine {
       }
     },
     script: async (directory, script, args) => {
-      const file = await installed(asFile(script));
-      return shell(
-        `cd ${quote(directory)} && GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 node ${quote(file)} ${args.map(quote).join(" ")}`,
-      );
+      const start = `cd ${quote(directory)} && GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 node`;
+      const argv = args.map(quote).join(" ");
+      const inline = `${start} -e ${quote(script)} -- ${argv}`;
+      if (Buffer.byteLength(inline) <= UPLOAD_CHUNK) return shell(inline);
+      return shell(`${start} ${quote(await installed(asFile(script)))} ${argv}`);
     },
     writeFile: writeRemote,
     readFile: async (file) => {

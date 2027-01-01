@@ -215,8 +215,10 @@ async function start(
     { signal },
   );
   await client.agent.list({ location: { directory } }, { signal });
+  // OPENCODE_SMOKE_ANY_VERSION=1 tests a newer OpenCode against the pinned client.
   check(
-    (await client.server.info({ signal })).version === version,
+    process.env.OPENCODE_SMOKE_ANY_VERSION === "1" ||
+      (await client.server.info({ signal })).version === version,
     `Smoke binary must match the pinned OpenCode ${version} client`,
   );
   const cli = JSON.parse(await readFile(join(home, ".config/opencode/cli.json"), "utf8"));
@@ -332,11 +334,17 @@ try {
     headers: { Accept: "text/html" },
     signal,
   });
+  // Browsers land on the web app with the code in the fragment; the web app redeems it for a token.
   check(
-    browser.status === 302 && browser.headers.has("set-cookie"),
-    "Browser pairing did not create a session cookie",
+    browser.status === 302 && browser.headers.get("location")?.startsWith("/#pair="),
+    "Browser pairing did not hand the code to the web app",
   );
-  const reused = await fetch(link.link, { redirect: "manual", signal });
+  const redeemed = await fetch(link.link, { headers: { Accept: "application/json" }, signal });
+  check(
+    redeemed.ok && typeof ((await redeemed.json()) as { token?: unknown }).token === "string",
+    "Pairing code did not redeem for a session token",
+  );
+  const reused = await fetch(link.link, { headers: { Accept: "application/json" }, signal });
   check(reused.status >= 400, "Pairing code was reusable");
   const tui = await createOpencodeConnection(local.target, "tui");
   check(tui.kind === "tui" && tui.token !== password, "TUI pairing leaked the server password");
@@ -579,7 +587,7 @@ try {
   check(modelCalls >= 5, "The real model dispatch path was not exercised");
   check(variantCalls > 0, "The selected model variant was not applied to the model request");
   console.log(
-    `OpenCode ${version} smoke passed: config validation, hosted/direct provisioning, plugin options, credential import/managed OAuth refresh, service discovery, browser/TUI pairing, forms, permissions, PTY setup, SDK execution/SSE, model variants, shell tool output, background-job handoff protection, continuation, cancellation, deletion. Model responses were loopback fixtures; no paid provider calls.`,
+    `OpenCode smoke passed with the pinned ${version} client: config validation, hosted/direct provisioning, plugin options, credential import/managed OAuth refresh, service discovery, browser/TUI pairing, forms, permissions, PTY setup, SDK execution/SSE, model variants, shell tool output, background-job handoff protection, continuation, cancellation, deletion. Model responses were loopback fixtures; no paid provider calls.`,
   );
 } finally {
   for (const server of servers) {

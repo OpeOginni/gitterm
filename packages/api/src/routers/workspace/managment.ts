@@ -10,6 +10,7 @@ import {
   workspace,
   workspaceTermination,
   usageSession,
+  type SessionStopSource,
 } from "@gitterm/db/schema/workspace";
 import { agentType, image, cloudProvider, machineProfile, region } from "@gitterm/db/schema/cloud";
 import { user } from "@gitterm/db/schema/auth";
@@ -19,10 +20,13 @@ import {
   closeOpenUsageSessions,
   closeUsageSession,
   createUsageSession,
+  ensureOpenUsageSession,
 } from "../../utils/metering";
 import { canUseProvider, getBilling } from "../../billing";
 import { ALWAYS_ON_LEASE_MS } from "../../service/workspace-timeouts";
+import { COMPUTE_PROVIDER_KEY } from "../../service/compute-provider";
 import type { Entitlements } from "@gitterm/schema/billing";
+import { findMachine, meansDefault } from "@gitterm/schema/machines";
 import {
   getProviderByCloudProviderId,
   isProviderImplemented,
@@ -39,17 +43,14 @@ import { createProvisionLogger } from "../../providers/provision-logger";
 import { WORKSPACE_EVENTS } from "../../events/workspace";
 import {
   getGitHubAppService,
+  GitHubInstallationNotFoundError,
   isGitHubAppConfigured,
+  type GitHubAppService,
   parseGitHubRepoUrl,
   checkGitHubRepositoryWithToken,
-  resolveGitHubBranchHeadWithToken,
 } from "../../service/github";
 import { workspaceJWT } from "../../service/auth/workspace-jwt";
-import {
-  githubAppInstallation,
-  gitIntegration,
-  googleCloudIntegration,
-} from "@gitterm/db/schema/integrations";
+import { githubAppInstallation, gitIntegration } from "@gitterm/db/schema/integrations";
 import { sendWorkspaceCreatedNotification } from "../../utils/discord";
 import {
   generateAndEncryptPassword,
@@ -78,13 +79,15 @@ import { buildWorkspaceToolingManifestBase64 } from "../../utils/workspace-tooli
 import { buildWorkspaceEnv, buildWorkspaceProvisioningSpec } from "../../service/workspace-env";
 import { getWorkspaceCommitIdentity } from "../../service/github/commit-identity";
 import { getAgentProvisioner, resolveWorkspaceProviderCredentials } from "../../service/agents";
-import { isSubdomainRouting } from "@gitterm/env/server";
+import env, { isSubdomainRouting } from "@gitterm/env/server";
 import type { AgentConfigByKind } from "../../service/agents/types";
 import { buildAwsRuntimeInstructions, OPENCODE_SERVE_PORT } from "../../service/agents/opencode";
 import { opencodeConnectionProcedures } from "./opencode-connection";
 import {
   configKindsForAgentType,
   providerKeySchema,
+  supportsWorkload,
+  type ProviderWorkload,
   workspaceProviderSelectionSchema,
   workspaceSecretFilesSchema,
   workspaceSetupSchema,
@@ -92,6 +95,7 @@ import {
 } from "@gitterm/schema";
 import {
   deleteWorkspaceRouteAccess,
+  reusableInstaboxPreview,
   upsertWorkspaceRouteAccess,
 } from "../../service/workspace-route-access";
 import {
@@ -110,15 +114,17 @@ import { normalizeSshPublicKey } from "../../utils/ssh-public-key";
 import { imageSupportsProvider, pickImageForProvider } from "../../providers/image-compat";
 import {
   applyMachineProfile,
+  describeMachines,
   getDefaultMachineProfile,
   getSelectableMachineProfiles,
+  machineSpecs,
 } from "../../providers/machine-profile";
 import type {
   CloudProviderType,
   ImageProviderMetadata,
   MachineProfileType,
 } from "@gitterm/db/schema/cloud";
-import { normalizeBaseCommit } from "../../utils/workspace-base-commit";
+import { normalizeBaseCommit, tryNormalizeBaseCommit } from "../../utils/workspace-base-commit";
 import {
   buildWorkspaceRuntimeAccess,
   isResumableWorkspaceStatus,
@@ -126,12 +132,38 @@ import {
   resolveProjectDirectory,
 } from "../../service/workspace-runtime";
 import { getWorkspaceRouteAccess } from "../../service/workspace-route-access";
+import { proxyRouteHeaders } from "../../service/proxy-route-headers";
 import { recordWorkspaceActivity } from "../../service/workspace-activity";
+import { notBeingCreated } from "../../service/workspace-lifecycle";
 import { holdWorkspaceOperation, operationLease } from "../../service/workspace-operation";
 import { PASSIVE_REQUEST_HEADER } from "@gitterm/agent-runtime";
-import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
-import { parseSandboxHandle } from "../../service/sandbox-transport";
+import {
+  SANDBOX_PROVIDER_PROFILES,
+  SandboxProviderError,
+  type SandboxStopped,
+  shellQuote,
+} from "@gitterm/agent-runtime/sandbox/types";
+import { inspectWorkspaceAgentExit } from "../../providers/sandbox-handles";
+import {
+  INSTABOX_MAC_LEASE_MESSAGE,
+  instaboxMacsAllowed,
+  isInstaboxMacProfile,
+  parseSandboxHandle,
+} from "../../service/sandbox-transport";
 import { WorkspaceLifecycleTRPCError } from "../../utils/workspace-lifecycle-error";
+import { ComputeAccountTRPCError } from "../../utils/compute-account-error";
+import {
+  canUseGittermCreditsFor,
+  noGittermCredits,
+  resolveComputeAccountPayer,
+  translateComputeAccountError,
+  userComputeAccounts,
+  type ComputeAccountView,
+} from "../../service/compute-accounts";
+import {
+  isOAuthSandboxProvider,
+  type OAuthSandboxProviderKey,
+} from "@gitterm/schema/provider-registry";
 import {
   findProjectSnapshot,
   projectSnapshotProvider,
@@ -153,6 +185,12 @@ import { finalizeWorkspaceAgentRuns } from "../../service/agent-run";
 import { workspaceModelsSchema } from "@gitterm/schema/workspace-models";
 import { getModelProviderDefinition } from "@gitterm/schema/model-providers";
 import { getPortVisibility, portVisibilitySchema } from "@gitterm/schema/workspace-ports";
+import {
+  WORKSPACE_NAME_MAX,
+  formatAgentActivity,
+  repositoryName,
+  sanitizeWorkspaceName,
+} from "@gitterm/schema/sandbox-name";
 import { getWorkspaceModelAccess } from "../../service/workspace-model-access";
 import {
   maskWorkspaceEnvironment,
@@ -176,8 +214,12 @@ import {
   processWorkspaceTermination,
 } from "../../service/workspace-termination";
 import {
+  assertUnderRunningLimit,
   reserveWorkspace,
+  runningLimit,
+  SANDBOX_AGENT_KEY,
   settleWorkspaceProvisioning,
+  startWithinLimit,
 } from "../../service/workspace-provisioning";
 
 async function completeWorkspaceRestart(
@@ -197,6 +239,7 @@ async function completeWorkspaceRestart(
       pausedAt: null,
       lastActiveAt: now,
       updatedAt: now,
+      ...(status === "running" ? { stopReason: null, stopReasonDetail: null } : {}),
       ...(result?.upstreamUrl ? { upstreamUrl: result.upstreamUrl } : {}),
       ...(result?.accessCredential
         ? { serverPassword: encryptWorkspacePassword(result.accessCredential, record) }
@@ -208,7 +251,7 @@ async function completeWorkspaceRestart(
       if (result?.upstreamAccess) {
         await upsertWorkspaceRouteAccess(record.id, null, result.upstreamAccess.headers, tx);
       }
-      await createUsageSession(record.id, record.userId, tx);
+      await ensureOpenUsageSession(record.id, record.userId, undefined, tx);
     },
     recovering,
   );
@@ -243,8 +286,16 @@ function readWorkspaceEnvironmentRow(row: {
   return openWorkspaceEnvironment(row.environmentVariables, row);
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
+/**
+ * Whether a create that started from a project snapshot may work without it. The repository, the
+ * caller's own setup command and the user's compute account fail the same way on a fresh machine.
+ */
+function mayStartFresh(error: unknown): boolean {
+  if (error instanceof BeforeAgentSetupError || error instanceof TRPCError) return false;
+  if (error instanceof WorkspaceProvisionError) return error.code !== "BAD_REQUEST";
+  if (error instanceof SandboxProviderError)
+    return !["billing", "auth", "scope"].includes(error.code);
+  return true;
 }
 
 async function relaunchWorkspaceSetup(
@@ -259,7 +310,11 @@ async function relaunchWorkspaceSetup(
     where: eq(workspaceSetup.workspaceId, record.id),
   });
   if (!setup || setup.status === "succeeded" || setup.status === "failed") return;
-  const directory = resolveProjectDirectory(record.repositoryUrl, providerKey);
+  const directory = resolveProjectDirectory(
+    record.repositoryUrl,
+    providerKey,
+    record.externalInstanceId,
+  );
   const options = coldBoot
     ? {
         env: {
@@ -309,6 +364,57 @@ const RESERVED_SUBDOMAINS = [
   "support",
 ];
 
+/**
+ * A token for the workspace's repository only; without one it still starts, minus git access.
+ * Asking for it also shows whether the installation still exists, so nothing checks that first.
+ */
+async function issueRepositoryToken(
+  github: GitHubAppService,
+  userId: string,
+  installationId: string,
+  repository: string,
+) {
+  try {
+    const token = await github.getUserToServerToken(installationId, [repository]);
+    return { installed: true, token };
+  } catch (error) {
+    console.error("Failed to generate GitHub App token:", error);
+    // Confirmed before the user's connection is removed.
+    const installed =
+      !(error instanceof GitHubInstallationNotFoundError) ||
+      (await github.verifyAndCleanupInstallation(userId, installationId).catch(() => true));
+    return { installed, token: null };
+  }
+}
+
+/**
+ * Starts work that is awaited further down, alongside what comes before it. A create refused in
+ * between must not leave a rejection unhandled.
+ */
+function startEarly<T>(work: PromiseLike<T>): Promise<T> {
+  const started = Promise.resolve(work);
+  started.catch(() => {});
+  return started;
+}
+
+/** A free subdomain, e.g. abc12345. */
+async function generateSubdomain(): Promise<string> {
+  for (let attempts = 0; attempts <= 10; attempts++) {
+    const subdomain = randomUUID().split("-")[0]!;
+    if (isSubdomainReserved(subdomain)) continue;
+    const taken = await db
+      .select({ id: workspace.id })
+      .from(workspace)
+      .where(eq(workspace.subdomain, subdomain))
+      .limit(1);
+    if (!taken.length) return subdomain;
+  }
+  throw new TRPCError({
+    code: "INTERNAL_SERVER_ERROR",
+    message: "Failed to generate unique subdomain",
+  });
+}
+
 function isSubdomainReserved(subdomain: string): boolean {
   return RESERVED_SUBDOMAINS.includes(subdomain.toLowerCase());
 }
@@ -351,6 +457,21 @@ export function resolveRepositoryProvisioningAuth(
 }
 
 const MAX_WORKSPACE_METADATA_KEYS = 20;
+/** A display name, cleaned for storage; rejected when nothing printable is left. */
+export const workspaceNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(WORKSPACE_NAME_MAX)
+  .transform((value, ctx) => {
+    try {
+      return sanitizeWorkspaceName(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Name is empty" });
+      return z.NEVER;
+    }
+  });
+
 export const workspaceMetadataSchema = z
   .record(
     z
@@ -366,7 +487,12 @@ export const workspaceMetadataSchema = z
   );
 
 const workspaceCreateBaseSchema = z.strictObject({
+  /** Locks the name, as `rename` does. Without one, `activity` or the repository names it. */
   name: z.string().optional(),
+  /** What an agent works on, e.g. a moved session's title; agents may rename it later. */
+  activity: z.string().trim().min(1).max(200).optional(),
+  /** Run Boat or InstaBox on GitTerm credits even when the user connected their own account. */
+  useGittermCredits: z.literal(true).optional(),
   idempotencyKey: z.string().trim().min(1).max(255).optional(),
   /** Caller-owned tags, returned on the workspace and filterable in listWorkspaces. */
   metadata: workspaceMetadataSchema.optional(),
@@ -417,6 +543,11 @@ const workspaceCreateBaseSchema = z.strictObject({
    * Personal connections are row ids; shared ones are `<integration>:shared`, e.g. `github:shared`.
    */
   connections: z.array(z.string().min(1)).max(32).optional(),
+  /**
+   * Also attach the connections you marked as defaults (default true). The GitHub connection
+   * covering `repo` is attached either way when `connections` names none.
+   */
+  defaultConnections: z.boolean().optional(),
   repositoryCredentials: repositoryCredentialsSchema.optional(),
   workspaceProfile: z.enum(WORKSPACE_PROFILES).default("standard").optional(),
   /** Keep the workspace running while idle. Spending limits still apply. */
@@ -425,6 +556,9 @@ const workspaceCreateBaseSchema = z.strictObject({
    * Start from the snapshot the caller kept of an earlier workspace for this repository
    * (see `deleteWorkspace` with `saveSnapshot`), when one fits: same provider, image and
    * machine size. Without a fitting one the workspace is created fresh, as usual.
+   * On by default, except for bots; `false` always starts fresh. By default a snapshot that no
+   * longer starts is replaced by a fresh start; with `true` the create fails with
+   * PROJECT_SNAPSHOT_FAILED, for the caller to decide.
    */
   useProjectSnapshot: z.boolean().optional(),
   /** Per-provider selection: inline apiKey, dashboard credential by label, or dashboard default. */
@@ -506,17 +640,113 @@ const enabledMachineProfiles = {
   orderBy: [asc(machineProfile.vcpus), asc(machineProfile.memoryGb), asc(machineProfile.name)],
 };
 
+/**
+ * How to record a stop the provider made on its own. A crash or OOM closes usage as an error;
+ * anything else (an expiry, a timeout) as the provider's doing.
+ */
+export function providerStopRecord(stopped: SandboxStopped | undefined): {
+  stopSource: SessionStopSource;
+  stopReason: SandboxStopped["reason"] | null;
+  stopReasonDetail: string | null;
+} {
+  return {
+    stopSource:
+      stopped?.reason === "oom" || stopped?.reason === "error" ? "error" : "provider_auto",
+    stopReason: stopped?.reason ?? null,
+    stopReasonDetail: stopped?.detail ?? null,
+  };
+}
+
+/** Whether a pause keeps the workspace's files: a persistent volume or a stateful provider pause. */
+function keepsFilesWhenPaused(record: {
+  persistent: boolean;
+  cloudProvider: { providerKey: string } | null;
+}): boolean {
+  const key = record.cloudProvider?.providerKey;
+  return (
+    record.persistent ||
+    (key !== undefined &&
+      Object.hasOwn(SANDBOX_PROVIDER_PROFILES, key) &&
+      SANDBOX_PROVIDER_PROFILES[key as keyof typeof SANDBOX_PROVIDER_PROFILES].capabilities
+        .pause === "stateful")
+  );
+}
+
+/**
+ * Whether the viewer may run `workload` on a provider: implemented here, able to run that
+ * workload, and allowed by their plan. Local runs workspaces on the user's own machine, outside
+ * billing, and never sandboxes.
+ */
+export function canRunOnProvider(
+  entitlements: Entitlements,
+  providerKey: string | null | undefined,
+  workload: ProviderWorkload,
+): boolean {
+  const key = (providerKey ?? "local").toLowerCase();
+  if (key === "local") return workload === "workspace";
+  return (
+    isProviderImplemented(key) &&
+    supportsWorkload(key, workload) &&
+    canUseProvider(entitlements, key)
+  );
+}
+
+/** The user's saved default, else the deployment's preferred provider, else the first one. */
+/**
+ * Whether a workspace may run on a provider: the user's own compute account there bills them
+ * directly, so their plan doesn't limit it; one only users' own accounts run on needs one.
+ */
+export function canRunWorkspaceOn(
+  entitlements: Entitlements,
+  accounts: Map<string, { account: ComputeAccountView | null; hidden: boolean }>,
+  providerKey: string,
+): boolean {
+  const own = accounts.get(providerKey);
+  if (own?.hidden) return false;
+  // One needing a new sign-in stays eligible, so a create says to reconnect it.
+  return own?.account
+    ? isProviderImplemented(providerKey) && supportsWorkload(providerKey, "workspace")
+    : canRunOnProvider(entitlements, providerKey, "workspace");
+}
+
+export function pickDefaultProvider<T extends { id: string; preferredDefault: boolean }>(
+  eligible: T[],
+  savedProviderId: string | null | undefined,
+): T | undefined {
+  return (
+    eligible.find((provider) => provider.id === savedProviderId) ??
+    eligible.find((provider) => provider.preferredDefault) ??
+    eligible[0]
+  );
+}
+
 async function resolveWorkspaceCreateIntent(
   rawInput: z.infer<typeof workspaceCreateSchema>,
   userId: string,
   entitlements: Entitlements,
-): Promise<ResolvedWorkspaceCreateInput> {
-  if ("agentTypeId" in rawInput) return rawInput;
+  savedProviderId: string | null | undefined,
+): Promise<{
+  input: ResolvedWorkspaceCreateInput;
+  /** Rows already read here, with the provider's enabled machine profiles. */
+  provider?: CloudProviderType & { machineProfiles: MachineProfileType[] };
+  agent?: typeof agentType.$inferSelect;
+}> {
+  if ("agentTypeId" in rawInput) return { input: rawInput };
 
   const requestedAgent = rawInput.agent ?? "opencode";
-  const selectedAgent = await db.query.agentType.findFirst({
-    where: and(eq(agentType.key, requestedAgent), eq(agentType.isEnabled, true)),
-  });
+  const [selectedAgent, providerRows] = await Promise.all([
+    db.query.agentType.findFirst({
+      where: and(eq(agentType.key, requestedAgent), eq(agentType.isEnabled, true)),
+    }),
+    db.query.cloudProvider.findMany({
+      where: eq(cloudProvider.isEnabled, true),
+      with: {
+        regions: { where: eq(region.isEnabled, true), orderBy: [asc(region.name)] },
+        machineProfiles: enabledMachineProfiles,
+      },
+      orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
+    }),
+  ]);
   if (!selectedAgent) {
     throw new TRPCError({
       code: "NOT_FOUND",
@@ -525,19 +755,12 @@ async function resolveWorkspaceCreateIntent(
   }
 
   const providerSelection = rawInput.provider;
-  const providerRows = await db.query.cloudProvider.findMany({
-    where: eq(cloudProvider.isEnabled, true),
-    with: {
-      regions: { where: eq(region.isEnabled, true), orderBy: [asc(region.name)] },
-      machineProfiles: enabledMachineProfiles,
-    },
-    orderBy: [desc(cloudProvider.preferredDefault), asc(cloudProvider.name)],
-  });
-  const eligibleProviders = providerRows.filter(
-    (candidate) =>
-      canUseProvider(entitlements, candidate.providerKey) &&
-      (candidate.providerKey.toLowerCase() === "local" ||
-        isProviderImplemented(candidate.providerKey)),
+  // The user's own compute account bills them directly, so their plan doesn't limit it.
+  const accounts = rawInput.useGittermCredits
+    ? new Map<string, { account: ComputeAccountView | null; hidden: boolean }>()
+    : await userComputeAccounts(userId, providerRows);
+  const eligibleProviders = providerRows.filter((candidate) =>
+    canRunWorkspaceOn(entitlements, accounts, candidate.providerKey),
   );
 
   let candidates = eligibleProviders;
@@ -557,14 +780,8 @@ async function resolveWorkspaceCreateIntent(
       if (regionMatches.length > 0) candidates = regionMatches;
     }
   } else {
-    const currentUser = await db.query.user.findFirst({ where: eq(user.id, userId) });
-    const savedDefault = eligibleProviders.find(
-      (candidate) => candidate.id === currentUser?.defaultCloudProviderId,
-    );
-    // The user's saved choice, else the deployment's preferred provider (boat by default).
-    const preferredDefault = eligibleProviders.find((candidate) => candidate.preferredDefault);
-    const effectiveDefault = savedDefault ?? preferredDefault;
-    candidates = effectiveDefault ? [effectiveDefault] : eligibleProviders;
+    const effectiveDefault = pickDefaultProvider(eligibleProviders, savedProviderId);
+    candidates = effectiveDefault ? [effectiveDefault] : [];
   }
 
   const selectedProvider = candidates[0];
@@ -582,13 +799,17 @@ async function resolveWorkspaceCreateIntent(
   }
 
   // Translate the requested machine; resolveMachineSelection enforces policy and plan.
-  const requestedMachine = providerSelection?.machine;
+  // It also picks the default, which can be smaller on some plans, when a name asks for that.
+  const requestedMachine =
+    providerSelection?.machine &&
+    !meansDefault(selectedProvider.machineProfiles, providerSelection.machine.key)
+      ? providerSelection.machine
+      : undefined;
   const selectedMachine =
     requestedMachine?.type === "profile"
-      ? selectedProvider.machineProfiles.find(
-          (candidate) =>
-            candidate.key === requestedMachine.key || candidate.id === requestedMachine.key,
-        )
+      ? (selectedProvider.machineProfiles.find(
+          (candidate) => candidate.id === requestedMachine.key,
+        ) ?? findMachine(selectedProvider.machineProfiles, requestedMachine.key))
       : undefined;
   if (requestedMachine?.type === "profile" && !selectedMachine) {
     throw new TRPCError({
@@ -599,45 +820,66 @@ async function resolveWorkspaceCreateIntent(
 
   const { agent: _agent, provider: _provider, ...workspaceInput } = rawInput;
   return {
-    ...workspaceInput,
-    agentTypeId: selectedAgent.id,
-    cloudProviderId: selectedProvider.id,
-    regionId: selectedRegion?.id,
-    machineProfileId: selectedMachine?.id,
-    awsAccessProfileId:
-      providerSelection?.type === "aws" ? providerSelection.accessProfile : undefined,
-    persistent: rawInput.persistent ?? selectedProvider.autoPersistent,
+    input: {
+      ...workspaceInput,
+      agentTypeId: selectedAgent.id,
+      cloudProviderId: selectedProvider.id,
+      regionId: selectedRegion?.id,
+      machineProfileId: selectedMachine?.id,
+      awsAccessProfileId:
+        providerSelection?.type === "aws" ? providerSelection.accessProfile : undefined,
+      persistent: rawInput.persistent ?? selectedProvider.autoPersistent,
+    },
+    provider: selectedProvider,
+    agent: selectedAgent,
   };
+}
+
+const WINDOWS_WORKSPACE_MESSAGE =
+  "Windows machines run sandboxes only right now. Choose another machine.";
+
+/**
+ * Why a profile can't run a workspace, or null. InstaBox and managed Gitterm Compute Windows
+ * machines run sandboxes only (Daytona has native Windows workspace provisioning), and an
+ * InstaBox Mac needs the admin to have accepted the 24-hour minimum lease.
+ */
+export function workspaceProfileBlock(
+  providerKey: string | null,
+  profile: Pick<MachineProfileType, "providerOptions">,
+  instaboxMacs: boolean,
+): string | null {
+  if (
+    (providerKey === "instabox" || providerKey === "gitterm") &&
+    machineSpecs(profile).os === "windows"
+  )
+    return WINDOWS_WORKSPACE_MESSAGE;
+  if (isInstaboxMacProfile(providerKey, profile) && !instaboxMacs)
+    return INSTABOX_MAC_LEASE_MESSAGE;
+  return null;
 }
 
 /**
  * The sizes the admin's policy offers on a provider, flagged with whether the
  * viewer's plan may use them, so locked sizes can be shown as upgrades.
  */
-function describeMachineProfiles(
-  provider: Pick<CloudProviderType, "machineSelectionPolicy"> & {
+export function describeMachineProfiles(
+  provider: Pick<CloudProviderType, "machineSelectionPolicy" | "providerKey"> & {
     machineProfiles: MachineProfileType[];
   },
   entitlements: Entitlements,
   /** Hourly price per profile id in millionths of a dollar; null without billing. */
   prices: Map<string, number> | null,
+  instaboxMacs: boolean,
 ) {
-  const mode = provider.machineSelectionPolicy.mode;
-  // With billing on, a size without a price can't start, so it isn't offered.
-  const profiles = provider.machineProfiles.filter((profile) => !prices || prices.has(profile.id));
-  const selectable = getSelectableMachineProfiles(profiles, mode, entitlements.machineAccess);
-  const defaultProfile = getDefaultMachineProfile(selectable);
-  return getSelectableMachineProfiles(profiles, mode, "any").map((profile) => ({
-    id: profile.id,
-    key: profile.key,
-    name: profile.name,
-    description: profile.description,
-    vcpus: profile.vcpus,
-    memoryGb: profile.memoryGb,
-    priceMicrosPerHour: prices?.get(profile.id) ?? null,
-    isDefault: profile === defaultProfile,
-    available: selectable.includes(profile),
-  }));
+  return describeMachines(
+    provider.machineProfiles.filter(
+      (p) =>
+        !p.providerOptions.gpu && !workspaceProfileBlock(provider.providerKey, p, instaboxMacs),
+    ),
+    provider.machineSelectionPolicy.mode,
+    entitlements.machineAccess,
+    prices,
+  );
 }
 
 /**
@@ -645,23 +887,49 @@ function describeMachineProfiles(
  * user's plan both apply here, whichever path (dashboard, SDK, bot) created it.
  */
 async function resolveMachineSelection(
-  provider: CloudProviderType,
+  provider: CloudProviderType & { machineProfiles?: MachineProfileType[] },
   entitlements: Entitlements,
   requested: { machineProfileId?: string },
+  /** On the user's own compute account: any size, and Macs whose lease they accept by choosing. */
+  userAccount = false,
 ): Promise<MachineProfileType | undefined> {
   const mode = provider.machineSelectionPolicy.mode;
-  const access = entitlements.machineAccess;
+  const access = userAccount ? "any" : entitlements.machineAccess;
 
-  const profiles = await db.query.machineProfile.findMany({
-    ...enabledMachineProfiles,
-    where: and(enabledMachineProfiles.where, eq(machineProfile.cloudProviderId, provider.id)),
-  });
-  const selectable = getSelectableMachineProfiles(profiles, mode, access);
+  const profiles =
+    provider.machineProfiles ??
+    (await db.query.machineProfile.findMany({
+      ...enabledMachineProfiles,
+      where: and(enabledMachineProfiles.where, eq(machineProfile.cloudProviderId, provider.id)),
+    }));
+  const instaboxMacs =
+    provider.providerKey === "instabox" && (userAccount || (await instaboxMacsAllowed()));
+  const requestedProfile = profiles.find((p) => p.id === requested.machineProfileId);
+  const blocked =
+    requestedProfile && workspaceProfileBlock(provider.providerKey, requestedProfile, instaboxMacs);
+  if (blocked) throw new TRPCError({ code: "BAD_REQUEST", message: blocked });
+  const selectable = getSelectableMachineProfiles(
+    profiles.filter((p) => !workspaceProfileBlock(provider.providerKey, p, instaboxMacs)),
+    mode,
+    access,
+  );
   if (!requested.machineProfileId) {
-    return getDefaultMachineProfile(selectable);
+    const selected = getDefaultMachineProfile(selectable);
+    if (profiles.length && !selected)
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "No default machine is available. Choose an eligible machine.",
+      });
+    return selected;
   }
 
   const profile = selectable.find((candidate) => candidate.id === requested.machineProfileId);
+  if (profile?.providerOptions.gpu)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This GPU is ephemeral. Choose a sandbox for GPU jobs or a persistent workspace machine.",
+    });
   if (profile) return profile;
   if (profiles.some((candidate) => candidate.id === requested.machineProfileId)) {
     throw new TRPCError({
@@ -688,7 +956,7 @@ async function getConfiguredDefaultRegionIdentifier(
   const providerConfig = await getProviderConfigService().getProviderConfigById(
     provider.providerConfigId,
   );
-  if (!providerConfig?.isEnabled) {
+  if (!providerConfig) {
     return undefined;
   }
 
@@ -729,14 +997,17 @@ async function startPausedWorkspace(
       message: "This workspace cannot restart from disk.",
     });
   }
-  const allowance = await (
-    await getBilling()
-  ).checkRunAllowance(record.userId, {
-    action,
-    workspaceId: record.id,
-    machineProfileId: record.machineProfileId,
-  });
-  if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+  const billing = await getBilling();
+  // On the user's own compute account they pay the provider, so GitTerm credits don't apply.
+  const userAccount = Boolean(record.providerConnectionId);
+  if (!userAccount) {
+    const allowance = await billing.checkRunAllowance(record.userId, {
+      action,
+      workspaceId: record.id,
+      machineProfileId: record.machineProfileId,
+    });
+    if (!allowance.allowed) throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+  }
 
   const [provider] = await db
     .select()
@@ -754,13 +1025,29 @@ async function startPausedWorkspace(
   }
   const compute = await getProviderByCloudProviderId(provider.providerKey, provider.id);
   const claimLease = operationLease();
-  const [claimed] = await updateWorkspaceStatusAndInvalidate(
-    and(
-      eq(workspace.id, record.id),
-      eq(workspace.userId, record.userId),
-      eq(workspace.status, "paused"),
+  const imageRecord = await db.query.image.findFirst({
+    where: eq(image.id, record.imageId),
+    with: { agentType: true },
+  });
+  const isSandbox = imageRecord?.agentType.key === SANDBOX_AGENT_KEY;
+  // Paused ones don't count toward the running limit, so resuming one has to check it. Local
+  // workspaces and those on the user's own compute account use none of our compute.
+  const limit =
+    provider.providerKey === "local" || userAccount
+      ? { kind: "workspace" as const, max: null }
+      : runningLimit(
+          await billing.getEntitlements(record.userId),
+          isSandbox ? "sandbox" : "workspace",
+        );
+  const [claimed] = await startWithinLimit(record.userId, limit, () =>
+    updateWorkspaceStatusAndInvalidate(
+      and(
+        eq(workspace.id, record.id),
+        eq(workspace.userId, record.userId),
+        eq(workspace.status, "paused"),
+      ),
+      { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
     ),
-    { status: "pending", updatedAt: new Date(), operationLeaseUntil: claimLease },
   );
   if (!claimed) {
     const [current] = await db
@@ -797,15 +1084,19 @@ async function startPausedWorkspace(
       try {
         if (
           providerKey &&
-          ["e2b", "daytona", "vercel", "boat", "exedev", "blaxel", "boxd", "gitterm"].includes(
-            providerKey,
-          )
+          [
+            "e2b",
+            "daytona",
+            "vercel",
+            "boat",
+            "exedev",
+            "blaxel",
+            "boxd",
+            "instabox",
+            "gitterm",
+          ].includes(providerKey)
         ) {
-          const imageRecord = await db.query.image.findFirst({
-            where: eq(image.id, record.imageId),
-            with: { agentType: true },
-          });
-          if (mode || (imageRecord && imageRecord.agentType.key !== "sandbox")) {
+          if (mode || (imageRecord && !isSandbox)) {
             recovery = {
               mode,
               env: {
@@ -815,7 +1106,7 @@ async function startPausedWorkspace(
                 WORKSPACE_AUTH_TOKEN: workspaceJWT.generateToken(
                   record.id,
                   record.userId,
-                  ["workspace:read", "port:*"],
+                  ["workspace:read", "workspace:name", "workspace:sessions", "port:*"],
                   "workspace",
                   record.authVersion,
                 ),
@@ -903,6 +1194,13 @@ async function startPausedWorkspace(
         if (error instanceof SandboxProviderError && error.code === "disk_unavailable") {
           throw new WorkspaceLifecycleTRPCError("WORKSPACE_NON_RECOVERABLE", error.message);
         }
+        if (record.providerConnectionId && isOAuthSandboxProvider(provider.providerKey)) {
+          const translated = await translateComputeAccountError(error, {
+            provider: provider.providerKey,
+            canUseGittermCredits: false,
+          });
+          if (translated instanceof ComputeAccountTRPCError) throw translated;
+        }
         if (error instanceof TRPCError) throw error;
         if (action === "resume") {
           throw new TRPCError({
@@ -916,6 +1214,27 @@ async function startPausedWorkspace(
     },
     claimLease,
   );
+}
+
+const computeAccountColumns = {
+  columns: { providerKey: true, accountLabel: true, status: true },
+} as const;
+
+/** The user's own compute account a workspace runs on, or null for GitTerm's. */
+function presentComputeAccount(
+  connection: { providerKey: string; accountLabel: string | null; status: string } | null,
+): {
+  provider: OAuthSandboxProviderKey;
+  label: string | null;
+  status: ComputeAccountView["status"];
+} | null {
+  if (!connection || !isOAuthSandboxProvider(connection.providerKey)) return null;
+  return {
+    provider: connection.providerKey,
+    label: connection.accountLabel,
+    // A reconnect in progress keeps the grant it replaces.
+    status: connection.status === "needs_reauth" ? "needs_reauth" : "connected",
+  };
 }
 
 export const workspaceRouter = router({
@@ -1005,6 +1324,8 @@ export const workspaceRouter = router({
           cloudOnly: z.boolean().optional(),
           sandboxOnly: z.boolean().optional(),
           nonSandboxOnly: z.boolean().optional(),
+          /** Only providers that can run this, such as `workspace` for the workspace pickers. */
+          workload: z.enum(["workspace", "sandbox"]).optional(),
         })
         .optional(),
     )
@@ -1048,17 +1369,28 @@ export const workspaceRouter = router({
             providers.flatMap((provider) => provider.machineProfiles.map((profile) => profile.id)),
           ),
         ]);
-        const planVisibleProviders = providers.filter((provider) => {
-          const providerKey = (provider.providerKey ?? "local").toLowerCase();
-          return (
-            (providerKey === "local" || isProviderImplemented(providerKey)) &&
-            (providerKey === "local" || canUseProvider(entitlements, providerKey))
+        const instaboxMacs = providers.some((provider) => provider.providerKey === "instabox")
+          ? await instaboxMacsAllowed()
+          : false;
+        const accounts = await userComputeAccounts(ctx.session.user.id, providers);
+        const workloadsOf = (providerKey: string | null): ProviderWorkload[] =>
+          (["workspace", "sandbox"] as const).filter((workload) =>
+            // The user's own account bills them directly, so their plan doesn't limit it.
+            accounts.get(providerKey ?? "")?.account
+              ? isProviderImplemented(providerKey!) && supportsWorkload(providerKey!, workload)
+              : canRunOnProvider(entitlements, providerKey, workload),
           );
+        const planVisibleProviders = providers.filter((provider) => {
+          // Not hosted by GitTerm and not connected: the user connects it in Compute settings.
+          if (accounts.get(provider.providerKey)?.hidden) return false;
+          const workloads = workloadsOf(provider.providerKey);
+          return input?.workload ? workloads.includes(input.workload) : workloads.length > 0;
         });
 
         const providersWithEditorSupport = await Promise.all(
           planVisibleProviders.map(async (provider) => {
             let regions = provider.regions;
+            const account = accounts.get(provider.providerKey)?.account ?? null;
 
             if (provider.providerKey === "aws") {
               // AWS providers are region-scoped (one cloud_provider row per region).
@@ -1100,13 +1432,30 @@ export const workspaceRouter = router({
                     )
                   : [],
               regions,
-              // Local compute isn't billed, so its sizes need no price.
-              machineProfiles: describeMachineProfiles(
-                provider,
-                entitlements,
-                billing.enabled && provider.providerKey !== "local" ? prices : null,
-              ),
+              // Only Gitterm's own sizes have prices; other providers' sizes, local compute
+              // and the user's own account need none.
+              // A connection needing a new sign-in shows GitTerm's sizes: that is where it can run.
+              machineProfiles:
+                account?.status === "connected"
+                  ? describeMachineProfiles(
+                      provider,
+                      { ...entitlements, machineAccess: "any" },
+                      null,
+                      // Choosing a Mac on their own account accepts its 24-hour lease.
+                      true,
+                    )
+                  : describeMachineProfiles(
+                      provider,
+                      entitlements,
+                      billing.enabled && provider.providerKey === COMPUTE_PROVIDER_KEY
+                        ? prices
+                        : null,
+                      instaboxMacs,
+                    ),
               sshAccessSupport: normalizeProvidersshAccessSupport(provider.sshAccessSupport),
+              workloads: workloadsOf(provider.providerKey),
+              /** The user's own compute account on this provider, when connected. */
+              account,
             };
           }),
         );
@@ -1157,20 +1506,20 @@ export const workspaceRouter = router({
         )?.tier3NetworkAccess === true
       : true;
 
-    const eligibleDefaultProviders = providers.filter((provider) => {
-      const parsedKey = providerKeySchema.safeParse(provider.providerKey);
-      return (
-        parsedKey.success &&
-        isProviderImplemented(parsedKey.data) &&
-        canUseProvider(entitlements, parsedKey.data)
-      );
-    });
-    const effectiveDefaultProvider =
-      eligibleDefaultProviders.find(
-        (provider) => provider.id === currentUser?.defaultCloudProviderId,
-      ) ??
-      eligibleDefaultProviders.find((provider) => provider.preferredDefault) ??
-      eligibleDefaultProviders[0];
+    const instaboxMacs = providers.some((provider) => provider.providerKey === "instabox")
+      ? await instaboxMacsAllowed()
+      : false;
+
+    const accounts = await userComputeAccounts(ctx.session.user.id, providers);
+    // The catalog lists cloud providers only: local has no provider key. The user's own compute
+    // account bills them directly, so their plan doesn't limit it.
+    const catalogEligible = (providerKey: string) =>
+      providerKeySchema.safeParse(providerKey).success &&
+      canRunWorkspaceOn(entitlements, accounts, providerKey);
+    const effectiveDefaultProvider = pickDefaultProvider(
+      providers.filter((provider) => catalogEligible(provider.providerKey)),
+      currentUser?.defaultCloudProviderId,
+    );
 
     const awsProfiles = new Map(
       await Promise.all(
@@ -1196,12 +1545,7 @@ export const workspaceRouter = router({
     );
     const catalogProviders = providers.flatMap((provider) => {
       const parsedKey = providerKeySchema.safeParse(provider.providerKey);
-      if (
-        !parsedKey.success ||
-        !isProviderImplemented(parsedKey.data) ||
-        !canUseProvider(entitlements, parsedKey.data)
-      )
-        return [];
+      if (!parsedKey.success || !catalogEligible(parsedKey.data)) return [];
 
       const agentKeys = agents
         .filter((agent) =>
@@ -1242,7 +1586,20 @@ export const workspaceRouter = router({
             location: providerRegion.location,
           })),
           location: provider.location,
-          machines: describeMachineProfiles(provider, entitlements, billing.enabled ? prices : null)
+          machines: (accounts.get(provider.providerKey)?.account?.status === "connected"
+            ? describeMachineProfiles(
+                provider,
+                { ...entitlements, machineAccess: "any" },
+                null,
+                true,
+              )
+            : describeMachineProfiles(
+                provider,
+                entitlements,
+                billing.enabled && provider.providerKey === COMPUTE_PROVIDER_KEY ? prices : null,
+                instaboxMacs,
+              )
+          )
             .filter((profile) => profile.available)
             .map(({ available: _available, ...profile }) => profile),
           agentKeys,
@@ -1333,6 +1690,7 @@ export const workspaceRouter = router({
               },
             },
             cloudProvider: true,
+            providerConnection: computeAccountColumns,
           },
           orderBy: (workspaceTable, { desc: descending }) =>
             status === "terminated"
@@ -1344,10 +1702,12 @@ export const workspaceRouter = router({
 
         return {
           success: true,
-          workspaces: workspaces.map((record) => ({
+          workspaces: workspaces.map(({ providerConnection, ...record }) => ({
             ...record,
             serverPassword: null,
             hasAccessCredential: Boolean(record.serverPassword),
+            keepsFilesWhenPaused: keepsFilesWhenPaused(record),
+            computeAccount: presentComputeAccount(providerConnection),
           })),
           pagination: {
             total,
@@ -1386,6 +1746,7 @@ export const workspaceRouter = router({
                 agentType: true,
               },
             },
+            providerConnection: computeAccountColumns,
           },
         });
 
@@ -1396,12 +1757,14 @@ export const workspaceRouter = router({
           });
         }
 
+        const { providerConnection, ...record } = workspaceRecord;
         return {
           success: true,
           workspace: {
-            ...workspaceRecord,
+            ...record,
             serverPassword: null,
-            hasAccessCredential: Boolean(workspaceRecord.serverPassword),
+            hasAccessCredential: Boolean(record.serverPassword),
+            computeAccount: presentComputeAccount(providerConnection),
           },
         };
       } catch (error) {
@@ -1966,35 +2329,6 @@ export const workspaceRouter = router({
   // Metering & Quota Endpoints
   // ============================================================================
 
-  // Get daily usage for the authenticated user
-  getDailyUsage: protectedProcedure.query(async ({ ctx }) => {
-    const userId = ctx.session.user.id;
-
-    if (!userId) {
-      throw new TRPCError({
-        code: "UNAUTHORIZED",
-        message: "User not authenticated",
-      });
-    }
-
-    try {
-      const account = await (await getBilling()).getAccount(userId);
-      const { used, limit } = account?.dailyMinutes ?? { used: 0, limit: null };
-      return {
-        success: true,
-        minutesUsed: used,
-        minutesRemaining: limit === null ? null : Math.max(0, limit - used),
-        dailyLimit: limit,
-      };
-    } catch (error) {
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Failed to fetch daily usage",
-        cause: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
-  }),
-
   /**
    * Runtime from usage sessions: minutes per UTC day for the window, and totals per
    * workspace. An open session counts up to now only while its workspace is live;
@@ -2106,9 +2440,27 @@ export const workspaceRouter = router({
         });
       }
 
+      const logTimings = (outcome: "success" | "failure", provider: string) =>
+        workspaceCreateLogger.log(
+          `create-workspace outcome=${outcome} provider=${provider} steps=${JSON.stringify(workspaceCreateLogger.getTimings().steps)}`,
+        );
+
       const billing = await getBilling();
-      const entitlements = await billing.getEntitlements(userId);
-      const input = await resolveWorkspaceCreateIntent(rawInput, userId, entitlements);
+      const [entitlements, [fetchedUser]] = await workspaceCreateLogger.step("load-account", () =>
+        Promise.all([
+          billing.getEntitlements(userId),
+          db.select().from(user).where(eq(user.id, userId)),
+        ]),
+      );
+      const intent = await workspaceCreateLogger.step("resolve-intent", () =>
+        resolveWorkspaceCreateIntent(
+          rawInput,
+          userId,
+          entitlements,
+          fetchedUser?.defaultCloudProviderId,
+        ),
+      );
+      const { input } = intent;
 
       if (input.repositoryCredentials && !input.repo) {
         throw new TRPCError({
@@ -2132,8 +2484,6 @@ export const workspaceRouter = router({
         input.idempotencyKey && ctx.botIdentity
           ? `bot:${ctx.botIdentity.id}:${input.idempotencyKey}`
           : input.idempotencyKey;
-
-      const [fetchedUser] = await db.select().from(user).where(eq(user.id, userId));
 
       if (!fetchedUser) {
         throw new TRPCError({
@@ -2178,17 +2528,37 @@ export const workspaceRouter = router({
 
       // An idempotent retry returns the existing workspace even if a connection has since been
       // removed or disabled. Only new workspaces need their connections resolved.
-      const attached = await resolveWorkspaceConnections(userId, input.connections ?? [], {
-        repo: input.repo,
-      });
+      // A bot attaches only what its saved policy allows, so nothing is added for it.
+      const providerLookup = startEarly(
+        intent.provider
+          ? Promise.resolve(intent.provider)
+          : db
+              .select()
+              .from(cloudProvider)
+              .where(eq(cloudProvider.id, input.cloudProviderId))
+              .then(([row]) => row),
+      );
+      const attached = await workspaceCreateLogger.step("resolve-connections", () =>
+        resolveWorkspaceConnections(userId, input.connections ?? [], {
+          repo: input.repo,
+          automatic: ctx.botIdentity
+            ? undefined
+            : {
+                defaults: input.defaultConnections !== false,
+                github: Boolean(input.repo) && !input.repositoryCredentials,
+              },
+        }),
+      );
       workspaceCreateLogger.addSecrets(
         attached.mcp.flatMap((connection) => Object.values(connection.headers)),
       );
-      const gitIntegrationId =
-        attached.github?.kind === "personal" ? attached.github.gitIntegration.id : undefined;
+      const selectedGitIntegration =
+        attached.github?.kind === "personal" ? attached.github.gitIntegration : undefined;
+      const gitIntegrationId = selectedGitIntegration?.id;
       const sharedGitConnectionId =
         attached.github?.kind === "shared" ? attached.github.connectionId : null;
-      const googleCloudIntegrationId = attached.google?.connectionId;
+      const selectedGoogleCloudIntegration = attached.google?.integration;
+      const googleCloudIntegrationId = selectedGoogleCloudIntegration?.id;
 
       // Validate that the provided repo is publicly clonable using `git ls-remote`
       if (input.repo) {
@@ -2205,16 +2575,17 @@ export const workspaceRouter = router({
 
       let selectedProviderName = "unknown provider";
       let selectedProviderKey = "unknown";
+      // The user's own Boat or InstaBox account the workspace runs on; null for GitTerm's.
+      let providerConnectionId: string | null = null;
+      // Whether a create the user's account refused could run on GitTerm credits instead.
+      let canUseGittermCredits: () => Promise<boolean> = noGittermCredits;
       let workspaceReservedBeforeProvision = false;
       let provisionStartedAt = 0;
-      // Set once a machine is being started from a project snapshot.
+      // Set once a machine is being started from a project snapshot the caller asked for.
       let startingFromSnapshot = false;
       try {
         // Get cloud provider info first to determine if local
-        const [cloudProviderRecord] = await db
-          .select()
-          .from(cloudProvider)
-          .where(eq(cloudProvider.id, input.cloudProviderId));
+        const cloudProviderRecord = await providerLookup;
 
         if (!cloudProviderRecord) {
           throw new TRPCError({
@@ -2237,31 +2608,74 @@ export const workspaceRouter = router({
         let selectedProviderConfig: DecryptedProviderConfig | null = null;
 
         const providerKey = (cloudProviderRecord.providerKey ?? "local").toLowerCase();
-        if (providerKey !== "local" && !isProviderImplemented(providerKey)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Selected cloud provider is no longer supported",
+        const providerConfigLookup =
+          providerKey !== "local" && cloudProviderRecord.providerConfigId
+            ? startEarly(
+                providerConfigService.getProviderConfigById(cloudProviderRecord.providerConfigId),
+              )
+            : undefined;
+        if (isOAuthSandboxProvider(providerKey)) {
+          canUseGittermCredits = async () =>
+            canUseGittermCreditsFor({
+              userId,
+              provider: providerKey,
+              kind: "workspace",
+              entitlements,
+              // The plan's own machine rules, as a create on GitTerm credits would apply them.
+              machineAllowed:
+                canRunOnProvider(entitlements, providerKey, "workspace") &&
+                (await resolveMachineSelection(cloudProviderRecord, entitlements, input).then(
+                  () => true,
+                  () => false,
+                )),
+              machineProfileId: input.machineProfileId,
+            });
+          providerConnectionId = await resolveComputeAccountPayer({
+            userId,
+            providerKey,
+            useGittermCredits: input.useGittermCredits,
+            canUseGittermCredits,
           });
+        }
+        // The user's own compute account bills them directly: no plan, credit or running limit.
+        const userAccount = providerConnectionId !== null;
+        if (
+          userAccount
+            ? !isProviderImplemented(providerKey) || !supportsWorkload(providerKey, "workspace")
+            : !canRunOnProvider(entitlements, providerKey, "workspace")
+        ) {
+          throw new TRPCError(
+            !isProviderImplemented(providerKey)
+              ? { code: "BAD_REQUEST", message: "Selected cloud provider is no longer supported" }
+              : !supportsWorkload(providerKey, "workspace")
+                ? {
+                    code: "BAD_REQUEST",
+                    message: `${cloudProviderRecord.name} runs sandboxes only, not workspaces. Choose another provider.`,
+                  }
+                : {
+                    code: "FORBIDDEN",
+                    message: "Your plan can't use this provider. Upgrade to use it.",
+                  },
+          );
         }
         const selectedMachineProfile = await resolveMachineSelection(
           cloudProviderRecord,
           entitlements,
           input,
+          userAccount,
         );
 
         if (providerKey !== "local") {
-          if (!cloudProviderRecord.providerConfigId) {
+          if (!providerConfigLookup) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Selected cloud provider is missing configuration",
             });
           }
 
-          selectedProviderConfig = await providerConfigService.getProviderConfigById(
-            cloudProviderRecord.providerConfigId,
-          );
+          selectedProviderConfig = await providerConfigLookup;
 
-          if (!selectedProviderConfig || !selectedProviderConfig.isEnabled) {
+          if (!selectedProviderConfig) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Selected cloud provider is not configured",
@@ -2293,18 +2707,11 @@ export const workspaceRouter = router({
         // Determine if this is a local workspace
         const isLocal = providerKey === "local";
 
-        if (input.alwaysOn && !isLocal && !entitlements.alwaysOn) {
+        // The user's own compute account bills an idle workspace, not GitTerm's plan.
+        if (input.alwaysOn && !isLocal && !userAccount && !entitlements.alwaysOn) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "Always-on workspaces require a paid plan.",
-          });
-        }
-
-        // Local workspaces don't consume managed compute, so they're exempt.
-        if (!isLocal && !canUseProvider(entitlements, providerKey)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Your plan can't use this provider. Upgrade to use it.",
+            message: "Keeping a workspace running while idle needs credits you bought.",
           });
         }
 
@@ -2332,43 +2739,70 @@ export const workspaceRouter = router({
           }
         }
 
-        // Check quota only for cloud workspaces (local doesn't use our resources)
-        if (!isLocal) {
-          const allowance = await billing.checkRunAllowance(userId, {
-            action: "create",
-            machineProfileId: selectedMachineProfile?.id,
-          });
-          if (!allowance.allowed) {
-            throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
+        // Saved settings the workspace is built from, none of which depend on the checks below.
+        // A bot never gets its owner's own ones.
+        const personal = !ctx.botIdentity && input.provisioningProfile !== "bot";
+        const catalogLookup = startEarly(
+          Promise.all([
+            db
+              .select()
+              .from(image)
+              .where(and(eq(image.agentTypeId, input.agentTypeId), eq(image.isEnabled, true)))
+              .orderBy(desc(image.updatedAt)),
+            intent.agent ??
+              db
+                .select()
+                .from(agentType)
+                .where(eq(agentType.id, input.agentTypeId))
+                .then(([row]) => row),
+            personal
+              ? db
+                  .select()
+                  .from(agentWorkspaceConfig)
+                  .where(eq(agentWorkspaceConfig.userId, userId))
+                  .orderBy(desc(agentWorkspaceConfig.updatedAt))
+              : [],
+            personal
+              ? db
+                  .select()
+                  .from(workspaceEnvironmentVariables)
+                  .where(
+                    and(
+                      eq(workspaceEnvironmentVariables.userId, userId),
+                      eq(workspaceEnvironmentVariables.agentTypeId, input.agentTypeId),
+                    ),
+                  )
+              : [],
+          ]),
+        );
+        const setupCommandsLookup = startEarly(
+          resolveWorkspaceSetupCommands({
+            cloudProviderId: input.cloudProviderId,
+            agentTypeId: input.agentTypeId,
+            requestedCommands: input.setup?.beforeAgent,
+          }),
+        );
+
+        // Local workspaces and the user's own account use none of our compute, so they have no
+        // running limit.
+        const workspaceLimit =
+          isLocal || userAccount ? undefined : runningLimit(entitlements, "workspace");
+        await workspaceCreateLogger.step("check-allowance", async () => {
+          const underLimit = workspaceLimit
+            ? startEarly(assertUnderRunningLimit(userId, workspaceLimit))
+            : undefined;
+          // Check quota only for cloud workspaces on GitTerm's account (local and the user's own
+          // compute account don't use our resources)
+          if (!isLocal && !userAccount) {
+            const allowance = await billing.checkRunAllowance(userId, {
+              action: "create",
+              machineProfileId: selectedMachineProfile?.id,
+            });
+            if (!allowance.allowed)
+              throw new TRPCError({ code: "FORBIDDEN", message: allowance.reason });
           }
-        }
-
-        const runningWorkspaces = await db
-          .select()
-          .from(workspace)
-          .where(
-            and(
-              eq(workspace.userId, userId),
-              or(
-                eq(workspace.status, "running"),
-                eq(workspace.status, "pending"),
-                eq(workspace.status, "paused"),
-              ),
-            ),
-          );
-
-        // Check workspace limit based on plan
-        const workspaceLimit = entitlements.maxWorkspaces;
-        if (workspaceLimit !== null && runningWorkspaces.length >= workspaceLimit) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              `You've reached your plan limit of ${workspaceLimit} workspaces.` +
-              (billing.enabled
-                ? " Delete some workspaces or upgrade for more."
-                : " Delete some workspaces to create new ones."),
-          });
-        }
+          await underLimit;
+        });
 
         // Get region info
         let regionRecord: typeof region.$inferSelect | undefined;
@@ -2479,17 +2913,12 @@ export const workspaceRouter = router({
           }
         }
 
-        // Get image for this agent type (take the first one)
-        const imageRecords = await db
-          .select()
-          .from(image)
-          .where(and(eq(image.agentTypeId, input.agentTypeId), eq(image.isEnabled, true)))
-          .orderBy(desc(image.updatedAt));
-
-        const [agentTypeRecord] = await db
-          .select()
-          .from(agentType)
-          .where(eq(agentType.id, input.agentTypeId));
+        const [
+          imageRecords,
+          agentTypeRecord,
+          agentConfigRows,
+          [userWorkspaceEnvironmentVariables],
+        ] = await workspaceCreateLogger.step("load-catalog", () => catalogLookup);
 
         if (!agentTypeRecord) {
           throw new TRPCError({
@@ -2529,69 +2958,48 @@ export const workspaceRouter = router({
           });
         }
 
-        const applicableKinds = configKindsForAgentType(
+        // A project snapshot holds the catalog image's agent and the machine's size, so it
+        // is only used for the same image and size; anything else starts fresh. It holds the
+        // user's own files, so a bot starts from one only when its caller asks.
+        const snapshotLookup =
+          (input.useProjectSnapshot ?? personal) &&
+          input.repo &&
+          !input.image &&
+          projectSnapshotProvider(providerKey)
+            ? startEarly(
+                findProjectSnapshot({
+                  userId,
+                  repositoryUrl: input.repo,
+                  cloudProviderId: input.cloudProviderId,
+                  providerConnectionId,
+                  imageId: imageRecord.id,
+                }),
+              )
+            : undefined;
+
+        const agentConfigs: AgentConfigByKind = {};
+        for (const kind of configKindsForAgentType(
           agentTypeRecord.name,
           agentTypeRecord.provisionerKey,
-        );
-        const agentConfigs: AgentConfigByKind = {};
-        if (applicableKinds.length > 0 && !ctx.botIdentity && input.provisioningProfile !== "bot") {
-          const rows = await db
-            .select()
-            .from(agentWorkspaceConfig)
-            .where(eq(agentWorkspaceConfig.userId, userId))
-            .orderBy(desc(agentWorkspaceConfig.updatedAt));
-
-          for (const kind of applicableKinds) {
-            const row = rows.find((r) => r.kind === kind);
-            if (row) {
-              agentConfigs[kind as AgentConfigKind] = row.config as Record<string, unknown>;
-            }
+        )) {
+          const row = agentConfigRows.find((r) => r.kind === kind);
+          if (row) {
+            agentConfigs[kind as AgentConfigKind] = row.config as Record<string, unknown>;
           }
         }
 
-        // Fetch user's workspace environment variables
-        const [userWorkspaceEnvironmentVariables] = await db
-          .select()
-          .from(workspaceEnvironmentVariables)
-          .where(
-            and(
-              eq(workspaceEnvironmentVariables.userId, userId),
-              eq(workspaceEnvironmentVariables.agentTypeId, input.agentTypeId),
-            ),
-          );
-        const savedWorkspaceEnvironment =
-          !ctx.botIdentity &&
-          input.provisioningProfile !== "bot" &&
-          userWorkspaceEnvironmentVariables
-            ? readWorkspaceEnvironmentRow(userWorkspaceEnvironmentVariables)
-            : undefined;
+        const savedWorkspaceEnvironment = userWorkspaceEnvironmentVariables
+          ? readWorkspaceEnvironmentRow(userWorkspaceEnvironmentVariables)
+          : undefined;
         if (savedWorkspaceEnvironment) {
           workspaceCreateLogger.addSecrets(Object.values(savedWorkspaceEnvironment));
         }
-        const selectedGoogleCloudIntegration = googleCloudIntegrationId
-          ? await db.query.googleCloudIntegration.findFirst({
-              where: and(
-                eq(googleCloudIntegration.id, googleCloudIntegrationId),
-                eq(googleCloudIntegration.userId, userId),
-                eq(googleCloudIntegration.active, true),
-              ),
-            })
-          : undefined;
         if (googleCloudIntegrationId && !(await integrationPolicy("google")).enabled) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Google Cloud integration is disabled",
           });
         }
-        if (googleCloudIntegrationId && !selectedGoogleCloudIntegration) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: "Google Cloud integration not found",
-          });
-        }
-
-        const [userRecord] = await db.select().from(user).where(eq(user.id, userId));
-        if (!userRecord) throw new TRPCError({ code: "UNAUTHORIZED", message: "User not found" });
 
         // Policy, ownership and PAT availability were validated by resolveWorkspaceConnections.
         if (attached.github && (input.repositoryCredentials || !input.repo)) {
@@ -2608,45 +3016,85 @@ export const workspaceRouter = router({
         let githubAppToken: string | undefined;
         let githubAppTokenExpiry: string | undefined;
         let githubInstallationId: string | undefined;
-        let selectedGitIntegration: typeof gitIntegration.$inferSelect | undefined;
 
-        if (gitIntegrationId && !input.repositoryCredentials) {
-          if (!(await integrationPolicy("github")).enabled) {
+        // One client, so its key is read once. Without credentials of the request's own, the App
+        // checks the repository.
+        const [githubPolicy, githubApp] = await Promise.all([
+          selectedGitIntegration ? integrationPolicy("github") : null,
+          input.repo &&
+          !input.repositoryCredentials &&
+          !selectedPat &&
+          (await isGitHubAppConfigured())
+            ? getGitHubAppService()
+            : null,
+        ]);
+        if (selectedGitIntegration) {
+          if (!githubPolicy?.enabled) {
             throw new TRPCError({
               code: "FORBIDDEN",
               message: "GitHub repository integration is disabled",
             });
           }
-          if (!(await isGitHubAppConfigured())) {
+          if (!githubApp) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "GitHub App is not configured for this deployment",
             });
           }
-          const [gitIntegrationRecord] = await db
-            .select()
-            .from(gitIntegration)
-            .where(and(eq(gitIntegration.id, gitIntegrationId), eq(gitIntegration.userId, userId)));
-
-          if (!gitIntegrationRecord) {
-            throw new TRPCError({
-              code: "NOT_FOUND",
-              message: "Git integration not found",
-            });
-          }
-
-          if (gitIntegrationRecord.provider !== "github") {
+          if (selectedGitIntegration.provider !== "github") {
             // TODO: Support other git providers
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Invalid git provider",
             });
           }
-          selectedGitIntegration = gitIntegrationRecord;
         }
 
+        // Our own row: asking for the token below shows whether GitHub still has the installation.
+        let installation =
+          selectedGitIntegration && githubApp
+            ? await githubApp.getUserInstallation(
+                userId,
+                selectedGitIntegration.providerInstallationId,
+                false,
+              )
+            : undefined;
+        const repoInfo = input.repo ? parseGitHubRepoUrl(input.repo) : null;
+        // The workspace's own token covers only its repository, so a URL that names none gets no
+        // token. It never leaves this request unless the repository check below passes.
+        const repositoryTokenRequest =
+          githubApp && installation && !installation.suspended && repoInfo
+            ? issueRepositoryToken(githubApp, userId, installation.installationId, repoInfo.repo)
+            : undefined;
+
+        // Independent of the repository, so all of it runs while GitHub answers.
+        const commitIdentityLookup = startEarly(
+          workspaceCreateLogger.step("resolve-commit-identity", () =>
+            getWorkspaceCommitIdentity(
+              fetchedUser,
+              repositoryTokenRequest?.then(({ token }) => token?.token),
+            ),
+          ),
+        );
+        const credentialsLookup = startEarly(
+          workspaceCreateLogger.step("fetch-model-credentials", () =>
+            resolveWorkspaceProviderCredentials({
+              userId,
+              models: input.models,
+            }),
+          ),
+        );
+        const subdomainLookup = input.subdomain ? undefined : startEarly(generateSubdomain());
+
+        const repositoryToken = await workspaceCreateLogger.step(
+          "issue-repository-token",
+          async () => (await repositoryTokenRequest) ?? null,
+        );
+        if (repositoryToken?.token) workspaceCreateLogger.addSecrets([repositoryToken.token.token]);
+        if (repositoryToken && !repositoryToken.installed) installation = null;
+
         if (input.repo) {
-          if (!input.repositoryCredentials && !selectedPat && !(await isGitHubAppConfigured())) {
+          if (!input.repositoryCredentials && !selectedPat && !githubApp) {
             const parsed = parseGitHubRepoUrl(input.repo);
             if (!parsed) {
               throw new TRPCError({
@@ -2655,37 +3103,17 @@ export const workspaceRouter = router({
               });
             }
           } else {
-            const userExistingGithubAppInstallation =
-              !selectedPat && !input.repositoryCredentials
-                ? (
-                    await db
-                      .select()
-                      .from(githubAppInstallation)
-                      .where(eq(githubAppInstallation.userId, userId))
-                      .limit(1)
-                  )[0]
-                : null;
-
-            const options = selectedGitIntegration
-              ? { userId: userId, gitIntegrationId: selectedGitIntegration.id }
-              : undefined;
-
-            const repoValidation =
-              input.repositoryCredentials || selectedPat
-                ? await checkGitHubRepositoryWithToken(
-                    input.repo,
-                    input.repositoryCredentials?.token ?? selectedPat!,
-                    input.branch,
-                    resolvedBaseCommit ?? undefined,
-                  )
-                : await (
-                    await getGitHubAppService()
-                  ).checkIfValidRepository(
-                    input.repo,
-                    options,
-                    input.branch,
-                    resolvedBaseCommit ?? undefined,
-                  );
+            const { repo: repository, branch } = input;
+            const commit = resolvedBaseCommit ?? undefined;
+            const checkToken =
+              input.repositoryCredentials?.token ?? selectedPat ?? repositoryToken?.token?.token;
+            const repoValidation = await workspaceCreateLogger.step("check-repository", () =>
+              checkToken
+                ? checkGitHubRepositoryWithToken(repository, checkToken, branch, commit)
+                : // GitHub refuses a token for a repository the installation doesn't cover. That
+                  // one may still be public.
+                  githubApp!.checkIfValidRepository(repository, installation, branch, commit),
+            );
 
             if (!repoValidation.valid)
               throw new TRPCError({
@@ -2718,17 +3146,27 @@ export const workspaceRouter = router({
                   message: "Can't access repository with the supplied repository credentials",
                 });
               }
-              if (!selectedGitIntegration && userExistingGithubAppInstallation) {
+              // Where to connect GitHub or widen its repository access, for CLI and SDK users.
+              const integrations = env.CORS_ORIGIN
+                ? `${env.CORS_ORIGIN.replace(/\/+$/, "")}/dashboard/integrations`
+                : "Integrations";
+              const [unattachedInstallation] = selectedGitIntegration
+                ? []
+                : await db
+                    .select({ id: githubAppInstallation.id })
+                    .from(githubAppInstallation)
+                    .where(eq(githubAppInstallation.userId, userId))
+                    .limit(1);
+              if (unattachedInstallation) {
                 throw new TRPCError({
                   code: "BAD_REQUEST",
-                  message:
-                    "Can't access repository. Configure Repository Access to use private repos (connect one in Integrations if needed).",
+                  message: `Can't access repository. Attach your GitHub connection to the workspace (connections: ["github"]), and check its repository access at ${integrations}.`,
                 });
               }
 
               throw new TRPCError({
                 code: "BAD_REQUEST",
-                message: "Can't access repository, check URL or github integration",
+                message: `Can't access repository. Check the URL, or connect GitHub with access to it at ${integrations}.`,
               });
             }
 
@@ -2752,75 +3190,20 @@ export const workspaceRouter = router({
                 code: "BAD_REQUEST",
                 message: `Commit "${resolvedBaseCommit}" not found in this repository`,
               });
+
+            // Pin the exact commit when the caller named none.
+            resolvedBaseCommit ??= tryNormalizeBaseCommit(repoValidation.headSha);
           }
         }
 
-        if (selectedGitIntegration) {
-          const installation = await (
-            await getGitHubAppService()
-          ).getUserInstallation(userId, selectedGitIntegration.providerInstallationId);
-
-          if (installation && !installation.suspended) {
-            const repoName = parseGitHubRepoUrl(input.repo || "")?.repo;
-
-            githubInstallationId = installation.installationId;
-            try {
-              const tokenData = await (
-                await getGitHubAppService()
-              ).getUserToServerToken(
-                installation.installationId,
-                repoName ? [repoName] : undefined,
-              );
-              githubAppToken = tokenData.token;
-              githubAppTokenExpiry = tokenData.expiresAt;
-              workspaceCreateLogger.addSecrets([githubAppToken]);
-            } catch (error) {
-              console.error("Failed to generate GitHub App token:", error);
-              // Continue without token - user can still use workspace without git operations
-            }
-          }
+        if (installation && !installation.suspended) {
+          githubInstallationId = installation.installationId;
+          githubAppToken = repositoryToken?.token?.token;
+          githubAppTokenExpiry = repositoryToken?.token?.expiresAt;
         }
         if (selectedPat) {
           githubAppToken = selectedPat;
           githubAppTokenExpiry = new Date(Date.now() + 15 * 60_000).toISOString();
-        }
-
-        // Parse repo URL to get owner/name (only for cloud workspaces)
-        const repoInfo = input.repo ? parseGitHubRepoUrl(input.repo) : null;
-
-        // Resolve exact base commit when not provided by the caller.
-        if (
-          input.repo &&
-          !resolvedBaseCommit &&
-          (input.repositoryCredentials || selectedPat || (await isGitHubAppConfigured()))
-        ) {
-          try {
-            const headSha =
-              input.repositoryCredentials || selectedPat
-                ? await resolveGitHubBranchHeadWithToken(
-                    input.repo,
-                    input.repositoryCredentials?.token ?? selectedPat!,
-                    input.branch,
-                  )
-                : await (
-                    await getGitHubAppService()
-                  ).resolveBranchHeadSha(
-                    input.repo,
-                    input.branch,
-                    selectedGitIntegration
-                      ? {
-                          userId,
-                          gitIntegrationId: selectedGitIntegration.id,
-                          installationId: githubInstallationId,
-                        }
-                      : undefined,
-                  );
-            if (headSha) {
-              resolvedBaseCommit = normalizeBaseCommit(headSha);
-            }
-          } catch (error) {
-            console.warn("Failed to resolve baseCommit from branch head:", error);
-          }
         }
 
         // Generate or validate subdomain
@@ -2865,40 +3248,14 @@ export const workspaceRouter = router({
 
           subdomain = input.subdomain;
         } else {
-          // No custom subdomain provided - generate one automatically
-          // Format: {first2sections} e.g., abc12345-def67890
-          let attempts = 0;
-          do {
-            if (attempts > 10) {
-              throw new TRPCError({
-                code: "INTERNAL_SERVER_ERROR",
-                message: "Failed to generate unique subdomain",
-              });
-            }
-            const uuid = randomUUID();
-            const uuidParts = uuid.split("-");
-            subdomain = `${uuidParts[0]}`;
-            attempts++;
-
-            // Check if generated subdomain is reserved (unlikely but possible)
-            if (isSubdomainReserved(subdomain)) {
-              continue;
-            }
-          } while (
-            await db
-              .select()
-              .from(workspace)
-              .where(eq(workspace.subdomain, subdomain))
-              .limit(1)
-              .then((rows) => rows.length > 0)
-          );
+          subdomain = await subdomainLookup!;
         }
 
         // Generate workspace-scoped JWT token (replaces shared INTERNAL_API_KEY)
         const workspaceAuthToken = workspaceJWT.generateToken(
           workspaceId,
           userId,
-          ["workspace:read", "port:*"],
+          ["workspace:read", "workspace:name", "workspace:sessions", "port:*"],
           "workspace",
         );
         const workspaceAgentAuthToken = workspaceJWT.generateToken(
@@ -2924,16 +3281,6 @@ export const workspaceRouter = router({
         // In subdomain mode: returns subdomain.baseDomain
         const domain = getWorkspaceDomain(subdomain);
 
-        const WORKSPACE_TOOLING_MANIFEST_BASE64 = await workspaceCreateLogger.step(
-          "build-tooling-manifest",
-          () =>
-            buildWorkspaceToolingManifestBase64({
-              owner: repoInfo?.owner,
-              repo: repoInfo?.repo,
-              installationId: githubInstallationId,
-            }),
-        );
-
         const agent = getAgentProvisioner(agentTypeRecord.provisionerKey);
         if (agent.key === "t3code" && !isSubdomainRouting()) {
           throw new TRPCError({
@@ -2956,12 +3303,18 @@ export const workspaceRouter = router({
           workspaceCreateLogger.addSecrets([serverPassword]);
         }
 
-        const credentials = await workspaceCreateLogger.step("fetch-model-credentials", () =>
-          resolveWorkspaceProviderCredentials({
-            userId,
-            models: input.models,
-          }),
-        );
+        const [credentials, commitIdentity, toolingManifestBase64] = await Promise.all([
+          credentialsLookup,
+          commitIdentityLookup,
+          workspaceCreateLogger.step("build-tooling-manifest", () =>
+            buildWorkspaceToolingManifestBase64({
+              owner: repoInfo?.owner,
+              repo: repoInfo?.repo,
+              // Only container entrypoints read the manifest, so only they need the repo's files.
+              installationId: providerKey === "aws" ? githubInstallationId : undefined,
+            }),
+          ),
+        ]);
         const daytonaWorkspaceApiAccess =
           providerKey !== "daytona" ||
           (
@@ -3007,6 +3360,11 @@ export const workspaceRouter = router({
         ]
           .filter((instructions): instructions is string => Boolean(instructions))
           .join("\n\n");
+        // A default MCP connection is skipped on an agent without MCP; a named one is an error.
+        if (!agent.capabilities.mcpConnections)
+          attached.mcp = attached.mcp.filter(
+            (connection) => !attached.addedAutomatically.has(connection.connectionId),
+          );
         if (attached.mcp.length && !agent.capabilities.mcpConnections) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -3066,11 +3424,7 @@ export const workspaceRouter = router({
         const requestedBeforeAgentCommands = [
           ...(secretFileExcludeCommand ? [secretFileExcludeCommand] : []),
           ...(secretFileLinkCommand ? [secretFileLinkCommand] : []),
-          ...(await resolveWorkspaceSetupCommands({
-            cloudProviderId: input.cloudProviderId,
-            agentTypeId: input.agentTypeId,
-            requestedCommands: input.setup?.beforeAgent,
-          })),
+          ...(await setupCommandsLookup),
         ];
         const beforeAgentCommands = requestedBeforeAgentCommands;
         const afterAgentCommands = input.setup?.afterAgent ?? [];
@@ -3117,7 +3471,6 @@ export const workspaceRouter = router({
           encryptedServerPassword = undefined;
         }
 
-        const commitIdentity = await getWorkspaceCommitIdentity(userRecord);
         const provisioningSpec = buildWorkspaceProvisioningSpec({
           gitCommitIdentity: commitIdentity.identity,
           agent: agentProvisioning,
@@ -3164,7 +3517,7 @@ export const workspaceRouter = router({
             ? GOOGLE_ADC_PATH
             : undefined,
           googleProjectId: selectedGoogleCloudIntegration?.projectId,
-          toolingManifestBase64: WORKSPACE_TOOLING_MANIFEST_BASE64,
+          toolingManifestBase64,
           repoOwner: repoInfo?.owner,
           workspaceId,
           workspaceAuthToken,
@@ -3210,21 +3563,8 @@ export const workspaceRouter = router({
           }
         }
 
-        // A project snapshot holds the catalog image's agent and the machine's size, so it
-        // is only used for the same image and size; anything else starts fresh.
-        const candidateSnapshot =
-          input.useProjectSnapshot &&
-          input.repo &&
-          !input.image &&
-          projectSnapshotProvider(providerKey)
-            ? await findProjectSnapshot({
-                userId,
-                repositoryUrl: input.repo,
-                cloudProviderId: input.cloudProviderId,
-                imageId: imageRecord.id,
-              })
-            : undefined;
-        const startSnapshot =
+        const candidateSnapshot = await snapshotLookup;
+        let startSnapshot =
           candidateSnapshot?.machineProfileId === (selectedMachineProfile?.id ?? null)
             ? candidateSnapshot
             : undefined;
@@ -3258,51 +3598,55 @@ export const workspaceRouter = router({
         // Providers that call back during boot need their identity and encrypted
         // runtime bundle reserved before any remote resources exist.
         provisionStartedAt = Date.now();
-        await reserveWorkspace(
-          {
-            id: workspaceId,
-            botId: ctx.botIdentity?.id ?? null,
-            externalInstanceId: "",
-            userId,
-            // The runtime can request a token during provisioning, before the final
-            // workspace update below. Authorize only the credentials selected for it.
-            modelCredentialIds: credentials
-              .map((credential) => credential.credentialId)
-              .filter((id): id is string => id !== null),
-            imageId: imageRecord.id,
-            cloudProviderId: input.cloudProviderId,
-            regionId: regionRecord?.id,
-            // Inline credentials win over an App ID; never later refresh an unused App token.
-            gitIntegrationId: input.repositoryCredentials ? null : (gitIntegrationId ?? null),
-            sharedGitConnectionId,
-            googleCloudIntegrationId: googleCloudIntegrationId ?? null,
-            repositoryUrl: input.repo ?? null,
-            snapshotId: startSnapshot?.id ?? null,
-            domain,
-            subdomain,
-            status: "pending",
-            metadata:
-              providerKey === "aws"
-                ? {
-                    ...input.metadata,
-                    awsProvisioningLeaseExpiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
-                  }
-                : (input.metadata ?? {}),
-            startedAt: new Date(),
-            updatedAt: new Date(),
-            persistent: effectivePersistent,
-            idempotencyKey: idempotencyKey ?? null,
-          },
-          ctx.botIdentity,
-          // Re-checked under a lock: the count above can race a concurrent create.
-          {
-            maxActive: workspaceLimit,
-            message:
-              `You've reached your plan limit of ${workspaceLimit} workspaces.` +
-              (billing.enabled
-                ? " Delete some workspaces or upgrade for more."
-                : " Delete some workspaces to create new ones."),
-          },
+        await workspaceCreateLogger.step("reserve-workspace", () =>
+          reserveWorkspace(
+            {
+              id: workspaceId,
+              botId: ctx.botIdentity?.id ?? null,
+              externalInstanceId: "",
+              userId,
+              // The runtime can request a token during provisioning, before the final
+              // workspace update below. Authorize only the credentials selected for it.
+              modelCredentialIds: credentials
+                .map((credential) => credential.credentialId)
+                .filter((id): id is string => id !== null),
+              imageId: imageRecord.id,
+              cloudProviderId: input.cloudProviderId,
+              regionId: regionRecord?.id,
+              // Inline credentials win over an App ID; never later refresh an unused App token.
+              gitIntegrationId: input.repositoryCredentials ? null : (gitIntegrationId ?? null),
+              sharedGitConnectionId,
+              googleCloudIntegrationId: googleCloudIntegrationId ?? null,
+              repositoryUrl: input.repo ?? null,
+              snapshotId: startSnapshot?.id ?? null,
+              providerConnectionId,
+              domain,
+              subdomain,
+              name:
+                input.name ||
+                formatAgentActivity(input.activity) ||
+                repositoryName(input.repo) ||
+                subdomain,
+              nameLocked: Boolean(input.name),
+              status: "pending",
+              metadata:
+                providerKey === "aws"
+                  ? {
+                      ...input.metadata,
+                      awsProvisioningLeaseExpiresAt: new Date(
+                        Date.now() + 10 * 60_000,
+                      ).toISOString(),
+                    }
+                  : (input.metadata ?? {}),
+              startedAt: new Date(),
+              updatedAt: new Date(),
+              persistent: effectivePersistent,
+              idempotencyKey: idempotencyKey ?? null,
+            },
+            ctx.botIdentity,
+            // Re-checked under a lock: the count above can race a concurrent create.
+            workspaceLimit,
+          ),
         );
         workspaceReservedBeforeProvision = true;
         if (attached.mcp.length) {
@@ -3333,50 +3677,93 @@ export const workspaceRouter = router({
         };
 
         // Create workspace via compute provider
-        startingFromSnapshot = Boolean(startSnapshot);
-        const workspaceInfo = await workspaceCreateLogger.step(
-          `provision-workspace provider=${providerKey} persistent=${effectivePersistent}`,
-          // Held while the provider works: its handle may be published before it finishes.
-          () =>
-            holdWorkspaceOperation(workspaceId, () =>
+        startingFromSnapshot = Boolean(startSnapshot && input.useProjectSnapshot);
+        const provision = (snapshot: string | undefined) => {
+          const config = {
+            onProvisioned,
+            workspaceId,
+            userId,
+            imageId: providerImageId,
+            imageProviderMetadata,
+            awsTaskRoleArn,
+            subdomain,
+            repositoryUrl: input.repo,
+            repositoryBranch: input.branch,
+            repositoryBaseCommit: resolvedBaseCommit ?? undefined,
+            repositoryCheckoutRef: resolvedCheckoutRef ?? undefined,
+            regionIdentifier: regionRecord?.externalRegionIdentifier,
+            environmentVariables: DEFAULT_DOCKER_ENV_VARS,
+            provisioningSpec,
+            snapshot,
+            providerConnectionId,
+          };
+          return workspaceCreateLogger.step(
+            `provision-workspace provider=${providerKey} persistent=${effectivePersistent}`,
+            () =>
               effectivePersistent
                 ? computeProvider.createPersistentWorkspace({
-                    onProvisioned,
-                    workspaceId,
-                    userId,
-                    imageId: providerImageId,
-                    imageProviderMetadata,
-                    awsTaskRoleArn,
-                    subdomain,
-                    repositoryUrl: input.repo,
-                    repositoryBranch: input.branch,
-                    repositoryBaseCommit: resolvedBaseCommit ?? undefined,
-                    repositoryCheckoutRef: resolvedCheckoutRef ?? undefined,
-                    regionIdentifier: regionRecord?.externalRegionIdentifier,
-                    environmentVariables: DEFAULT_DOCKER_ENV_VARS,
-                    provisioningSpec,
-                    snapshot: startSnapshot?.externalSnapshotId ?? undefined,
+                    ...config,
                     persistent: effectivePersistent,
                   })
-                : computeProvider.createWorkspace({
-                    onProvisioned,
-                    workspaceId,
-                    userId,
-                    imageId: providerImageId,
-                    imageProviderMetadata,
-                    awsTaskRoleArn,
-                    subdomain,
-                    repositoryUrl: input.repo,
-                    repositoryBranch: input.branch,
-                    repositoryBaseCommit: resolvedBaseCommit ?? undefined,
-                    repositoryCheckoutRef: resolvedCheckoutRef ?? undefined,
-                    regionIdentifier: regionRecord?.externalRegionIdentifier,
-                    environmentVariables: DEFAULT_DOCKER_ENV_VARS,
-                    provisioningSpec,
-                    snapshot: startSnapshot?.externalSnapshotId ?? undefined,
-                  }),
-            ),
-        );
+                : computeProvider.createWorkspace(config),
+          );
+        };
+        // Held while the provider works: its handle may be published before it finishes. One hold
+        // covers the snapshot's machine, its removal and the fresh one that replaces it, so the
+        // provider reporting the first one gone doesn't end the workspace in between.
+        const workspaceInfo = await holdWorkspaceOperation(workspaceId, async () => {
+          try {
+            return await provision(startSnapshot?.externalSnapshotId ?? undefined);
+          } catch (error) {
+            // A caller that asked for the snapshot is told, and decides. One that didn't can't
+            // know to turn it off, so a snapshot that no longer starts is left out here.
+            if (!startSnapshot || input.useProjectSnapshot || !mayStartFresh(error)) throw error;
+            const [current] = await db
+              .select({
+                status: workspace.status,
+                externalInstanceId: workspace.externalInstanceId,
+              })
+              .from(workspace)
+              .where(eq(workspace.id, workspaceId));
+            // Deleted meanwhile: its handle stays on the row for the cleanup queue.
+            if (current?.status !== "pending") throw error;
+            const failedMachine = current.externalInstanceId;
+            // Off the row before it is deleted, so a late event about it matches nothing.
+            const [released] = await db
+              .update(workspace)
+              .set({ externalInstanceId: "", snapshotId: null, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(workspace.id, workspaceId),
+                  eq(workspace.status, "pending"),
+                  eq(workspace.externalInstanceId, failedMachine),
+                ),
+              )
+              .returning({ id: workspace.id });
+            if (!released) throw error;
+            if (failedMachine) {
+              await computeProvider.terminateWorkspace(failedMachine).catch(async () => {
+                // Not confirmed gone: stop, with its handle back for the cleanup queue.
+                await db
+                  .update(workspace)
+                  .set({ externalInstanceId: failedMachine, updatedAt: new Date() })
+                  .where(eq(workspace.id, workspaceId));
+                throw error;
+              });
+              // Deleted while the old machine was being removed: don't provision a replacement.
+              const [afterTerminate] = await db
+                .select({ status: workspace.status })
+                .from(workspace)
+                .where(eq(workspace.id, workspaceId));
+              if (afterTerminate?.status !== "pending") throw error;
+            }
+            workspaceCreateLogger.log(
+              `project-snapshot-failed snapshotId=${startSnapshot.id}; starting fresh`,
+            );
+            startSnapshot = undefined;
+            return provision(undefined);
+          }
+        });
 
         // SDK providers may have captured the agent's own access credential
         // (e.g. a T3 pairing token); it takes the server password's place.
@@ -3396,6 +3783,7 @@ export const workspaceRouter = router({
           cloudProviderId: input.cloudProviderId,
           machineProfileId: selectedMachineProfile?.id ?? null,
           snapshotId: startSnapshot?.id ?? null,
+          providerConnectionId,
           launchProfileId: null,
           gitIntegrationId: input.repositoryCredentials ? null : (gitIntegrationId ?? null),
           sharedGitConnectionId,
@@ -3426,7 +3814,6 @@ export const workspaceRouter = router({
           status: initialWorkspaceStatus,
           hostingType: isLocal ? "local" : "cloud",
           alwaysOn: !isLocal && !!input.alwaysOn,
-          name: input.name || subdomain,
           metadata: input.metadata ?? {},
           botId: ctx.botIdentity?.id ?? null,
           customImage,
@@ -3441,42 +3828,44 @@ export const workspaceRouter = router({
         const persistentInfo = effectivePersistent
           ? (workspaceInfo as PersistentWorkspaceInfo)
           : null;
-        const settled = await settleWorkspaceProvisioning(
-          workspaceValues,
-          persistentInfo
-            ? {
-                workspaceId,
-                userId,
-                cloudProviderId: input.cloudProviderId,
-                regionId: regionRecord?.id,
-                externalVolumeId: persistentInfo.externalVolumeId,
-                mountPath: "/workspace",
-                createdAt: new Date(persistentInfo.volumeCreatedAt),
-                updatedAt: new Date(persistentInfo.volumeCreatedAt),
+        const settled = await workspaceCreateLogger.step("save-workspace", () =>
+          settleWorkspaceProvisioning(
+            workspaceValues,
+            persistentInfo
+              ? {
+                  workspaceId,
+                  userId,
+                  cloudProviderId: input.cloudProviderId,
+                  regionId: regionRecord?.id,
+                  externalVolumeId: persistentInfo.externalVolumeId,
+                  mountPath: "/workspace",
+                  createdAt: new Date(persistentInfo.volumeCreatedAt),
+                  updatedAt: new Date(persistentInfo.volumeCreatedAt),
+                }
+              : null,
+            ctx.botIdentity,
+            async (tx) => {
+              if (setupRequested && setupExecutionId) {
+                await tx.insert(workspaceSetup).values({
+                  workspaceId,
+                  executionId: setupExecutionId,
+                  command: runtimeSetupCommand ?? "",
+                  status: runtimeSetupCommand ? "waiting" : "succeeded",
+                  ...(runtimeSetupCommand
+                    ? {}
+                    : { exitCode: 0, startedAt: new Date(), finishedAt: new Date() }),
+                });
               }
-            : null,
-          ctx.botIdentity,
-          async (tx) => {
-            if (setupRequested && setupExecutionId) {
-              await tx.insert(workspaceSetup).values({
-                workspaceId,
-                executionId: setupExecutionId,
-                command: runtimeSetupCommand ?? "",
-                status: runtimeSetupCommand ? "waiting" : "succeeded",
-                ...(runtimeSetupCommand
-                  ? {}
-                  : { exitCode: 0, startedAt: new Date(), finishedAt: new Date() }),
-              });
-            }
-            if (workspaceInfo.upstreamAccess?.headers)
-              await upsertWorkspaceRouteAccess(
-                workspaceId,
-                null,
-                workspaceInfo.upstreamAccess.headers,
-                tx,
-              );
-            if (!isLocal) await createUsageSession(workspaceId, userId, tx);
-          },
+              if (workspaceInfo.upstreamAccess?.headers)
+                await upsertWorkspaceRouteAccess(
+                  workspaceId,
+                  null,
+                  workspaceInfo.upstreamAccess.headers,
+                  tx,
+                );
+              if (!isLocal && !userAccount) await createUsageSession(workspaceId, userId, tx);
+            },
+          ),
         );
         if (settled.cancelled) {
           // The resources are persisted and queued even if immediate teardown fails.
@@ -3545,6 +3934,7 @@ export const workspaceRouter = router({
           });
         }
 
+        logTimings("success", providerKey);
         return {
           success: true,
           message: "Workspace created successfully",
@@ -3553,6 +3943,7 @@ export const workspaceRouter = router({
           runtime,
         };
       } catch (error) {
+        logTimings("failure", selectedProviderKey);
         // Only failures after provisioning began; validation errors aren't reliability events.
         if (workspaceReservedBeforeProvision) {
           void (await getBilling()).recordObservation({
@@ -3594,6 +3985,8 @@ export const workspaceRouter = router({
               status: "terminated",
               authVersion: sql`${workspace.authVersion} + 1`,
               updatedAt: new Date(),
+              // A retry with the same key, say on GitTerm credits, makes a new workspace.
+              idempotencyKey: null,
               metadata:
                 selectedProviderKey === "aws" && error instanceof AwsWorkspaceStartupError
                   ? {
@@ -3622,6 +4015,14 @@ export const workspaceRouter = router({
               console.error("Failed provisioning cleanup will be retried:", cleanupError),
             );
           }
+        }
+        // The user's own account refused: say how to fix it there, or to use GitTerm credits.
+        if (providerConnectionId && isOAuthSandboxProvider(selectedProviderKey)) {
+          const translated = await translateComputeAccountError(error, {
+            provider: selectedProviderKey,
+            canUseGittermCredits,
+          });
+          if (translated instanceof ComputeAccountTRPCError) throw translated;
         }
         // A snapshot that no longer starts must not stop the caller from working: say so in
         // a way it can recognise, so it can create the workspace fresh instead.
@@ -3875,8 +4276,15 @@ export const workspaceRouter = router({
         if (!shouldUpdate) return;
 
         const now = new Date();
+        const stopped = live.status === "paused" || live.status === "terminated";
         const [reconciled] = await updateWorkspaceStatusAndInvalidate(
-          and(eq(workspace.id, workspaceRecord.id), eq(workspace.status, workspaceRecord.status)),
+          and(
+            eq(workspace.id, workspaceRecord.id),
+            eq(workspace.status, workspaceRecord.status),
+            // A create may have replaced the machine just asked about, or be about to.
+            eq(workspace.externalInstanceId, workspaceRecord.externalInstanceId),
+            live.status === "terminated" ? notBeingCreated(now) : undefined,
+          ),
           {
             status: live.status,
             updatedAt: now,
@@ -3886,6 +4294,7 @@ export const workspaceRouter = router({
             ...(live.status === "paused" ? { pausedAt: now } : {}),
             ...(live.status === "terminated" ? { terminatedAt: now } : {}),
           },
+          stopped ? providerStopRecord(live.stopped) : undefined,
         );
         if (!reconciled) return;
 
@@ -3989,6 +4398,20 @@ export const workspaceRouter = router({
               message: `WORKSPACE_START_FAILED: provider reported ${status}`,
             });
           }
+          // The machine stays up after its agent dies (an OOM kill); waiting out the timeout
+          // would only hide why. The worker's status sweep pauses it and records the reason.
+          const agentStop = existingWorkspace?.externalInstanceId
+            ? await inspectWorkspaceAgentExit(
+                existingWorkspace.externalInstanceId,
+                existingWorkspace.cloudProviderId,
+              )
+            : null;
+          if (agentStop) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `WORKSPACE_START_FAILED: ${agentStop.detail}`,
+            });
+          }
         },
       });
       if (!healthy) {
@@ -4012,24 +4435,34 @@ export const workspaceRouter = router({
     .input(z.object({ workspaceId: z.uuid(), alwaysOn: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       const userId = ctx.session.user.id;
-      if (input.alwaysOn && !(await (await getBilling()).getEntitlements(userId)).alwaysOn) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Always-on workspaces require a paid plan.",
-        });
+      const where = and(
+        eq(workspace.id, input.workspaceId),
+        eq(workspace.userId, userId),
+        eq(workspace.hostingType, "cloud"),
+        ne(workspace.status, "terminated"),
+      );
+      if (input.alwaysOn) {
+        const [existing] = await db
+          .select({ providerConnectionId: workspace.providerConnectionId })
+          .from(workspace)
+          .where(where);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+        // The user's own compute account bills an idle workspace, not GitTerm's plan.
+        if (
+          !existing.providerConnectionId &&
+          !(await (await getBilling()).getEntitlements(userId)).alwaysOn
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Always-on workspaces require a paid plan.",
+          });
+        }
       }
 
       const [updated] = await db
         .update(workspace)
         .set({ alwaysOn: input.alwaysOn, updatedAt: new Date() })
-        .where(
-          and(
-            eq(workspace.id, input.workspaceId),
-            eq(workspace.userId, userId),
-            eq(workspace.hostingType, "cloud"),
-            ne(workspace.status, "terminated"),
-          ),
-        )
+        .where(where)
         .returning({
           status: workspace.status,
           externalInstanceId: workspace.externalInstanceId,
@@ -4054,6 +4487,25 @@ export const workspaceRouter = router({
       }
 
       return { alwaysOn: input.alwaysOn };
+    }),
+
+  /** A user-chosen name, which agent activity titles no longer replace. */
+  rename: accountProcedure("workspace:write")
+    .input(z.object({ workspaceId: z.uuid(), name: workspaceNameSchema }))
+    .mutation(async ({ input, ctx }) => {
+      const where = and(
+        eq(workspace.id, input.workspaceId),
+        eq(workspace.userId, ctx.session.user.id),
+      );
+      const [existing] = await db.select({ status: workspace.status }).from(workspace).where(where);
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+      const [updated] = await db
+        .update(workspace)
+        .set({ name: input.name, nameLocked: true })
+        .where(and(where, ne(workspace.status, "terminated")))
+        .returning({ id: workspace.id, name: workspace.name, nameLocked: workspace.nameLocked });
+      if (!updated) throw new TRPCError({ code: "CONFLICT", message: "Workspace is terminated" });
+      return { success: true, workspace: updated };
     }),
 
   pauseWorkspace: accountProcedure("workspace:write")
@@ -4151,6 +4603,8 @@ export const workspaceRouter = router({
             status: "paused",
             pausedAt: now,
             sshConnection: null,
+            stopReason: null,
+            stopReasonDetail: null,
             updatedAt: now,
           },
           existingWorkspace.subdomain,
@@ -4321,11 +4775,22 @@ export const workspaceRouter = router({
 
       const computeProvider = await getProviderByCloudProviderId(provider.providerKey, provider.id);
 
-      const { domain, externalPortDomainId, upstreamAccess } =
-        await computeProvider.createOrGetExposedPortDomain(
-          fetchedWorkspace.externalInstanceId,
-          input.port,
-        );
+      const existingPort = fetchedWorkspace.exposedPorts?.[input.port];
+      // A fresh transport has no InstaBox token cache: reuse the stored token, not a rotated one.
+      const reused =
+        provider.providerKey === "instabox"
+          ? await reusableInstaboxPreview(input.workspaceId, input.port, existingPort?.upstreamUrl)
+          : null;
+      const { domain, externalPortDomainId, upstreamAccess } = reused
+        ? {
+            domain: reused.url,
+            externalPortDomainId: existingPort?.externalPortDomainId,
+            upstreamAccess: { headers: proxyRouteHeaders(reused.headers) },
+          }
+        : await computeProvider.createOrGetExposedPortDomain(
+            fetchedWorkspace.externalInstanceId,
+            input.port,
+          );
 
       await updateWorkspaceRoutingAndInvalidate(
         input.workspaceId,

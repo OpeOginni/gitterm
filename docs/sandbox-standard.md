@@ -23,11 +23,11 @@ A transport has two parts:
 - Connecting to it: `run`, `writeFile`, `readFile` and `preview`. A command that exits
   non-zero is a result, not an error. There are three kinds of connection:
 
-| Connection                          | Providers                                                              |
-| ----------------------------------- | ---------------------------------------------------------------------- |
-| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, Gitterm |
-| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                              |
-| SSH                                 | None yet; the Mac hosts and Lambda need it                             |
+| Connection                          | Providers                                                                        |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| The provider's command API          | E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, InstaBox, Gitterm |
+| GitTerm's command server, over HTTP | Railway (deprecated), AWS plain sandboxes                                        |
+| SSH                                 | None yet; the Mac hosts and Lambda need it                                       |
 
 With only a transport and its profile, a provider supports:
 
@@ -50,7 +50,10 @@ Both kinds of workspace run the same steps, `provisionWorkspace` in
    transport as `machine`. Without a template, the transport uses its default image.
 2. Run `setupCommands`, which install the agent on a plain image, unless the workspace starts
    from a project snapshot.
-3. Clone the repository into `<workspaceRoot>/<repo>` and write the agent's files.
+3. Clone the repository into `<workspaceRoot>/<repo>` and write the agent's files. On a
+   server, unless the machine starts from a snapshot, files in the agents' own directories
+   (`AGENT_DIRECTORIES`) are written during the clone, so a transport must allow concurrent
+   `run` and `writeFile` calls on one sandbox.
    `workspaceRoot` is in the provider's profile; `resolveProjectDirectory` reads it too.
    `~/` in an agent file means the sandbox user's
    `$HOME`, which an image can set apart from the provider's default (Daytona runs the
@@ -74,6 +77,74 @@ nothing when the agent already answers on its port. Where a resume changes the p
 
 Workspaces on a transport don't offer SSH editor access.
 
+### Lifecycle, OOM, and crash detection
+
+A sandbox can stop on its own: the kernel kills a process for memory, the agent crashes, the
+provider expires the machine, or someone deletes it outside GitTerm. Detection has two tiers.
+
+**Tier 0, inside the sandbox (every transport, no provider code).** It uses only `run`, so a
+new transport gets it for free.
+
+- One shell helper, `packages/agent-runtime/src/sandbox/oom.ts`, decides whether a failed
+  process ran out of memory: the exit code is `137`, the last 4 KiB of output holds an
+  explicit allocation failure (such as a JavaScript heap OOM), or the `oom_kill` count rose
+  and the log tail also shows a kill. The count comes from the process's cgroup v2
+  `memory.events`, then the root `memory.events`, then cgroup v1, then `/proc/vmstat` on a
+  Linux VM whose processes sit in the root cgroup (microVMs). These counters are shared, so a
+  rising count is only supporting evidence: one parallel job's OOM never marks the others.
+- Jobs: `RUNNER` in `packages/sdk/src/sandbox/jobs.ts` uses that helper to mark a failed job
+  as out of memory.
+- Workspace agents: `startAgentCommand` in `packages/agent-runtime/src/sandbox/workspace.ts`
+  runs the agent's serve command under a supervisor that writes `~/.gitterm/agent.exit` and,
+  through the same helper, `~/.gitterm/agent.oom`. `readAgentExit` reads them back, so a
+  start, a resume or a status check reports "out of memory" or "exited (code N)" instead of
+  a timeout.
+
+On macOS and Windows there are no cgroups or `/proc/vmstat`, so Tier 0 only sees exit `137`
+and the heap OOM text. Treat it as best effort there.
+
+**Tier 1, the provider contract.** This covers the machine itself stopping, which Tier 0
+can't see from inside.
+
+- `info()` may return
+  `stopped?: { reason: "oom" | "error" | "expired" | "deleted"; detail?: string; exitCode?: number }`
+  on `SandboxProviderInfo` when the provider says why the sandbox stopped. Leave it out when
+  the provider doesn't say; GitTerm doesn't guess.
+- Providers that push events register in `SANDBOX_WEBHOOKS`
+  (`packages/agent-runtime/src/sandbox/webhooks.ts`). Each adapter has `verify` (signature
+  check on the raw body) and `parse` (body to a `SandboxLifecycleEvent`). The Gitterm API and
+  Gitterm Compute both use this registry, so a provider's webhook is written once. Providers
+  not in `SANDBOX_WEBHOOKS` are polled by the worker's reconcile sweep through `info()`.
+- Every event, pushed or polled, goes through `settleProviderLifecycleEvent`
+  (`packages/api/src/service/workspace-lifecycle.ts`). It stores the reason in
+  `workspace.stop_reason` and the provider's message in `workspace.stop_reason_detail`. The
+  dashboard shows these columns, so a user sees "out of memory, use a larger machine size"
+  rather than a workspace that silently stopped. Settling follows these rules:
+  - A confirmed termination settles whatever the workspace's recent activity, `pending`
+    workspaces included. A `paused` event can be reversed, so it keeps the staleness guard
+    and is dropped when it predates newer activity.
+  - `workspace.provider_event_at` keeps the time of the newest pause or resume reported, even
+    one that changed nothing. An older one arriving later is dropped, so the workspace ends in
+    the provider's latest state whatever order the events arrive in.
+  - A crash with unknown recoverability (a Daytona `error` without `recoverable: false`)
+    checks the sandbox's live state before clearing the provider handle.
+  - `stop_reason` and `stop_reason_detail` clear once the workspace reaches `running`, not
+    when it goes back to `pending`.
+  - A provider's `stop_reason_detail` is length-bounded and sanitized before it is stored.
+
+| Provider                                                                  | Lifecycle signal             | Tier 0 OOM on Linux                   |
+| ------------------------------------------------------------------------- | ---------------------------- | ------------------------------------- |
+| Boat, InstaBox                                                            | Webhook (`SANDBOX_WEBHOOKS`) | cgroup, or `/proc/vmstat` on microVMs |
+| Gitterm                                                                   | Compute events, same path    | cgroup, or `/proc/vmstat` on microVMs |
+| E2B, Daytona, Vercel, exe.dev, Blaxel, boxd, Modal, Namespace, ComputeSDK | Reconcile poll of `info()`   | cgroup, or `/proc/vmstat` on microVMs |
+
+macOS and Windows machines on any of these (InstaBox and Daytona Macs, Windows guests) get
+the same lifecycle signal but only the best-effort Tier 0 checks.
+
+AWS ECS crash reporting is deferred. ECS restarts a crashed task and the service shows as
+`pending` meanwhile, where a `stopped` reason is ignored, so the AWS provider doesn't report
+one yet.
+
 ### Adding a provider
 
 1. Write `packages/agent-runtime/src/sandbox/<provider>.ts` implementing `SandboxTransport`,
@@ -87,6 +158,11 @@ Workspaces on a transport don't offer SSH editor access.
 4. Seed the runtime image for it (`imageProviderMetadata.<provider>.image`) and its machine
    profiles, with `vcpus`, `memoryGb` and the options the transport reads.
 5. Run the transport tests and a live smoke test ([provider-testing.md](provider-testing.md)).
+6. Lifecycle & crash reporting: return `stopped` from `info()` when the provider says why a
+   sandbox stopped, and if it sends lifecycle webhooks, add a `verify` + `parse` adapter to
+   `SANDBOX_WEBHOOKS`. Without one, the reconcile sweep polls `info()`. Check that an OOM in a
+   smoke test shows as `stop_reason = 'oom'` (see
+   [Lifecycle, OOM, and crash detection](#lifecycle-oom-and-crash-detection)).
 
 A provider without a command API runs the GitTerm command server
 (`packages/agent-runtime/src/sandbox/exec-server.ts`) as its start command, as Railway and
@@ -111,11 +187,11 @@ agent and machine size, and self-hosted admins can use theirs.
 
 ### Providers today
 
-| Provider                                                   | Workspaces                   | Notes                                                                                                                                                            |
-| ---------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
-| AWS                                                        | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
-| Railway                                                    | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
+| Provider                                                             | Workspaces                   | Notes                                                                                                                                                            |
+| -------------------------------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E2B, Daytona, Vercel, Boat, exe.dev, Blaxel, boxd, InstaBox, Gitterm | `TransportWorkspaceProvider` | Direct SDK workspaces on all but Gitterm use `createTransportDirectProvider`.                                                                                    |
+| AWS                                                                  | Its own `ComputeProvider`    | Needs per-workspace IAM roles, EFS for files across a pause, and ALB routes, which a transport can't express yet. Pausing ECS loses the disk without EFS.        |
+| Railway                                                              | None (deprecated)            | Plain sandboxes and direct SDK workspaces (its own adapter) still work and are deprecated. Railway's Sandboxes product (beta) has no pause and no custom images. |
 
 For AWS, Lambda MicroVMs (launched June 2026) is the closest AWS service to a transport:
 Firecracker VMs from an image, a per-VM IAM role, an authenticated URL per port, and a
@@ -129,16 +205,16 @@ The ComputeSDK board (computesdk.com/benchmarks/sandboxes, runs of Nov 20 to 23,
 lists 41 sandbox providers. Their docs show eight ways they differ. The table says how the
 profile expresses each one today and what it needs.
 
-| Difference            | What providers do                                                                                                                                                                                                                | Profile today                                           | Needed                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| What a pause keeps    | Nothing, no pause (Modal, Daytona GPU). Disk only (Runloop, Northflank, Buddy). Memory and processes (Blaxel, Freestyle, Sprites, Namespace, Superserve, Isorun). Some suspend when idle and wake on a request.                  | `pause: "stateful" \| "state-losing"`                   | `pause: "memory" \| "disk" \| "none"`, and whether a request wakes the sandbox. The resume script covers `disk`. |
-| Snapshots and forks   | None, disk snapshot, memory snapshot, or a live fork of a running sandbox (Tensorlake, Isorun, Kosa8, SFCompute, Arker, Mosaic)                                                                                                  | `snapshots: "pauses" \| "stops" \| "none"`              | Whether a snapshot keeps memory, and a `fork` call where the provider has one                                    |
-| Commands and files    | Native exec with an exit code (most), SSH only (AWS Mac, Scaleway, Orka, Lambda, Vast), or a binary inside your own container (Cloud Run)                                                                                        | `run`, `writeFile`, `readFile`                          | An SSH transport, so SSH-only machines need no per-provider code                                                 |
-| Ports                 | A URL per port, one URL per sandbox (Sprites, Briq, Hopx), or none. Public, token, or org login.                                                                                                                                 | `previews: "private" \| "public" \| "either" \| "none"` | One-URL providers can host one agent port only; the command server can forward the rest                          |
-| Machine size          | Named tiers, CPU and memory numbers, memory only (Blaxel, Sandbox0), fixed (Sprites), or set by the template (E2B, Superserve)                                                                                                   | Machine profiles: `vcpus`, `memoryGb`, provider options | Nothing for CPU and memory. Profiles need a GPU description                                                      |
-| OS, architecture, GPU | Linux x64 everywhere. arm64 on Namespace, Runloop, Sail, Arker, AWS. macOS on Namespace and Mac hosts. Windows on Namespace (early access) and Arker. GPUs on Modal, Daytona, Northflank, Beam, RunPod, Koyeb, Tensorlake, Arker | Not expressed                                           | `platform: { os, arch, gpus }` per provider, and a GPU type and count per machine profile                        |
-| Images                | Any OCI image, a Dockerfile-built template (Blaxel's must contain its own agent), a fixed image (Sprites, Upstash), or a base VM you fork (Freestyle, Arker)                                                                     | `imageProviderMetadata[provider]`                       | Nothing. Fixed-image providers install the runtime in a setup step, which is slower                              |
-| Lifetime and billing  | Max lifetime (Modal 24h, Namespace 3 to 24h by plan), idle action, per-ms to hourly billing, and minimum billing (24h for most Macs, 1 minute on Namespace)                                                                      | `expiry`, `maxLifetimeMs`                               | A minimum billing period, so GitTerm doesn't pause a machine it pays for by the day                              |
+| Difference            | What providers do                                                                                                                                                                                                                                    | Profile today                                           | Needed                                                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| What a pause keeps    | Nothing, no pause (Modal, Daytona GPU). Disk only (Runloop, Northflank, Buddy). Memory and processes (Blaxel, Freestyle, Sprites, Namespace, Superserve, Isorun). Some suspend when idle and wake on a request.                                      | `pause: "stateful" \| "state-losing"`                   | `pause: "memory" \| "disk" \| "none"`, and whether a request wakes the sandbox. The resume script covers `disk`. |
+| Snapshots and forks   | None, disk snapshot, memory snapshot, or a live fork of a running sandbox (Tensorlake, Isorun, Kosa8, SFCompute, Arker, Mosaic)                                                                                                                      | `snapshots: "pauses" \| "stops" \| "none"`              | Whether a snapshot keeps memory, and a `fork` call where the provider has one                                    |
+| Commands and files    | Native exec with an exit code (most), SSH only (AWS Mac, Scaleway, Orka, Lambda, Vast), or a binary inside your own container (Cloud Run)                                                                                                            | `run`, `writeFile`, `readFile`                          | An SSH transport, so SSH-only machines need no per-provider code                                                 |
+| Ports                 | A URL per port, one URL per sandbox (Sprites, Briq, Hopx), or none. Public, token, or org login.                                                                                                                                                     | `previews: "private" \| "public" \| "either" \| "none"` | One-URL providers can host one agent port only; the command server can forward the rest                          |
+| Machine size          | Named tiers, CPU and memory numbers, memory only (Blaxel, Sandbox0), fixed (Sprites), or set by the template (E2B, Superserve)                                                                                                                       | Machine profiles: `vcpus`, `memoryGb`, provider options | Nothing for CPU and memory. Profiles need a GPU description                                                      |
+| OS, architecture, GPU | Linux x64 everywhere. arm64 on Namespace, Runloop, Sail, Arker, AWS. macOS on Namespace, InstaBox and Mac hosts. Windows on Namespace (early access) and Arker. GPUs on Modal, Daytona, InstaBox, Northflank, Beam, RunPod, Koyeb, Tensorlake, Arker | Not expressed                                           | `platform: { os, arch, gpus }` per provider, and a GPU type and count per machine profile                        |
+| Images                | Any OCI image, a Dockerfile-built template (Blaxel's must contain its own agent), a fixed image (Sprites, Upstash), or a base VM you fork (Freestyle, Arker)                                                                                         | `imageProviderMetadata[provider]`                       | Nothing. Fixed-image providers install the runtime in a setup step, which is slower                              |
+| Lifetime and billing  | Max lifetime (Modal 24h, InstaBox 24h, Namespace 3 to 24h by plan), idle action, per-ms to hourly billing, and minimum billing (24h for most Macs, 1 minute on Namespace)                                                                            | `expiry`, `maxLifetimeMs`                               | A minimum billing period, so GitTerm doesn't pause a machine it pays for by the day                              |
 
 ## Providers worth adding
 
@@ -147,13 +223,14 @@ search snippet.
 
 ### GPUs
 
-| Provider   | Commands                                   | GPUs                     | Billing         | Notes                                                              |
-| ---------- | ------------------------------------------ | ------------------------ | --------------- | ------------------------------------------------------------------ |
-| Daytona    | Already integrated                         | H100 to B300, MI355X     | Per second      | No pause or fork for GPU sandboxes; stopping one deletes it        |
-| Modal      | Native exec                                | T4 to B300, up to 8      | Per second      | No pause. 24h max lifetime. GPU sandboxes run on gVisor            |
-| Northflank | Native exec, files as tar over exec        | L4 to B200, 8x H100/H200 | Per second      | Scale to zero wipes the disk outside volumes. Bring your own cloud |
-| RunPod     | Native exec (25 s and 1 MiB caps), and SSH | Up to B300               | Per second      | Any Docker image                                                   |
-| Beam       | Native exec                                | T4, A10G, 4090, H100     | Per millisecond | GPU sandbox billing unverified                                     |
+| Provider   | Commands                                   | GPUs                       | Billing         | Notes                                                              |
+| ---------- | ------------------------------------------ | -------------------------- | --------------- | ------------------------------------------------------------------ |
+| Daytona    | Already integrated                         | H100 to B300, MI355X       | Per second      | No pause or fork for GPU sandboxes; stopping one deletes it        |
+| InstaBox   | Already integrated                         | L4, such as `l4:2` for two | Unverified      | Set with `gpu` on a Linux microVM                                  |
+| Modal      | Native exec                                | T4 to B300, up to 8        | Per second      | No pause. 24h max lifetime. GPU sandboxes run on gVisor            |
+| Northflank | Native exec, files as tar over exec        | L4 to B200, 8x H100/H200   | Per second      | Scale to zero wipes the disk outside volumes. Bring your own cloud |
+| RunPod     | Native exec (25 s and 1 MiB caps), and SSH | Up to B300                 | Per second      | Any Docker image                                                   |
+| Beam       | Native exec                                | T4, A10G, 4090, H100       | Per millisecond | GPU sandbox billing unverified                                     |
 
 Daytona is the cheapest start: it is already a provider, so GPU workspaces need GPU machine
 profiles and handling for "no pause". Modal is the broadest per-second GPU option.
@@ -163,12 +240,13 @@ profiles and handling for "no pause". Modal is the broadest per-second GPU optio
 Apple's licence requires leases of at least 24 hours, and at most 2 macOS VMs per Mac. Most
 providers bill Macs by the day for that reason.
 
-| Provider        | Access                           | Minimum billing | Notes                                                                              |
-| --------------- | -------------------------------- | --------------- | ---------------------------------------------------------------------------------- |
-| Namespace       | API, commands through `nsc ssh`  | 1 minute        | M4 Pro, macOS 14 to 27. Also arm64 Linux and Windows. Check the 24h rule with them |
-| AWS EC2 Mac     | EC2 API, commands over SSH only  | 24 hours        | Dedicated host, 6 to 20 minutes to start, slow scrub after release                 |
-| Scaleway        | REST API, SSH or VNC             | 24 hours        | Paris only. Unverified (pages refused automated access)                            |
-| MacStadium Orka | REST API, commands over SSH only | Sales contract  | No hourly API found                                                                |
+| Provider        | Access                           | Minimum billing | Notes                                                                                                                                           |
+| --------------- | -------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| InstaBox        | Already integrated, native exec  | 24 hours        | Dedicated Apple Silicon Mac, 24 GiB, 256 GiB disk, Xcode CLT. Pro plan or higher; needs `acceptMinimumLease: true`. Stops instead of suspending |
+| Namespace       | API, commands through `nsc ssh`  | 1 minute        | M4 Pro, macOS 14 to 27. Also arm64 Linux and Windows. Check the 24h rule with them                                                              |
+| AWS EC2 Mac     | EC2 API, commands over SSH only  | 24 hours        | Dedicated host, 6 to 20 minutes to start, slow scrub after release                                                                              |
+| Scaleway        | REST API, SSH or VNC             | 24 hours        | Paris only. Unverified (pages refused automated access)                                                                                         |
+| MacStadium Orka | REST API, commands over SSH only | Sales contract  | No hourly API found                                                                                                                             |
 
 Namespace is the only per-minute option, so it fits sandboxes and short workspaces. The 24h
 hosts fit a user's long-lived Mac workspace, created once and kept, and need the SSH

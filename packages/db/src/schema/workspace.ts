@@ -23,6 +23,7 @@ import {
 } from "./cloud";
 import { relations, sql } from "drizzle-orm";
 import { gitIntegration, googleCloudIntegration } from "./integrations";
+import { sandboxProviderConnection } from "./sandbox-connection";
 
 /** Legacy marker; see `workspace.opencodeApi`. */
 export const opencodeApiEnum = pgEnum("opencode_api", ["v1", "v2"] as const);
@@ -58,6 +59,10 @@ export const workspaceProfileEnum = pgEnum("workspace_profile", [
 
 export const WORKSPACE_EDITOR_TARGETS = ["vscode", "neovim"] as const;
 export type WorkspaceEditorTarget = (typeof WORKSPACE_EDITOR_TARGETS)[number];
+
+/** Why a provider stopped a workspace on its own. Text, not an enum, so new reasons need no ALTER TYPE. */
+export const WORKSPACE_STOP_REASONS = ["oom", "error", "expired", "deleted"] as const;
+export type WorkspaceStopReason = (typeof WORKSPACE_STOP_REASONS)[number];
 export const workspaceEditorTargetEnum = pgEnum(
   "workspace_editor_target",
   WORKSPACE_EDITOR_TARGETS,
@@ -142,6 +147,10 @@ export const workspace = pgTable(
     /** Never paused for inactivity; spending limits still apply. */
     alwaysOn: boolean("always_on").notNull().default(false),
     name: text("name"), // Display name for the workspace
+    /** Set when the user names the workspace, so agent activity titles stop renaming it. */
+    nameLocked: boolean("name_locked").notNull().default(false),
+    /** Top-level agent sessions, as the workspace last reported; null when unknown. */
+    sessionCount: integer("session_count"),
     idempotencyKey: text("idempotency_key"),
     /** Caller-owned key/value tags (e.g. tenant or channel ids), filterable in list. */
     metadata: jsonb("metadata").$type<Record<string, string>>().notNull().default({}),
@@ -151,11 +160,21 @@ export const workspace = pgTable(
     snapshotId: uuid("snapshot_id").references((): AnyPgColumn => sandboxSnapshot.id, {
       onDelete: "set null",
     }),
+    /** The user's own compute account this sandbox runs on; null for the deployment's account. */
+    providerConnectionId: uuid("provider_connection_id").references(
+      () => sandboxProviderConnection.id,
+      { onDelete: "set null" },
+    ),
     /**
      * Held by the create or restart working on a `pending` workspace, renewed while it runs.
      * Reconciling with the provider leaves the workspace to it until this passes.
      */
     operationLeaseUntil: timestamp("operation_lease_until"),
+    /**
+     * When the newest pause or resume the provider reported happened, applied or not. Providers
+     * deliver late, twice and out of order; an older report no longer says anything.
+     */
+    providerEventAt: timestamp("provider_event_at"),
     /** Caller-supplied public image (registry reference or E2B template) used instead of the catalog image. */
     customImage: text("custom_image"),
     reservedSubdomain: text("reserved_subdomain"), // paid feature for custom subdomains
@@ -164,6 +183,9 @@ export const workspace = pgTable(
     startedAt: timestamp("started_at").notNull(),
     pausedAt: timestamp("paused_at"),
     terminatedAt: timestamp("terminated_at"),
+    /** Set when the provider reports the sandbox stopped (OOM, crash, expiry); cleared on resume or restart. */
+    stopReason: text("stop_reason").$type<WorkspaceStopReason>(),
+    stopReasonDetail: text("stop_reason_detail"),
     lastActiveAt: timestamp("last_active_at"),
     updatedAt: timestamp("updated_at").notNull(),
   },
@@ -177,6 +199,8 @@ export const workspace = pgTable(
     index("workspace_live_status_idx")
       .on(table.status)
       .where(sql`${table.status} <> 'terminated'`),
+    // Disconnecting a compute account checks for sandboxes still on it.
+    index("workspace_provider_connection_idx").on(table.providerConnectionId),
   ],
 );
 
@@ -232,6 +256,11 @@ export const sandboxSnapshot = pgTable(
      * a snapshot of the image it would otherwise use, so an image update retires old ones.
      */
     imageId: uuid("image_id").references(() => image.id, { onDelete: "set null" }),
+    /** The user's own compute account the snapshot is stored in; null for the deployment's. */
+    providerConnectionId: uuid("provider_connection_id").references(
+      () => sandboxProviderConnection.id,
+      { onDelete: "set null" },
+    ),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
@@ -333,6 +362,10 @@ export const workspaceRelations = relations(workspace, ({ one, many }) => ({
   launchProfile: one(providerLaunchProfile, {
     fields: [workspace.launchProfileId],
     references: [providerLaunchProfile.id],
+  }),
+  providerConnection: one(sandboxProviderConnection, {
+    fields: [workspace.providerConnectionId],
+    references: [sandboxProviderConnection.id],
   }),
 }));
 

@@ -11,6 +11,7 @@ import { awsTaskRoleNameSchema } from "../../providers/aws/task-role";
 import { runAwsCleanupSweep } from "../../providers/aws/reconcile";
 import { getProviderConfigService } from "../../service/config/provider-config";
 import { awsRoleSelectionSchema } from "@gitterm/schema";
+import { PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { prepareAwsTaskRole, inspectAwsTaskRole } from "../../providers/aws/iam";
 import { getAwsAccessProfiles } from "../../providers/aws/access-profiles";
 import { buildAwsDeploymentPolicy } from "../../providers/aws/deployment-policy";
@@ -103,7 +104,6 @@ const createAwsRegionProviderSchema = z.object({
 
 const bootstrapAwsProviderSchema = z.object({
   providerId: z.uuid(),
-  configName: z.string().min(1).optional(),
   accessKeyId: z.string().optional(),
   secretAccessKey: z.string().optional(),
   defaultRegion: z.string().optional(),
@@ -374,11 +374,7 @@ export const awsRouter = router({
 
       await db.insert(machineProfile).values({
         cloudProviderId: created.id,
-        key: "standard",
-        name: "Standard",
-        vcpus: 1,
-        memoryGb: 2,
-        providerOptions: { cpu: 1024, memory: 2048 },
+        ...PROVIDER_MACHINES.aws![0]!,
         isDefault: true,
         isEnabled: true,
       });
@@ -467,15 +463,12 @@ export const awsRouter = router({
       });
     }
 
-    const configName = input.configName?.trim() || `${provider.name} Default`;
     const savedConfig = provider.providerConfigId
       ? await providerConfigService.updateProviderConfig(provider.providerConfigId, {
-          name: configName,
           config: bootstrapResult.config,
         })
       : await providerConfigService.createProviderConfig({
           providerTypeId: awsProviderType.id,
-          name: configName,
           config: bootstrapResult.config,
           isDefault: true,
         });
@@ -488,10 +481,6 @@ export const awsRouter = router({
           updatedAt: new Date(),
         })
         .where(eq(cloudProvider.id, provider.id));
-    }
-
-    if (!savedConfig.isEnabled) {
-      await providerConfigService.toggleProviderConfig(savedConfig.id, true);
     }
 
     const persistedConfig = await providerConfigService.getProviderConfigById(savedConfig.id);
@@ -673,11 +662,11 @@ export const awsRouter = router({
       await db.transaction(async (tx) => {
         if (input.preserveProvider) {
           // Reset must keep the provider ID, region, machine profiles and encrypted credentials.
-          // Disable the config until bootstrap succeeds so a failed reset cannot launch tasks.
+          // Hide the provider until setup succeeds so a failed reset cannot launch tasks.
           await tx
-            .update(providerConfig)
+            .update(cloudProvider)
             .set({ isEnabled: false, updatedAt: new Date() })
-            .where(eq(providerConfig.id, provider.providerConfigId!));
+            .where(eq(cloudProvider.id, provider.id));
         } else {
           await tx.delete(cloudProvider).where(eq(cloudProvider.id, provider.id));
           await tx.delete(providerConfig).where(eq(providerConfig.id, provider.providerConfigId!));

@@ -117,4 +117,29 @@ describe("getWorkspaceEnvironment", () => {
     expect(JSON.parse(requestBody)).toEqual({ "0": { port: 3000, visibility: "public" } });
     expect(port.visibility).toBe("public");
   });
+
+  test("sets the workspace title through the workspace-scoped API", async () => {
+    let requestedUrl = "";
+    let requestBody = "";
+    const client = createGittermWorkspaceClient({
+      workspaceId: "workspace",
+      serverUrl: "https://api.example.com",
+      token: "token",
+      fetch: (async (input, init) => {
+        requestedUrl = String(input);
+        requestBody = String(init?.body ?? "");
+        const data = { name: "gitterm: fix login", applied: true };
+        return new Response(JSON.stringify([{ result: { data } }]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const result = await client.self.setTitle("fix login");
+
+    expect(requestedUrl).toContain("workspaceOps.setTitle");
+    expect(JSON.parse(requestBody)).toEqual({ "0": { activity: "fix login" } });
+    expect(result).toEqual({ name: "gitterm: fix login", applied: true });
+  });
 });

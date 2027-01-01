@@ -76,7 +76,7 @@ type InboxItem = Awaited<ReturnType<OpenCodeClient["session"]["inbox"]["list"]>>
  * Input that starts the agent: a message, a compaction, or a subagent reporting back. Notices
  * such as a `!shell` result only ride along with the next prompt, so they don't count.
  */
-const wakes = (item: InboxItem) =>
+export const wakes = (item: InboxItem) =>
   item.type !== "synthetic" || item.payload.metadata?.source === "subagent";
 
 /** Whether a session's agent or a subagent of it is running, or input is waiting that starts it. */

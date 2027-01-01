@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Context } from "../context";
-import { SandboxProviderError } from "@gitterm/agent-runtime/sandbox/types";
+import { SandboxProviderError, type SandboxStopped } from "@gitterm/agent-runtime/sandbox/types";
 import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot";
 
 /**
@@ -9,7 +9,7 @@ import { PREPARE_PROJECT_SNAPSHOT_COMMAND } from "../providers/project-snapshot"
  * SANDBOX_DATABASE_TEST_URL must equal DATABASE_URL and point at a throwaway, migrated and
  * seeded database (`db:migrate`, `db:seed`):
  *   DATABASE_URL=$URL SANDBOX_DATABASE_TEST_URL=$URL bun test ...
- * The suite sets the server settings it needs and enables E2B and Boat for its duration.
+ * The suite sets the server settings it needs and enables E2B, Boat and InstaBox for its duration.
  */
 const testUrl = process.env.SANDBOX_DATABASE_TEST_URL;
 if (testUrl && testUrl !== process.env.DATABASE_URL)
@@ -20,7 +20,7 @@ const integration = testUrl ? test : test.skip;
 const env = process.env as Record<string, string | undefined>;
 env.ENABLE_USAGE_METERING = "true";
 env.INTERNAL_API_KEY ||= "sandbox-integration-test";
-const { and, db, eq, inArray } = await import("@gitterm/db");
+const { and, db, eq, inArray, isNull } = await import("@gitterm/db");
 const { user } = await import("@gitterm/db/schema/auth");
 const { cloudProvider, machineProfile } = await import("@gitterm/db/schema/cloud");
 const { sandboxSnapshot, usageSession, workspace, workspaceTermination } =
@@ -34,13 +34,18 @@ const proxyCache = await import("../service/proxy-cache");
 const providerConfig = await import("../service/config/provider-config");
 const { internalRouter } = await import("./internal");
 const { workspaceRouter } = await import("./workspace/managment");
+const { userRouter } = await import("./user/user");
 const { proxyResolverRouter } = await import("./proxy");
 const { getWorkspacePortUrl } = await import("../utils/routing");
 const { Hono } = await import("hono");
 const { auth } = await import("@gitterm/auth");
 const { getWorkspaceRouteAccess } = await import("../service/workspace-route-access");
+const { workspaceRouteAccess } = await import("@gitterm/db/schema/workspace-route-access");
 const { holdWorkspaceOperation } = await import("../service/workspace-operation");
 const { encryptWorkspacePassword } = await import("../utils/workspace-password");
+const { createInstaboxSandboxTransport } = await import("@gitterm/agent-runtime/sandbox/instabox");
+const { sandboxProviderConnection } = await import("@gitterm/db/schema/sandbox-connection");
+const { ComputeAccountTRPCError } = await import("../utils/compute-account-error");
 /** Providers this suite enabled, disabled again afterwards. */
 let enabledForTest: string[] = [];
 /** The deployment's preferred providers before the suite made E2B preferred. */
@@ -56,10 +61,18 @@ const destroyed: string[] = [];
 const allowanceChecks: unknown[] = [];
 let workspaceLimit = 2;
 let snapshotLimit: number | null = null;
+/** The plan's paused-workspace retention, in days; null keeps them. */
+let retentionDays: number | null = null;
+/** The providers the plan may use; null for any. */
+let providerKeys: string[] | null = null;
+/** Whether the plan lets workspaces stay on while idle. */
+let planAlwaysOn = true;
 /** Provider snapshots saved and deleted; a save fails while `failSnapshots` is set. */
 const savedSnapshots: string[] = [];
 const deletedSnapshots: string[] = [];
 let failSnapshots = false;
+/** Runs inside the fake provider's snapshot call. */
+let duringSnapshot: ((machineId: string) => Promise<void>) | undefined;
 let machineAccess: "any" | "smallest" = "any";
 /** What each create asked the provider for. */
 const requested = new Map<
@@ -69,6 +82,8 @@ const requested = new Map<
 let failDestroys = 0;
 /** Provider-side state; destroy marks a sandbox gone unless `acceptOnlyDestroys` is set. */
 const providerStates = new Map<string, "running" | "paused" | "terminated">();
+/** Why the provider says a sandbox stopped, as its status read reports it. */
+const providerStopped = new Map<string, SandboxStopped>();
 let acceptOnlyDestroys = false;
 const WEBHOOK_SECRET = "test-webhook-secret";
 const mocks: { mockRestore(): void }[] = [];
@@ -85,6 +100,14 @@ let beforeLeftover: ((workspaceId: string) => Promise<void>) | undefined;
 /** What the fake provider asked for, and the access headers its previews return. */
 const providerPublic: boolean[] = [];
 let previewHeaders: Record<string, string> = { "e2b-traffic-access-token": "t" };
+/** Replaces the fake provider for the transport lookups that follow. */
+let transportOverride: (() => unknown) | undefined;
+/** The InstaBox provider config the deployment reads. */
+let instaboxConfig: Record<string, unknown> = {};
+/** Billing prices every machine, so machine lists show them. */
+let priceAll = false;
+/** Why billing refuses a run; undefined allows it. */
+let denyRun: string | undefined;
 
 beforeAll(async () => {
   if (!testUrl) return;
@@ -149,6 +172,7 @@ beforeAll(async () => {
       return {
         id,
         state: providerStates.get(id) ?? "running",
+        stopped: providerStopped.get(id),
         labels: {},
         startedAt: null,
         expiresAt: null,
@@ -158,8 +182,9 @@ beforeAll(async () => {
       return { url: `https://${port}-fake.e2b.app`, headers: previewHeaders };
     },
     snapshots: {
-      async create(_id: string, name: string) {
+      async create(id: string, name: string) {
         await new Promise((resolve) => setTimeout(resolve, 20));
+        await duringSnapshot?.(id);
         if (failSnapshots) throw new SandboxProviderError("provider", "E2B failed to snapshot.");
         savedSnapshots.push(name);
         return `e2b-${name}`;
@@ -172,34 +197,55 @@ beforeAll(async () => {
   mocks.push(
     // Like the real lookup, resolving the transport reads provider config from the database.
     spyOn(transportModule, "managedSandboxTransport").mockImplementation(
-      async () => (await new Promise((resolve) => setTimeout(resolve, 50)), fake as never),
+      async () => (
+        await new Promise((resolve) => setTimeout(resolve, 50)),
+        (transportOverride?.() ?? fake) as never
+      ),
     ),
     spyOn(billing, "getBilling").mockResolvedValue({
       ...billing.unlimitedBilling,
       enabled: true,
       getEntitlements: async () => ({
         ...UNLIMITED_ENTITLEMENTS,
-        maxWorkspaces: workspaceLimit,
+        maxRunningSandboxes: workspaceLimit,
         maxSnapshots: snapshotLimit,
         machineAccess,
+        providerKeys,
+        alwaysOn: planAlwaysOn,
       }),
+      getEntitlementsForUsers: async (ids: string[]) =>
+        new Map(
+          ids.map((id) => [
+            id,
+            { ...UNLIMITED_ENTITLEMENTS, retentionDays, alwaysOn: planAlwaysOn },
+          ]),
+        ),
+      getMachinePrices: async (ids: string[]) => new Map(priceAll ? ids.map((id) => [id, 1]) : []),
       checkRunAllowance: async (id: string, input: unknown) => {
         allowanceChecks.push({ id, input });
-        return { allowed: true };
+        return denyRun
+          ? { allowed: false, code: "credits_exhausted", reason: denyRun }
+          : { allowed: true };
       },
     }),
     spyOn(activity, "recordWorkspaceActivity").mockResolvedValue(),
     spyOn(proxyCache, "invalidateProxyCacheForWorkspace").mockResolvedValue(),
     spyOn(proxyCache, "invalidateAllProxyRouteAccessCache").mockResolvedValue(),
     spyOn(providerConfig, "getProviderConfigService").mockReturnValue({
-      getProviderConfigForUse: async () => ({ webhookSecret: WEBHOOK_SECRET }),
+      getProviderConfigForUse: async (name: string) => ({
+        webhookSecret: WEBHOOK_SECRET,
+        ...(name === "instabox" ? instaboxConfig : {}),
+      }),
     } as never),
   );
   const disabled = await db
     .update(cloudProvider)
     .set({ isEnabled: true })
     .where(
-      and(inArray(cloudProvider.providerKey, ["e2b", "boat"]), eq(cloudProvider.isEnabled, false)),
+      and(
+        inArray(cloudProvider.providerKey, ["e2b", "boat", "instabox"]),
+        eq(cloudProvider.isEnabled, false),
+      ),
     )
     .returning({ id: cloudProvider.id });
   enabledForTest = disabled.map((row) => row.id);
@@ -289,6 +335,363 @@ integration("a create without a provider uses the deployment's default", async (
 });
 
 integration(
+  "a sandbox on the user's own Boat account skips GitTerm billing and limits",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected", accountLabel: "Acme" })
+      .returning();
+    const transportCalls = (
+      transportModule.managedSandboxTransport as unknown as { mock: { calls: unknown[][] } }
+    ).mock.calls;
+    const checksBefore = allowanceChecks.length;
+    const ids: string[] = [];
+    try {
+      expect((await caller(userId).providers()).providers).toContain("boat");
+      // More than the plan's two running sandboxes: the user's account has no GitTerm limit.
+      for (const name of ["one", "two", "three"]) {
+        const sandbox = await caller(userId).create({
+          name,
+          provider: "boat",
+          lifetimeMinutes: 30,
+        });
+        ids.push(sandbox.id);
+        expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+      }
+      const rows = await db.select().from(workspace).where(inArray(workspace.id, ids));
+      expect(rows.map((row) => row.providerConnectionId)).toEqual(ids.map(() => connection!.id));
+      expect(
+        await db.select().from(usageSession).where(inArray(usageSession.workspaceId, ids)),
+      ).toEqual([]);
+      expect(allowanceChecks).toHaveLength(checksBefore);
+
+      // A connection needing a new sign-in is explained; Boat isn't hosted here, so no credits.
+      await db
+        .update(sandboxProviderConnection)
+        .set({ status: "needs_reauth" })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const error = await caller(userId)
+        .create({ provider: "boat", lifetimeMinutes: 30 })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ComputeAccountTRPCError);
+      expect((error as InstanceType<typeof ComputeAccountTRPCError>).computeAccountError).toEqual({
+        code: "COMPUTE_ACCOUNT_NEEDS_REAUTH",
+        provider: "boat",
+        providerName: "Boat",
+        billingUrl: null,
+        canUseGittermCredits: false,
+      });
+    } finally {
+      for (const sandboxId of ids) await caller(userId).terminate({ sandboxId });
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+    // Teardown reached the sandboxes through the user's account too.
+    expect(transportCalls.at(-1)).toEqual(["boat", expect.any(String), connection!.id]);
+  },
+);
+
+integration(
+  "a paused workspace on the user's own account outlives the plan's retention",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const [boat] = await db
+      .select()
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const { image } = await import("@gitterm/db/schema/cloud");
+    const [anyImage] = await db.select({ id: image.id }).from(image).limit(1);
+    const pausedAt = new Date(Date.now() - 3 * 86_400_000);
+    const paused = (providerConnectionId: string | null) => ({
+      id: randomUUID(),
+      userId,
+      externalInstanceId: `sandbox:boat:retention-${randomUUID()}`,
+      imageId: anyImage!.id,
+      cloudProviderId: boat!.id,
+      domain: "",
+      status: "paused" as const,
+      hostingType: "cloud" as const,
+      providerConnectionId,
+      pausedAt,
+      lastActiveAt: pausedAt,
+      startedAt: pausedAt,
+      updatedAt: pausedAt,
+    });
+    const own = paused(connection!.id);
+    const hosted = paused(null);
+    await db.insert(workspace).values([own, hosted]);
+    retentionDays = 2;
+    try {
+      const due = (await internal().getLongTermInactiveWorkspaces()).map((row) => row.id);
+      // GitTerm stores the hosted one, so its plan's retention applies; the user pays for theirs.
+      expect(due).toContain(hosted.id);
+      expect(due).not.toContain(own.id);
+    } finally {
+      retentionDays = null;
+      await db.delete(workspace).where(inArray(workspace.id, [own.id, hosted.id]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+/** A running Boat workspace idle for a day, on the user's own account or with null GitTerm's. */
+async function idleBoatWorkspace(providerConnectionId: string | null, alwaysOn = false) {
+  const [boat] = await db.select().from(cloudProvider).where(eq(cloudProvider.providerKey, "boat"));
+  const { image } = await import("@gitterm/db/schema/cloud");
+  const [anyImage] = await db.select({ id: image.id }).from(image).limit(1);
+  const idleSince = new Date(Date.now() - 86_400_000);
+  const id = randomUUID();
+  await db.insert(workspace).values({
+    id,
+    userId,
+    externalInstanceId: `sandbox:boat:idle-${id}`,
+    imageId: anyImage!.id,
+    cloudProviderId: boat!.id,
+    domain: "",
+    status: "running",
+    hostingType: "cloud",
+    providerConnectionId,
+    alwaysOn,
+    lastActiveAt: idleSince,
+    startedAt: idleSince,
+    updatedAt: idleSince,
+  });
+  return id;
+}
+
+integration(
+  "the idle sweep pauses workspaces on the user's own account unless its setting is off",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    expect(connection!.pauseWhenIdle).toBe(true);
+    const own = await idleBoatWorkspace(connection!.id);
+    const hosted = await idleBoatWorkspace(null);
+    const idle = async () => (await internal().getIdleWorkspaces()).map((row) => row.id);
+    try {
+      expect(await idle()).toEqual(expect.arrayContaining([own, hosted]));
+
+      await db
+        .update(sandboxProviderConnection)
+        .set({ pauseWhenIdle: false })
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+      const afterOff = await idle();
+      expect(afterOff).toContain(hosted);
+      expect(afterOff).not.toContain(own);
+    } finally {
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a workspace on the user's own account can stay on while idle without the plan allowing it",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const own = await idleBoatWorkspace(connection!.id, true);
+    const hosted = await idleBoatWorkspace(null, true);
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    planAlwaysOn = false;
+    try {
+      const idle = (await internal().getIdleWorkspaces()).map((row) => row.id);
+      expect(idle).toContain(hosted);
+      expect(idle).not.toContain(own);
+
+      await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: false });
+      expect(await workspaces.setAlwaysOn({ workspaceId: own, alwaysOn: true })).toEqual({
+        alwaysOn: true,
+      });
+      await expect(workspaces.setAlwaysOn({ workspaceId: hosted, alwaysOn: true })).rejects.toThrow(
+        "Always-on workspaces require a paid plan.",
+      );
+    } finally {
+      planAlwaysOn = true;
+      await db.delete(workspace).where(inArray(workspace.id, [own, hosted]));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a workspace create by provider type asks to reconnect an account needing a new sign-in",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "needs_reauth" })
+      .returning();
+    // The plan itself can't use Boat: only the user's own account could run it.
+    providerKeys = ["gitterm"];
+    try {
+      const error = await workspaceRouter
+        .createCaller({ session: { user: { id: userId } } } as unknown as Context)
+        .createWorkspace({ provider: { type: "boat" } })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ComputeAccountTRPCError);
+      expect(
+        (error as InstanceType<typeof ComputeAccountTRPCError>).computeAccountError,
+      ).toMatchObject({ code: "COMPUTE_ACCOUNT_NEEDS_REAUTH", provider: "boat" });
+    } finally {
+      providerKeys = null;
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
+  "a provider the plan can't use can be the default once the user connects their own account",
+  async () => {
+    const [boat] = await db
+      .select({ id: cloudProvider.id })
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const users = userRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    providerKeys = ["gitterm"];
+    let connectionId: string | undefined;
+    try {
+      await expect(users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).rejects.toThrow(
+        "Your plan can't use this provider",
+      );
+      const [connection] = await db
+        .insert(sandboxProviderConnection)
+        .values({ userId, providerKey: "boat", status: "connected" })
+        .returning();
+      connectionId = connection!.id;
+      expect(await users.setDefaultCloudProvider({ cloudProviderId: boat!.id })).toMatchObject({
+        cloudProviderId: boat!.id,
+      });
+    } finally {
+      providerKeys = null;
+      await users.setDefaultCloudProvider({ cloudProviderId: null });
+      if (connectionId)
+        await db
+          .delete(sandboxProviderConnection)
+          .where(eq(sandboxProviderConnection.id, connectionId));
+    }
+  },
+);
+
+integration(
+  "snapshots in the user's own account skip the plan's limits and stay in that account",
+  async () => {
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const ids: string[] = [];
+    // Creates on GitTerm credits check the allowance; later tests count those checks.
+    const checksBefore = allowanceChecks.length;
+    const create = async (input: Parameters<ReturnType<typeof caller>["create"]>[0]) => {
+      const sandbox = await caller(userId).create(input);
+      ids.push(sandbox.id);
+      return sandbox;
+    };
+    try {
+      // A plan without snapshots still saves, and lists, one in the user's own account.
+      snapshotLimit = 0;
+      const own = await create({ provider: "boat", lifetimeMinutes: 30 });
+      const ownSnapshot = await caller(userId).saveSnapshot({ sandboxId: own.id, label: "own" });
+      const [ownRow] = await db
+        .select()
+        .from(sandboxSnapshot)
+        .where(eq(sandboxSnapshot.id, ownSnapshot.id));
+      expect(ownRow!.providerConnectionId).toBe(connection!.id);
+      expect((await caller(userId).snapshots()).map((row) => row.id)).toContain(ownSnapshot.id);
+
+      // On GitTerm's account the plan still decides, and the user's own snapshots don't count.
+      const hosted = await create({
+        provider: "boat",
+        lifetimeMinutes: 30,
+        useGittermCredits: true,
+      });
+      await expect(
+        caller(userId).saveSnapshot({ sandboxId: hosted.id, label: "hosted" }),
+      ).rejects.toThrow("doesn't include sandbox snapshots");
+      const hostedBefore = await db
+        .select({ id: sandboxSnapshot.id })
+        .from(sandboxSnapshot)
+        .where(
+          and(eq(sandboxSnapshot.userId, userId), isNull(sandboxSnapshot.providerConnectionId)),
+        );
+      snapshotLimit = hostedBefore.length + 1;
+      const hostedSnapshot = await caller(userId).saveSnapshot({
+        sandboxId: hosted.id,
+        label: "hosted",
+      });
+      await expect(
+        caller(userId).saveSnapshot({ sandboxId: hosted.id, label: "over" }),
+      ).rejects.toThrow("plan limit");
+
+      // Each snapshot starts sandboxes only in the account it is stored in.
+      await expect(
+        create({
+          provider: "boat",
+          lifetimeMinutes: 30,
+          snapshotId: ownSnapshot.id,
+          useGittermCredits: true,
+        }),
+      ).rejects.toThrow("stored in your own boat account");
+      await expect(
+        create({ provider: "boat", lifetimeMinutes: 30, snapshotId: hostedSnapshot.id }),
+      ).rejects.toThrow("stored in GitTerm's boat account");
+      const restored = await create({
+        provider: "boat",
+        lifetimeMinutes: 30,
+        snapshotId: ownSnapshot.id,
+      });
+      const [restoredRow] = await db.select().from(workspace).where(eq(workspace.id, restored.id));
+      expect(restoredRow!.providerConnectionId).toBe(connection!.id);
+      expect(
+        (
+          await create({
+            provider: "boat",
+            lifetimeMinutes: 30,
+            snapshotId: hostedSnapshot.id,
+            useGittermCredits: true,
+          })
+        ).id,
+      ).toBeString();
+    } finally {
+      snapshotLimit = null;
+      allowanceChecks.length = checksBefore;
+      for (const sandboxId of ids) await caller(userId).terminate({ sandboxId });
+      await db
+        .delete(sandboxSnapshot)
+        .where(
+          and(
+            eq(sandboxSnapshot.userId, userId),
+            inArray(sandboxSnapshot.label, ["own", "hosted", "over"]),
+          ),
+        );
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration(
   "managed sandboxes are billed workspaces with usage sessions and plan limits",
   async () => {
     const sandbox = await caller(userId).create({
@@ -341,7 +744,7 @@ integration(
 
     await caller(userId).create({ name: "second", lifetimeMinutes: 5 });
     await expect(caller(userId).create({ name: "third", lifetimeMinutes: 5 })).rejects.toThrow(
-      /plan limit of 2/,
+      /You have 2 sandboxes running/,
     );
 
     await caller(userId).terminate({ sandboxId: sandbox.id });
@@ -448,11 +851,149 @@ integration("Gitterm serves managed previews: public to anyone, private to the o
     const routed = await resolve(boatRow!.subdomain!, 8080);
     expect(routed.status).toBe(200);
     expect(routed.headers.get("X-GitTerm-Boat-Token")).toBe("boat-token");
+
+    // InstaBox's private port token reaches Caddy as the header it turns back into Authorization.
+    await terminateAll(userId);
+    previewHeaders = { Authorization: "Bearer ibp_first" };
+    const instabox = await caller(userId).create({
+      provider: "instabox",
+      name: "instabox",
+      lifetimeMinutes: 30,
+    });
+    await caller(userId).preview({ sandboxId: instabox.id, port: 3000 });
+    const [instaboxRow] = await db.select().from(workspace).where(eq(workspace.id, instabox.id));
+    const signedInOwner = spyOn(auth.api, "getSession").mockResolvedValue({
+      user: { id: userId },
+    } as never);
+    try {
+      const routedInstabox = await resolve(instaboxRow!.subdomain!, 3000);
+      expect(routedInstabox.status).toBe(200);
+      expect(routedInstabox.headers.get("X-GitTerm-Boxd-Auth")).toBe("Bearer ibp_first");
+    } finally {
+      signedInOwner.mockRestore();
+    }
+    // The token never expires, so a day-old route keeps it: a refresh would rotate it and
+    // close the preview's open connections.
+    previewHeaders = { Authorization: "Bearer ibp_rotated" };
+    await db
+      .update(workspaceRouteAccess)
+      .set({ updatedAt: new Date(Date.now() - 2 * 24 * 60 * 60_000) })
+      .where(eq(workspaceRouteAccess.workspaceId, instabox.id));
+    expect(await getWorkspaceRouteAccess(instabox.id, 3000)).toEqual({
+      "X-GitTerm-Boxd-Auth": "Bearer ibp_first",
+    });
   } finally {
     previewHeaders = { "e2b-traffic-access-token": "t" };
     await terminateAll(userId);
   }
 });
+
+integration(
+  "a reopened InstaBox preview reuses its stored token instead of rotating it",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({
+      provider: "instabox",
+      name: "instabox-reopen",
+      lifetimeMinutes: 30,
+    });
+    const requests: { path: string; body: Record<string, unknown> }[] = [];
+    let token = 0;
+    const instaboxFetch = (async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if ((init?.method ?? "GET") === "GET")
+        return Response.json({ id: path.split("/")[3], state: "running", metadata: {} });
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requests.push({ path, body });
+      // Like InstaBox: a token only when the port is first published or rotated.
+      const fresh = token === 0 || body.rotateToken === true;
+      if (fresh) token++;
+      return Response.json({
+        port: body.port,
+        access: "private",
+        url: "https://3000-box.instabox.sh",
+        ...(fresh ? { token: `ibp_${token}` } : {}),
+      });
+    }) as unknown as typeof fetch;
+    // Each request resolves a fresh transport, as each server process does: no cached token.
+    transportOverride = () => createInstaboxSandboxTransport({ apiKey: "ibk_test" }, instaboxFetch);
+    try {
+      const first = await caller(userId).preview({ sandboxId: sandbox.id, port: 3000 });
+      const second = await caller(userId).preview({
+        sandboxId: sandbox.id,
+        port: 3000,
+        public: true,
+      });
+      expect(first!.headers).toEqual({ Authorization: "Bearer ibp_1" });
+      expect(second!.headers).toEqual({ Authorization: "Bearer ibp_1" });
+      expect(requests.filter((request) => request.body.rotateToken === true)).toHaveLength(0);
+      expect(requests).toHaveLength(1);
+      // Visibility still changes, and the route keeps the same token.
+      const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+      expect(row!.exposedPorts?.["3000"]?.visibility).toBe("public");
+      expect(await getWorkspaceRouteAccess(sandbox.id, 3000)).toEqual({
+        "X-GitTerm-Boxd-Auth": "Bearer ibp_1",
+      });
+    } finally {
+      transportOverride = undefined;
+      await terminateAll(userId);
+    }
+  },
+);
+
+integration(
+  "an InstaBox Mac is offered only once the admin accepts its 24-hour lease",
+  async () => {
+    await terminateAll(userId);
+    // The seeded InstaBox Mac.
+    const macKey = "mac";
+    priceAll = true;
+    const workspaceCaller = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    const offered = async () => ({
+      sandbox: (await caller(userId).machines({ provider: "instabox" })).map((p) => p.key),
+      workspace: (await workspaceCaller.listCloudProviders()).cloudProviders
+        .filter((provider) => provider.providerKey === "instabox")
+        .flatMap((provider) => provider.machineProfiles.map((p) => p.key)),
+    });
+    try {
+      for (const acceptMinimumLease of [undefined, false, "false"]) {
+        instaboxConfig = { acceptMinimumLease };
+        const keys = await offered();
+        expect(keys.sandbox).toContain("medium");
+        expect(keys.workspace).toContain("medium");
+        expect(keys.sandbox).not.toContain(macKey);
+        expect(keys.workspace).not.toContain(macKey);
+        // Its old name asks for the same lease.
+        for (const machine of [macKey, "macos"])
+          await expect(
+            caller(userId).create({ provider: "instabox", machine, lifetimeMinutes: 5 }),
+          ).rejects.toThrow(/24-hour minimum Mac lease/);
+      }
+      instaboxConfig = { acceptMinimumLease: true };
+      const keys = await offered();
+      expect(keys.sandbox).toContain(macKey);
+      expect(keys.workspace).toContain(macKey);
+      // InstaBox Windows runs sandboxes only.
+      expect(keys.sandbox).toContain("windows-medium");
+      expect(keys.workspace).not.toContain("windows-medium");
+      const sandbox = await caller(userId).create({
+        provider: "instabox",
+        machine: macKey,
+        lifetimeMinutes: 5,
+      });
+      const providerId = (
+        await db.select().from(workspace).where(eq(workspace.id, sandbox.id))
+      )[0]!.externalInstanceId.slice("sandbox:instabox:".length);
+      expect(requested.get(providerId)?.machine).toEqual({ macOS: true });
+    } finally {
+      instaboxConfig = {};
+      priceAll = false;
+      await terminateAll(userId);
+    }
+  },
+);
 
 const internal = () =>
   internalRouter.createCaller({
@@ -506,12 +1047,16 @@ integration(
 );
 
 /** Delivers a signed E2B lifecycle webhook, as the listener does. */
-async function e2bWebhook(providerId: string, type: "paused" | "resumed") {
+async function e2bWebhook(
+  providerId: string,
+  type: "paused" | "resumed",
+  at = new Date(Date.now() + 1_000),
+) {
   const event = {
     id: randomUUID(),
     version: "v2",
     type: `sandbox.lifecycle.${type}`,
-    timestamp: new Date(Date.now() + 1_000).toISOString(),
+    timestamp: at.toISOString(),
     eventData: {},
     event_category: "lifecycle",
     event_label: type === "paused" ? "pause" : "resume",
@@ -553,6 +1098,109 @@ integration("#5 a signed E2B pause webhook settles a sandbox's status and usage"
   });
 });
 
+integration(
+  "a delayed pause doesn't hide a newer resume, reopens metering, and ignores retried pauses",
+  async () => {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "late-pause", lifetimeMinutes: 5 });
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    // Last active before both events, and started, so a resume is checked against its time.
+    const [row] = await db
+      .update(workspace)
+      .set({
+        startedAt: minutesAgo(10),
+        lastActiveAt: minutesAgo(10),
+        upstreamUrl: "https://3000-fake.e2b.app",
+      })
+      .where(eq(workspace.id, sandbox.id))
+      .returning();
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    const current = async () =>
+      (await db.select().from(workspace).where(eq(workspace.id, sandbox.id)))[0]!;
+    const openSessions = async () =>
+      (await db.select().from(usageSession).where(eq(usageSession.workspaceId, sandbox.id))).filter(
+        (session) => !session.stoppedAt,
+      );
+
+    const pauseAt = minutesAgo(5);
+    const resumeAt = minutesAgo(4);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    // Provider-initiated resume brings it back to running, clears pausedAt, and reopens 1 session.
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
+
+    // Retrying the earlier pause event must not undo the newer resume or close its session.
+    expect((await e2bWebhook(providerId, "paused", pauseAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("running");
+    expect(await openSessions()).toHaveLength(1);
+
+    // Even for a plain sandbox (no upstreamUrl), a newer pause blocks a retry of an older resume,
+    // and ensureOpenUsageSession never opens billing on a paused workspace.
+    await db.update(workspace).set({ upstreamUrl: null }).where(eq(workspace.id, sandbox.id));
+    const secondPauseAt = minutesAgo(2);
+    expect((await e2bWebhook(providerId, "paused", secondPauseAt)).updated).toHaveLength(1);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("paused");
+    expect(await openSessions()).toHaveLength(0);
+
+    const { ensureOpenUsageSession } = await import("../utils/metering");
+    expect(await ensureOpenUsageSession(sandbox.id, userId, resumeAt)).toBeNull();
+    expect(await openSessions()).toHaveLength(0);
+
+    // A restart leaves the workspace pending with the pause still recorded: a resume from before
+    // that pause is stale, while a newer one takes it over.
+    await db.update(workspace).set({ status: "pending" }).where(eq(workspace.id, sandbox.id));
+    expect((await e2bWebhook(providerId, "resumed", resumeAt)).updated).toHaveLength(0);
+    expect((await current()).status).toBe("pending");
+    expect(await openSessions()).toHaveLength(0);
+
+    expect((await e2bWebhook(providerId, "resumed", minutesAgo(1))).updated).toHaveLength(1);
+    expect(await current()).toMatchObject({ status: "running", pausedAt: null });
+    expect(await openSessions()).toHaveLength(1);
+  },
+);
+
+integration("pauses and resumes end in the provider's latest state in any order", async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+  const pause = { type: "paused", at: minutesAgo(5) } as const;
+  const resume = { type: "resumed", at: minutesAgo(4) } as const;
+  const pauseAgain = { type: "paused", at: minutesAgo(3) } as const;
+  for (const { delivered, status } of [
+    { delivered: [resume, pause], status: "running" },
+    { delivered: [pause, pauseAgain, resume], status: "paused" },
+    { delivered: [pauseAgain, resume, pause], status: "paused" },
+  ]) {
+    await terminateAll(userId);
+    const sandbox = await caller(userId).create({ name: "any-order", lifetimeMinutes: 5 });
+    const [row] = await db
+      .update(workspace)
+      .set({ startedAt: minutesAgo(10), lastActiveAt: minutesAgo(10) })
+      .where(eq(workspace.id, sandbox.id))
+      .returning();
+    const providerId = row!.externalInstanceId.split(":").at(-1)!;
+    for (const event of delivered) await e2bWebhook(providerId, event.type, event.at);
+    const [settled] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+    expect(settled!.status).toBe(status as "running" | "paused");
+    const sessions = await db
+      .select()
+      .from(usageSession)
+      .where(eq(usageSession.workspaceId, sandbox.id));
+    expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(
+      status === "running" ? 1 : 0,
+    );
+  }
+});
+
 integration("a sandbox is provisioned at the machine profile it is billed at", async () => {
   await terminateAll(userId);
   machineAccess = "smallest";
@@ -570,6 +1218,22 @@ integration("a sandbox is provisioned at the machine profile it is billed at", a
   } finally {
     machineAccess = "any";
   }
+});
+
+integration("a name given at create is locked; an activity is not", async () => {
+  await terminateAll(userId);
+  const named = await caller(userId).create({ name: "My box", lifetimeMinutes: 5 });
+  const agentNamed = await caller(userId).create({ activity: "run e2e.", lifetimeMinutes: 5 });
+  expect(agentNamed.name).toBe("run e2e");
+  expect(await caller(userId).rename({ sandboxId: named.id, activity: "x" })).toMatchObject({
+    name: "My box",
+    applied: false,
+  });
+  expect(await caller(userId).rename({ sandboxId: agentNamed.id, activity: "y" })).toMatchObject({
+    name: "y",
+    applied: true,
+  });
+  await terminateAll(userId);
 });
 
 integration("only the owner can open the primary Pi terminal without its password", async () => {
@@ -681,12 +1345,49 @@ integration(
   },
 );
 
+integration(
+  "a sandboxes-only provider is offered for sandboxes but never for workspaces",
+  async () => {
+    const [row] = await db
+      .update(cloudProvider)
+      .set({ isEnabled: true })
+      .where(and(eq(cloudProvider.providerKey, "computesdk"), eq(cloudProvider.isEnabled, false)))
+      .returning({ id: cloudProvider.id });
+    try {
+      const providers = workspaceRouter.createCaller({
+        session: { user: { id: userId } },
+      } as unknown as Context);
+      const all = (await providers.listCloudProviders({ cloudOnly: true })).cloudProviders;
+      const computesdk = all.find((provider) => provider.providerKey === "computesdk");
+      expect(computesdk?.workloads).toEqual(["sandbox"]);
+      expect(all.find((provider) => provider.providerKey === "e2b")?.workloads).toEqual([
+        "workspace",
+        "sandbox",
+      ]);
+      const forWorkspaces = (
+        await providers.listCloudProviders({ cloudOnly: true, workload: "workspace" })
+      ).cloudProviders;
+      expect(forWorkspaces.some((provider) => provider.providerKey === "computesdk")).toBe(false);
+      expect(forWorkspaces.some((provider) => provider.providerKey === "e2b")).toBe(true);
+      const catalog = await providers.getWorkspaceCatalog();
+      expect(catalog.providers.some((provider) => provider.type === "computesdk")).toBe(false);
+      expect((await caller(userId).providers()).providers).toContain("computesdk");
+    } finally {
+      if (row)
+        await db
+          .update(cloudProvider)
+          .set({ isEnabled: false })
+          .where(eq(cloudProvider.id, row.id));
+    }
+  },
+);
+
 integration("the caller chooses a machine profile within the plan", async () => {
   await terminateAll(userId);
   const sandbox = await caller(userId).create({
     name: "large",
     lifetimeMinutes: 5,
-    machine: "large",
+    machine: "cpu-large",
   });
   const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
   expect(requested.get(row!.externalInstanceId.split(":").at(-1)!)?.machine).toEqual({
@@ -694,11 +1395,34 @@ integration("the caller chooses a machine profile within the plan", async () => 
   });
   await terminateAll(userId);
 
+  // A short or old name is billed as the machine it stands for.
+  for (const machine of ["linux", "standard"]) {
+    const { id } = await caller(userId).create({ name: machine, lifetimeMinutes: 5, machine });
+    const [named] = await db
+      .select({ key: machineProfile.key })
+      .from(workspace)
+      .innerJoin(machineProfile, eq(workspace.machineProfileId, machineProfile.id))
+      .where(eq(workspace.id, id));
+    expect(named!.key).toBe("medium");
+    await terminateAll(userId);
+  }
+
   machineAccess = "smallest";
   try {
     await expect(
-      caller(userId).create({ name: "denied", lifetimeMinutes: 5, machine: "large" }),
+      caller(userId).create({ name: "denied", lifetimeMinutes: 5, machine: "cpu-large" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("small") });
+    // `linux` is this plan's default, not the provider's larger one.
+    for (const machine of ["linux", "standard"]) {
+      const { id } = await caller(userId).create({ name: machine, lifetimeMinutes: 5, machine });
+      const [named] = await db
+        .select({ key: machineProfile.key })
+        .from(workspace)
+        .innerJoin(machineProfile, eq(workspace.machineProfileId, machineProfile.id))
+        .where(eq(workspace.id, id));
+      expect(named!.key).toBe("small");
+      await terminateAll(userId);
+    }
   } finally {
     machineAccess = "any";
   }
@@ -928,6 +1652,20 @@ integration("runtime access never publishes a restart another call has claimed",
   expect(after!.status).toBe("pending");
 });
 
+integration("the status sweep finds an always-on sandbox the provider paused", async () => {
+  await terminateAll(userId);
+  const sandbox = await caller(userId).create({ name: "always-on-sweep", lifetimeMinutes: 5 });
+  const [row] = await db
+    .update(workspace)
+    .set({ alwaysOn: true, updatedAt: new Date(Date.now() - 60 * 60_000) })
+    .where(eq(workspace.id, sandbox.id))
+    .returning();
+  providerStates.set(row!.externalInstanceId.split(":").at(-1)!, "paused");
+  expect((await internal().settleProviderPausedWorkspaces()).paused).toBe(1);
+  const [after] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+  expect(after!.status).toBe("paused");
+});
+
 integration("an idle pause of a sandbox the provider lost terminates it", async () => {
   await terminateAll(userId);
   const sandbox = await caller(userId).create({ name: "lost", lifetimeMinutes: 5 });
@@ -981,6 +1719,237 @@ integration("#5 a signed Boat archive webhook pauses a Boat sandbox", async () =
   expect((await caller(userId).get({ sandboxId: sandbox.id })).status).toBe("paused");
 });
 
+/** Delivers a Daytona error webhook signed per Standard Webhooks, as the listener does. */
+async function daytonaErrorWebhook(sandboxId: string) {
+  const rawBody = JSON.stringify({
+    event: "sandbox.state.updated",
+    id: sandboxId,
+    newState: "error",
+    errorReason: "Sandbox failed",
+    updatedAt: new Date(Date.now() + 1_000).toISOString(),
+  });
+  const webhookId = `msg_${randomUUID()}`;
+  const webhookTimestamp = String(Math.floor(Date.now() / 1000));
+  const key = Buffer.from(WEBHOOK_SECRET, "base64");
+  const webhookSignature = `v1,${createHmac("sha256", key).update(`${webhookId}.${webhookTimestamp}.${rawBody}`).digest("base64")}`;
+  return (await internal().processDaytonaWebhook({
+    rawBody,
+    webhookId,
+    webhookTimestamp,
+    webhookSignature,
+  } as never)) as { updated: { id: string; status: string }[] };
+}
+
+integration(
+  "a Daytona error webhook asks the provider: a running sandbox stays, a stop keeps its reason",
+  async () => {
+    await terminateAll(userId);
+    const [daytona] = await db
+      .select({ id: cloudProvider.id })
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "daytona"));
+    const [recovered, crashed] = await Promise.all(
+      ["daytona-recovered", "daytona-crashed"].map(async (name) => {
+        const sandbox = await caller(userId).create({ name, lifetimeMinutes: 5 });
+        const [row] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
+        const providerId = row!.externalInstanceId.split(":").at(-1)!;
+        await db
+          .update(workspace)
+          .set({
+            cloudProviderId: daytona!.id,
+            externalInstanceId: `sandbox:daytona:${providerId}`,
+          })
+          .where(eq(workspace.id, sandbox.id));
+        return { id: sandbox.id, providerId };
+      }),
+    );
+    const stopReasonOf = async (id: string) =>
+      (
+        await db
+          .select({ status: workspace.status, stopReason: workspace.stopReason })
+          .from(workspace)
+          .where(eq(workspace.id, id))
+      )[0];
+
+    // The provider says it runs again, so the error is stale.
+    expect((await daytonaErrorWebhook(recovered!.providerId)).updated).toHaveLength(0);
+    expect(await stopReasonOf(recovered!.id)).toEqual({ status: "running", stopReason: null });
+
+    // The provider's own reason beats the event's generic error.
+    providerStates.set(crashed!.providerId, "paused");
+    providerStopped.set(crashed!.providerId, { reason: "oom", detail: "OOMKilled" });
+    try {
+      const result = await daytonaErrorWebhook(crashed!.providerId);
+      expect(result.updated.map((row) => [row.id, row.status])).toEqual([[crashed!.id, "paused"]]);
+    } finally {
+      providerStopped.delete(crashed!.providerId);
+    }
+    expect(await stopReasonOf(crashed!.id)).toEqual({ status: "paused", stopReason: "oom" });
+  },
+);
+
+/** Delivers an InstaBox lifecycle webhook signed per Standard Webhooks, as the listener does. */
+async function instaboxWebhook(
+  type: string,
+  sandboxId: string,
+  createdAt: Date,
+  secret = WEBHOOK_SECRET,
+) {
+  const event = {
+    id: randomUUID(),
+    type,
+    createdAt: createdAt.toISOString(),
+    data: { sandbox: { id: sandboxId } },
+  };
+  const rawBody = JSON.stringify(event);
+  const webhookId = `msg_${randomUUID()}`;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = `v1,${createHmac("sha256", secret).update(`${webhookId}.${timestamp}.${rawBody}`).digest("base64")}`;
+  return (await internal().processInstaboxWebhook({
+    ...event,
+    rawBody,
+    webhookId,
+    timestamp,
+    signature,
+  } as never)) as { updated: { id: string; status: string }[] };
+}
+
+integration("#5 signed InstaBox lifecycle webhooks settle InstaBox sandboxes", async () => {
+  await terminateAll(userId);
+  const [windows, mac] = await Promise.all(
+    ["instabox-win", "instabox-mac"].map((name) =>
+      caller(userId).create({ provider: "instabox", name, lifetimeMinutes: 5 }),
+    ),
+  );
+  // Windows and Mac sandboxes keep a platform prefix on the ID InstaBox reports in events.
+  await db
+    .update(workspace)
+    .set({ externalInstanceId: "sandbox:instabox:win-ib-windows" })
+    .where(eq(workspace.id, windows!.id));
+  await db
+    .update(workspace)
+    .set({ externalInstanceId: "sandbox:instabox:mac-ib-mac" })
+    .where(eq(workspace.id, mac!.id));
+  const later = new Date(Date.now() + 1_000);
+  const statusOf = async (id: string) => (await caller(userId).get({ sandboxId: id })).status;
+
+  await expect(
+    instaboxWebhook("sandbox.suspended", "ib-windows", later, "wrong-secret"),
+  ).rejects.toThrow(/signature verification failed/);
+  expect(await statusOf(windows!.id)).toBe("running");
+
+  // A retried delivery of an event that predates the sandbox's activity changes nothing.
+  const stale = await instaboxWebhook(
+    "sandbox.suspended",
+    "ib-windows",
+    new Date(Date.now() - 3_600_000),
+  );
+  expect(stale.updated).toHaveLength(0);
+  expect(await statusOf(windows!.id)).toBe("running");
+
+  const suspended = await instaboxWebhook("sandbox.suspended", "ib-windows", later);
+  expect(suspended.updated.map((row) => [row.id, row.status])).toEqual([[windows!.id, "paused"]]);
+  expect(await statusOf(windows!.id)).toBe("paused");
+  const sessions = await db
+    .select()
+    .from(usageSession)
+    .where(eq(usageSession.workspaceId, windows!.id));
+  expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
+
+  // A delayed error event stops metering at the provider event timestamp and records "error".
+  const erroredBox = await caller(userId).create({
+    provider: "instabox",
+    name: "instabox-err",
+    lifetimeMinutes: 5,
+  });
+  const startedTenMinAgo = new Date(Date.now() - 10 * 60_000);
+  const erroredFiveMinAgo = new Date(Date.now() - 5 * 60_000);
+  await db
+    .update(workspace)
+    .set({
+      externalInstanceId: "sandbox:instabox:ib-err",
+      startedAt: startedTenMinAgo,
+      lastActiveAt: startedTenMinAgo,
+    })
+    .where(eq(workspace.id, erroredBox.id));
+  await db
+    .update(usageSession)
+    .set({ startedAt: startedTenMinAgo })
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  const errored = await instaboxWebhook("sandbox.error", "ib-err", erroredFiveMinAgo);
+  expect(errored.updated.map((row) => [row.id, row.status])).toEqual([
+    [erroredBox.id, "terminated"],
+  ]);
+  const [errWorkspace] = await db
+    .select({ stopReason: workspace.stopReason })
+    .from(workspace)
+    .where(eq(workspace.id, erroredBox.id));
+  expect(errWorkspace?.stopReason).toBe("error");
+  const [errSession] = await db
+    .select()
+    .from(usageSession)
+    .where(eq(usageSession.workspaceId, erroredBox.id));
+  expect(errSession?.stopSource).toBe("error");
+  expect(
+    Math.abs((errSession?.stoppedAt?.getTime() ?? 0) - erroredFiveMinAgo.getTime()),
+  ).toBeLessThan(1_000);
+  expect(errSession?.durationMinutes).toBe(5);
+
+  // Deletion settles paused and running sandboxes alike and drops the provider handle.
+  for (const [sandbox, sandboxId] of [
+    [windows!, "ib-windows"],
+    [mac!, "ib-mac"],
+  ] as const) {
+    const deleted = await instaboxWebhook("sandbox.deleted", sandboxId, later);
+    expect(deleted.updated.map((row) => [row.id, row.status])).toEqual([
+      [sandbox.id, "terminated"],
+    ]);
+    expect(await handleOf(sandbox.id)).toBe("");
+  }
+});
+
+integration(
+  "#5 a delayed InstaBox deletion terminates despite newer activity, and while pending",
+  async () => {
+    await terminateAll(userId);
+    const [active, starting] = await Promise.all(
+      ["instabox-active", "instabox-pending"].map((name) =>
+        caller(userId).create({ provider: "instabox", name, lifetimeMinutes: 5 }),
+      ),
+    );
+    // The user worked in the sandbox after InstaBox deleted it; the delivery arrives late.
+    const deletedAt = new Date(Date.now() - 60_000);
+    await db
+      .update(workspace)
+      .set({ externalInstanceId: "sandbox:instabox:ib-active", lastActiveAt: new Date() })
+      .where(eq(workspace.id, active!.id));
+    await db
+      .update(workspace)
+      .set({
+        externalInstanceId: "sandbox:instabox:ib-pending",
+        status: "pending",
+        lastActiveAt: new Date(),
+      })
+      .where(eq(workspace.id, starting!.id));
+
+    for (const [sandbox, sandboxId] of [
+      [active!, "ib-active"],
+      [starting!, "ib-pending"],
+    ] as const) {
+      const deleted = await instaboxWebhook("sandbox.deleted", sandboxId, deletedAt);
+      expect(deleted.updated.map((row) => [row.id, row.status])).toEqual([
+        [sandbox.id, "terminated"],
+      ]);
+      expect(await handleOf(sandbox.id)).toBe("");
+      const sessions = await db
+        .select()
+        .from(usageSession)
+        .where(eq(usageSession.workspaceId, sandbox.id));
+      expect(sessions.filter((session) => !session.stoppedAt)).toHaveLength(0);
+    }
+  },
+);
+
 integration("#6 concurrent creates cannot exceed the plan's workspace limit", async () => {
   await terminateAll(userId);
   workspaceLimit = 1;
@@ -991,6 +1960,28 @@ integration("#6 concurrent creates cannot exceed the plan's workspace limit", as
       ),
     );
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  } finally {
+    workspaceLimit = 2;
+    await terminateAll(userId);
+  }
+});
+
+integration("paused sandboxes don't count, but resuming one checks the running limit", async () => {
+  await terminateAll(userId);
+  workspaceLimit = 1;
+  try {
+    const first = await caller(userId).create({ name: "paused-first", lifetimeMinutes: 5 });
+    const [row] = await db.select().from(workspace).where(eq(workspace.id, first.id));
+    await e2bWebhook(row!.externalInstanceId.split(":").at(-1)!, "paused");
+    // The paused one doesn't count, so another can start.
+    await caller(userId).create({ name: "running-second", lifetimeMinutes: 5 });
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    await expect(workspaces.restartWorkspace({ workspaceId: first.id })).rejects.toThrow(
+      /You have 1 sandbox running/,
+    );
+    expect((await caller(userId).get({ sandboxId: first.id })).status).toBe("paused");
   } finally {
     workspaceLimit = 2;
     await terminateAll(userId);
@@ -1093,7 +2084,7 @@ integration(
       const refused = results.find(
         (result) => result.status === "rejected",
       ) as PromiseRejectedResult;
-      expect(String(refused.reason)).toContain("plan limit of 2 sandbox snapshots");
+      expect(String(refused.reason)).toContain("plan limit of 2 snapshots");
       // Provider names come from Gitterm's ids, never from the caller's label.
       expect(savedSnapshots.every((name) => /^gitterm-[0-9a-f-]{36}$/.test(name))).toBe(true);
 
@@ -1106,6 +2097,15 @@ integration(
       await expect(
         caller(otherId).create({ lifetimeMinutes: 5, snapshotId: listed[0]!.id }),
       ).rejects.toThrow("Snapshot not found");
+      // The snapshot is read early, but a provider the plan can't use is still reported first.
+      providerKeys = [];
+      try {
+        await expect(
+          caller(userId).create({ provider: "e2b", lifetimeMinutes: 5, snapshotId: randomUUID() }),
+        ).rejects.toThrow("Your plan cannot use e2b compute");
+      } finally {
+        providerKeys = null;
+      }
 
       // A new sandbox starts from it, at the size it was saved at.
       const [source] = await db.select().from(workspace).where(eq(workspace.id, sandbox.id));
@@ -1278,6 +2278,231 @@ integration(
       failSnapshots = false;
       snapshotLimit = null;
       await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+    }
+  },
+);
+
+integration(
+  "two workspaces of one repository saved at once both finish, and one snapshot is kept",
+  async () => {
+    const { image, agentType } = await import("@gitterm/db/schema/cloud");
+    const [e2b] = await db.select().from(cloudProvider).where(eq(cloudProvider.providerKey, "e2b"));
+    const [opencode] = await db
+      .select({ id: image.id })
+      .from(image)
+      .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
+      .where(eq(agentType.key, "opencode"));
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    // The provider may finish either save first.
+    for (const finishesFirst of ["started-first", "started-second"]) {
+      const repositoryUrl = `https://github.com/acme/both-${randomUUID().slice(0, 8)}`;
+      const saving = new Map<string, PromiseWithResolvers<void>>();
+      const reached = new Map<string, PromiseWithResolvers<void>>();
+      for (const machine of ["started-first", "started-second"]) {
+        saving.set(machine, Promise.withResolvers());
+        reached.set(machine, Promise.withResolvers());
+      }
+      duringSnapshot = async (machine) => {
+        reached.get(machine)!.resolve();
+        await saving.get(machine)!.promise;
+      };
+      savedSnapshots.length = 0;
+      deletedSnapshots.length = 0;
+      try {
+        const deletions = new Map<string, Promise<{ snapshot: { id: string } | null }>>();
+        for (const machine of saving.keys()) {
+          const id = randomUUID();
+          await db.insert(workspace).values({
+            id,
+            userId,
+            externalInstanceId: `sandbox:e2b:${machine}`,
+            imageId: opencode!.id,
+            cloudProviderId: e2b!.id,
+            repositoryUrl,
+            domain: "",
+            status: "running",
+            startedAt: new Date(),
+            updatedAt: new Date(),
+          });
+          deletions.set(
+            machine,
+            workspaces.deleteWorkspace({ workspaceId: id, saveSnapshot: true }),
+          );
+          await reached.get(machine)!.promise;
+        }
+        const finishesLast = [...saving.keys()].find((machine) => machine !== finishesFirst)!;
+        saving.get(finishesFirst)!.resolve();
+        await deletions.get(finishesFirst);
+        saving.get(finishesLast)!.resolve();
+        const last = await deletions.get(finishesLast)!;
+
+        const kept = await db
+          .select()
+          .from(sandboxSnapshot)
+          .where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+        expect(kept).toHaveLength(1);
+        expect(last.snapshot).toEqual({ id: kept[0]!.id });
+        // The provider holds that one and nothing else.
+        const held = savedSnapshots
+          .map((name) => `e2b-${name}`)
+          .filter((id) => !deletedSnapshots.includes(id));
+        expect(savedSnapshots).toHaveLength(2);
+        expect(held).toEqual([kept[0]!.externalSnapshotId!]);
+        const rows = await db
+          .select({ status: workspace.status })
+          .from(workspace)
+          .where(eq(workspace.repositoryUrl, repositoryUrl));
+        expect(rows.map((row) => row.status)).toEqual(["terminated", "terminated"]);
+      } finally {
+        duringSnapshot = undefined;
+        await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+      }
+    }
+  },
+);
+
+integration(
+  "a workspace on the user's own account keeps its project snapshot there, outside the plan",
+  async () => {
+    const { image, agentType } = await import("@gitterm/db/schema/cloud");
+    const { findProjectSnapshot } = await import("../service/project-snapshot");
+    const [connection] = await db
+      .insert(sandboxProviderConnection)
+      .values({ userId, providerKey: "boat", status: "connected" })
+      .returning();
+    const [boat] = await db
+      .select()
+      .from(cloudProvider)
+      .where(eq(cloudProvider.providerKey, "boat"));
+    const [opencode] = await db
+      .select({ id: image.id })
+      .from(image)
+      .innerJoin(agentType, eq(image.agentTypeId, agentType.id))
+      .where(eq(agentType.key, "opencode"));
+    const repositoryUrl = `https://github.com/acme/own-${randomUUID().slice(0, 8)}`;
+    const workspaces = workspaceRouter.createCaller({
+      session: { user: { id: userId } },
+    } as unknown as Context);
+    const id = randomUUID();
+    await db.insert(workspace).values({
+      id,
+      userId,
+      externalInstanceId: `sandbox:boat:own-machine-${id}`,
+      imageId: opencode!.id,
+      cloudProviderId: boat!.id,
+      repositoryUrl,
+      providerConnectionId: connection!.id,
+      domain: "",
+      status: "running",
+      startedAt: new Date(),
+      updatedAt: new Date(),
+    });
+    try {
+      // A plan without snapshots doesn't stop a snapshot kept in the user's own account.
+      snapshotLimit = 0;
+      expect(await workspaces.projectSnapshot({ workspaceId: id })).toMatchObject({
+        available: true,
+      });
+      const deleted = await workspaces.deleteWorkspace({ workspaceId: id, saveSnapshot: true });
+      const [saved] = await db
+        .select()
+        .from(sandboxSnapshot)
+        .where(eq(sandboxSnapshot.id, deleted.snapshot!.id));
+      expect(saved!.providerConnectionId).toBe(connection!.id);
+
+      // Only a workspace on the same account starts from it.
+      const lookup = { userId, repositoryUrl, cloudProviderId: boat!.id, imageId: opencode!.id };
+      expect(
+        (await findProjectSnapshot({ ...lookup, providerConnectionId: connection!.id }))?.id,
+      ).toBe(saved!.id);
+      expect(await findProjectSnapshot({ ...lookup, providerConnectionId: null })).toBeUndefined();
+    } finally {
+      snapshotLimit = null;
+      await db.delete(sandboxSnapshot).where(eq(sandboxSnapshot.repositoryUrl, repositoryUrl));
+      await db
+        .delete(sandboxProviderConnection)
+        .where(eq(sandboxProviderConnection.id, connection!.id));
+    }
+  },
+);
+
+integration("Gitterm's own sandboxes are the default where the plan may use them", async () => {
+  await terminateAll(userId);
+  const [gitterm] = await db
+    .insert(cloudProvider)
+    .values({ name: "Gitterm (test)", providerKey: "gitterm", isEnabled: true, isSandbox: true })
+    .returning();
+  try {
+    // E2B is the preferred provider, and still comes second.
+    expect((await caller(userId).providers()).default).toBe("gitterm");
+    const own = await caller(userId).create({ lifetimeMinutes: 5 });
+    expect(own.provider).toBe("gitterm");
+    await caller(userId).terminate({ sandboxId: own.id });
+    providerKeys = ["e2b"];
+    const other = await caller(userId).create({ lifetimeMinutes: 5 });
+    expect(other.provider).toBe("e2b");
+  } finally {
+    providerKeys = null;
+    await terminateAll(userId);
+    await db.delete(workspace).where(eq(workspace.cloudProviderId, gitterm!.id));
+    await db.delete(cloudProvider).where(eq(cloudProvider.id, gitterm!.id));
+  }
+});
+
+integration("a refused create reaches no provider and leaves no sandbox", async () => {
+  await terminateAll(userId);
+  const rows = () => db.$count(workspace, eq(workspace.userId, userId));
+  const before = { rows: await rows(), created: created.size };
+  const create = () => caller(userId).create({ provider: "e2b", lifetimeMinutes: 5 });
+  try {
+    // Billing's answer wins over a provider that isn't configured either.
+    denyRun = "Your GitTerm credits have run out.";
+    transportOverride = () => {
+      throw new Error("not configured");
+    };
+    await expect(create()).rejects.toMatchObject({ code: "FORBIDDEN", message: denyRun });
+    denyRun = undefined;
+    await expect(create()).rejects.toThrow("not configured");
+    transportOverride = undefined;
+    workspaceLimit = 0;
+    await expect(create()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("You have 0 sandboxes running"),
+    });
+    expect({ rows: await rows(), created: created.size }).toEqual(before);
+  } finally {
+    denyRun = undefined;
+    transportOverride = undefined;
+    workspaceLimit = 2;
+  }
+});
+
+integration(
+  "a retried create returns the same sandbox, even with billing and the provider down",
+  async () => {
+    await terminateAll(userId);
+    workspaceLimit = 1;
+    try {
+      const input = { lifetimeMinutes: 5, idempotencyKey: randomUUID() };
+      const first = await caller(userId).create(input);
+      const made = created.size;
+      transportOverride = () => {
+        throw new Error("provider down");
+      };
+      const down = spyOn(billing, "getBilling").mockRejectedValueOnce(new Error("billing down"));
+      // The queued failure is left for the next create, which has a new key.
+      expect((await caller(userId).create(input)).id).toBe(first.id);
+      await expect(
+        caller(userId).create({ ...input, idempotencyKey: randomUUID() }),
+      ).rejects.toThrow("billing down");
+      expect(down).toHaveBeenCalled();
+      expect(created.size).toBe(made);
+    } finally {
+      transportOverride = undefined;
+      workspaceLimit = 2;
+      await terminateAll(userId);
     }
   },
 );

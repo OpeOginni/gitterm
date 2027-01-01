@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { adminProcedure, router } from "../..";
 import { TRPCError } from "@trpc/server";
-import { db, and, eq, sql } from "@gitterm/db";
+import { db, and, eq, ne, sql } from "@gitterm/db";
 import {
   cloudProvider,
   region,
@@ -24,16 +24,19 @@ import {
   agentProvisionerKeySchema,
   getAllProviderDefinitions,
   GCP_CLOUD_PROVIDER,
-  GCP_MACHINE_PROFILES,
   parseProviderMachineOptions,
   providerKeySchema,
 } from "@gitterm/schema";
+import { DEFAULT_MACHINE, PROVIDER_MACHINES } from "@gitterm/schema/machines";
 import { providerType } from "@gitterm/db/schema/provider-config";
 import { workspace } from "@gitterm/db/schema/workspace";
 import { workspaceSetupCommandDefault } from "@gitterm/db/schema/workspace-setup";
 import { workspaceSetupCommandsSchema } from "@gitterm/schema";
 import { getSupportedImageProviders } from "../../providers/image-compat";
 import { getBilling } from "../../billing";
+import { sandboxProviderConnection } from "@gitterm/db/schema/sandbox-connection";
+import { isOAuthSandboxProvider } from "@gitterm/schema/provider-registry";
+import { computeAccountCallbackUrl } from "../../service/compute-accounts";
 
 // ============================================================================
 // Input Schemas
@@ -189,7 +192,7 @@ function validateMachineOptions(providerKey: string, options: unknown): Record<s
   } catch (error) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Invalid ${parsedProviderKey.data} machine settings`,
+      message: `Invalid ${parsedProviderKey.data} machine settings${error instanceof z.ZodError ? `: ${error.issues[0]?.message}` : ""}`,
       cause: error,
     });
   }
@@ -197,18 +200,14 @@ function validateMachineOptions(providerKey: string, options: unknown): Record<s
 
 const createProviderConfigSchema = z.object({
   providerTypeId: z.uuid(),
-  name: z.string().min(1, "Provider config name is required"),
   config: z.record(z.any(), z.any()),
   isDefault: z.boolean().default(false),
-  priority: z.number().default(0),
 });
 
 const updateProviderConfigSchema = z.object({
   id: z.uuid(),
-  name: z.string().min(1).optional(),
   config: z.record(z.any(), z.any()).optional(),
   isDefault: z.boolean().optional(),
-  priority: z.number().optional(),
 });
 
 // ============================================================================
@@ -253,12 +252,29 @@ export const infrastructureRouter = router({
     }
 
     const service = getProviderConfigService();
+    const oauth = isOAuthSandboxProvider(provider.providerKey) ? provider.providerKey : null;
 
     return {
       ...provider,
       providerConfig: provider.providerConfigId
         ? await service.getProviderConfigByIdForDisplay(provider.providerConfigId)
         : null,
+      /** Redirect URI to register on the provider's OAuth app, for Boat and InstaBox. */
+      oauthCallbackUrl: oauth ? computeAccountCallbackUrl(oauth) : null,
+      /** Users who connected their own account here, including any needing a new sign-in. */
+      connectedUserCount: oauth
+        ? ((
+            await db
+              .select({ n: sql<number>`count(*)::int` })
+              .from(sandboxProviderConnection)
+              .where(
+                and(
+                  eq(sandboxProviderConnection.providerKey, oauth),
+                  ne(sandboxProviderConnection.status, "pending"),
+                ),
+              )
+          )[0]?.n ?? 0)
+        : 0,
     };
   }),
 
@@ -280,9 +296,10 @@ export const infrastructureRouter = router({
         .returning();
       if (isGcp && newProvider)
         await tx.insert(machineProfile).values(
-          GCP_MACHINE_PROFILES.map((profile) => ({
+          PROVIDER_MACHINES.gcp!.map((machine) => ({
             cloudProviderId: newProvider.id,
-            ...profile,
+            ...machine,
+            isDefault: machine.key === DEFAULT_MACHINE,
           })),
         );
       return newProvider;
@@ -348,11 +365,10 @@ export const infrastructureRouter = router({
           existingProvider.providerConfigId,
         );
 
-        if (!config || !config.isEnabled) {
+        if (!config) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message:
-              "Provider configuration is disabled or local provider. Enable it before enabling the provider.",
+            message: "Provider configuration is missing. Configure it before enabling.",
           });
         }
 
@@ -1034,13 +1050,6 @@ export const infrastructureRouter = router({
       const service = getProviderConfigService();
       await service.deleteProviderConfig(input.id);
       return { success: true };
-    }),
-
-  toggleProviderConfig: adminProcedure
-    .input(z.object({ id: z.uuid(), isEnabled: z.boolean() }))
-    .mutation(async ({ input }) => {
-      const service = getProviderConfigService();
-      return await service.toggleProviderConfig(input.id, input.isEnabled);
     }),
 
   getProviderConfigFields: adminProcedure

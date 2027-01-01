@@ -10,8 +10,8 @@ This page walks you through giving your local agent remote sandboxes: set up you
 
 - OpenCode, Pi, or Codex or Claude Code (in T3 Code or on their own), and a project that is a Git checkout. Syncing uses Git to decide which files to upload.
 - One of:
-  - a Gitterm account, for a **managed** account billed to your plan, or
-  - a key for E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, or Railway, for a **direct** account.
+  - a Gitterm account, for a **managed** account (on gitterm.dev, billed to your credits), or
+  - a key for E2B, Daytona, Vercel, Boat, exe.dev, Modal, Blaxel, Namespace, boxd, InstaBox, or ComputeSDK, for a **direct** account.
 
 Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-direct-accounts).
 
@@ -23,7 +23,7 @@ Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-dir
    npx @gitterm/cli@latest setup
    ```
 
-   It asks about each agent it finds: it installs `@gitterm/opencode` for OpenCode and Gitterm's extension for Pi, adds the `gitterm-sandbox` skill for Codex, Claude Code and other agents, and offers to sign you in. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. The `gitterm` commands on this page need it. Signed in, sandboxes are billed to your Gitterm plan and nothing else is needed: go to step 3.
+   It asks about each agent it finds: it installs `@gitterm/opencode` for OpenCode and Gitterm's extension for Pi, adds the `gitterm-sandbox` skill for Codex, Claude Code and other agents, and offers to sign you in. If the `gitterm` command isn't installed, it offers to install it with `npm install -g @gitterm/cli@latest`. The `gitterm` commands on this page need it. Signed in, sandboxes run on your Gitterm account (on gitterm.dev, billed to your credits) and nothing else is needed: go to step 3.
 
 2. To use your own provider account instead, run:
 
@@ -31,7 +31,7 @@ Not sure which? See [Managed and direct accounts](/docs/concepts#managed-and-dir
    gitterm sandbox setup
    ```
 
-   Pick your Gitterm plan or a provider. If you already signed in to that provider's CLI (E2B, Daytona, exe.dev), it offers to use that login. Otherwise paste the key, which is saved in a file only you can read, or name the environment variable that holds it. Every agent then uses that account. `gitterm setup` asks the same.
+   Pick your Gitterm account or a provider. If you already signed in to that provider's CLI (E2B, Daytona, exe.dev), it offers to use that login. Otherwise paste the key, which is saved in a file only you can read, or name the environment variable that holds it. Every agent then uses that account. `gitterm setup` asks the same.
 
    To write the settings by hand instead, they are the same everywhere; only where they go differs:
 
@@ -94,24 +94,25 @@ An account with `serverUrl`, `token`, or `size` is a managed account and never u
 
 Some providers need more than `apiKey`:
 
-| Provider  | `provider`  | Also required                                                  |
-| --------- | ----------- | -------------------------------------------------------------- |
-| E2B       | `e2b`       | Nothing                                                        |
-| Daytona   | `daytona`   | Nothing                                                        |
-| Vercel    | `vercel`    | `teamId`, `projectId`                                          |
-| Boat      | `boat`      | Nothing                                                        |
-| exe.dev   | `exedev`    | `"allowUnboundedLifetime": true`                               |
-| Modal     | `modal`     | `tokenId` (`apiKey` is the token secret)                       |
-| Blaxel    | `blaxel`    | `workspace`                                                    |
-| Namespace | `namespace` | Nothing                                                        |
-| boxd      | `boxd`      | Nothing                                                        |
-| Railway   | `railway`   | `projectId`, `environmentId`, `"allowUnboundedLifetime": true` |
+| Provider                                 | `provider`   | Also required                                     |
+| ---------------------------------------- | ------------ | ------------------------------------------------- |
+| [E2B](/docs/providers/e2b)               | `e2b`        | Nothing                                           |
+| [Daytona](/docs/providers/daytona)       | `daytona`    | Nothing                                           |
+| [Vercel](/docs/providers/vercel)         | `vercel`     | `teamId`, `projectId`                             |
+| [Boat](/docs/providers/boat)             | `boat`       | Nothing                                           |
+| [exe.dev](/docs/providers/exedev)        | `exedev`     | `"allowUnboundedLifetime": true`                  |
+| [Modal](/docs/providers/modal)           | `modal`      | `tokenId` (`apiKey` is the token secret)          |
+| [Blaxel](/docs/providers/blaxel)         | `blaxel`     | `workspace`                                       |
+| [Namespace](/docs/providers/namespace)   | `namespace`  | Nothing                                           |
+| [boxd](/docs/providers/boxd)             | `boxd`       | Nothing                                           |
+| [InstaBox](/docs/providers/instabox)     | `instabox`   | Nothing. A Mac needs `"acceptMinimumLease": true` |
+| [ComputeSDK](/docs/providers/computesdk) | `computesdk` | Nothing. `providerOrder` only for your own keys   |
 
-exe.dev and Railway never delete a sandbox on their own. `allowUnboundedLifetime` is how you accept that a sandbox left behind by a crash keeps running and billing until you destroy it. Without it, creation is refused. Optional fields, such as an E2B template or a Vercel runtime, are in [Account fields](/docs/reference/opencode-plugin#account-fields).
+exe.dev never deletes a sandbox on its own. `allowUnboundedLifetime` is how you accept that a sandbox left behind by a crash keeps running and billing until you destroy it. Without it, creation is refused. Optional fields, such as an E2B template or a Vercel runtime, are on each provider's page (select it in the table) and in [Account fields](/docs/reference/opencode-plugin#account-fields).
 
 ## Managed accounts
 
-A managed account has no `apiKey` and uses your Gitterm plan. The Gitterm deployment holds the provider account.
+A managed account has no `apiKey` and uses your Gitterm account. The Gitterm deployment holds the provider account.
 
 1. Sign in with the Gitterm CLI:
 
@@ -131,13 +132,13 @@ A managed account has no `apiKey` and uses your Gitterm plan. The Gitterm deploy
    On a self-hosted deployment, add its address. Without `provider` it uses the deployment's default: the only provider it offers, or the one its admin prefers. Set `provider` to pick another:
 
    ```jsonc
-   "sandbox": { "serverUrl": "https://gitterm.example.com", "provider": "daytona" }
+   "sandbox": { "serverUrl": "https://gitterm.example.com/api", "provider": "daytona" }
    ```
 
-The provider must be enabled on the deployment and allowed by your plan. If it isn't, the tools say which providers the deployment offers, and that adding `apiKey` uses your own account instead. Creation also checks your run allowance and your workspace limit, which counts sandboxes too.
+The provider must be enabled on the deployment and allowed for your account. If it isn't, the tools say which providers the deployment offers, and that adding `apiKey` uses your own account instead. Creation also checks your credit and how many sandboxes you have running. See [Plans and billing](/docs/cloud/plans-and-billing).
 
 > [!NOTE]
-> On E2B, Daytona, Boat, and exe.dev, managed previews are served through Gitterm. They can be public, or private and open in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
+> On E2B, Daytona, Boat, exe.dev, Blaxel, boxd, InstaBox and Gitterm's own machines, managed previews are served through Gitterm. They can be public, or private and open in your browser when you are signed in to Gitterm. See [Previews through Gitterm](/docs/sandboxes/jobs-and-previews#previews-through-gitterm).
 
 ## Pi settings
 
@@ -191,7 +192,7 @@ The account name is what OpenCode's [approval rules](#approvals) match. A single
 
 The `limits` values above are the defaults. What each limit does is in [Limits](/docs/reference/opencode-plugin#limits).
 
-A larger limit has costs. The archive is built in memory, and the sandbox needs disk space for the archive plus two copies of the files. On Railway the compressed archive must stay under 32 MiB. Unpacking and checking the files in the sandbox must finish within 2 minutes on every provider.
+A larger limit has costs. The archive is built in memory, and the sandbox needs disk space for the archive plus two copies of the files. Unpacking and checking the files in the sandbox must finish within 2 minutes on every provider.
 
 ## Setup snapshots
 
@@ -201,12 +202,13 @@ For a project with a slow setup, let the agent save a sandbox once dependencies 
 "sandbox": { "provider": "e2b", "apiKey": "{env:E2B_API_KEY}", "snapshots": true }
 ```
 
-- Works on E2B, Daytona, Vercel, Boat, Modal and boxd, with your own key or a Gitterm plan, and on Gitterm's own machines. On a plan, snapshots need Pro or Growth; see [Plans](/docs/cloud/plans-and-billing#plans).
+- Works on E2B, Daytona, Vercel, Boat, Modal, boxd and InstaBox, with your own key or your Gitterm account, and on Gitterm's own machines. On gitterm.dev, snapshots need credits you bought, not just the signup credit; see [What buying credits unlocks](/docs/cloud/plans-and-billing#what-buying-credits-unlocks).
 - The agent gets a `sandbox_snapshot` tool (in the CLI, `gitterm sandbox snapshot`). OpenCode asks before each save or delete; allow `gitterm.sandbox.snapshot` under [Approvals](#approvals) to skip the prompt.
 - A project can have several snapshots, such as one with dependencies and one with dependencies and a database. New sandboxes start from the project's newest one unless the agent picks another.
 - When a lockfile changed since a snapshot, the agent is told. It can then save a replacement, which deletes the old one. Until it does, the old one is still used.
 - On Vercel, saving a snapshot ends the sandbox it was saved from.
-- Snapshots stay in the provider account until deleted. On a Gitterm plan they are listed under **Snapshots** in the dashboard, where you can delete them.
+- On E2B, Daytona, Boat, boxd and InstaBox, a snapshot keeps the size of the sandbox it was saved from. After you change the account's size, save a new snapshot to get it. Boat is the exception: with your own key, a `size` on the account applies to its snapshots too.
+- Snapshots stay in the provider account until deleted. On a Gitterm account they are listed under **Snapshots** in the dashboard, where you can delete them.
 
 To start every sandbox from a snapshot you made yourself, set `snapshot` on the account instead. The agent then does not manage snapshots for that account.
 
@@ -220,16 +222,16 @@ To start every sandbox from a snapshot you made yourself, set `snapshot` on the 
 
 OpenCode asks you before each of these actions. The resource is what a saved rule matches.
 
-| Action                      | Resource                    | Asked when                                                                                                |
-| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `gitterm.sandbox.provision` | `<account>:<provider>`      | Creating a sandbox                                                                                        |
-| `gitterm.sandbox.public`    | `<account>`                 | Creating with public previews. "Always" is not offered. Not asked when the `publicPreviews` option is on. |
-| `gitterm.sandbox.upload`    | `<account>:<checkout root>` | Syncing. The prompt lists modified, untracked, deleted, and excluded files.                               |
-| `gitterm.sandbox.exec`      | `<account>:<sandbox id>`    | Running a command or starting a preview server. "Always" saves `<account>:*`.                             |
-| `gitterm.sandbox.secret`    | Variable names              | Passing local environment variables with `secretEnv`                                                      |
-| `gitterm.sandbox.browser`   | `<account>:<id>:<port>`     | Creating a loopback proxy for a private preview                                                           |
-| `gitterm.sandbox.apply`     | Target path                 | Writing an artifact into the checkout. "Always" is not offered.                                           |
-| `gitterm.sandbox.snapshot`  | `<account>:<checkout root>` | Saving or deleting a setup snapshot. Only with the `snapshots` option.                                    |
+| Action                      | Resource                                                                                           | Asked when                                                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitterm.sandbox.provision` | `<account>:<provider>`, plus the machine and its size for a named one, such as `:large@8vcpu-16gb` | Creating a sandbox. Each machine is approved on its own, also when a setup snapshot starts on it. To allow one at any size, end the rule with `:large*`. |
+| `gitterm.sandbox.public`    | `<account>`                                                                                        | Creating with public previews. "Always" is not offered. Not asked when the `publicPreviews` option is on.                                                |
+| `gitterm.sandbox.upload`    | `<account>:<checkout root>`                                                                        | Syncing. The prompt lists modified, untracked, deleted, and excluded files.                                                                              |
+| `gitterm.sandbox.exec`      | `<account>:<sandbox id>`                                                                           | Running a command or starting a preview server. "Always" saves `<account>:*`.                                                                            |
+| `gitterm.sandbox.secret`    | Variable names                                                                                     | Passing local environment variables with `secretEnv`                                                                                                     |
+| `gitterm.sandbox.browser`   | `<account>:<id>:<port>`                                                                            | Creating a loopback proxy for a private preview                                                                                                          |
+| `gitterm.sandbox.apply`     | Target path                                                                                        | Writing an artifact into the checkout. "Always" is not offered.                                                                                          |
+| `gitterm.sandbox.snapshot`  | `<account>:<checkout root>`                                                                        | Saving or deleting a setup snapshot. Only with the `snapshots` option.                                                                                   |
 
 These need no approval: `sandbox_list`, `sandbox_job` (including cancelling a job), `sandbox_artifact` (it downloads to a staging directory only), and `sandbox_destroy`. A denied action stops before anything is uploaded, created, or written.
 
@@ -249,13 +251,20 @@ The `publicPreviews` option skips the public-previews prompt, so a `deny` rule f
 
 ### Pi
 
-Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask once per project: **Yes**, **Always in this project**, or **No**. After **Always**, they stop asking in that checkout. Passing a secret with `secretEnv` and making a preview public ask every time. A Pi run that can't show a question (print mode) does none of these steps until the project is approved, and the agent is told why.
+Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask: **Yes**, **Always on** that machine or account **in this project**, or **No**. After **Always**, [those steps](#what-always-covers) stop asking in that checkout. Passing a secret with `secretEnv` and making a preview public ask every time. A Pi run that can't show a question (print mode) does none of these steps until you have approved them, and the agent is told why.
 
 ### Codex, Claude Code and other agents
 
-The `gitterm` CLI decides when to ask. Creating, syncing and applying need your approval once per project: the command fails with `NEEDS_APPROVAL`, the `gitterm-sandbox` skill has the agent ask you (yes once, always in this project, or no), and it runs again with `--yes` or `--always`. After **Always**, those steps just run in that checkout. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm sandbox` command as well.
+The `gitterm` CLI decides when to ask. Creating, syncing and applying need your approval: the command fails with `NEEDS_APPROVAL`, the `gitterm-sandbox` skill has the agent ask you (yes once, always, or no), and it runs again with `--yes` or `--always`. After **Always**, [those steps](#what-always-covers) just run in that checkout. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm sandbox` command as well.
 
-"Always in this project" is saved on this machine only, for the whole checkout. `gitterm project` shows it, and `gitterm project reset` makes the project ask again.
+### What "Always" covers
+
+In Pi and the `gitterm` CLI:
+
+- **Creating a sandbox:** that machine on that account, or the account's default machine. Another machine, such as a GPU, asks again, and so does the same name when it becomes a different size. A sandbox started from a setup snapshot counts as the machine the snapshot was saved on. If that isn't known, as with a snapshot from an older version, you approve that one snapshot. Approving the default machine covers whatever size the default is, also when you change it in the settings or an update makes it bigger.
+- **Syncing and applying:** every sandbox on that account. Approving one of its machines covers this too.
+
+It is saved on your computer only, for the whole checkout. `gitterm project` shows what you approved, and `gitterm project reset` makes the project ask again. An "Always" from before version 0.15 of the CLI now covers default machines only.
 
 ## The CLI
 

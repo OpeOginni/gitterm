@@ -74,48 +74,81 @@ process.exitCode = Number(process.env.FAKE_GH_EXIT || 0);
   return { home, env, run, install, provision, runtime };
 }
 
-test("PAT authenticates gh and Git without exposing it in profiles or command arguments", async () => {
+// The provisioned shell and the runtime's own setup, which container entrypoints run, do the same.
+test.each(["shell", "runtime"])(
+  "PAT authenticates gh and Git without exposing it in profiles or command arguments (%s setup)",
+  async (kind) => {
+    const f = fixture();
+    const setup = async () => {
+      if (kind === "runtime") return (await f.run(["setup"])).code;
+      // As a beforeAgent script runs it, without the real Node: setup must not need it.
+      const child = Bun.spawn(["sh", "-c", `set -eu\n${f.provision.setup}\ncommand -v gh`], {
+        env: { ...f.env, PATH: `${process.env.PATH}` },
+        stdout: "pipe",
+      });
+      expect((await new Response(child.stdout).text()).trim()).toBe(
+        join(f.home, ".gitterm/bin/gh"),
+      );
+      return child.exited;
+    };
+    expect(f.provision.setup).not.toContain('runtime.cjs" setup');
+    execFileSync(
+      "git",
+      ["config", "--global", "credential.helper", "/run/gitterm/git-credential-helper.sh"],
+      { env: f.env },
+    );
+    for (const helper of ['!f() { echo "password=$GITHUB_APP_TOKEN"; }; f', "user-owned-helper"])
+      execFileSync("git", ["config", "--global", "--add", "credential.helper", helper], {
+        env: f.env,
+      });
+    expect(await setup()).toBe(0);
+    f.install();
+    const result = await f.run(["gh", "pr", "list", "--repo", "acme/project"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      token: "initial-token",
+      args: ["pr", "list", "--repo", "acme/project"],
+    });
+    const child = Bun.spawn(["git", "credential", "fill"], {
+      cwd: f.home,
+      env: f.env,
+      stdin: new Blob(["protocol=https\nhost=github.com\n\n"]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await new Response(child.stdout).text()).toContain("password=initial-token");
+    expect(await child.exited).toBe(0);
+    expect(readFileSync(join(f.home, ".profile"), "utf8")).not.toContain("initial-token");
+    expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).not.toContain("initial-token");
+    expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).not.toContain(
+      "/run/gitterm/git-credential-helper.sh",
+    );
+    expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).not.toContain("GITHUB_APP_TOKEN");
+    expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).toContain("user-owned-helper");
+    expect(statSync(join(f.home, ".gitterm/bin/gh")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(f.runtime, "github/credential.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(f.home, ".gitterm/github/config.json")).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(f.home, ".gitterm/github/config.json"), "utf8")).not.toContain(
+      "initial-token",
+    );
+    expect(statSync(join(f.home, ".gitterm/github")).mode & 0o777).toBe(0o700);
+    expect(await setup()).toBe(0);
+    expect(
+      readFileSync(join(f.home, ".profile"), "utf8").match(/gitterm-github-cli/g),
+    ).toHaveLength(1);
+  },
+);
+
+test("a setup step that fails stops the script", async () => {
   const f = fixture();
-  execFileSync(
-    "git",
-    ["config", "--global", "credential.helper", "/run/gitterm/git-credential-helper.sh"],
-    { env: f.env },
-  );
-  execFileSync("git", ["config", "--global", "--add", "credential.helper", "user-owned-helper"], {
+  rmSync(join(f.runtime, "github/credential.json"));
+  const child = Bun.spawn(["sh", "-c", `${f.provision.setup}\necho continued`], {
     env: f.env,
-  });
-  expect((await f.run(["setup"])).code).toBe(0);
-  f.install();
-  const result = await f.run(["gh", "pr", "list", "--repo", "acme/project"]);
-  expect(result.code).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual({
-    token: "initial-token",
-    args: ["pr", "list", "--repo", "acme/project"],
-  });
-  const child = Bun.spawn(["git", "credential", "fill"], {
-    cwd: f.home,
-    env: f.env,
-    stdin: new Blob(["protocol=https\nhost=github.com\n\n"]),
     stdout: "pipe",
-    stderr: "pipe",
+    stderr: "ignore",
   });
-  expect(await new Response(child.stdout).text()).toContain("password=initial-token");
-  expect(await child.exited).toBe(0);
-  expect(readFileSync(join(f.home, ".profile"), "utf8")).not.toContain("initial-token");
-  expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).not.toContain("initial-token");
-  expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).not.toContain(
-    "/run/gitterm/git-credential-helper.sh",
-  );
-  expect(readFileSync(join(f.home, ".gitconfig"), "utf8")).toContain("user-owned-helper");
-  expect(statSync(join(f.home, ".gitterm/github/config.json")).mode & 0o777).toBe(0o600);
-  expect(readFileSync(join(f.home, ".gitterm/github/config.json"), "utf8")).not.toContain(
-    "initial-token",
-  );
-  expect(statSync(join(f.home, ".gitterm/github")).mode & 0o777).toBe(0o700);
-  expect((await f.run(["setup"])).code).toBe(0);
-  expect(readFileSync(join(f.home, ".profile"), "utf8").match(/gitterm-github-cli/g)).toHaveLength(
-    1,
-  );
+  expect(await new Response(child.stdout).text()).toBe("");
+  expect(await child.exited).not.toBe(0);
 });
 
 test("installation tokens refresh once across concurrent CLI and Git processes", async () => {

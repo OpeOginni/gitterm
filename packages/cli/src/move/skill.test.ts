@@ -15,6 +15,14 @@ test("skills go to Claude Code and ~/.agents, not Pi's own folder", () => {
   ]);
 });
 
+test("OpenCode moves with its tool, and only the user brings the session back", () => {
+  const section = SKILL.split("\n## ").find((part) => part.startsWith("In OpenCode\n"));
+  expect(section).toContain("Never run `gitterm move` or\n`gitterm return`");
+  expect(section).toContain("`gitterm_cloud` tool with no arguments");
+  expect(section).toContain("only the user can run it");
+  expect(section).not.toContain("```sh");
+});
+
 test("setup removes the old Pi copies and leaves the user's skills alone", async () => {
   home = await mkdtemp(path.join(tmpdir(), "gitterm-skill-test-"));
   const pi = path.join(home, "pi-agent", "skills");

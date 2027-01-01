@@ -44,9 +44,14 @@ import { toast } from "sonner";
 import Link from "next/link";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
-import { awsRoleSelectionSchema, awsAccessProfileSchema } from "@gitterm/schema";
+import {
+  awsRoleSelectionSchema,
+  awsAccessProfileSchema,
+  isOAuthSandboxProvider,
+} from "@gitterm/schema";
 import { AwsSetupGuide } from "../_components/aws-setup-guide";
 import { ProviderWebhookGuide } from "../_components/provider-webhook-guide";
+import { ProviderOAuthGuide } from "../_components/provider-oauth-guide";
 import { formatMachineSize } from "@/components/dashboard/create-instance/types";
 import {
   AwsAccessProfiles,
@@ -99,7 +104,12 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
   ],
   vercel: [{ path: "vcpus", label: "vCPUs", type: "number", placeholder: "2" }],
   boat: [
-    { path: "size", label: "Box size", type: "select", options: ["small", "default", "large"] },
+    {
+      path: "size",
+      label: "Box size",
+      type: "select",
+      options: ["small", "default", "large", "xlarge"],
+    },
   ],
   gcp: [
     { path: "machineType", label: "Compute Engine machine type", placeholder: "e2-standard-2" },
@@ -112,7 +122,7 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
   ],
   blaxel: [{ path: "memory", label: "Memory (MB)", type: "number", placeholder: "4096" }],
   modal: [
-    { path: "cpu", label: "CPU cores", type: "number", placeholder: "2" },
+    { path: "cpu", label: "Physical cores (1 = 2 vCPU)", type: "number", placeholder: "2" },
     { path: "memoryMiB", label: "Memory (MiB)", type: "number", placeholder: "4096" },
     { path: "gpu", label: "GPU", placeholder: "L4" },
   ],
@@ -121,9 +131,27 @@ const MACHINE_FIELDS: Record<string, MachineField[]> = {
     { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "4096" },
     { path: "arch", label: "Architecture", type: "select", options: ["amd64", "arm64"] },
   ],
+  // A router size, or raw resources instead.
+  computesdk: [
+    {
+      path: "size",
+      label: "Size",
+      type: "select",
+      options: ["small", "medium", "large", "xlarge", "2xlarge", "3xlarge"],
+    },
+    { path: "cpus", label: "CPUs", type: "number", placeholder: "Instead of a size" },
+    { path: "memoryMb", label: "Memory (MB)", type: "number", placeholder: "Instead of a size" },
+    { path: "diskMb", label: "Disk (MB)", type: "number", placeholder: "Instead of a size" },
+  ],
   boxd: [
     { path: "vcpu", label: "vCPUs (1, 2, 4, or 8)", type: "number", placeholder: "2" },
     { path: "memory", label: "Memory", placeholder: "8G" },
+  ],
+  instabox: [
+    { path: "vcpus", label: "vCPUs", type: "number", placeholder: "4" },
+    { path: "memMiB", label: "Memory (MiB)", type: "number", placeholder: "8192" },
+    { path: "gpu", label: "GPU (e.g. l4)", placeholder: "l4" },
+    { path: "template", label: "Template (e.g. macos)", placeholder: "default" },
   ],
 };
 
@@ -154,6 +182,20 @@ function mergePreservedEncryptedFields(
   return merged;
 }
 
+/** Boat and InstaBox run on the deployment's API key or on users' own accounts, never both. */
+type AccessMode = "apiKey" | "oauth";
+const OAUTH_FIELDS = ["oauthClientId", "oauthClientSecret"];
+/** Used by both modes. */
+const SHARED_ACCESS_FIELDS = ["baseURL"];
+const fieldAccessMode = (fieldName: string): AccessMode | null =>
+  OAUTH_FIELDS.includes(fieldName)
+    ? "oauth"
+    : SHARED_ACCESS_FIELDS.includes(fieldName)
+      ? null
+      : "apiKey";
+const savedAccessMode = (config: Record<string, unknown> | undefined): AccessMode =>
+  String(config?.oauthClientId ?? "").trim() ? "oauth" : "apiKey";
+
 const MACHINE_SELECTION_MODES = [
   { value: "standard", label: "Default size only" },
   { value: "profiles", label: "Users pick a size" },
@@ -182,8 +224,7 @@ export default function ProviderSettingsPage() {
   const [allowUserRegionSelection, setAllowUserRegionSelection] = useState(true);
   const [selectedProviderTypeId, setSelectedProviderTypeId] = useState("");
   const [configForm, setConfigForm] = useState<Record<string, any>>({});
-  const [configName, setConfigName] = useState("");
-  const [configEnabled, setConfigEnabled] = useState(true);
+  const [accessMode, setAccessMode] = useState<AccessMode>("apiKey");
   // Unsaved credential edits must survive region toggles. Those mutations refetch
   // the provider, but they do not change the saved config.
   const settingsDirtyRef = useRef(false);
@@ -229,7 +270,6 @@ export default function ProviderSettingsPage() {
     refreshProviderQueries();
     settingsDirtyRef.current = false;
     setConfigForm(data.config);
-    setConfigEnabled(true);
     setAllowUserRegionSelection(false);
     setAwsSetupSummary({ stackName: data.summary.stackName });
   };
@@ -271,7 +311,9 @@ export default function ProviderSettingsPage() {
     enabled: !!providerId,
   });
   const machineProfiles = machineProfileData?.profiles;
-  const billingEnabled = machineProfileData?.billingEnabled ?? false;
+  // Only Gitterm's own sizes have prices; other providers' sizes start without one.
+  const pricesShown =
+    (machineProfileData?.billingEnabled ?? false) && provider?.providerKey === "gitterm";
 
   const setMachineProfilePrice = useMutation({
     mutationFn: (params: { id: string; microsPerHour: number | null }) =>
@@ -315,23 +357,14 @@ export default function ProviderSettingsPage() {
   const createProviderConfig = useMutation({
     mutationFn: (params: {
       providerTypeId: string;
-      name: string;
       config: Record<string, any>;
       isDefault: boolean;
     }) => trpcClient.admin.infrastructure.createProviderConfig.mutate(params),
   });
 
   const updateProviderConfig = useMutation({
-    mutationFn: (params: { id: string; name?: string; config?: Record<string, any> }) =>
+    mutationFn: (params: { id: string; config?: Record<string, any> }) =>
       trpcClient.admin.infrastructure.updateProviderConfig.mutate(params),
-  });
-
-  const toggleProviderConfig = useMutation({
-    mutationFn: ({ id, isEnabled }: { id: string; isEnabled: boolean }) =>
-      trpcClient.admin.infrastructure.toggleProviderConfig.mutate({
-        id,
-        isEnabled,
-      }),
   });
 
   const setSetupDefault = useMutation({
@@ -387,7 +420,6 @@ export default function ProviderSettingsPage() {
   const bootstrapAwsProvider = useMutation({
     mutationFn: (params: {
       providerId: string;
-      configName?: string;
       accessKeyId: string;
       secretAccessKey: string;
       defaultRegion: string;
@@ -487,6 +519,8 @@ export default function ProviderSettingsPage() {
   // display name, which is user-defined per region (e.g. "AWS EU (Frankfurt)").
   const isAwsProvider =
     providerKey.toLowerCase() === "aws" || selectedProviderType?.name?.toLowerCase() === "aws";
+  const hasAccessModes = isOAuthSandboxProvider(providerKey);
+  const accessProviderName = selectedProviderType?.displayName ?? provider?.name ?? "";
 
   const { data: selectedProviderFields, isLoading: isLoadingFields } = useQuery({
     queryKey: ["admin", "providerConfigFields", resolvedProviderTypeId],
@@ -496,12 +530,21 @@ export default function ProviderSettingsPage() {
       }),
     enabled: !!resolvedProviderTypeId,
   });
+  // Boat and InstaBox show only the chosen mode's fields, then those both modes use.
+  const sharedLast = (fieldName: string) =>
+    hasAccessModes && fieldAccessMode(fieldName) === null ? 1 : 0;
+  const visibleFields = (selectedProviderFields ?? [])
+    .filter(
+      (field) => !hasAccessModes || (fieldAccessMode(field.fieldName) ?? accessMode) === accessMode,
+    )
+    .toSorted(
+      (a, b) => sharedLast(a.fieldName) - sharedLast(b.fieldName) || a.sortOrder - b.sortOrder,
+    );
 
   const isSavingConfig =
     createProviderConfig.isPending ||
     updateProviderConfig.isPending ||
     updateProvider.isPending ||
-    toggleProviderConfig.isPending ||
     toggleProvider.isPending;
   const isBootstrappingAws = bootstrapAwsProvider.isPending;
   const isDeletingAwsInfrastructure = deleteAwsInfrastructure.isPending;
@@ -532,8 +575,6 @@ export default function ProviderSettingsPage() {
     providerKey: provider?.providerKey ?? null,
     configId: provider?.providerConfig?.id ?? null,
     configUpdatedAt: provider?.providerConfig?.updatedAt ?? null,
-    configName: provider?.providerConfig?.name ?? null,
-    configEnabled: provider?.providerConfig?.isEnabled ?? null,
     config: provider?.providerConfig?.config ?? null,
     pinnedAwsRegionIdentifier,
   });
@@ -560,8 +601,7 @@ export default function ProviderSettingsPage() {
     appliedSettingsKeyRef.current = savedSettingsKey;
     setProviderName(provider.name ?? "");
     setAllowUserRegionSelection(provider.allowUserRegionSelection ?? true);
-    setConfigName(provider.providerConfig?.name ?? `${provider.name} Default`);
-    setConfigEnabled(provider.providerConfig?.isEnabled ?? true);
+    setAccessMode(savedAccessMode(provider.providerConfig?.config));
     setConfigForm((current) =>
       mergePreservedEncryptedFields(
         provider.providerKey,
@@ -648,36 +688,33 @@ export default function ProviderSettingsPage() {
       return;
     }
 
-    const name = configName.trim() || `${provider.name} Default`;
     const nextProviderName = providerName.trim() || provider.name;
     const existingConfigId = provider.providerConfig?.id as string | undefined;
+    // Drop the mode not chosen; on a saved config, null also clears its stored values.
+    const config = { ...configForm };
+    if (hasAccessModes)
+      for (const field of selectedProviderFields ?? []) {
+        const mode = fieldAccessMode(field.fieldName);
+        if (!mode || mode === accessMode) continue;
+        if (existingConfigId) config[field.fieldName] = null;
+        else delete config[field.fieldName];
+      }
 
     try {
-      let configId = existingConfigId;
       if (existingConfigId) {
         await updateProviderConfig.mutateAsync({
           id: existingConfigId,
-          name,
-          config: configForm,
+          config,
         });
       } else {
         const created = await createProviderConfig.mutateAsync({
           providerTypeId: resolvedProviderTypeId,
-          name,
-          config: configForm,
+          config,
           isDefault: true,
         });
-        configId = created.id;
         await updateProvider.mutateAsync({
           id: provider.id,
           providerConfigId: created.id,
-        });
-      }
-
-      if (configId && provider.providerConfig?.isEnabled !== configEnabled) {
-        await toggleProviderConfig.mutateAsync({
-          id: configId,
-          isEnabled: configEnabled,
         });
       }
 
@@ -722,6 +759,43 @@ export default function ProviderSettingsPage() {
       String(encryptedFieldPreview).trim().length > 0 &&
       String(value ?? "").trim().length === 0 &&
       !readOnly;
+    // null clears an optional secret (say, an OAuth-only provider's API key); blank keeps it.
+    const clearing = configForm[field.fieldName] === null;
+    const savedValue = hasSavedEncryptedValue && (
+      <div className="flex items-center gap-2">
+        <div
+          className={cn(
+            "min-w-0 flex-1 truncate rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3",
+            clearing && "text-fg-4 line-through",
+          )}
+        >
+          {encryptedFieldPreview}
+        </div>
+        {!field.isRequired && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              markSettingsDirty();
+              setConfigForm((current) => ({
+                ...current,
+                [field.fieldName]: clearing ? undefined : null,
+              }));
+            }}
+          >
+            {clearing ? "Keep" : "Clear"}
+          </Button>
+        )}
+      </div>
+    );
+    const savedValueHint = hasSavedEncryptedValue && (
+      <p className="text-[13px] text-fg-3">
+        {clearing
+          ? "The saved value is removed when you save."
+          : "Current value is masked above. Leave this blank to keep it, or enter a new one to replace it."}
+      </p>
+    );
 
     if (field.fieldType === "password") {
       return (
@@ -733,11 +807,7 @@ export default function ProviderSettingsPage() {
             </Label>
             {field.isEncrypted && <Lock className="size-3.5 text-fg-4" />}
           </div>
-          {hasSavedEncryptedValue && (
-            <div className="rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3">
-              {encryptedFieldPreview}
-            </div>
-          )}
+          {savedValue}
           <Input
             id={field.fieldName}
             type="password"
@@ -754,12 +824,7 @@ export default function ProviderSettingsPage() {
             readOnly={readOnly}
             className={cn(readOnly && "cursor-default")}
           />
-          {hasSavedEncryptedValue && (
-            <p className="text-[13px] text-fg-3">
-              Current value is masked above. Leave this blank to keep it, or enter a new one to
-              replace it.
-            </p>
-          )}
+          {savedValueHint}
         </div>
       );
     }
@@ -869,11 +934,7 @@ export default function ProviderSettingsPage() {
           </Label>
           {field.isEncrypted && <Lock className="size-3.5 text-fg-4" />}
         </div>
-        {hasSavedEncryptedValue && (
-          <div className="rounded-lg bg-fill px-3 py-2 font-mono text-[13px] text-fg-3">
-            {encryptedFieldPreview}
-          </div>
-        )}
+        {savedValue}
         <Input
           id={field.fieldName}
           type={field.fieldType === "number" ? "number" : field.fieldType}
@@ -890,12 +951,7 @@ export default function ProviderSettingsPage() {
           readOnly={readOnly}
           className={cn(readOnly && "cursor-default")}
         />
-        {hasSavedEncryptedValue && (
-          <p className="text-[13px] text-fg-3">
-            Current value is masked above. Leave this blank to keep it, or enter a new one to
-            replace it.
-          </p>
-        )}
+        {savedValueHint}
       </div>
     );
   };
@@ -939,7 +995,6 @@ export default function ProviderSettingsPage() {
 
     await bootstrapAwsProvider.mutateAsync({
       providerId: provider.id,
-      configName: configName.trim() || `${provider.name} Default`,
       accessKeyId: awsAccessKeyId,
       secretAccessKey: awsSecretAccessKey,
       defaultRegion: awsDefaultRegion,
@@ -986,7 +1041,6 @@ export default function ProviderSettingsPage() {
       });
       const bootstrapResult = await trpcClient.admin.aws.bootstrap.mutate({
         providerId: provider.id,
-        configName: configName.trim() || `${provider.name} Default`,
         accessKeyId: awsAccessKeyId,
         secretAccessKey: awsSecretAccessKey,
         defaultRegion: awsDefaultRegion,
@@ -994,6 +1048,9 @@ export default function ProviderSettingsPage() {
         taskRole: awsRoleSelection,
       });
 
+      // Reset hides the provider until setup succeeds; show it again if it was on.
+      if (provider.isEnabled)
+        await toggleProvider.mutateAsync({ id: provider.id, isEnabled: true });
       applyAwsBootstrapState(bootstrapResult);
       setAwsRoleOverride(null);
       setAwsRoleCheck(bootstrapResult.roleCheck ?? null);
@@ -1021,12 +1078,14 @@ export default function ProviderSettingsPage() {
   const statusText = !provider
     ? ""
     : status?.state === "ready"
-      ? "Users can start workspaces here."
+      ? status.label === "User accounts only"
+        ? "Users can start workspaces here once they connect their own account."
+        : "Users can start workspaces here."
       : status?.state === "setup"
-        ? provider.providerConfig
-          ? "Its credentials are turned off. Turn them on below and save."
-          : "Save working credentials below so workspaces can start."
-        : provider.providerConfig?.isEnabled
+        ? !provider.providerConfig
+          ? "Save working credentials below so workspaces can start."
+          : "Add an API key or an OAuth client below and save."
+        : provider.providerConfig
           ? "Hidden from users. Turn it on when you're ready."
           : "Hidden from users. Save working credentials before turning it on.";
   const savedSetupScripts = setupDefaults?.filter((entry) => entry.commands.length > 0).length ?? 0;
@@ -1092,7 +1151,7 @@ export default function ProviderSettingsPage() {
               <Switch
                 id="provider-enabled"
                 checked={provider?.isEnabled}
-                disabled={!provider?.isEnabled && !provider?.providerConfig?.isEnabled}
+                disabled={!provider?.isEnabled && !provider?.providerConfig}
                 onCheckedChange={handleToggleProvider}
               />
             </PanelRow>
@@ -1323,47 +1382,12 @@ export default function ProviderSettingsPage() {
             </Dialog>
 
             <div className={formPanel}>
-              {provider?.providerConfig ? (
-                <div className="mb-5 flex items-center justify-between gap-4 border-b border-line pb-5">
-                  <div className="space-y-1">
-                    <Label htmlFor="config-enabled" className="text-[14px] font-medium text-fg">
-                      Use these credentials
-                    </Label>
-                    <p className="text-[13px] text-fg-3">
-                      Off stops new workspaces on this provider.
-                    </p>
-                  </div>
-                  <Switch
-                    id="config-enabled"
-                    checked={configEnabled}
-                    onCheckedChange={(checked) => {
-                      markSettingsDirty();
-                      setConfigEnabled(checked);
-                    }}
-                  />
-                </div>
-              ) : null}
               {!resolvedProviderTypeId && (
                 <p className="mb-4 text-[13.5px] text-fg-3">
                   No provider type matches this entry. Check that its key maps to a registered
                   provider type.
                 </p>
               )}
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="config-name">Configuration name</Label>
-                  <Input
-                    id="config-name"
-                    value={configName}
-                    onChange={(e) => {
-                      markSettingsDirty();
-                      setConfigName(e.target.value);
-                    }}
-                    placeholder="Railway production"
-                  />
-                </div>
-              </div>
 
               {resolvedProviderTypeId && isLoadingFields && (
                 <div className="mt-4 space-y-4">
@@ -1395,16 +1419,60 @@ export default function ProviderSettingsPage() {
                 </div>
               )}
 
+              {hasAccessModes && resolvedProviderTypeId ? (
+                <div className="space-y-2">
+                  <p className="text-[14px] font-medium text-fg">Workspaces run on</p>
+                  <Seg
+                    ariaLabel="Where workspaces run"
+                    options={[
+                      { value: "apiKey", label: "Your API key" },
+                      { value: "oauth", label: "OAuth application" },
+                    ]}
+                    value={accessMode}
+                    onChange={(mode) => {
+                      markSettingsDirty();
+                      setAccessMode(mode);
+                    }}
+                  />
+                  <p className="text-[13px] text-fg-3">
+                    {accessMode === "apiKey"
+                      ? `Every workspace runs on this deployment's ${accessProviderName} account.`
+                      : `Each user connects their own ${accessProviderName} account with OAuth, and ${accessProviderName} bills them directly.`}
+                  </p>
+                  {provider?.providerConfig &&
+                  accessMode !== savedAccessMode(provider.providerConfig.config) ? (
+                    <p className="text-[13px] text-[#fb923c]">
+                      {accessMode === "oauth"
+                        ? "Saving removes the API key settings."
+                        : "Saving removes the OAuth app, so connected users can't launch on their own accounts."}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
               {resolvedProviderTypeId && selectedProviderFields && (
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  {selectedProviderFields
-                    .toSorted((a, b) => a.sortOrder - b.sortOrder)
-                    .map((field) =>
+                <div className={cn("grid gap-4 md:grid-cols-2", hasAccessModes && "mt-5")}>
+                  {hasAccessModes && accessMode === "oauth" ? (
+                    <>
+                      <div className="space-y-4">
+                        {visibleFields.map((field) => renderField(field))}
+                      </div>
+                      {provider?.oauthCallbackUrl ? (
+                        <ProviderOAuthGuide
+                          callbackUrl={provider.oauthCallbackUrl}
+                          connectedUserCount={provider.connectedUserCount}
+                          providerName={accessProviderName}
+                        />
+                      ) : null}
+                    </>
+                  ) : (
+                    visibleFields.map((field) =>
                       renderField(
                         field,
                         isAwsProvider && !AWS_EDITABLE_FIELDS.includes(field.fieldName),
                       ),
-                    )}
+                    )
+                  )}
                 </div>
               )}
 
@@ -1414,10 +1482,12 @@ export default function ProviderSettingsPage() {
             </div>
           </section>
 
-          <ProviderWebhookGuide
-            providerKey={providerKey || selectedProviderType?.name || ""}
-            providerName={selectedProviderType?.displayName ?? provider?.name ?? "this provider"}
-          />
+          {hasAccessModes && accessMode === "oauth" ? null : (
+            <ProviderWebhookGuide
+              providerKey={providerKey || selectedProviderType?.name || ""}
+              providerName={selectedProviderType?.displayName ?? provider?.name ?? "this provider"}
+            />
+          )}
 
           {isAwsProvider && provider?.providerConfig && providerId && (
             <AwsAccessProfiles
@@ -1489,7 +1559,7 @@ export default function ProviderSettingsPage() {
             {machineProfiles && machineProfiles.length > 0 ? (
               <Panel className="max-h-[36rem] overflow-y-auto">
                 {machineProfiles.map((profile) => {
-                  const unpriced = billingEnabled && profile.priceMicrosPerHour === null;
+                  const unpriced = pricesShown && profile.priceMicrosPerHour === null;
                   const options = Object.entries(profile.providerOptions)
                     .map(
                       ([key, value]) =>
@@ -1519,7 +1589,7 @@ export default function ProviderSettingsPage() {
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2 max-md:justify-between">
-                        {billingEnabled && (
+                        {pricesShown && (
                           <div className="relative w-28">
                             <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-[13px] text-fg-3">
                               $
