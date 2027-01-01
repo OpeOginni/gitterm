@@ -28,7 +28,7 @@
   },
   "scripts": {
     "dev:local": "bun --hot src/index.ts",
-    "build": "bun build src/index.ts --outdir dist --target node --external zod",
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --target node --format esm --splitting --minify --external zod",
     "prepublishOnly": "bun run build",
     "check-types": "tsc --noEmit"
   },

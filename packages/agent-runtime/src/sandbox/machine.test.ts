@@ -7,14 +7,15 @@ const stop = (args: unknown) => {
   throw new Error("stop after create");
 };
 
-const e2b = await import("e2b");
+// Put back afterwards, because other test files in this process need the real ones.
+const e2b = { ...(await import("e2b")) };
 mock.module("e2b", () => ({
   ...e2b,
   Sandbox: { create: (template: string) => stop(template) },
 }));
 const { Daytona } = await import("@daytonaio/sdk");
 const daytonaCreate = spyOn(Daytona.prototype, "create").mockImplementation(stop);
-const vercel = await import("@vercel/sandbox");
+const vercel = { ...(await import("@vercel/sandbox")) };
 mock.module("@vercel/sandbox", () => ({
   ...vercel,
   Sandbox: { create: (params: unknown) => stop(params) },
@@ -32,6 +33,8 @@ afterAll(() => {
   fetchSpy.mockRestore();
   daytonaCreate.mockRestore();
   boatCreate.mockRestore();
+  mock.module("e2b", () => e2b);
+  mock.module("@vercel/sandbox", () => vercel);
 });
 
 const { createSandboxTransport } = await import("./index");

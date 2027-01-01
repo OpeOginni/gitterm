@@ -1,14 +1,4 @@
-import {
-  ApiClient,
-  AuthenticationError,
-  CommandExitError,
-  ConnectionConfig,
-  NotFoundError,
-  RateLimitError,
-  Sandbox,
-  SandboxError,
-  TimeoutError,
-} from "e2b";
+import type { Sandbox } from "e2b";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -28,14 +18,18 @@ const profile = SANDBOX_PROVIDER_PROFILES.e2b;
 const MAX_LIFETIME_MS = profile.capabilities.maxLifetimeMs;
 const EXPIRES_LABEL = "gitterm_expires_at";
 
+let sdk: typeof import("e2b") | undefined;
+let sdkPromise: Promise<typeof import("e2b")> | undefined;
+const loadSdk = () => (sdkPromise ??= import("e2b").then((m) => (sdk = m)));
+
 const failure = (error: unknown, action: string) => {
-  if (error instanceof RateLimitError)
+  if (sdk && error instanceof sdk.RateLimitError)
     return new SandboxProviderError("rate_limited", `E2B rate-limited the request to ${action}.`);
-  if (error instanceof TimeoutError)
+  if (sdk && error instanceof sdk.TimeoutError)
     return new SandboxProviderError("timeout", `E2B timed out while trying to ${action}.`);
   return classifyFailure("E2B", error, action, {
-    auth: (e) => e instanceof AuthenticationError,
-    notFound: (e) => e instanceof NotFoundError,
+    auth: (e) => Boolean(sdk && e instanceof sdk.AuthenticationError),
+    notFound: (e) => Boolean(sdk && e instanceof sdk.NotFoundError),
   });
 };
 
@@ -44,14 +38,19 @@ const failure = (error: unknown, action: string) => {
  * doesn't prove that a command never started, so only file requests are repeated after it.
  */
 const refused = (error: unknown) =>
-  error instanceof AuthenticationError ||
-  (error instanceof NotFoundError && error.name !== "FileNotFoundError");
+  Boolean(
+    sdk &&
+    (error instanceof sdk.AuthenticationError ||
+      (error instanceof sdk.NotFoundError && error.name !== "FileNotFoundError")),
+  );
 /** File requests also answer a stopped sandbox with a timeout, and can be repeated safely. */
-const fileRefused = (error: unknown) => refused(error) || error instanceof TimeoutError;
+const fileRefused = (error: unknown) =>
+  refused(error) || Boolean(sdk && error instanceof sdk.TimeoutError);
 
 function resumeFailure(error: unknown) {
   if (
-    error instanceof SandboxError &&
+    sdk &&
+    error instanceof sdk.SandboxError &&
     error.message.startsWith("409:") &&
     error.message.includes("cannot be resumed with its memory") &&
     error.message.includes("memory: false")
@@ -95,6 +94,7 @@ export function createE2BSandboxTransport(config: {
 
   async function info(id: string): Promise<SandboxProviderInfo> {
     try {
+      const { Sandbox } = await loadSdk();
       return infoFrom(await Sandbox.getInfo(id, opts));
     } catch (error) {
       const classified = failure(error, "read the sandbox");
@@ -131,6 +131,7 @@ export function createE2BSandboxTransport(config: {
   async function connect(id: string, current: SandboxProviderInfo): Promise<Connection> {
     const expiresAt = deadline(current);
     const timeoutMs = expiresAt - Date.now();
+    const { Sandbox } = await loadSdk();
     return { sandbox: await Sandbox.connect(id, { ...opts, timeoutMs }), expiresAt };
   }
 
@@ -164,6 +165,7 @@ export function createE2BSandboxTransport(config: {
           ? { [EXPIRES_LABEL]: new Date(Date.now() + input.timeoutMs).toISOString() }
           : {}),
       };
+      const { Sandbox } = await loadSdk();
       let sandbox: Sandbox;
       try {
         // E2B fixes resources per template; each size is its own `<template><suffix>`.
@@ -214,6 +216,7 @@ export function createE2BSandboxTransport(config: {
 
     async list(labels) {
       try {
+        const { Sandbox } = await loadSdk();
         const paginator = Sandbox.list({
           ...opts,
           query: {
@@ -234,6 +237,7 @@ export function createE2BSandboxTransport(config: {
 
     async destroy(id) {
       try {
+        const { Sandbox } = await loadSdk();
         await connections.changing(id, () => Sandbox.kill(id, opts));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
@@ -243,6 +247,7 @@ export function createE2BSandboxTransport(config: {
 
     async pause(id) {
       try {
+        const { Sandbox } = await loadSdk();
         await connections.changing(id, () => Sandbox.pause(id, opts));
       } catch (error) {
         throw failure(error, "pause the sandbox");
@@ -251,6 +256,7 @@ export function createE2BSandboxTransport(config: {
 
     async resume(id) {
       try {
+        const { Sandbox } = await loadSdk();
         // connect() preserves the direct sandbox's remaining lifetime.
         await connections.changing(id, async () => {
           const current = await info(id);
@@ -272,6 +278,7 @@ export function createE2BSandboxTransport(config: {
       if (!(timeout >= 1))
         throw new SandboxProviderError("not_found", "The sandbox has reached its lifetime limit.");
       try {
+        const { ApiClient, ConnectionConfig } = await loadSdk();
         const connection = new ConnectionConfig(opts);
         const { api } = new ApiClient(connection);
         // E2B accepts memory on /connect; SDK 2.46 does not expose it on Sandbox.connect.
@@ -301,6 +308,7 @@ export function createE2BSandboxTransport(config: {
 
     async keepAlive(id, timeoutMs) {
       try {
+        const { Sandbox } = await loadSdk();
         await Sandbox.setTimeout(id, timeoutMs, opts);
       } catch (error) {
         throw failure(error, "extend the sandbox timeout");
@@ -319,7 +327,7 @@ export function createE2BSandboxTransport(config: {
             });
             return { exitCode, stdout, stderr };
           } catch (error) {
-            if (!(error instanceof CommandExitError)) throw error;
+            if (!(sdk && error instanceof sdk.CommandExitError)) throw error;
             return { exitCode: error.exitCode, stdout: error.stdout, stderr: error.stderr };
           }
         });
@@ -390,6 +398,7 @@ export function createE2BSandboxTransport(config: {
     snapshots: {
       async create(id, name) {
         try {
+          const { Sandbox } = await loadSdk();
           return (
             await connections.changing(id, () => Sandbox.createSnapshot(id, { ...opts, name }))
           ).snapshotId;
@@ -399,6 +408,7 @@ export function createE2BSandboxTransport(config: {
       },
       async delete(snapshotId) {
         try {
+          const { Sandbox } = await loadSdk();
           await Sandbox.deleteSnapshot(snapshotId, opts);
         } catch (error) {
           const classified = failure(error, "delete the snapshot");

@@ -1,13 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  BoatApi,
-  Configuration,
-  ResponseError,
-  waitUntilReady,
-  type Middleware,
-  type Sandbox,
-} from "@boatdev/sdk";
-import { getBoatUrl, readBoatFile, writeBoatFile } from "@computesdk/boat";
+import type { BoatApi, Middleware, Sandbox } from "@boatdev/sdk";
 import {
   accountHash,
   classifyFailure,
@@ -41,8 +33,14 @@ type BoatErrorBody = {
   error?: string | { code?: string; message?: string; details?: { billingUrl?: unknown } } | null;
 };
 
+let sdkPromise: Promise<typeof import("@boatdev/sdk")> | undefined;
+const loadSdk = () => (sdkPromise ??= import("@boatdev/sdk"));
+let computeBoatPromise: Promise<typeof import("@computesdk/boat")> | undefined;
+const loadComputeBoat = () => (computeBoatPromise ??= import("@computesdk/boat"));
+
 /** Boat's JSON error body, read from a copy so the response stays readable. */
 async function errorBody(error: unknown): Promise<BoatErrorBody | null> {
+  const { ResponseError } = await loadSdk();
   if (!(error instanceof ResponseError)) return null;
   try {
     const body = await error.response.clone().json();
@@ -61,6 +59,7 @@ const BILLING_FORBIDDEN = new Set([
 ]);
 
 async function failure(error: unknown, action: string): Promise<SandboxProviderError> {
+  const { ResponseError } = await loadSdk();
   if (!(error instanceof ResponseError)) return classifyFailure("Boat", error, action);
   const status = error.response.status;
   const body = await errorBody(error);
@@ -167,23 +166,29 @@ export function createBoatSandboxTransport(
       return fetch(url, retry);
     },
   };
-  const client = new BoatApi(
-    new Configuration({
-      basePath: BASE_URL,
-      accessToken: () => tokens.current(),
-      headers: org ? { "X-Boat-Org": org } : undefined,
-      middleware: config.onAuthExpired ? [refreshOn401] : [],
-    }),
-  );
+  let clientPromise: Promise<BoatApi> | undefined;
+  const getClient = () =>
+    (clientPromise ??= loadSdk().then(
+      ({ BoatApi, Configuration }) =>
+        new BoatApi(
+          new Configuration({
+            basePath: BASE_URL,
+            accessToken: () => tokens.current(),
+            headers: org ? { "X-Boat-Org": org } : undefined,
+            middleware: config.onAuthExpired ? [refreshOn401] : [],
+          }),
+        ),
+    ));
 
   const get = async (id: string) => {
     try {
-      return (await client.get({ sandboxId: id })).sandbox;
+      return (await (await getClient()).get({ sandboxId: id })).sandbox;
     } catch (error) {
       throw await failure(error, "read the sandbox");
     }
   };
   const running = async (id: string) => {
+    const client = await getClient();
     const box = await get(id);
     if (infoFrom(box).state !== "running")
       throw new SandboxProviderError("not_found", `The Boat box is ${box.state}.`);
@@ -194,10 +199,12 @@ export function createBoatSandboxTransport(
 
   async function destroy(id: string) {
     try {
+      const client = await getClient();
       await boxes.changing(id, () =>
         client.deleteSandbox({ sandboxId: id, xAsciiConfirmDelete: id }),
       );
     } catch (error) {
+      const { ResponseError } = await loadSdk();
       if (error instanceof ResponseError && error.response.status === 404) return;
       throw await failure(error, "delete the sandbox");
     }
@@ -211,6 +218,7 @@ export function createBoatSandboxTransport(
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const account = input.labels.gitterm_account ?? input.labels.gitterm_workspace ?? "managed";
       const name = `${NAME_PREFIX}${accountHash(account)}-${randomBytes(4).toString("hex")}`;
+      const [client, { waitUntilReady }] = await Promise.all([getClient(), loadSdk()]);
       let created: Sandbox;
       try {
         created = (
@@ -250,6 +258,7 @@ export function createBoatSandboxTransport(
 
     async info(id) {
       try {
+        const client = await getClient();
         const current = infoFrom((await client.get({ sandboxId: id })).sandbox);
         if (current.state !== "running") boxes.drop(id);
         return current;
@@ -267,6 +276,7 @@ export function createBoatSandboxTransport(
       const items: SandboxProviderInfo[] = [];
       let cursor: string | null | undefined;
       try {
+        const client = await getClient();
         do {
           const page = await client.sandboxes({ limit: 100, cursor });
           for (const box of page.sandboxes) {
@@ -289,6 +299,7 @@ export function createBoatSandboxTransport(
     // Boat's stop saves the whole disk and releases the machine; resume wakes the same id.
     async pause(id) {
       try {
+        const client = await getClient();
         await boxes.changing(id, async () => {
           await client.stop({ sandboxId: id });
           const deadline = Date.now() + STOP_TIMEOUT_MS;
@@ -311,11 +322,13 @@ export function createBoatSandboxTransport(
 
     async resume(id) {
       try {
+        const [client, { waitUntilReady }] = await Promise.all([getClient(), loadSdk()]);
         await boxes.changing(id, async () => {
           await client.resume({ sandboxId: id, resumeRequest: { noEnv: true } });
           await waitUntilReady(client, id, READY_POLL);
         });
       } catch (error) {
+        const { ResponseError } = await loadSdk();
         if (
           error instanceof ResponseError &&
           error.response.status === 409 &&
@@ -331,6 +344,7 @@ export function createBoatSandboxTransport(
 
     async keepAlive(id, timeoutMs) {
       try {
+        const client = await getClient();
         await client.update({
           sandboxId: id,
           updateSandboxRequest: { ttlSeconds: Math.ceil(timeoutMs / 1000) },
@@ -344,6 +358,7 @@ export function createBoatSandboxTransport(
       const cd = options.cwd ? `cd ${shellQuote(options.cwd)} && ` : "";
       const timeoutSeconds = Math.ceil((options.timeoutMs ?? 60_000) / 1000);
       try {
+        const client = await getClient();
         // Keep secrets in the native env field, out of shell history.
         const result = await boxes.use(id, () =>
           client.command({
@@ -368,6 +383,7 @@ export function createBoatSandboxTransport(
 
     async writeFile(id, path, data) {
       try {
+        const { writeBoatFile } = await loadComputeBoat();
         await boxes.use(id, (sandbox) => writeBoatFile(sandbox, path, data));
       } catch (error) {
         throw await failure(error, "upload a file");
@@ -376,6 +392,7 @@ export function createBoatSandboxTransport(
 
     async readFile(id, path) {
       try {
+        const { readBoatFile } = await loadComputeBoat();
         return await boxes.use(id, (sandbox) => readBoatFile(sandbox, path));
       } catch (error) {
         throw await failure(error, "download a file");
@@ -385,6 +402,7 @@ export function createBoatSandboxTransport(
     async preview(id, port) {
       validatePort(port);
       try {
+        const { getBoatUrl } = await loadComputeBoat();
         const url = new URL(
           await boxes.use(id, (sandbox) => getBoatUrl(sandbox, { port, public: false })),
         );
@@ -400,6 +418,7 @@ export function createBoatSandboxTransport(
     snapshots: {
       async create(id, name) {
         try {
+          const client = await getClient();
           const key = name.length > 63 ? `${name.slice(0, 52)}-${accountHash(name)}` : name;
           let snapshot = (
             await client.saveNamedSnapshot({
@@ -421,6 +440,7 @@ export function createBoatSandboxTransport(
       },
       async delete(snapshotId) {
         try {
+          const client = await getClient();
           await client.deleteNamedSnapshot({ name: snapshotId });
         } catch (error) {
           const classified = await failure(error, "delete the snapshot");

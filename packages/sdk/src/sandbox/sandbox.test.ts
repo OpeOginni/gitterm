@@ -1,4 +1,4 @@
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
@@ -48,7 +48,11 @@ const info = (sandbox: FakeSandbox) => ({
   endAt: new Date(Date.now() + 3_600_000),
 });
 
+// Loaded first and put back after, because other test files in this process need the real one.
+const realE2b = { ...(await import("e2b")) };
+afterAll(() => void mock.module("e2b", () => realE2b));
 mock.module("e2b", () => ({
+  ...realE2b,
   ApiClient: class {},
   ConnectionConfig: class {},
   SandboxError: class extends Error {},

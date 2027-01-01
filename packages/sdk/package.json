@@ -45,7 +45,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && bun build src/index.ts src/direct/index.ts src/sandbox/index.ts src/sandbox/store.ts --outdir dist --target node --format esm --external @trpc/client --external eventsource --external e2b --external @boatdev/sdk --external @boxd-sh/sdk --external '@computesdk/*' --external @daytona/sdk --external @daytonaio/sdk --external @vercel/sandbox --external modal --external @blaxel/core && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && bun build src/index.ts src/direct/index.ts src/sandbox/index.ts src/sandbox/store.ts --outdir dist --target node --format esm --splitting --external @trpc/client --external eventsource --external e2b --external @boatdev/sdk --external @boxd-sh/sdk --external '@computesdk/*' --external @daytona/sdk --external @daytonaio/sdk --external @vercel/sandbox --external modal --external @blaxel/core && tsc -p tsconfig.build.json",
     "prepublishOnly": "bun run check-types && bun run build",
     "check-types": "tsc --noEmit"
   },

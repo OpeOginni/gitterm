@@ -1,4 +1,4 @@
-import { Daytona } from "@daytona/sdk";
+import type { Daytona as DaytonaV2 } from "@daytona/sdk";
 import type { Sandbox } from "@daytona/sdk/v2";
 import {
   SandboxProviderError,
@@ -70,9 +70,14 @@ export function daytonaMac(apiKey: string) {
       "provider",
       "Set DAYTONA_V2_API_URL for this custom Daytona deployment before using macOS.",
     );
-  const api = new Daytona({ apiKey, events: { enabled: false } }).v2;
+  let apiPromise: Promise<DaytonaV2["v2"]> | undefined;
+  const getApi = () =>
+    (apiPromise ??= import("@daytona/sdk").then(
+      ({ Daytona }) => new Daytona({ apiKey, events: { enabled: false } }).v2,
+    ));
   async function use<T>(id: string, action: string, fn: (box: Sandbox) => Promise<T>) {
     try {
+      const api = await getApi();
       return await fn(await api.get(id.slice(MAC_PREFIX.length)));
     } catch (error) {
       throw failure(error, action);
@@ -100,6 +105,7 @@ export function daytonaMac(apiKey: string) {
       const seconds = Math.ceil(input.timeoutMs / 1000);
       let box: Sandbox;
       try {
+        const api = await getApi();
         // Omitting reservation can buy a new Mac, even if autoRenew is false.
         const models = await api.macModels.list();
         const match = models.find((m) => m.id === model);
@@ -163,6 +169,7 @@ export function daytonaMac(apiKey: string) {
       }
     },
     async list(labels: Record<string, string>) {
+      const api = await getApi();
       const items: SandboxProviderInfo[] = [];
       for await (const box of api.iter()) {
         if (

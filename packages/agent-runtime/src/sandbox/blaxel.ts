@@ -1,11 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  getBlaxelErrorCode,
-  getBlaxelErrorStatus,
-  getSandbox,
-  initialize,
-  SandboxInstance,
-} from "@blaxel/core";
+import type { SandboxInstance } from "@blaxel/core";
 import {
   classifyFailure,
   discardFailedCreate,
@@ -36,10 +30,15 @@ const PAUSED_LABEL = "gitterm_paused";
 /** Blaxel's edge ends a request that waits on a command after 120 s; longer ones are polled. */
 const WAIT_LIMIT_MS = 100_000;
 
+let sdk: typeof import("@blaxel/core") | undefined;
+let sdkPromise: Promise<typeof import("@blaxel/core")> | undefined;
+let initialized = false;
+let configuredCredentials: { workspace: string; apiKey: string } | undefined;
+
 function failure(error: unknown, action: string) {
   // Blaxel throws its response bodies, not Errors; read the status and code from them.
-  const status = getBlaxelErrorStatus(error);
-  const code = String(getBlaxelErrorCode(error) ?? "");
+  const status = sdk?.getBlaxelErrorStatus(error);
+  const code = String(sdk?.getBlaxelErrorCode(error) ?? "");
   if (status === 429 || /RATE_LIMIT|QUOTA_EXCEEDED/.test(code))
     return new SandboxProviderError(
       "rate_limited",
@@ -69,9 +68,22 @@ function configure(workspace: string, apiKey: string) {
       "provider",
       "This process already uses another Blaxel workspace or key; Blaxel's SDK allows one per process.",
     );
-  if (!configured) initialize({ workspace, apikey: apiKey });
+  if (!configured) configuredCredentials = { workspace, apiKey };
   configured = account;
 }
+
+const loadSdk = () =>
+  (sdkPromise ??= import("@blaxel/core").then((m) => {
+    sdk = m;
+    if (!initialized && configuredCredentials) {
+      m.initialize({
+        workspace: configuredCredentials.workspace,
+        apikey: configuredCredentials.apiKey,
+      });
+      initialized = true;
+    }
+    return m;
+  }));
 
 /**
  * A Blaxel sandbox goes to standby by itself about 15 s
@@ -96,6 +108,7 @@ export function createBlaxelSandboxTransport(config: {
 
   const get = async (id: string) => {
     try {
+      const { SandboxInstance } = await loadSdk();
       return await SandboxInstance.get(id);
     } catch (error) {
       throw failure(error, "read the sandbox");
@@ -170,6 +183,7 @@ export function createBlaxelSandboxTransport(config: {
       validateLifetime(input.timeoutMs, profile.capabilities.maxLifetimeMs);
       const now = Date.now();
       const memory = Number(input.machine?.memory ?? config.memory ?? DEFAULT_MEMORY_MB);
+      const { SandboxInstance } = await loadSdk();
       let sandbox: SandboxInstance;
       try {
         sandbox = await SandboxInstance.create({
@@ -225,6 +239,7 @@ export function createBlaxelSandboxTransport(config: {
 
     async info(id) {
       try {
+        const { SandboxInstance } = await loadSdk();
         const current = infoFrom(await SandboxInstance.get(id));
         if (current.state !== "running") sandboxes.drop(id);
         return current;
@@ -241,6 +256,7 @@ export function createBlaxelSandboxTransport(config: {
     async list(labels) {
       const items: SandboxProviderInfo[] = [];
       try {
+        const { SandboxInstance } = await loadSdk();
         // Blaxel has no exact label filter; its search narrows the page, the check below decides.
         for await (const sandbox of await SandboxInstance.list({ limit: 100, q: NAME_PREFIX })) {
           const item = infoFrom(sandbox);
@@ -257,6 +273,7 @@ export function createBlaxelSandboxTransport(config: {
 
     async destroy(id) {
       try {
+        const { SandboxInstance } = await loadSdk();
         await sandboxes.changing(id, () => SandboxInstance.delete(id));
       } catch (error) {
         const classified = failure(error, "delete the sandbox");
@@ -265,6 +282,7 @@ export function createBlaxelSandboxTransport(config: {
     },
 
     async pause(id) {
+      const { getSandbox, SandboxInstance } = await loadSdk();
       const sandbox = await get(id);
       if (infoFrom(sandbox).state === "paused") return;
       try {
@@ -298,6 +316,7 @@ export function createBlaxelSandboxTransport(config: {
 
     // Any request wakes a sandbox in standby.
     async resume(id) {
+      const { SandboxInstance } = await loadSdk();
       const { labels } = infoFrom(await get(id));
       if (labels[PAUSED_LABEL]) {
         delete labels[PAUSED_LABEL];
