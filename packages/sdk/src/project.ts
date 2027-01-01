@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -12,7 +12,9 @@ import path from "node:path";
  *
  * `approved` is what the user chose "Always" for; see `projectApproves`. The entry `"*"` is for
  * every project on this computer, and holds the `monthlyLimit` in dollars for what runs without
- * asking, and `auto`, which sends agents' slow tests and checks without them choosing to. A Git worktree shares its main checkout's entry.
+ * asking, and `auto`, which sends agents' tests and checks when this computer can't take them well,
+ * with `autoApproved`, the scope the user allowed for those alone.
+ * A Git worktree shares its main checkout's entry.
  *
  * Every GitTerm integration honours it: the CLI, the OpenCode plugin, Pi's extension and the
  * skills. `gitterm project disable|enable` changes it.
@@ -37,6 +39,10 @@ type Saved = Record<
     approved?: true | string[];
     /** Only on `EVERYWHERE`. Null is no limit. */
     monthlyLimit?: number | null;
+    /** Only on `EVERYWHERE`. */
+    auto?: boolean;
+    /** Only on `EVERYWHERE`, and only while `auto` is on. */
+    autoApproved?: string;
   }
 >;
 
@@ -90,6 +96,16 @@ function mainCheckout(directory: string): string {
   }
   const common = /^gitdir: (.+)[\\/]worktrees[\\/][^\\/]+\s*$/.exec(pointer)?.[1];
   return common ? real(path.resolve(directory, common).replace(/[\\/]\.git$/, "")) : directory;
+}
+
+/** Where `directory` is in its main checkout, so that every worktree shares what is saved for it. */
+export function sharedCheckout(directory: string): string {
+  const here = real(directory);
+  for (let dir = here; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ".git")))
+      return path.join(mainCheckout(dir), path.relative(dir, here));
+    if (path.dirname(dir) === dir) return here;
+  }
 }
 
 /**
@@ -161,6 +177,10 @@ export type ComputerSettings = {
   approvals: string[];
   /** Dollars a month for what runs without asking; null for no limit, undefined when never set. */
   monthlyLimit: number | null | undefined;
+  /** Agents' tests and checks go to a sandbox when this computer can't take them well. Off unless turned on. */
+  auto: boolean;
+  /** The scope approved for what `auto` sends, and for nothing else. */
+  autoApproved: string | undefined;
 };
 
 export function computerSettings(): ComputerSettings {
@@ -168,6 +188,8 @@ export function computerSettings(): ComputerSettings {
   return {
     approvals: savedApprovals(entry),
     monthlyLimit: entry.monthlyLimit,
+    auto: entry.auto === true,
+    autoApproved: entry.auto === true ? entry.autoApproved : undefined,
   };
 }
 
@@ -178,6 +200,21 @@ export const approveEverywhere = (scope: string) => write(EVERYWHERE, addApprova
 export const setMonthlyLimit = (dollars: number | null) =>
   write(EVERYWHERE, (entry) => {
     entry.monthlyLimit = dollars;
+  });
+
+/**
+ * Turns sending agents' tests and checks when this computer can't take them well on or off.
+ * `approved` is the scope the user allowed for it; turning it off forgets that.
+ */
+export const setAuto = (on: boolean, approved?: string) =>
+  write(EVERYWHERE, (entry) => {
+    if (on) {
+      entry.auto = true;
+      if (approved) entry.autoApproved = approved;
+    } else {
+      delete entry.auto;
+      delete entry.autoApproved;
+    }
   });
 
 /** Forgets everything saved for the project at `root`: all on, and asking again. */

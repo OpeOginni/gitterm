@@ -3,7 +3,12 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setMonthlyLimit, setProjectFeatures } from "@gitterm/sdk";
+import {
+  approveProject,
+  computerSettings,
+  setMonthlyLimit,
+  setProjectFeatures,
+} from "@gitterm/sdk";
 
 let state: { status: string; exitCode: number | null; oomKilled?: boolean } = {
   status: "failed",
@@ -123,6 +128,7 @@ const {
 } = await import("./sandbox.js");
 
 const { runCommand } = await import("./run.js");
+const { runSandboxAuto } = await import("./auto.js");
 
 afterEach(() => {
   process.exitCode = 0;
@@ -646,8 +652,8 @@ test("commands run at once share one sandbox, and the next one reuses it", async
   });
 });
 
-test("'Always' on a Gitterm account stops at the month's limit, which the user can raise", async () => {
-  let usedCents = 499;
+/** `inProject` on a Gitterm account whose sandboxes cost `spent.cents` this month. */
+async function onGitterm(spent: { cents: number }, run: Parameters<typeof inProject>[0]) {
   const server = Bun.serve({
     port: 0,
     fetch: (request) => {
@@ -655,7 +661,7 @@ test("'Always' on a Gitterm account stops at the month's limit, which the user c
       const answer = (data: unknown) => Response.json([{ result: { data } }]);
       if (pathname.endsWith("/sandbox.providers"))
         return answer({ providers: ["gitterm"], default: "gitterm" });
-      if (pathname.endsWith("/sandbox.spend")) return answer({ usedCents });
+      if (pathname.endsWith("/sandbox.spend")) return answer({ usedCents: spent.cents });
       return new Response("not found", { status: 404 });
     },
   });
@@ -666,22 +672,81 @@ test("'Always' on a Gitterm account stops at the month's limit, which the user c
   const token = process.env.GITTERM_API_TOKEN;
   process.env.GITTERM_API_TOKEN = "gt_test";
   try {
-    await inProject(async (checkout, errors) => {
-      const run = (extra: object = {}) =>
-        runCommand({ command: ["npm test"], dir: checkout, ...extra });
-      await run({ everywhere: true });
-      await run();
-      usedCents = 500;
-      await expect(run()).rejects.toThrow("exit");
-      expect(errors.at(-1)).toContain("$5.00 of the $5 you allowed");
-      // Only a yes for this one run, not another "always", gets past the limit.
-      expect(errors.at(-1)).not.toContain("--always");
-      setMonthlyLimit(10);
-      await run();
-    }, settings);
+    await inProject(run, settings);
   } finally {
     server.stop(true);
     if (token === undefined) delete process.env.GITTERM_API_TOKEN;
     else process.env.GITTERM_API_TOKEN = token;
   }
+}
+
+test("'Always' on a Gitterm account stops at the month's limit, which the user can raise", async () => {
+  const spent = { cents: 499 };
+  await onGitterm(spent, async (checkout, errors) => {
+    const run = (extra: object = {}) =>
+      runCommand({ command: ["npm test"], dir: checkout, ...extra });
+    await run({ everywhere: true });
+    await run();
+    spent.cents = 500;
+    await expect(run()).rejects.toThrow("exit");
+    expect(errors.at(-1)).toContain("$5.00 of the $5 you allowed");
+    // Only a yes for this one run, not another "always", gets past the limit.
+    expect(errors.at(-1)).not.toContain("--always");
+    setMonthlyLimit(10);
+    await run();
+  });
+});
+
+test("approving automatic sending covers nothing else, and turning it off takes it back", async () => {
+  const spent = { cents: 0 };
+  const names = ["PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME"] as const;
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  await onGitterm(spent, async (checkout, errors) => {
+    await writeFile(path.join(checkout, "gitterm"), "");
+    process.env.PATH = `${checkout}${path.delimiter}${process.env.PATH}`;
+    process.env.CLAUDE_CONFIG_DIR = path.join(checkout, "no-claude");
+    process.env.CODEX_HOME = path.join(checkout, "no-codex");
+    // Passes here too, so `execs` tells whether it was sent.
+    await writeFile(
+      path.join(checkout, "package.json"),
+      JSON.stringify({ scripts: { test: "node -e 0" } }),
+    );
+    try {
+      const sent = async (extra: object = {}) => {
+        execs.length = 0;
+        await runCommand({ command: ["npm test"], dir: checkout, ...extra }).catch(() => {});
+        return execs.length === 1;
+      };
+      const automatic = { orLocal: "busy" } as const;
+      const before = computerSettings();
+      await runSandboxAuto({ state: "on", yes: true, json: true });
+      expect(await sent(automatic)).toBe(true);
+      // --or-local on anything else doesn't get that approval.
+      for (const command of ["true", "npm test; echo done", "npm test && git --version"])
+        expect([command, await sent({ ...automatic, command: [command] })]).toEqual([
+          command,
+          false,
+        ]);
+      expect(await sent({ json: true })).toBe(false);
+      expect(errors.at(-1)).toContain("NEEDS_APPROVAL");
+      expect(await questionOf({ dir: checkout }, errors)).toMatchObject({ code: "NEEDS_APPROVAL" });
+      spent.cents = 500;
+      expect(await sent(automatic)).toBe(false);
+      spent.cents = 0;
+
+      await runSandboxAuto({ state: "off", json: true });
+      expect(computerSettings()).toEqual(before);
+      expect(await sent(automatic)).toBe(false);
+
+      // What the user approved otherwise outlives it.
+      approveProject(checkout, "gitterm/@default");
+      await runSandboxAuto({ state: "on", yes: true, json: true });
+      await runSandboxAuto({ state: "off", json: true });
+      expect(await sent()).toBe(true);
+    } finally {
+      for (const [name, value] of saved)
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+  });
 });

@@ -255,7 +255,7 @@ Pi asks the questions the `gitterm` CLI asks. Creating, syncing and applying ask
 
 ### Codex, Claude Code and other agents
 
-They run builds and tests with `gitterm run -- <command>`, which the `gitterm-sandbox` skill teaches them. `gitterm setup` asks you once whether they may do that without asking. Otherwise the command fails with `NEEDS_APPROVAL`, the agent asks you (once, always in this project, or always in every project here), and it runs again with your answer. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm` command as well.
+Ask for it, and they run builds and tests with `gitterm run -- <command>`. The `gitterm-sandbox` skill teaches them how, and leaves when to you: to have it always or in some cases, say so in your `AGENTS.md` or `CLAUDE.md`. `gitterm setup` asks you once whether they may do that without asking. To have tests move by themselves when this computer is busy, see [Send tests when this computer is busy](/docs/reference/cli#send-tests-when-this-computer-is-busy). Without your answer, `gitterm run` fails with `NEEDS_APPROVAL`, the agent asks you (once, always in this project, or always in every project here), and it runs again with your answer. Passing a secret and making a preview public ask every time. The agent's own shell approvals apply to every `gitterm` command as well.
 
 ### What "Always" covers
 

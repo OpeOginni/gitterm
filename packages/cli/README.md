@@ -32,7 +32,7 @@ installed, it offers to update it.
   cloud workspace to move to.
 - **Every agent that reads skills** (Claude Code, Codex, ...): the `gitterm-cloud` skill, so you
   can ask the agent to move its session to the cloud, and the `gitterm-sandbox` skill, so it
-  runs builds and tests on another machine with `gitterm run`.
+  knows how to run builds and tests on another machine when you ask for it.
 
 Then it offers to sign you in (the same page creates an account if you don't have one), and to
 run sandboxes on your own provider account instead of your GitTerm plan: the same as
@@ -77,6 +77,10 @@ dependencies when they changed, prints the output as it comes, and exits with th
 code. The sandbox is kept for the next run. The first time, it asks: once, always in this project
 (`--always`), or in every project on this computer (`--everywhere`). On a GitTerm account those
 stop at $5 a month; `gitterm sandbox limit` changes that.
+
+`gitterm sandbox auto on` keeps tests, linters and type checks on this computer until it is busy or
+its disk is nearly full, and sends them to a sandbox then, while your agent types `npm test` as
+usual. It is off by default.
 
 ## Remote sandboxes
 
@@ -167,6 +171,7 @@ gitterm auth status
 | ------------------------------------------------------------------------------------ | -------------------------------- |
 | `gitterm setup [--yes]`                                                              | Set up your agents and sign in   |
 | `gitterm run [--machine <name>] -- <command>`                                        | Run a command on another machine |
+| `gitterm sandbox auto [on\|off]`                                                     | Send tests when this is busy     |
 | `gitterm move [message]`                                                             | Move this session to the cloud   |
 | `gitterm return [workspaceId]`                                                       | Bring a moved session back       |
 | `gitterm moves`                                                                      | List sessions in the cloud       |

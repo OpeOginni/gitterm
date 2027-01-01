@@ -62,6 +62,27 @@ gitterm run -- "cargo build && cargo test"
 - **Files the command writes stay there.** Run formatters and code generators on your own machine.
 - Ctrl-C stops the command in the sandbox too.
 
+### Send tests when this computer is busy
+
+```sh
+gitterm sandbox auto on
+```
+
+It is off by default. Once on, your agent keeps typing `npm test` as usual, and it keeps running on this computer. GitTerm moves a run to a sandbox only when:
+
+- **this disk is nearly full** (less than 5 GB free), or
+- **this computer is busy**, for example with other agents' tests, or
+- **a sandbox was clearly faster** for the same command before.
+
+Commands that take less than 30 seconds here always stay. One it hasn't timed yet stays too, unless the disk is nearly full. Your agent's output says why a run was moved. It works in Claude Code, OpenCode and Pi, and you can still ask your agent to run something on GitTerm at any time.
+
+- **GitTerm looks for tests, linters and type checks** in JavaScript and Rust projects. It skips commands with `--fix`, local addresses and scripts it can see build files first. It can't inspect every task in a monorepo. Use `GITTERM_LOCAL=1` if you need files the command writes.
+- **Keep secrets out of commands.** GitTerm skips assignments like `API_TOKEN=… npm test` and flags like `--api-key`, but it can't recognize every secret. It records timings under a hash of the command.
+- **Your approval covers only automatic checks.** `gitterm sandbox auto off` removes that approval. Any separate “Always” approvals stay in place.
+- **It never stops your agent to ask.** When it can't use a sandbox, for example past the monthly limit, the command runs here and says why.
+- The sandbox has no `.env` files or local services. `GITTERM_LOCAL=1` before a command keeps it here, and `gitterm project disable sandbox` keeps a whole project here.
+- For Claude Code it adds hooks to `~/.claude/settings.json`, and `gitterm sandbox auto off` removes them. Claude Code may ask once to allow the changed command.
+
 ## Workspaces
 
 `ws` is an alias for `workspace`. Every command accepts `--json`. `<workspaceId>` is the id that `gitterm workspace list` prints.

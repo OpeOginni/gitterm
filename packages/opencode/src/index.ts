@@ -3,7 +3,12 @@ import { realpath } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { createGittermClient, loadConfigSync, projectSettings } from "@gitterm/sdk";
+import {
+  computerSettings,
+  createGittermClient,
+  loadConfigSync,
+  projectSettings,
+} from "@gitterm/sdk";
 import { loadSandboxSettingsFile, type SandboxSettings } from "@gitterm/sdk/sandbox";
 import { createFileSandboxStore } from "@gitterm/sdk/sandbox/store";
 import {
@@ -23,6 +28,7 @@ import { checkoutRoot } from "@gitterm/move/checkout/snapshot";
 import { cloudWentOn } from "@gitterm/move/flows";
 import { loadRecords, saveRecord, type MoveRecord } from "@gitterm/move/records";
 import { watchCloudSessions, workspaceGone } from "./status";
+import { sendSlowChecks } from "./auto";
 import { registerSandboxTools } from "./sandbox";
 import { SANDBOXES_RPC, sidebarRows } from "./sidebar";
 
@@ -468,6 +474,7 @@ export const GittermPlugin = Plugin.define({
             void rpc.events.emit("signedOut", { login }).catch(() => {});
           })
         : undefined;
+    if (account && sandboxOn && computerSettings().auto) await sendSlowChecks(ctx);
     const stopCloud =
       (signedIn || !configured) && cloudOn ? await registerCloud(ctx, cloud) : undefined;
     return async () => {

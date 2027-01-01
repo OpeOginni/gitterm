@@ -19,12 +19,14 @@ export {
   projectSettings,
   resetProject,
   projectsFilePath,
+  setAuto,
   setMonthlyLimit,
   setProjectFeatures,
   type ComputerSettings,
   type ProjectFeature,
   type ProjectSettings,
 } from "./project.js";
+export { autoRun, isAutoCheck, recordRun } from "./auto.js";
 export type { DeviceCodeInfo, LoginWithDeviceCodeOptions } from "./device-login.js";
 export {
   AgentRunError,
