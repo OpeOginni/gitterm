@@ -73,6 +73,8 @@ export function withSetup(
       "(",
       `exec 9>${marker}.lock; ! command -v flock >/dev/null || flock 9`,
       `[ "$(cat ${marker} 2>/dev/null)" = ${q(version || "done")} ] && exit 0`,
+      // A failed install can leave the dependencies half replaced, so the old version no longer counts.
+      `rm -f ${marker} || exit 1`,
       `cd "$HOME/project"/${q(dir)} || exit 1`,
       `echo "gitterm: installing dependencies"`,
       // Not inherited, so a server an install leaves running can't hold the lock.

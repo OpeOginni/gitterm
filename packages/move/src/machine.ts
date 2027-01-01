@@ -105,14 +105,21 @@ async function mapConcurrent<T, R>(
 ): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
+  const failures: unknown[] = [];
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
+      while (!failures.length && next < items.length) {
         const index = next++;
-        results[index] = await fn(items[index]!, index);
+        try {
+          results[index] = await fn(items[index]!, index);
+        } catch (error) {
+          failures.push(error);
+        }
       }
     }),
   );
+  // Thrown only once every worker has stopped, so a caller's cleanup can't race one.
+  if (failures.length) throw failures[0];
   return results;
 }
 
